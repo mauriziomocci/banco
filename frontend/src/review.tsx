@@ -213,6 +213,8 @@ function useDraft(task: Task, files: DiffFile[]) {
   const ticked = (file: DiffFile) => !task.in_place || (ticks[file.path] ?? file.status !== "added");
   return {
     ticked, chosen: files.filter(ticked),
+    // Forgets the files no longer listed: one that comes back there is new again.
+    settle: () => setTicks(Object.fromEntries(files.map((file) => [file.path, ticked(file)]))),
     tick: (some: DiffFile[], on: boolean) => setTicks((old) => ({ ...old, ...Object.fromEntries(some.map((file) => [file.path, on])) })),
     // A new proposal of the agent takes the place of what was written for the one before.
     message: draft.proposal === task.commit_message ? draft.text : task.commit_message,
@@ -220,7 +222,11 @@ function useDraft(task: Task, files: DiffFile[]) {
   };
 }
 
-const leftOut = (count: number) => !count ? "" : ` ${count === 1 ? t("Left out: 1 file.") : t("Left out: {0} files.", count)}`;
+/** Whoever forgets a file finds out here, not from a colleague. */
+const named = (files: DiffFile[], phrase: (names: string) => string) => {
+  const names = files.slice(0, 3).map((file) => file.path.split("/").pop()).join(", ");
+  return files.length ? ` ${phrase(files.length > 3 ? t("{0} and {1} more", names, files.length - 3) : names)}` : "";
+};
 
 export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   task: Task; files: DiffFile[]; providers: Provider[]; unsaved: boolean; onOpen: (path: string) => void; onChecks: () => void;
@@ -231,7 +237,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const [amend, setAmend] = useState(false);
   const [undoing, setUndoing] = useState("");
   const pick = task.in_place;
-  const { ticked, chosen: chosenFiles, tick, message, setMessage } = useDraft(task, files);
+  const { ticked, chosen: chosenFiles, tick, settle, message, setMessage } = useDraft(task, files);
   const added = pick ? files.filter((file) => file.status === "added") : [];
   // Git closes a merge with the files it brought, ticked or not.
   const operation = task.repository?.operation;
@@ -239,9 +245,9 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
     const paths = operation || chosenFiles.length < files.length ? chosenFiles.flatMap((file) => [...new Set([file.path, file.old_path])]) : undefined;
     await api(`tasks/${task.id}/commit/`, "POST", { message, tree: gate.tree, amend, paths });
     setAmend(false);
-    if (task.in_place) setMessage("");
+    if (task.in_place) { setMessage(""); settle(); }
     if (push) await api(`tasks/${task.id}/push/`, "POST", {});
-  }, (push ? t("Commit created and pushed.") : t("Commit created.")) + (operation ? "" : leftOut(files.length - chosenFiles.length)));
+  }, (push ? t("Commit created and pushed.") : t("Commit created.")) + (operation ? "" : named(files.filter((file) => !ticked(file)), (names) => t("Left out: {0}.", names))));
   const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
   const working = task.status === "working" || task.status === "queued";
   const drafts = task.comments.filter((c) => c.state === "draft").length;
@@ -284,7 +290,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
           {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
       </> : <p className="empty">{gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>}
       <div className="row">
-        {gate.can_push && <button className={next === "push" ? "primary" : ""} disabled={busy} onClick={() => call("push", undefined, t("Branch pushed to the remote."))}>{t("Push")}</button>}
+        {gate.can_push && <button className={next === "push" ? "primary" : ""} disabled={busy} onClick={() => call("push", undefined, t("Branch pushed to the remote.") + named(files, (names) => t("Not committed: {0}.", names)))}>{t("Push")}</button>}
         {gate.can_undo && <button disabled={busy} onClick={() => call("uncommit", undefined, t("Commit undone, changes kept."))}>{t("Undo commit")}</button>}
         {undoing && <Confirm title={t("Discard the changes?")} text={t("{0} goes back to how it was in the last commit. If it is a new file, it is deleted.", undoing)} action={t("Discard changes")} onClose={() => setUndoing("")}
           onYes={() => { const file = files.find((item) => item.path === undoing)!; setUndoing(""); void call("git", { action: "rollback", paths: [...new Set([file.path, file.old_path])] }); }} />}

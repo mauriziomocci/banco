@@ -214,19 +214,24 @@ class SessionManager:
         return bool(engine and runtime.run(engine.stop_agent(run.sdk_task_id)))
 
     def decide(self, approval: Approval, decision: Decision) -> None:
+        answered = Approval.objects.filter(pk=approval.pk)
+        status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
+
         async def resolve() -> bool:
             future = self._waiting.get(approval.pk)
             if future is None or future.done():
+                return False
+            # Written before the agent goes on: a stop would call it a question nobody answered.
+            await in_thread(answered.update)(status=status)
+            if future.done():
                 return False
             future.set_result(decision)
             return True
 
         if not runtime.run(resolve()):
-            Approval.objects.filter(pk=approval.pk).update(status=Approval.Status.EXPIRED)
+            answered.update(status=Approval.Status.EXPIRED)
             hub.task_changed(approval.task_id)
             raise WorkbenchError(_("This request is no longer active."))
-        status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
-        Approval.objects.filter(pk=approval.pk).update(status=status)
         hub.task_changed(approval.task_id)
 
     def recover(self) -> None:

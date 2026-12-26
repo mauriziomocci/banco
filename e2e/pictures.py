@@ -28,9 +28,13 @@ MEASURE = """async () => {
     sizes: [...new Set([...document.querySelectorAll('body *')].filter((e) => e.checkVisibility() && e.innerText).map((e) => getComputedStyle(e).fontSize))],
     // The page itself never scrolls: what does not fit is cut, unless its own box scrolls.
     cut: seen.filter((e) => box(e).right > innerWidth + 1 && !inScroller(e)).map(name),
-    axe: result.violations.map((v) => ({ rule: v.id, impact: v.impact, count: v.nodes.length, nodes: v.nodes.slice(0, 8).map((n) => ({ target: n.target.join(' '), why: n.any[0]?.message })) })),
+    axe: result.violations.map((v) => ({ rule: v.id, impact: v.impact, count: v.nodes.length, nodes: v.nodes.slice(0, 8).map((n) => ({ target: n.target.join(' '), why: n.any[0]?.message, about: n.any[0]?.data?.messageKey })) })),
   };
 }"""
+
+
+# The size of a button that something else covers.
+COVERED = {("target-size", "obscured"), ("target-size", "partiallyObscured")}
 
 
 class Album:
@@ -58,7 +62,7 @@ class Album:
             for picture, measure in self.measures.items()
             for rule in measure["axe"]
             for node in rule["nodes"]
-            if "obscured" not in (node["why"] or "")
+            if (rule["rule"], node["about"]) not in COVERED
         ]
 
     def attempt(self, name: str, *steps) -> None:

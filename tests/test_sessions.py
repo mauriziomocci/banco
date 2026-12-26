@@ -2,11 +2,14 @@
 
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tests.conftest import wait_for
+from workbench.errors import WorkbenchError
 from workbench.models import Approval, Message, Provider, Task
 from workbench.services import vault
 from workbench.services.engines.base import Decision, EngineError
@@ -149,6 +152,44 @@ def test_a_plan_nobody_answered_was_not_refused(task) -> None:
     manager.stop(task.pk)
     assert Approval.objects.get().status == "expired"
     assert not task.messages.exists()
+
+
+def test_a_question_without_an_answer_leaves_no_note(task) -> None:
+    """Nothing was going to run: there is nothing to say that it did not."""
+    question = {"questions": [{"question": "Which one?", "options": []}]}
+    runtime.run(TaskSink(task.pk, Refused()).ask("AskUserQuestion", question))
+    Approval.objects.create(task=task, tool="AskUserQuestion", payload=question)
+    manager.stop(task.pk)
+    assert not task.messages.exists()
+
+
+def test_the_answer_is_written_before_the_agent_goes_on(task, monkeypatch) -> None:
+    """Otherwise a stop in between would say that nobody answered."""
+    approval = Approval.objects.create(task=task, tool="Bash", payload={"command": "make"})
+    seen: list[str] = []
+
+    class Waiting:
+        def done(self) -> bool:
+            return False
+
+        def set_result(self, decision: Decision) -> None:
+            with ThreadPoolExecutor() as pool:
+                seen.append(pool.submit(Approval.objects.get, pk=approval.pk).result().status)
+
+    monkeypatch.setitem(manager._waiting, approval.pk, Waiting())
+    manager.decide(approval, Decision(True))
+    assert seen == ["allowed"]
+
+
+def test_an_answer_that_comes_with_the_stop_is_not_kept(task, monkeypatch) -> None:
+    approval = Approval.objects.create(task=task, tool="Bash", payload={"command": "make"})
+    stopped = iter([False, True])
+    waiting = SimpleNamespace(done=lambda: next(stopped))
+    monkeypatch.setitem(manager._waiting, approval.pk, waiting)
+    with pytest.raises(WorkbenchError, match="no longer active"):
+        manager.decide(approval, Decision(True))
+    approval.refresh_from_db()
+    assert approval.status == "expired"
 
 
 def test_a_plan_that_was_refused_is_written_without_the_plan(task) -> None:

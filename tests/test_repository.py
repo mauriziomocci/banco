@@ -298,6 +298,23 @@ def test_rebase_with_a_conflict(repo, folder, call) -> None:
     assert (data["branch"], data["repository"]["operation"]) == ("other", "")
 
 
+def test_a_rebase_goes_on_with_the_corrections_to_what_it_brings(repo, folder, call) -> None:
+    run(repo, "git", "switch", "-qc", "other")
+    (repo / "theirs.txt").write_text("theirs\n")
+    run(repo, "git", "add", "theirs.txt")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("switch", name="other")
+    call("rebase", name="main")
+    (repo / "pytest.ini").write_text("both\n")
+    (repo / "theirs.txt").write_text("made to work here\n")
+    (repo / "private.txt").write_text("mine")
+    call("continue")
+    assert sh(repo, "show", "HEAD:theirs.txt") == "made to work here"
+    assert sh(repo, "status", "--porcelain") == "?? private.txt"
+
+
 def commit(api, folder, detail, expected=200, **data):
     body = {"tree": detail()["gate"]["tree"], **data}
     response = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
@@ -322,6 +339,13 @@ def test_commit_some_files_and_amend(api, repo, remote, folder, detail) -> None:
     api.post(f"/api/tasks/{folder.pk}/push/")
     (repo / "three.txt").write_text("3")
     commit(api, folder, detail, 409, message="x", amend=True)
+
+
+def test_a_commit_of_no_file_is_refused(api, repo, folder, detail) -> None:
+    (repo / "private.txt").write_text("mine")
+    answer = commit(api, folder, detail, 409, message="feat: nothing", paths=[], amend=True)
+    assert answer["detail"] == "Select at least one file."
+    assert sh(repo, "log", "--format=%s") == "chore: start"
 
 
 def test_checks_warn_but_do_not_block_here(api, repo, folder, detail) -> None:

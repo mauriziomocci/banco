@@ -670,23 +670,13 @@ class TaskViewSet(
             raise WorkbenchError(
                 _("The code has changed since you read it: review the diff again.")
             )
-        amend = request.data.get("amend") is True
-        paths = request.data.get("paths")
         if task.in_place:
-            repository.refuse_markers(task)
-            unfinished = bool(repository.operation(task))
-            amend = amend and not unfinished
-            if paths == [] and not unfinished:
-                raise WorkbenchError(_("Select at least one file."))
-            if unfinished and paths is not None:
-                paths = sorted({*paths, *repository.brought(task)})
-            if amend and git.is_pushed(task):
-                raise WorkbenchError(_("The last commit is already on the remote: make a new one."))
+            paths, amend = request.data.get("paths"), request.data.get("amend") is True
+            task.commit_sha = repository.commit(task, message, paths, amend=amend)
         else:
-            amend, paths, unfinished = False, None, False
+            task.commit_sha = git.commit(task, message)
         # An in-place task keeps no draft: the next commit starts from an empty message.
         task.commit_message = "" if task.in_place else message
-        task.commit_sha = git.commit(task, message, paths, amend=amend, unfinished=unfinished)
         task.save(update_fields=["commit_message", "commit_sha", "updated_at"])
         hub.task_changed(task.pk)
         return self._detail(task)

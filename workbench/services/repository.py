@@ -109,13 +109,29 @@ def conflicts(task: Task) -> list[str]:
 
 
 def brought(task: Task) -> list[str]:
-    """The files of the merge under way: in conflict, or already in the index.
+    """The files of the operation under way: in conflict, or already in the index.
 
-    Whoever corrects one of them does it for the merge. Other changes in the folder
-    are not part of it.
+    Whoever corrects one of them does it for the merge, the rebase, the cherry-pick or the
+    revert. Other changes in the folder are not part of it.
     """
     raw = core.git(task.worktree, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")
     return sorted({*conflicts(task), *filter(None, raw.split("\0"))})
+
+
+def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) -> str:
+    """Commit in the folder of the project: every file, or only the chosen ones.
+
+    An operation under way is closed with what it brought, chosen or not.
+    """
+    refuse_markers(task)
+    if operation(task):
+        chosen = None if paths is None else sorted({*paths, *brought(task)})
+        return core.commit(task, message, chosen, unfinished=True)
+    if paths == []:
+        raise WorkbenchError(_("Select at least one file."))
+    if amend and core.is_pushed(task):
+        raise WorkbenchError(_("The last commit is already on the remote: make a new one."))
+    return core.commit(task, message, paths, amend=amend)
 
 
 def upstream(task: Task) -> dict[str, Any]:
