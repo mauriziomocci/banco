@@ -115,8 +115,9 @@ export function Conversation({ task, text, setText, actions }: { task: Task; tex
           {task.queued > 0 && task.status === "working" && `, ${task.queued} in coda`}</p>
       )}
       <div className="composer">
+        {!working && task.queued > 0 && <p className="warn">{task.queued === 1 ? "Un messaggio aspetta ancora: parte prima del prossimo che invii." : `${task.queued} messaggi aspettano ancora: partono prima del prossimo che invii.`}</p>}
         <div className="row"><label htmlFor="message" className="grow"><b>Nuova istruzione</b></label>{actions}</div>
-        <textarea id="message" rows={4} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
+        <textarea id="message" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
           placeholder={working ? "Verrà letta alla fine del turno in corso" : ""} />
         <div className="row">
           <button className="primary" disabled={busy || !text.trim()} onClick={send}>{working ? "Metti in coda" : "Invia"}</button>

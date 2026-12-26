@@ -1,24 +1,33 @@
 """The tools Banco gives to agents: evidence, debugger, requests, browser, plan."""
 
 import os
-import shutil
-import threading
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
 
+from tests.conftest import serving
 from tests.test_sessions import settled
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
-from workbench.services import agent_tools, evidence, git, plans
+from workbench.services import agent_tools, browser, evidence, git, plans
 from workbench.services.runtime import runtime
 
 pytestmark = pytest.mark.django_db(transaction=True)
-CHROME = os.environ.get("BANCO_TEST_BROWSER") or next(
-    filter(None, map(shutil.which, ("google-chrome", "chromium"))), ""
-)
+
+
+def installed_browser() -> str:
+    """The browser an agent would find here, or the one asked for."""
+    if chosen := os.environ.get("BANCO_TEST_BROWSER"):
+        return chosen
+    try:
+        return browser.executable()
+    except WorkbenchError:
+        return ""
+
+
+CHROME = installed_browser()
 PAGE = b"""<!doctype html><title>Shop</title><h1>Biglietti</h1>
 <label for=code>Codice</label><input id=code>
 <button onclick="document.querySelector('h1').textContent='Codice '+code.value;
@@ -42,10 +51,8 @@ def site():
 
         def log_message(self, *args: object) -> None: ...
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://localhost:{server.server_port}/"
-    server.shutdown()
+    with serving(Handler) as port:
+        yield f"http://localhost:{port}/"
 
 
 def test_evidence_knows_which_code_it_refers_to(task) -> None:
@@ -86,15 +93,15 @@ def test_the_agent_uses_the_real_debugger(task) -> None:
 
 def test_a_request_that_reaches_a_breakpoint(task) -> None:
     Path(task.worktree, "server.py").write_text(
-        "from http.server import *\n"
+        "from http.server import *\nfrom socketserver import TCPServer\n"
         "class H(BaseHTTPRequestHandler):\n"
         "    def do_GET(self):\n"
         "        code = self.path.strip('/')\n"
         "        self.send_response(200); self.end_headers(); self.wfile.write(code.encode())\n"
-        "HTTPServer(('127.0.0.1', 18473), H).serve_forever()\n"
+        "TCPServer(('127.0.0.1', 18473), H).serve_forever()\n"
     )
     try:
-        points = [{"path": "server.py", "line": 5}]
+        points = [{"path": "server.py", "line": 6}]
         started = call(task, "debug_start", program="server.py", breakpoints=points, wait=2)
         assert "running" in started.text
         answer = call(task, "http_request", method="GET", url="http://localhost:18473/T1")

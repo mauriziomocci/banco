@@ -11,12 +11,15 @@ from typing import Any
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
-from workbench.services.runtime import runtime
-from workbench.services.shell import kill_group, project_env
+from workbench.services.runtime import in_thread, runtime
+from workbench.services.shell import capture, kill_group, project_env
 
 MAX_SERVERS = 3
+# Seconds: on a very large project it is better to show late problems than none.
+RECHECK = 3
 # Without the project's packages these only say that a library is missing.
 UNRESOLVED = {"import-error", "missing-import", "missing-source", "untyped-import"}
+CREATED, CHANGED, DELETED = 1, 2, 3
 SEVERITY = {1: "error", 2: "warning"}
 
 
@@ -28,7 +31,10 @@ class TypeServer:
         self._reading: asyncio.Task[None] | None = None
         self._sequence = 0
         self._pending: dict[int, asyncio.Future[Any]] = {}
-        self._open: dict[str, tuple[int, str]] = {}
+        # Only the file in use is open: the server reads the others from the disk.
+        self._open: tuple[str, int, str] | None = None
+        self._files: dict[str, int] = {}
+        self._checked = asyncio.Event()
         self._lock = asyncio.Lock()
 
     @property
@@ -36,6 +42,7 @@ class TypeServer:
         return self._process is not None and self._process.returncode is None
 
     async def start(self) -> None:
+        self._files = await in_thread(self._stamps)()
         self._process = await asyncio.create_subprocess_exec(
             str(Path(sys.executable).parent / "pyrefly"),
             "lsp",
@@ -59,7 +66,7 @@ class TypeServer:
             },
             initializationOptions=self._options(),
         )
-        await self._send({"method": "initialized", "params": {}})
+        await self._notify("initialized")
 
     def _options(self) -> dict[str, Any]:
         return {"pythonPath": self.python, "pyrefly": {"displayTypeErrors": "force-on"}}
@@ -94,41 +101,92 @@ class TypeServer:
                     if line.startswith("content-length")
                 )
                 message = json.loads(await reader.readexactly(size))
-                if "method" in message:
-                    if "id" in message:
-                        asked = message["method"] == "workspace/configuration"
-                        count = len(message["params"].get("items", [])) if asked else 0
-                        result = [self._options()] * count if asked else None
-                        await self._send({"id": message["id"], "result": result})
-                elif (future := self._pending.get(message["id"])) and not future.done():
-                    if "error" in message:
-                        text = message["error"].get("message", "")
-                        future.set_exception(WorkbenchError(text))
-                    else:
-                        future.set_result(message.get("result"))
+                await self._handle(message)
         for future in self._pending.values():
             if not future.done():
                 future.set_exception(WorkbenchError("Il controllo dei tipi si è chiuso."))
 
+    async def _handle(self, message: dict[str, Any]) -> None:
+        match message:
+            case {"method": method, "id": key}:
+                asked = method == "workspace/configuration"
+                count = len(message["params"].get("items", [])) if asked else 0
+                await self._send(
+                    {"id": key, "result": [self._options()] * count if asked else None}
+                )
+            case {"method": "textDocument/publishDiagnostics", "params": {"uri": uri}}:
+                if self._open and uri == self._open[0]:
+                    self._checked.set()
+            case {"method": _}:
+                pass
+            case {"id": key} if (future := self._pending.get(key)) and not future.done():
+                if "error" in message:
+                    future.set_exception(WorkbenchError(message["error"].get("message", "")))
+                else:
+                    future.set_result(message.get("result"))
+
+    def _stamps(self) -> dict[str, int]:
+        """When each Python file of the project was last written."""
+        listed = capture(
+            ["git", "ls-files", "-z", "-co", "--exclude-standard", "*.py", "*.pyi"], str(self.root)
+        )
+        found = {}
+        for name in filter(None, listed.stdout.split("\0")):
+            with contextlib.suppress(OSError):
+                found[name] = (self.root / name).stat().st_mtime_ns
+        return found
+
+    async def _follow_disk(self) -> None:
+        """An agent, git or another editor may have written files that this one depends on."""
+        before, now = self._files, await in_thread(self._stamps)()
+        self._files = now
+        kinds = {
+            CREATED: now.keys() - before.keys(),
+            DELETED: before.keys() - now.keys(),
+            CHANGED: {name for name in now.keys() & before.keys() if now[name] != before[name]},
+        }
+        changes = [
+            {"uri": (self.root / name).as_uri(), "type": kind}
+            for kind, names in kinds.items()
+            for name in names
+        ]
+        if changes and self._open:
+            await self._recheck("workspace/didChangeWatchedFiles", changes=changes)
+        elif changes:
+            await self._notify("workspace/didChangeWatchedFiles", changes=changes)
+
+    async def _notify(self, method: str, **params: Any) -> None:
+        await self._send({"method": method, "params": params})
+
+    async def _recheck(self, method: str, **params: Any) -> None:
+        """The server answers with the old problems until it says that it has looked again."""
+        self._checked.clear()
+        await self._notify(method, **params)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._checked.wait(), RECHECK)
+
     async def _sync(self, path: str, text: str) -> dict[str, str]:
         """Tell the server what the editor holds, saved or not."""
-        uri = (self.root / path).as_uri()
-        version, known = self._open.get(uri, (0, ""))
-        if not version:
-            document = {"uri": uri, "languageId": "python", "version": 1, "text": text}
-            method, params = "didOpen", {"textDocument": document}
+        place = {"uri": (self.root / path).as_uri()}
+        uri, version, known = self._open or ("", 0, "")
+        if uri != place["uri"]:
+            if uri:
+                await self._notify("textDocument/didClose", textDocument={"uri": uri})
+            self._open = place["uri"], 1, text
+            document = {**place, "languageId": "python", "version": 1, "text": text}
+            await self._recheck("textDocument/didOpen", textDocument=document)
         elif known != text:
-            place = {"uri": uri, "version": version + 1}
-            method = "didChange"
-            params = {"textDocument": place, "contentChanges": [{"text": text}]}
-        else:
-            return {"uri": uri}
-        await self._send({"method": f"textDocument/{method}", "params": params})
-        self._open[uri] = version + 1, text
-        return {"uri": uri}
+            self._open = uri, version + 1, text
+            await self._recheck(
+                "textDocument/didChange",
+                textDocument={**place, "version": version + 1},
+                contentChanges=[{"text": text}],
+            )
+        return place
 
     async def problems(self, path: str, text: str) -> list[dict[str, Any]]:
         async with self._lock:
+            await self._follow_disk()
             document = await self._sync(path, text)
             result = await self._request("textDocument/diagnostic", textDocument=document)
         found = []

@@ -8,6 +8,7 @@ import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } f
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { Icon } from "./icons";
+import { keys } from "./keys";
 import { Diagram } from "./preview";
 import { Confirm, Dialog, Field, useAction } from "./ui";
 
@@ -145,7 +146,7 @@ export function DatabaseWindow({ taskId, dark, onAsk }: { taskId: number; dark: 
       </div>
       <div className="db-main">
         <Console value={text} dark={dark} tables={tables} engine={active?.engine ?? "postgres"} onRun={execute} onChange={write} />
-        <div className="row db-tools"><button className="primary" disabled={busy || !key || !!answer?.pending} onClick={() => execute(current.current)} title="Cmd+Invio. Con una selezione esegue solo quella">Esegui</button>
+        <div className="row db-tools"><button className="primary" disabled={busy || !key || !!answer?.pending} onClick={() => execute(current.current)} title={`${keys("⌘↩")}. Con una selezione esegue solo quella`}>Esegui</button>
           <button disabled={busy || !key || !!answer?.pending} onClick={() => execute(`EXPLAIN ${active?.engine === "sqlite" ? "QUERY PLAN " : "(ANALYZE, BUFFERS) "}${current.current}`)}>Explain</button>
           {token && <button onClick={() => void api(url, "POST", { action: "cancel", token })}>Interrompi</button>}
           {view && <form className="row grow" onSubmit={(e) => { e.preventDefault(); show({ ...view, offset: 0 }); }}><code>{view.table}</code><input id="db-where" className="mono grow" aria-label="Condizione" placeholder="WHERE, per esempio id > 100" value={view.where} onChange={(e) => setView({ ...view, where: e.target.value })} />

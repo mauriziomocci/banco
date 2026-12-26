@@ -1,7 +1,45 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { keys as shown } from "./keys";
 
 export type MenuItem = { label: string; keys?: string; run: () => void; off?: boolean; on?: boolean } | "-";
 export type Menu = { title: string; items: MenuItem[] };
+
+function Items({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
+  return items.map((item, row) => item === "-" ? <hr key={row} /> : (
+    <button key={row} role="menuitem" disabled={item.off} onClick={() => { onDone(); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{shown(item.keys)}</kbd>}</button>));
+}
+
+const inside = (menu: Element) => [...menu.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+const step = (items: HTMLElement[], by: number) => items[(items.indexOf(document.activeElement as HTMLElement) + by + items.length) % items.length]?.focus();
+
+/** The menu of the right button: it stays inside the window, and Esc goes back to where the reader was. */
+export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number }; items: MenuItem[]; onClose: () => void }) {
+  const menu = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState({ left: at.x, top: at.y });
+  useLayoutEffect(() => {
+    const { offsetWidth, offsetHeight } = menu.current!;
+    setPlace({ left: Math.max(8, Math.min(at.x, innerWidth - offsetWidth - 8)), top: Math.max(8, Math.min(at.y, innerHeight - offsetHeight - 8)) });
+    inside(menu.current!)[0]?.focus();
+  }, [at]);
+  useEffect(() => {
+    const shut = (event: Event) => { if (event.type === "blur" || !menu.current?.contains(event.target as Node)) onClose(); };
+    window.addEventListener("pointerdown", shut);
+    window.addEventListener("blur", shut);
+    return () => { window.removeEventListener("pointerdown", shut); window.removeEventListener("blur", shut); };
+  }, [onClose]);
+  const before = useRef(document.activeElement as HTMLElement | null);
+  const leave = () => { onClose(); before.current?.focus(); };
+  const press = (event: KeyboardEvent) => {
+    if (event.key === "Escape" || event.key === "Tab") leave();
+    else if (event.key === "ArrowDown") step(inside(menu.current!), 1);
+    else if (event.key === "ArrowUp") step(inside(menu.current!), -1);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  return <div className="menu" role="menu" ref={menu} style={place} onKeyDown={press}><Items items={items} onDone={leave} /></div>;
+}
 
 /** The menus of a desktop program: click to open, then move with the mouse or the arrows. */
 export function MenuBar({ menus }: { menus: Menu[] }) {
@@ -14,20 +52,19 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
     window.addEventListener("blur", shut);
     return () => { window.removeEventListener("pointerdown", shut); window.removeEventListener("blur", shut); };
   }, [open]);
-  const focus = (selector: string) => setTimeout(() => bar.current?.querySelector<HTMLElement>(selector)?.focus());
+  // At once: the next key may come before a timer, and would start from the old place.
+  const move = (index: number, selector: string) => { flushSync(() => setOpen(index)); bar.current?.querySelector<HTMLElement>(selector)?.focus(); };
+  const itemsOf = () => { const menu = bar.current!.querySelector(".menu"); return menu ? inside(menu) : []; };
   const keys = (event: KeyboardEvent) => {
-    const items = [...bar.current!.querySelectorAll<HTMLElement>(".menu button:not(:disabled)")];
-    const at = items.indexOf(document.activeElement as HTMLElement);
     const side = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (event.key === "Escape" && open >= 0) { focus(`[data-menu="${open}"]`); setOpen(-1); }
+    if (event.key === "Escape" && open >= 0) move(-1, `[data-menu="${open}"]`);
     else if (side) {
       const now = Number((document.activeElement as HTMLElement).dataset.menu ?? open);
       const next = (now + side + menus.length) % menus.length;
-      if (open >= 0) setOpen(next);
-      focus(`[data-menu="${next}"]`);
-    } else if (event.key === "ArrowDown" && open < 0) { setOpen(Number((document.activeElement as HTMLElement).dataset.menu ?? 0)); focus(".menu button:not(:disabled)"); }
-    else if (event.key === "ArrowDown") items[(at + 1) % items.length]?.focus();
-    else if (event.key === "ArrowUp") items[(at - 1 + items.length) % items.length]?.focus();
+      move(open >= 0 ? next : -1, `[data-menu="${next}"]`);
+    } else if (event.key === "ArrowDown" && open < 0) move(Number((document.activeElement as HTMLElement).dataset.menu ?? 0), ".menu button:not(:disabled)");
+    else if (event.key === "ArrowDown") step(itemsOf(), 1);
+    else if (event.key === "ArrowUp") step(itemsOf(), -1);
     else return;
     event.preventDefault();
     event.stopPropagation();
@@ -37,8 +74,7 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
       {menus.map((menu, index) => (
         <div key={menu.title}>
           <button data-menu={index} aria-haspopup="menu" aria-expanded={open === index} onClick={() => setOpen(open === index ? -1 : index)} onPointerEnter={() => { if (open >= 0) setOpen(index); }}>{menu.title}</button>
-          {open === index && <div className="menu" role="menu">{menu.items.map((item, row) => item === "-" ? <hr key={row} /> : (
-            <button key={row} role="menuitem" disabled={item.off} onClick={() => { setOpen(-1); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{item.keys}</kbd>}</button>))}</div>}
+          {open === index && <div className="menu" role="menu"><Items items={menu.items} onDone={() => setOpen(-1)} /></div>}
         </div>))}
     </nav>
   );

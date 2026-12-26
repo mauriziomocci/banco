@@ -1,6 +1,7 @@
 """Scripted /v1/messages so the real Claude Code CLI can be exercised without a model."""
 import json,sys,itertools
 from http.server import *
+from socketserver import ThreadingTCPServer
 FINAL='''Il biglietto già validato ora viene rifiutato con **409**.
 
 - `validate_ticket` solleva `TicketAlreadyValidated`
@@ -15,11 +16,11 @@ def script(b):
     ms=b['messages']; tools={t['name'] for t in b.get('tools',[])}
     text=json.dumps(ms[0]); cwd=None
     if not tools: return [{'type':'text','text':'ok'}]
-    if 'SUBTASK' in text and 'doppia' not in text: return [{'type':'text','text':'Il secondo passaggio viene accettato: manca il controllo.'}]
+    if 'SUBTASK' in text and 'Impedisci la doppia' not in text: return [{'type':'text','text':'Il secondo passaggio viene accettato: manca il controllo.'}]
     if 'independent reviewer' in json.dumps(b): return [{'type':'text','text':'Ecco.\n```review\n[{"path":"validations/services.py","line":10,"body":"Controllo e append non sono atomici: due richieste insieme passano entrambe. Serve un lock sulla riga."}]\n```'}]
     n=sum(1 for m in ms if m['role']=='assistant')
     import re
-    cwd=re.search(r'(/tmp/bh/worktrees/[^\s"\\<`]+)',json.dumps(b)).group(1).rstrip('.')
+    cwd=re.search(r'(/tmp/[^\s"\\<`/]+/(?:data/)?worktrees/[^\s"\\<`]+)',json.dumps(b)).group(1).rstrip('.')
     agent='Agent' if 'Agent' in tools else 'Task'
     U=lambda name,**i:{'type':'tool_use','id':f'toolu_{next(ids):04}','name':name,'input':i}
     S=cwd+'/validations/services.py';V=cwd+'/validations/views.py'
@@ -57,4 +58,4 @@ class H(BaseHTTPRequestHandler):
         p=''.join(f'event: {n}\ndata: {json.dumps({"type":n}|d)}\n\n' for n,d in ev).encode()
         self.send_response(200);self.send_header('Content-Type','text/event-stream');self.send_header('Content-Length',str(len(p)));self.end_headers();self.wfile.write(p)
     def log_message(s,*a):pass
-ThreadingHTTPServer(('127.0.0.1',1298),H).serve_forever()
+ThreadingTCPServer(('127.0.0.1',1298),H).serve_forever()

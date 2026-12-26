@@ -99,7 +99,10 @@ class LoginThrottle(AnonRateThrottle):
 
 def can_sign_up(request: Request) -> bool:
     here = request.META.get("REMOTE_ADDR") in {"127.0.0.1", "::1"}
-    return settings.BANCO_SIGNUP and here and "HTTP_X_FORWARDED_FOR" not in request.META
+    if not here or "HTTP_X_FORWARDED_FOR" in request.META:
+        return False
+    first = settings.BANCO_FIRST_SIGNUP and not get_user_model().objects.exists()
+    return settings.BANCO_SIGNUP or first
 
 
 @method_decorator(csrf_protect, name="dispatch")
@@ -107,9 +110,13 @@ class SignUpView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [LoginThrottle]
 
+    @transaction.atomic
     def post(self, request: Request) -> Response:
         if not can_sign_up(request):
-            raise WorkbenchError("La registrazione è chiusa: Banco è raggiungibile da altri.")
+            raise WorkbenchError(
+                "La registrazione è chiusa: c'è già un account, o Banco è raggiungibile da altri. "
+                "Per aprirla avvia Banco con BANCO_SIGNUP=1."
+            )
         users = get_user_model()
         name, password = (str(request.data.get(key, "")) for key in ("username", "password"))
         user = users(username=users.normalize_username(name.strip()))
@@ -157,6 +164,8 @@ class AuthView(APIView):
 
     def delete(self, request: Request) -> Response:
         logout(request)
+        # The other windows of this session still have a live connection, with a shell behind it.
+        hub.publish({"type": "session"})
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

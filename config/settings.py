@@ -18,6 +18,9 @@ def env_bool(name: str, default: bool) -> bool:
 # --- Banco -----------------------------------------------------------------
 BANCO_HOME = Path(os.environ.get("BANCO_HOME", "~/.banco")).expanduser().resolve()
 BANCO_HOME.mkdir(parents=True, exist_ok=True, mode=0o700)
+# It may exist already, made by the launcher or by hand: sessions and conversations are inside.
+if BANCO_HOME.stat().st_mode & 0o077:
+    BANCO_HOME.chmod(0o700)
 BANCO_MAX_SESSIONS = int(os.environ.get("BANCO_MAX_SESSIONS", "4"))
 BANCO_AUTO_RESUME = env_bool("BANCO_AUTO_RESUME", True)
 # After a crash the old agent processes need a few seconds to notice and exit.
@@ -118,14 +121,19 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_THROTTLE_RATES": {"login": "10/min"},
+    # Whoever tries passwords also chooses X-Forwarded-For: count by the real address.
+    # Behind a proxy or a tunnel everybody has the same one, and shares the ten tries.
+    "NUM_PROXIES": 0,
     "EXCEPTION_HANDLER": "workbench.errors.exception_handler",
 }
 
 # The app gives shell access: keep cookies strict, and secure behind HTTPS.
 HTTPS = env_bool("BANCO_HTTPS", False)
-# Whoever has an account can run commands here: sign-up is open only while Banco serves this
-# machine alone. The view also refuses requests that come from elsewhere or through a proxy.
-BANCO_SIGNUP = env_bool(
+# Whoever has an account can run commands here. Without BANCO_SIGNUP only the first account can be
+# made, and only while Banco serves this machine alone: every program and user of the machine can
+# reach the page. The view also refuses requests that come from elsewhere or through a proxy.
+BANCO_SIGNUP = env_bool("BANCO_SIGNUP", False)
+BANCO_FIRST_SIGNUP = env_bool(
     "BANCO_SIGNUP",
     not HTTPS and os.environ.get("BANCO_HOST", "127.0.0.1") in {"127.0.0.1", "localhost", "::1"},
 )

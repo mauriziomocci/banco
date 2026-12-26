@@ -18,6 +18,7 @@ home=${BANCO_HOME:-$HOME/.banco}
 url=http://localhost:$port
 pid_file=$home/banco.pid
 log=$home/banco.log
+lock=$home/updating
 
 running() { curl -fs -o /dev/null --max-time 3 "$url/"; }
 
@@ -45,8 +46,100 @@ show() {
   else echo "Banco: $url"; fi
 }
 
+# True while another process updates Banco. Its own calls carry its number.
+updating() {
+  other=$(cat "$lock" 2>/dev/null) || return 1
+  [ "$other" != "${BANCO_UPDATING:-}" ] && kill -0 "$other" 2>/dev/null
+}
+
+# Any way out of the update before its end comes here. Nothing stops the way back: not a second
+# Ctrl+C, not a step that fails.
+revert() {
+  trap - EXIT
+  trap '' HUP INT TERM
+  set +e
+  if [ -n "$saved" ]; then
+    (stop) >/dev/null 2>&1 || true
+    # Git listens to the signals on its own, even when they are ignored here.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      if git reset -q --hard "$old" 2>/dev/null; then break; fi
+      sleep 0.3
+    done
+    if ! git diff --quiet "$old"; then
+      echo "banco: non aggiornato, e non riesco a rimettere la versione precedente." >&2
+      echo "Banco è fermo. Sistemato git, questi comandi rimettono codice, pacchetti e dati:" >&2
+      echo "  cd '$PWD'" >&2
+      echo "  git reset --hard $old" >&2
+      if [ -d .venv.old ]; then echo "  rm -rf .venv && mv .venv.old .venv" >&2; fi
+      if [ -f "$backup" ]; then echo "  rm -f '$data-wal' '$data-shm' && mv '$backup' '$data'" >&2; fi
+      echo "  ./banco serve" >&2
+      rm -f "$lock"
+      exit 1
+    fi
+    if [ -d .venv.old ]; then rm -rf .venv; mv .venv.old .venv; fi
+    if [ -f "$backup" ]; then rm -f "$data-wal" "$data-shm"; mv "$backup" "$data"; fi
+  fi
+  # The server must not inherit deaf ears.
+  if (trap - HUP INT TERM; exec ./banco serve); then echo "banco: non aggiornato. Resta la versione precedente, già riavviata." >&2
+  else echo "banco: non aggiornato. Resta la versione precedente: avviala con ./banco" >&2; fi
+  rm -rf .venv.old "$backup" "$lock"
+  exit 1
+}
+
+# To the version of the remote, or of a bundle. What can be refused is refused with Banco running.
+update() {
+  from=origin
+  if [ $# -gt 0 ]; then
+    case "$1" in /*) from=$1 ;; *) from=$OLDPWD/$1 ;; esac
+    [ -f "$from" ] || fail "non trovo il file $1."
+  fi
+  [ "$(git branch --show-current)" = main ] || fail "per aggiornare torna sul branch main."
+  git diff --quiet HEAD || fail "ci sono modifiche non committate nella cartella di Banco."
+  GIT_TERMINAL_PROMPT=0 git fetch -q "$from" main || fail "non riesco a leggere la nuova versione."
+  old=$(git rev-parse HEAD) new=$(git rev-parse FETCH_HEAD)
+  if git merge-base --is-ancestor "$new" "$old"; then echo "Banco è già aggiornato."; return; fi
+  git merge-base --is-ancestor "$old" "$new" || fail "qui ci sono commit che la nuova versione non ha."
+
+  data=$home/banco.sqlite3 backup=$home/before-update.sqlite3 saved=
+  # The way back of an earlier update was not finished: this is the only copy of the data.
+  [ ! -e "$backup" ] || fail "un aggiornamento precedente si è interrotto e i dati di prima sono in $backup. Se Banco funziona, elimina quel file e riprova. Se no, ferma Banco e rimetti quei dati con: rm -f '$data-wal' '$data-shm' && mv '$backup' '$data'"
+  mkdir -p "$home"
+  echo $$ >"$lock"
+  BANCO_UPDATING=$$; export BANCO_UPDATING
+  trap revert EXIT
+  trap 'exit 1' HUP INT TERM
+  stop
+  rm -rf .venv.old
+  if [ -d .venv ]; then cp -Rp .venv .venv.old; fi
+  # A newer version may change the data in a way that this one cannot read.
+  if [ -f "$data" ]; then
+    (umask 077; .venv/bin/python - "$data" "$backup" <<'PYTHON'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as data, sqlite3.connect(sys.argv[2]) as backup:
+    data.backup(backup)
+PYTHON
+    )
+  fi
+  saved=yes
+  git merge -q --ff-only "$new"
+  # The new launcher installs the packages and migrates the data on its own.
+  ./banco manage check
+  ./banco serve
+  trap - EXIT HUP INT TERM
+  rm -rf .venv.old "$backup" "$lock"
+  echo "Banco aggiornato: $(git log -1 --format=%h)"
+  if [ "$(uname)" = Darwin ] && [ -d "$HOME/Applications/Banco.app" ]; then
+    ./banco app || fail "Banco è aggiornato e avviato, ma la sua app no: riprova con ./banco app"
+  fi
+}
+
+case "${1:-start}" in
+  stop | update) ;;
+  *) if updating; then fail "Banco si sta aggiornando: riprova tra poco."; fi ;;
+esac
 case "${1:-start}" in
   stop) stop; exit ;;
+  update) if updating; then fail "Banco si sta già aggiornando."; fi; shift; update "$@"; exit ;;
   start) if running; then echo "Banco è già avviato: $url  (./banco stop per fermarlo)"; exit; fi ;;
   open) if running; then show; exit; fi ;;
   serve) if running; then exit; fi ;;
@@ -151,6 +244,7 @@ with open(sys.argv[1], "wb") as log:
 PYTHON
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
       if running; then [ "$1" = serve ] || show; exit; fi
+      kill -0 "$(cat "$pid_file")" 2>/dev/null || break
       sleep 0.5
     done
     fail "non risponde. Il motivo è in $log" ;;
@@ -158,5 +252,5 @@ PYTHON
   password) exec python manage.py changepassword "${2:?indica il nome utente}" ;;
   login) shift; exec python manage.py claude_login ;;
   manage) shift; exec python manage.py "$@" ;;
-  *) fail "comandi: start, open, stop, app, password UTENTE, login, manage ..." ;;
+  *) fail "comandi: start, open, stop, update [FILE], app, password UTENTE, login, manage ..." ;;
 esac

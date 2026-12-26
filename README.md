@@ -37,7 +37,7 @@ cd banco
 ./banco
 ```
 
-The first start installs the dependencies. Then open http://localhost:8765 and create your account. Sign-up stays open only while Banco serves this machine alone: whoever has an account sees the same projects and can run commands.
+The first start installs the dependencies. Then open http://localhost:8765 and create your account. After the first account sign-up closes, because whoever has an account sees the same projects and can run commands. To add others start Banco with `BANCO_SIGNUP=1`, again from this machine.
 
 | Command | What it does |
 | --- | --- |
@@ -45,10 +45,11 @@ The first start installs the dependencies. Then open http://localhost:8765 and c
 | `./banco open` | Starts the server in the background, if needed, and opens the window |
 | `./banco stop` | Stops the server. Sessions resume at the next start |
 | `./banco` | Starts the server |
+| `./banco update [FILE]` | Updates Banco, from the remote or from a `.bundle` file |
 | `./banco login` | Connects your Claude subscription, if `claude` is not already signed in on this machine |
 | `./banco password USER` | Changes the password |
 
-To update: `./banco stop`, `git pull`, then open Banco again. If you change your `PATH` or move the folder, run `./banco app` again.
+To update: `./banco update`, or `./banco update FILE.bundle` when the new version reaches you as a file. Banco stops, takes the new code, updates dependencies and data, rebuilds the app if you had it and starts again; sessions resume. If a step fails, or you interrupt it, the previous version comes back with its data. The update does not start when Banco's folder has uncommitted changes or is not on the `main` branch. If you change your `PATH` or move the folder, run `./banco app` again.
 
 ## How to use it
 
@@ -56,7 +57,7 @@ Button names below are the Italian ones you see on screen.
 
 ### 1. Add a project
 
-Choose **Aggiungi progetto**, open folders until you reach a git repository with at least one commit, and press **Aggiungi**. Banco detects checks and run configurations for Python, Django, Node, React and Java.
+Choose **Aggiungi progetto**, open folders until you reach a git repository with at least one commit, and press **Aggiungi**. Banco asks whether you trust the project, because from then on it runs the tools it finds in the folder. It detects checks and run configurations for Python, Django, Node, React and Java.
 
 The project opens on your own folder, like in any IDE: you see and edit the real files, on the current branch, uncommitted changes included.
 
@@ -66,7 +67,7 @@ The **branch** name at the top opens the list of local and remote branches. From
 
 - **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it is not on the remote yet.
 - **Git** (Cmd/Ctrl + 9): history, what each commit changed, cherry-pick and revert. For a single file: right click, **Cronologia** (history).
-- **Autori** (authors), above the editor, shows who wrote each line.
+- **Autori** (authors), above the editor or with a right click on the left margin, shows who wrote each line, with day and time. The same menu opens the commit of the line, the history of the file and the breakpoint, and wraps long lines.
 
 In your own folder checks warn but do not block the commit. In tasks they do.
 
@@ -111,6 +112,8 @@ Files are on the left: double click to open, right click to create, rename or de
 | Cmd/Ctrl + Alt + R | `manage.py` commands |
 | Cmd/Ctrl + 1, 2, 3, 4, 5 | Project, tasks, agent, Spec Kit, debug |
 
+Banco shows the shortcuts as your keyboard has them. In the terminal, outside the Mac, Ctrl with a letter belongs to the shell: Ctrl + K cuts the line there.
+
 Everything is also in the menus at the top, with its shortcut. **Aiuto** (Help) lists them.
 
 Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next.
@@ -137,7 +140,8 @@ When renaming, the certain occurrences are already ticked. Those in strings, tem
 The **Database** window finds Django's connections by itself, and those to a Compose service go through its published port. You can add others.
 
 - Every connection is read-only until you turn on **Scrittura** (write). If it looks like production you have to type its name.
-- What you change stays pending until you press **Salva nel database** (save). After 5 minutes it is undone.
+- What you change stays pending until you press **Salva nel database** (save). After 5 minutes it is undone. For this reason `BEGIN`, `COMMIT`, `COPY`, `ATTACH` and the like cannot be used here.
+- Read-only stops what writes in the database, not the functions that act outside of it, such as `dblink` or `lo_export`. For a production database use a user that can only read.
 - Double click a cell to prepare its update query. **Diagramma** draws the tables and their links.
 - **All'agente** sends the agent only the structure, never the data.
 
@@ -207,7 +211,7 @@ docker compose up -d --build
 - **LM Studio on the same server:** use `http://host.docker.internal:1234/v1`.
 - **Docker and container interpreters:** they do not work inside this container, because they would need the Docker socket, which amounts to root access. Use `./banco` if you need it.
 
-> **Banco gives access to a shell. Never expose it directly to the internet.** The port listens only locally: reach it with `ssh -L 8765:localhost:8765 server`, a VPN, or an HTTPS proxy.
+> **Banco gives access to a shell. Never expose it directly to the internet.** The port listens only locally: reach it with `ssh -L 8765:localhost:8765 server`, a VPN, or an HTTPS proxy. Behind a tunnel or a proxy everybody shares the ten sign-in attempts a minute.
 
 ## Settings
 
@@ -220,14 +224,14 @@ docker compose up -d --build
 | `BANCO_IDE_COMMAND` | `open -a PyCharm` on a Mac | Command behind "Apri nell'IDE" (open in the external IDE) |
 | `BANCO_CLAUDE_CLI` | the bundled one | Another Claude Code CLI |
 | `BANCO_BROWSER` | the installed one | Browser for the agents |
-| `BANCO_SIGNUP` | open only locally | Sign-up of new accounts |
+| `BANCO_SIGNUP` | first account only | `1` opens sign-up of other accounts from this machine, `0` closes it altogether |
 | `BANCO_CHECK_TIMEOUT` | `900` | Seconds allowed for each check |
 
 New worktrees receive the project's `.env` and `node_modules`, and commands use its `.venv`. For anything else, set a preparation command in the project settings.
 
 ## Status
 
-Version 1.0 is new. The automated tests cover Linux with scripted models, a real debugger and real containers. Kubernetes was tested against a simulated `kubectl`. Live models, a real cluster and the Docker image of Banco still need testing in the field.
+Version 1.0 is new. The automated tests run on Linux and macOS with scripted models, a real debugger, real containers and PostgreSQL. On a Mac the app was tried for real, closed and reopened while an agent was waiting, and so was a turn with Claude: plan, debugger, browser, evidence and the first Spec Kit step. Kubernetes was tested against a simulated `kubectl`. LM Studio, a real cluster and the Docker image of Banco still need testing.
 
 The server already has these, still without a window: Jira, GitLab merge requests, guided releases, migration analysis, Celery and RabbitMQ, map, Markdown to Word, compared attempts, tasks over several repositories.
 

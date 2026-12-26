@@ -9,16 +9,15 @@ http_application = get_asgi_application()
 
 from channels.auth import AuthMiddlewareStack  # noqa: E402
 from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402
-from channels.security.websocket import AllowedHostsOriginValidator  # noqa: E402
 from django.urls import path  # noqa: E402
 
-from workbench.consumers import WorkbenchConsumer  # noqa: E402
+from workbench.consumers import WorkbenchConsumer, own_pages_only  # noqa: E402
 from workbench.services.sessions import manager  # noqa: E402
 
 application = ProtocolTypeRouter(
     {
         "http": http_application,
-        "websocket": AllowedHostsOriginValidator(
+        "websocket": own_pages_only(
             AuthMiddlewareStack(URLRouter([path("ws/", WorkbenchConsumer.as_asgi())]))
         ),
     }

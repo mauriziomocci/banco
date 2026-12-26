@@ -1,0 +1,69 @@
+"""What is typed goes where the eyes are, and stays there: dialogs, tabs, unsent messages. Problems follow the disk."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+SAMPLE='/tmp/banco-e2e/ticketing-api'
+failed=[]
+def check(name, ok):
+    print(('ok   ' if ok else 'FAIL ')+name)
+    if not ok: failed.append(name)
+with sync_playwright() as pw:
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1600,'height':1000})
+    p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','tester'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click()
+    # The folder may hold anything: nothing is added before a yes.
+    projects=lambda: p.evaluate("async () => (await (await fetch('/api/projects/')).json()).length")
+    yes=p.locator('text=Mi fido, aggiungi'); yes.wait_for(timeout=5000); check('the question of trust names the folder', SAMPLE in p.locator('dialog').inner_text()); check('nothing is added before the answer', projects()==0)
+    p.locator('dialog header button').click(); p.wait_for_timeout(500); check('closing the question adds nothing', projects()==0)
+    # A refusal is read where the folder is chosen, not behind the question.
+    p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e'); p.locator('dialog form button').click(); yes.click(); p.locator('.notice.bad').wait_for(); check('a refused folder goes back to the choice', yes.count()==0 and p.locator('#path').count()==1 and projects()==0)
+    p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); yes.click(); p.locator('.hints').wait_for(); check('a yes adds the project', projects()==1)
+    names=['manage.py','Dockerfile']; before={n:Path(SAMPLE,n).read_text() for n in names}
+    for n in names: p.locator('.tree [role=treeitem]',has_text=n).first.dblclick(); p.locator('.cm-content').last.wait_for(); p.wait_for_timeout(300)
+    active=lambda: p.evaluate("document.activeElement.id || document.activeElement.getAttribute('aria-label') || document.activeElement.className")
+    def quick():
+        p.keyboard.press('Shift'); p.keyboard.press('Shift'); p.locator('#quick').wait_for(); p.wait_for_timeout(150)
+    # Both files are open: the key that chooses one must not type into it.
+    for n in ['manage.py','Dockerfile']:
+        quick(); check('the search field has the keyboard', active()=='quick')
+        p.locator('#quick').focus(); p.keyboard.type(n); p.keyboard.press('Enter'); expect(p.locator('dialog')).to_have_count(0); p.wait_for_timeout(1500)
+    quick(); p.locator('#quick').fill('manage.py'); p.locator('.quick button').first.focus(); p.keyboard.press('Enter'); p.wait_for_timeout(1500)
+    # The problems of an open file follow the others: an agent may fix them elsewhere.
+    Path(SAMPLE,'desk.py').write_text('def sell() -> int:\n    return 1\n'); Path(SAMPLE,'caller.py').write_text('import desk\n\ndesk.refund()\n')
+    back=lambda: p.evaluate("window.dispatchEvent(new Event('focus'))"); back(); p.locator('.tree [role=treeitem]',has_text='caller.py').wait_for(timeout=8000)
+    quick(); p.locator('#quick').fill('caller.py'); p.locator('.quick button',has_text='caller.py').wait_for(); p.keyboard.press('Enter'); wrong=p.locator('.cm-content:visible .cm-lintRange-error')
+    expect(wrong).to_have_count(1,timeout=15000); Path(SAMPLE,'desk.py').write_text('def refund() -> int:\n    return 2\n'); back()
+    try: expect(wrong).to_have_count(0,timeout=12000); check('a problem fixed elsewhere goes away', True)
+    except AssertionError: check('a problem fixed elsewhere goes away', False)
+    # A file behind another one does not ask again at every change: it does when it comes back.
+    asked=[]; p.on('request',lambda r: asked.append(r.post_data_json.get('path')) if '/inspect/' in r.url else None)
+    quick(); p.locator('#quick').fill('desk.py'); p.locator('.quick button',has_text='desk.py').wait_for(); p.keyboard.press('Enter'); p.wait_for_timeout(2500); asked.clear()
+    Path(SAMPLE,'desk.py').write_text('def sell() -> int:\n    return 1\n'); back(); p.wait_for_timeout(2500)
+    check('only the file on screen asks for its problems', set(asked)=={'desk.py'})
+    p.locator('.file-tabs [role=tab]',has_text='caller.py').click()
+    try: expect(p.locator('.cm-content:visible .cm-lintRange-error')).to_have_count(1,timeout=12000); check('a file that comes back looks again', True)
+    except AssertionError: check('a file that comes back looks again', False)
+    # The same key on the tab of a file and on the one of a terminal.
+    tabs=p.locator('.file-tabs [role=tab][aria-selected=false]'); tabs.first.focus(); p.keyboard.press('Enter'); p.wait_for_timeout(1500)
+    for n in names: check(f'{n} is as it was', Path(SAMPLE,n).read_text()==before[n])
+    p.locator('.cm-content:visible').click(); quick(); p.keyboard.press('Escape'); p.wait_for_timeout(200)
+    check('closing a dialog gives the keyboard back', 'cm-content' in p.evaluate("document.activeElement.className"))
+    quick(); p.locator('dialog header button').click(); p.wait_for_timeout(200)
+    check('its button too', 'cm-content' in p.evaluate("document.activeElement.className"))
+    p.click('.menubar >> text=Vista'); p.click('.menubar .menu >> text=Terminale'); shells=p.locator('.shell-tabs [role=tab]'); shells.first.wait_for(); p.wait_for_timeout(1000)
+    p.click('[aria-label="Nuovo terminale"]'); expect(shells).to_have_count(2); p.wait_for_timeout(1500); shells.nth(0).click(); p.wait_for_timeout(1000)
+    screen=lambda: p.locator('.xterm-rows').first.inner_text().strip()
+    start=screen(); shells.nth(1).click(); p.wait_for_timeout(1000); shells.nth(0).focus(); p.keyboard.press('Enter'); p.wait_for_timeout(1000)
+    check('the tab of a terminal does not write in the shell', start!='' and screen()==start)
+    # Closing the app, or the Mac, must not lose what was not sent yet.
+    p.fill('#message','da non perdere'); p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','anche questo'); p.wait_for_timeout(200); p.reload(); p.locator('#message').wait_for()
+    check('an unsent message survives', p.input_value('#message')=='da non perdere')
+    p.click('[aria-label="Nuovo task"]'); check('an unsent task too', p.input_value('#prompt')=='anche questo')
+    # A search typed by hand is still there after a look at the files.
+    p.locator('dialog header button').first.click(); p.keyboard.press('ControlOrMeta+Shift+f'); p.fill('#search','sell'); p.keyboard.press('Enter'); p.locator('.hits').first.wait_for(); p.keyboard.press('ControlOrMeta+1'); p.locator('.tree').wait_for(); p.keyboard.press('ControlOrMeta+Shift+f'); check('the search window keeps the last search', p.input_value('#search')=='sell'); p.keyboard.press('ControlOrMeta+1')
+    # Running something leaves the keyboard to who is writing.
+    p.locator('.cm-content:visible').click(); p.locator('button.go').first.click(); p.locator('.xterm').first.wait_for(); p.wait_for_timeout(1500); check('running does not take the keyboard', not p.evaluate("() => !!document.activeElement.closest('.xterm')"))
+    p.click('[aria-label="Nuovo task"]')
+    # Once the task exists, its request is not a draft any more.
+    p.click('dialog .primary'); expect(p.locator('dialog')).to_have_count(0,timeout=20000); p.click('[aria-label="Nuovo task"]'); check('a created task leaves no draft', p.input_value('#prompt')=='')
+    b.close()
+print('failed:',failed)

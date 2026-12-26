@@ -37,7 +37,7 @@ export function Terminals({ task, command, onSent }: { task: Task; command: Shel
   return (
     <div className="fill terminals">
       <div className="shell-tabs" role="tablist">
-        {names.map((name) => <div key={name} role="tab" aria-selected={name === active} tabIndex={0} onClick={() => setActive(name)} onKeyDown={(e) => { if (e.key === "Enter") setActive(name); }}>
+        {names.map((name) => <div key={name} role="tab" aria-selected={name === active} tabIndex={0} onClick={() => setActive(name)} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); setActive(name); } }}>
           <span>{name}</span><button className="icon" title="Chiudi, e ferma quello che gira" aria-label={`Chiudi ${name}`} onClick={(e) => { e.stopPropagation(); emit({ type: "terminal.close", task: task.id, name }); }}><Icon name="close" /></button></div>)}
         <button className="icon" title="Nuovo terminale" aria-label="Nuovo terminale" onClick={add}><Icon name="plus" /></button>
       </div>
@@ -69,7 +69,8 @@ function Shell({ task, name, command, onSent }: { task: Task; name: string; comm
     const observer = new ResizeObserver(() => fit.fit());
     observer.observe(host.current!);
     send("open");
-    xterm.focus();
+    // A terminal opened to run something does not take the keyboard from who is writing.
+    if (!command) xterm.focus();
     return () => { observer.disconnect(); xterm.dispose(); };
   }, []);
   useLive((event) => {

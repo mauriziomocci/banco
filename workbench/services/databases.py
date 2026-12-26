@@ -31,6 +31,9 @@ from workbench.services.shell import capture, project_env
 ROWS, CSV_ROWS, CELL, PENDING_SECONDS = 500, 100_000, 5_000, 300
 PRODUCTION = re.compile(r"prod|\.rds\.amazonaws\.com", re.IGNORECASE)
 READING = {"SELECT", "EXPLAIN", "SHOW", "VALUES", "TABLE", "PRAGMA", "WITH"}
+# These end the transaction that waits for the confirmation, or write outside of it.
+ESCAPING = {"BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE"}
+ESCAPING |= {"PREPARE", "COPY", "ATTACH", "DETACH", "VACUUM"}
 MARK = "@@banco@@"
 SETTINGS = f"""
 import json
@@ -224,7 +227,7 @@ def connect(task: Task, item: Target) -> Any:
     if not item.writable:
         options += " -c default_transaction_read_only=on"
     try:
-        return psycopg.connect(
+        connection = psycopg.connect(
             host=host or None,
             port=port,
             user=item.user or None,
@@ -234,6 +237,9 @@ def connect(task: Task, item: Target) -> Any:
             options=options,
             application_name="Banco",
         )
+        # After the first query Postgres does not let the transaction become a writing one.
+        connection.execute("select 1")
+        return connection
     except psycopg.Error as error:
         raise WorkbenchError(f"Connessione non riuscita: {str(error).strip()}") from error
 
@@ -372,6 +378,24 @@ def statements(text: str) -> list[str]:
     return [item.rstrip(";").strip() for item in found if item.rstrip(";").strip()]
 
 
+def refuse_escapes(todo: list[str]) -> None:
+    """Every statement stays in one transaction: Banco opens it and the user closes it."""
+    for statement in todo:
+        first = re.match(r"\w+|\(", statement)
+        if not first or first[0].upper() in ESCAPING:
+            raise WorkbenchError(
+                f"«{statement[:40]}» non si può usare qui: Banco apre da solo la transazione, e "
+                "sei tu a confermarla o annullarla alla fine."
+            )
+
+
+def _run(connection: Any, item: Target, statement: str) -> Any:
+    if item.engine == "sqlite":
+        return connection.execute(statement)
+    # Prepared: Postgres refuses two commands in one text, so nothing hides behind the first word.
+    return connection.execute(statement, prepare=True)
+
+
 def execute(
     task: Task,
     key: str,
@@ -387,6 +411,7 @@ def execute(
     todo = statements(text)
     if not todo:
         raise WorkbenchError("Scrivi una query.")
+    refuse_escapes(todo)
     connection = connect(task, item)
     token = token or uuid.uuid4().hex
     running = Running(task.pk, connection, item.engine)
@@ -398,20 +423,10 @@ def execute(
             connection.execute("begin")
         for statement in todo:
             started = time.monotonic()
-            cursor = connection.execute(statement)
-            result: dict[str, Any] = {"statement": statement[:300], "columns": [], "rows": []}
-            if cursor.description:
-                rows = cursor.fetchmany(limit + 1)
-                result["columns"] = [column[0] for column in cursor.description]
-                result["rows"] = [
-                    [value if whole else show(value) for value in row] for row in rows[:limit]
-                ]
-                result["more"] = len(rows) > limit
-                if types:
-                    result["types"] = _type_names(connection, cursor)
-                result["total"] = cursor.rowcount if item.engine == "postgres" else -1
-            else:
-                result["count"] = cursor.rowcount
+            cursor = _run(connection, item, statement)
+            result = {"statement": statement[:300]} | _read(cursor, item, limit, whole)
+            if types and cursor.description:
+                result["types"] = _type_names(connection, cursor)
             first = re.match(r"\w+", statement)
             wrote = wrote or not first or first[0].upper() not in READING or not cursor.description
             result["ms"] = round((time.monotonic() - started) * 1000)
@@ -428,6 +443,19 @@ def execute(
     except BaseException:
         _finish(token, commit=False)
         raise
+
+
+def _read(cursor: Any, item: Target, limit: int, whole: bool) -> dict[str, Any]:
+    """What a statement gives back: its first rows, or how many it touched."""
+    if not cursor.description:
+        return {"columns": [], "rows": [], "count": cursor.rowcount}
+    rows = cursor.fetchmany(limit + 1)
+    return {
+        "columns": [column[0] for column in cursor.description],
+        "rows": [[value if whole else show(value) for value in row] for row in rows[:limit]],
+        "more": len(rows) > limit,
+        "total": cursor.rowcount if item.engine == "postgres" else -1,
+    }
 
 
 def _type_names(connection: Any, cursor: Any) -> list[tuple[str, str]]:
@@ -540,11 +568,12 @@ def export(task: Task, key: str, text: str) -> str:
     todo = statements(text)
     if len(todo) != 1:
         raise WorkbenchError("Per esportare serve una sola query.")
+    refuse_escapes(todo)
     item = target(task, key)
     item.writable = False
     connection = connect(task, item)
     try:
-        cursor = connection.execute(todo[0])
+        cursor = _run(connection, item, todo[0])
         if not cursor.description:
             raise WorkbenchError("Questa query non restituisce righe.")
         output = io.StringIO()

@@ -117,16 +117,18 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
 }
 
 // --- search in files ------------------------------------------------------------------------
-export function Search({ taskId, onOpen }: { taskId: number; onOpen: (path: string, line: number) => void }) {
+/** The last text looked for lives outside: it is still there when the window opens again. */
+export function Search({ taskId, wanted, onWanted, onOpen }: { taskId: number; wanted: string; onWanted: (text: string) => void; onOpen: (path: string, line: number) => void }) {
   const { busy, run } = useAction();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(wanted);
   const [hits, setHits] = useState<Hit[] | null>(null);
-  const go = () => run(async () => setHits(await api<Hit[]>(`tasks/${taskId}/search/?text=${encodeURIComponent(text)}`)));
+  const go = () => run(async () => setHits(await api<Hit[]>(`tasks/${taskId}/search/?text=${encodeURIComponent(wanted)}`)));
+  useEffect(() => { setText(wanted); if (wanted) void go(); }, [wanted]);
   const groups = new Map<string, Hit[]>();
   hits?.forEach((hit) => groups.set(hit.path, [...(groups.get(hit.path) ?? []), hit]));
   return (
     <div className="window-body">
-      <form onSubmit={(e) => { e.preventDefault(); void go(); }}><input id="search" type="search" autoFocus aria-label="Cerca nei file" placeholder="Cerca nei file, poi Invio" value={text} onChange={(e) => setText(e.target.value)} /></form>
+      <form onSubmit={(e) => { e.preventDefault(); if (text === wanted) void go(); else onWanted(text); }}><input id="search" type="search" autoFocus aria-label="Cerca nei file" placeholder="Cerca nei file, poi Invio" value={text} onChange={(e) => setText(e.target.value)} /></form>
       {busy && <p className="empty">Cerco…</p>}
       {hits && <p className="muted">{hits.length === 300 ? "Primi 300 risultati" : hits.length === 1 ? "1 risultato" : `${hits.length} risultati`}</p>}
       {[...groups].map(([path, found]) => (
@@ -138,7 +140,7 @@ export function Search({ taskId, onOpen }: { taskId: number; onOpen: (path: stri
 }
 
 /** Double Shift: open a file by typing parts of its name. */
-export function QuickOpen({ files, onOpen, onClose }: { files: string[]; onOpen: (path: string) => void; onClose: () => void }) {
+export function QuickOpen({ files, onOpen, onSearch, onClose }: { files: string[]; onOpen: (path: string) => void; onSearch: (text: string) => void; onClose: () => void }) {
   const [text, setText] = useState("");
   const [index, setIndex] = useState(0);
   const parts = text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -151,9 +153,10 @@ export function QuickOpen({ files, onOpen, onClose }: { files: string[]; onOpen:
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") { e.preventDefault(); setIndex(Math.min(index + 1, found.length - 1)); }
           if (e.key === "ArrowUp") { e.preventDefault(); setIndex(Math.max(index - 1, 0)); }
-          if (e.key === "Enter") pick(found[index]);
+          if (e.key === "Enter") { e.preventDefault(); pick(found[index]); }
         }} />
       <ul className="quick">{found.map((path, n) => <li key={path}><button aria-current={n === index || undefined} onClick={() => pick(path)}><FileIcon path={path} />{path.split("/").pop()}<span className="where">{path.split("/").slice(0, -1).join("/")}</span></button></li>)}</ul>
+      {!found.length && <p className="empty">Nessun file con questo nome. <button className="link" onClick={() => { onClose(); onSearch(text); }}>Cerca «{text}» nei file</button></p>}
     </Dialog>
   );
 }

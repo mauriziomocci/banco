@@ -16,7 +16,7 @@ with sync_playwright() as pw:
     def step(n): print('·',n,flush=True)
     try:
         p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('text=Entra')
-        p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click()
+        p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
         p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); p.fill('#provider-name','Claude Code locale'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1298'); p.fill('#provider-model','qwen3-coder-30b'); p.locator('form .primary').click()
         expect(p.locator('dialog >> text=Claude Code locale')).to_be_visible(); p.locator('dialog header button').click(); step('setup')
         p.locator('.bar .branch').wait_for(); p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\nRispondi 409.'); p.select_option('#provider',label='Claude Code locale'); p.click('summary:has-text("Team")'); p.check('.team label:has-text("tester") input'); p.click("text=Avvia l'agente")
@@ -35,7 +35,7 @@ with sync_playwright() as pw:
         for _ in range(11): p.keyboard.press('Backspace')
         p.wait_for_timeout(1500); step('completion')
         # commit window, diff editable
-        p.keyboard.press('Control+k'); p.locator('.changes button',has_text='services.py').click(); expect(p.locator('.cm-changedLine').first).to_be_visible(); 
+        p.keyboard.press('ControlOrMeta+k'); p.locator('.changes button',has_text='services.py').click(); expect(p.locator('.cm-changedLine').first).to_be_visible(); 
         d=p.locator('.cm-line',has_text='raise TicketAlreadyValidated'); d.click(); p.keyboard.press('End'); p.keyboard.type('  # x'); p.wait_for_timeout(1500); assert 'validated.code)' not in '' and '# x' in open(f).read(); assert p.locator('.note').count()==0
         for _ in range(5): p.keyboard.press('Backspace')
         p.wait_for_timeout(1500); step('diff editable, no box')
@@ -52,25 +52,25 @@ with sync_playwright() as pw:
         p.select_option('#run-config','Test')
         p.keyboard.press('Shift+F9'); expect(p.locator('.cm-line.stopped')).to_contain_text('if ticket.validations',timeout=40000); p.fill('#expression','ticket.code'); p.press('#expression','Enter'); expect(p.locator('.result')).to_contain_text('T-1'); p.keyboard.press('F8'); expect(p.locator('.cm-line.stopped')).to_contain_text('append'); shot('05-debug'); p.click('.debug [aria-label^=Ferma]'); step('debug')
         # the same, in a container
-        p.select_option('#run-config',label='Modifica configurazioni…'); expect(p.locator('#c-name')).to_have_value('Test'); p.click('dialog >> text=Duplica'); p.fill('#c-name','Test in Docker'); p.select_option('#c-where','image:'); p.fill('#c-where-image','local-python:3.13'); shot('13-configurazioni'); p.click('dialog >> text=Salva'); expect(p.locator('dialog')).to_have_count(0); expect(p.locator('#run-config')).to_have_value('Test in Docker')
+        p.select_option('#run-config',label='Modifica configurazioni…'); expect(p.locator('#c-name')).to_have_value('Test'); p.click('dialog >> text=Duplica'); p.fill('#c-name','Test in Docker'); p.select_option('#c-where','image:'); p.fill('#c-where-image','banco-e2e-sample'); shot('13-configurazioni'); p.click('dialog >> text=Salva'); expect(p.locator('dialog')).to_have_count(0); expect(p.locator('#run-config')).to_have_value('Test in Docker')
         p.keyboard.press('Shift+F10'); expect(p.locator('.xterm-rows')).to_contain_text('2 passed',timeout=40000)
         p.keyboard.press('Shift+F9'); expect(p.locator('.cm-line.stopped')).to_contain_text('if ticket.validations',timeout=60000); p.fill('#expression',"__import__('os').getcwd()"); p.press('#expression','Enter'); expect(p.locator('.result').last).to_contain_text('/app'); shot('14-debug-docker'); p.click('.debug [aria-label^=Ferma]'); expect(p.locator('.cm-line.stopped')).to_have_count(0); p.select_option('#run-config','Test'); step('run and debug in a container')
         # ctrl-b definition, related modules
         p.keyboard.press('Shift');p.keyboard.press('Shift'); p.fill('#quick','views'); p.keyboard.press('Enter'); w=p.locator('.cm-line:visible',has_text='count = validate_ticket'); expect(w).to_be_visible(); w.click(); p.keyboard.press('Home')
         for _ in range(12): p.keyboard.press('ArrowRight')
-        p.keyboard.press('Control+b'); expect(p.locator('.crumbs > .grow')).to_contain_text('services.py'); step('definition')
+        p.keyboard.press('ControlOrMeta+b'); expect(p.locator('.crumbs > .grow')).to_contain_text('services.py'); step('definition')
         # ask agent about selection
         p.keyboard.press('Shift+End'); p.keyboard.press('Alt+Enter'); expect(p.locator('#message')).to_have_value(re.compile('In validations/services.py')); p.fill('#message','')
         # endpoints + http
         p.click('.stripe [aria-label^=Endpoint]'); expect(p.locator('.endpoints')).to_contain_text('/tickets/<str:code>/validations/',timeout=30000)
-        p.click('.endpoints .POST'); p.keyboard.press('Alt+F12'); p.wait_for_timeout(700); p.locator('.shell').click(); p.keyboard.type('python manage.py runserver --noreload 8001\n'); p.wait_for_timeout(3500)
+        p.click('.endpoints .POST'); p.keyboard.press('Alt+F12'); p.wait_for_timeout(700); p.locator('.shell').click(); p.keyboard.type('python manage.py runserver --noreload 8001\n'); expect(p.locator('.xterm-rows')).to_contain_text('Quit the server',timeout=60000)
         p.click('.endpoints .GET'); p.fill('#http-url','http://localhost:8001/tickets/T-4812/validations/'); p.click('.split .primary'); expect(p.locator('.split')).to_contain_text('200 OK'); shot('06-http'); step('endpoints + http')
-        p.keyboard.press('Control+Alt+r'); p.fill('#manage','check'); expect(p.locator('.quick button').first).to_contain_text('check'); p.locator('dialog header button').click()
+        p.keyboard.press('ControlOrMeta+Alt+r'); p.fill('#manage','check'); expect(p.locator('.quick button').first).to_contain_text('check'); p.locator('dialog header button').click()
         # search
-        p.keyboard.press('Control+Shift+f'); p.fill('#search','ticketalready'); p.press('#search','Enter'); expect(p.locator('.hits')).not_to_have_count(0); p.locator('.hits button').first.click(); step('search')
+        p.keyboard.press('ControlOrMeta+Shift+f'); p.fill('#search','ticketalready'); p.press('#search','Enter'); expect(p.locator('.hits')).not_to_have_count(0); p.locator('.hits button').first.click(); step('search')
         # file ops
-        p.keyboard.press('Control+1'); 
-        if not p.locator('.tree').is_visible(): p.keyboard.press('Control+1')
+        p.keyboard.press('ControlOrMeta+1'); 
+        if not p.locator('.tree').is_visible(): p.keyboard.press('ControlOrMeta+1')
         row('models.py').click(button='right'); p.click('.menu >> text=Nuovo file'); p.fill('#file-path','validations/notes.py'); p.click('dialog >> text=Crea'); expect(p.locator('[role=tab]',has_text='notes.py')).to_be_visible(); expect(p.locator('.crumbs > .grow')).to_contain_text('notes.py'); expect(p.locator('.editor:visible')).to_have_count(1); p.wait_for_timeout(300); p.keyboard.type('X = 1'); p.wait_for_timeout(1500)
         row('notes.py').click(button='right'); p.click('.menu >> text=Rinomina'); p.fill('#file-path','validations/memo.py'); p.locator('dialog .primary').click(); expect(p.locator('[role=tab]',has_text='memo.py')).to_be_visible(); expect(p.locator('.cm-line:visible',has_text='X = 1')).to_be_visible(); shot('07-files')
         row('memo.py').click(button='right'); p.click('.menu[role=menu] >> text=Elimina'); p.click('dialog .danger'); expect(p.locator('[role=tab]',has_text='memo.py')).to_have_count(0); step('file operations')
@@ -88,7 +88,7 @@ with sync_playwright() as pw:
         p.click('.stripe [aria-label^=Kubernetes]'); p.select_option('#k8s-context','prod-eks'); expect(p.locator('.production')).to_be_visible(); expect(p.locator('.under .rows').first).to_contain_text('CrashLoopBackOff'); p.locator('.under li',has_text='web-1').locator('text=Log').click(); expect(p.locator('.under .log')).to_contain_text('done')
         p.click('text=Confronta e applica'); expect(p.locator('.diff-text')).to_contain_text('web:1.3'); expect(p.locator('dialog .danger')).to_be_disabled(); shot('12-kubernetes'); p.fill('#k8s-confirm','prod-eks'); p.click('dialog .danger'); expect(p.locator('.under .log')).to_contain_text('apply'); step('kubernetes')
         # commit
-        p.keyboard.press('Control+k'); p.click('.stripe [aria-label^=Verifiche]'); p.wait_for_timeout(1500)
+        p.keyboard.press('ControlOrMeta+k'); p.click('.stripe [aria-label^=Verifiche]'); p.wait_for_timeout(1500)
         if p.locator('text=Esegui tutte').is_visible(): p.click('text=Esegui tutte')
         expect(p.locator('.status')).to_contain_text('Tutte le verifiche superate',timeout=60000); p.locator('.commit > .primary').click(); expect(p.locator('.commit')).to_contain_text('Commit eseguito'); step('commit')
         # restore

@@ -4,7 +4,7 @@ with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1600,'height':1000},color_scheme='dark'); p.set_default_timeout(20000); expect.set_options(timeout=40000)
     p.on('console',lambda m:m.type in('error','warning') and errors.append(m.text)); p.on('pageerror',lambda e:errors.append('PAGE '+str(e)))
     p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('.primary')
-    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.locator('.hints').wait_for()
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.hints').wait_for()
     p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); p.fill('#provider-name','CLI'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1299'); p.fill('#provider-model','m'); p.locator('form .primary').click(); expect(p.locator('dialog >> text=CLI').first).to_be_visible(); p.locator('dialog header button').click()
     def new(text,plan):
         p.click('[aria-label="Nuovo task"]'); p.fill('#prompt',text); p.select_option('#provider',label='CLI')

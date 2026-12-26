@@ -7,6 +7,7 @@ import pytest
 
 from tests.conftest import run
 from workbench.models import Project, Task
+from workbench.services import git
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -142,6 +143,68 @@ def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, det
     assert len(sh(repo, "log", "-1", "--format=%P").split()) == 2
 
 
+def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call) -> None:
+    """Git leaves one version in the folder and says nothing: going on would drop the other."""
+    files = ["logo.bin", "old.txt", "kept.lock"]
+    (repo / ".gitattributes").write_text("*.lock -merge\n")
+    for name in files:
+        (repo / name).write_bytes(b"\0base\n" if name == "logo.bin" else b"base\n")
+    run(repo, "git", "add", "-A")
+    run(repo, "git", "commit", "-qm", "test: base")
+    run(repo, "git", "switch", "-qc", "other")
+    (repo / "logo.bin").write_bytes(b"\0other\n")
+    (repo / "kept.lock").write_text("other\n")
+    (repo / "old.txt").unlink()
+    run(repo, "git", "commit", "-qam", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    for name in files:
+        (repo / name).write_bytes(b"\0main\n" if name == "logo.bin" else b"main\n")
+    run(repo, "git", "commit", "-qam", "test: main")
+
+    assert call("merge", name="other")["repository"]["conflicts"] == sorted(files)
+    refused = str(call("continue", 409))
+    assert all(name in refused for name in files)
+    assert "git add" in refused
+    # Each way to choose: change it, delete it, or say that this version is the right one.
+    (repo / "logo.bin").write_bytes(b"\0both\n")
+    (repo / "old.txt").unlink()
+    refused = str(call("continue", 409))
+    assert "kept.lock" in refused
+    assert "logo.bin" not in refused
+    assert "old.txt" not in refused
+    run(repo, "git", "add", "kept.lock")
+    state = call("continue")["repository"]
+    assert (state["operation"], state["conflicts"]) == ("", [])
+    assert sh(repo, "show", "HEAD:kept.lock") == "main"
+    assert not (repo / "old.txt").exists()
+
+
+def test_choosing_one_side_of_a_text_is_a_choice(repo, folder, call) -> None:
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("main\n")
+    assert call("continue")["repository"]["conflicts"] == []
+
+
+def test_a_link_changed_on_both_sides_waits_for_a_choice(repo, folder, call) -> None:
+    link = repo / "current"
+    link.symlink_to("base")
+    run(repo, "git", "add", "-A")
+    run(repo, "git", "commit", "-qm", "test: base")
+    for branch in ("other", "main"):
+        run(repo, "git", "switch", "-q", *(["-c"] if branch == "other" else []), branch)
+        link.unlink()
+        link.symlink_to(branch)
+        run(repo, "git", "commit", "-qam", f"test: {branch}")
+    call("merge", name="other")
+    assert "current" in str(call("continue", 409))
+    run(repo, "git", "add", "current")
+    assert call("continue")["repository"]["operation"] == ""
+
+
 def test_a_merge_can_be_closed_from_the_commit_window(api, repo, folder, call, detail) -> None:
     run(repo, "git", "switch", "-qc", "other")
     add(repo, "pytest.ini", "other\n", "test: other")
@@ -209,6 +272,16 @@ def test_rollback_one_file(repo, folder, call) -> None:
     assert not (repo / "new.txt").exists()
     assert (repo / "keep.txt").exists()
     call("rollback", 409, paths=["../outside"])
+
+
+def test_the_history_shows_only_the_first_line_of_a_message(api, task) -> None:
+    Path(task.worktree, "note.txt").write_text("x\n")
+    git.git(task.worktree, "add", "-A")
+    git.git(task.worktree, "commit", "-qm", "feat: note\nCHANGE: right under the subject.")
+    row = api.get(f"/api/tasks/{task.pk}/log/").json()[0]
+    assert row["subject"] == "feat: note"
+    shown = api.get(f"/api/tasks/{task.pk}/log/{row['sha']}/").json()
+    assert shown["message"] == "feat: note\nCHANGE: right under the subject."
 
 
 def test_history_and_blame(api, repo, folder) -> None:

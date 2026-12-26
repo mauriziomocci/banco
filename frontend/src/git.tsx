@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { type DiffFile, type LogRow, type Repository, type Task, api, useResource } from "./api";
 import { FileIcon, Icon } from "./icons";
-import { Confirm, Dialog, useAction } from "./ui";
+import { Confirm, Dialog, moment, useAction } from "./ui";
 
 export type GitAction = (action: string, values?: object, done?: string) => Promise<boolean>;
 const never = () => false;
-const day = (value: string) => new Date(value).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 const OPERATIONS: Record<string, string> = { merge: "Merge", rebase: "Rebase", "cherry-pick": "Cherry-pick", revert: "Revert" };
 
 /** Shown while a merge or a rebase waits for the user. */
@@ -75,7 +74,7 @@ export function Branches({ task, onAct, onPush, onClose }: { task: Task; onAct: 
       <ul className="folders branches">{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">Remoti</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">Nessun branch</li>}</ul>
       <details open={!!data?.stashes.length || problem.includes("non committate")}><summary>Stash: modifiche messe da parte{data?.stashes.length ? ` (${data.stashes.length})` : ""}</summary>
         <form className="row" onSubmit={(e) => { e.preventDefault(); void go("stash", { name: note.trim() }).then(() => setNote("")); }}><input id="stash-note" className="grow" aria-label="Descrizione" placeholder="Descrizione" value={note} onChange={(e) => setNote(e.target.value)} /><button disabled={!!busy || !task.gate.changed}>Metti da parte le modifiche</button></form>
-        <ul className="rows">{data?.stashes.map((item) => <li key={item.ref}><span className="grow">{item.text}<small className="muted"> {day(item.date)}</small></span><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref })}>Riprendi</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>Elimina</button></li>)}</ul></details>
+        <ul className="rows">{data?.stashes.map((item) => <li key={item.ref}><span className="grow">{item.text}<small className="muted"> {moment(item.date)}</small></span><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref })}>Riprendi</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>Elimina</button></li>)}</ul></details>
       {force && <Confirm title={force.startsWith("stash@") ? "Eliminare lo stash?" : `Eliminare ${force}?`} text={force.startsWith("stash@") ? "Le modifiche messe da parte si perdono." : "I suoi commit non sono in quello attuale e si perdono, se non sono anche su un altro branch o sul remoto."} action="Elimina" onClose={() => setForce("")}
         onYes={() => { const name = force; setForce(""); void go(name.startsWith("stash@") ? "drop" : "delete", { name, force: true }); }} />}
     </Dialog>
@@ -87,7 +86,7 @@ export function DiffText({ file }: { file: DiffFile }) {
   return <pre className="history-diff">{file.lines.map((line, index) => <span key={index} className={line.kind}>{line.kind === "hunk" ? `⋯ ${line.text}` : `${{ add: "+", del: "-", ctx: " " }[line.kind]}${line.text}`}{"\n"}</span>)}{file.truncated && "…"}</pre>;
 }
 
-export function History({ task, path, onPath, onOpen, onAct }: { task: Task; path: string; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction }) {
+export function History({ task, path, chosen, onTaken, onPath, onOpen, onAct }: { task: Task; path: string; chosen: LogRow | null; onTaken: () => void; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction }) {
   const { busy, run } = useAction();
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
@@ -95,6 +94,9 @@ export function History({ task, path, onPath, onOpen, onAct }: { task: Task; pat
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [more, setMore] = useState(false);
   const [sha, setSha] = useState("");
+  // Opened from a line of code: it is shown once, and may be older than the rows read so far.
+  const [opened, setOpened] = useState<LogRow | null>(null);
+  useEffect(() => { if (chosen) { setOpened(chosen); setSha(chosen.sha); onTaken(); } }, [chosen]);
   const [detail, setDetail] = useState<{ message: string; files: DiffFile[] } | null>(null);
   const [asking, setAsking] = useState<"cherry-pick" | "revert" | null>(null);
   const url = (skip: number) => `tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String(skip) })}`;
@@ -110,7 +112,7 @@ export function History({ task, path, onPath, onOpen, onAct }: { task: Task; pat
     if (sha) void api<{ message: string; files: DiffFile[] }>(`tasks/${task.id}/log/${sha}/`).then((found) => { if (current) setDetail(found); });
     return () => { current = false; };
   }, [sha]);
-  const row = useMemo(() => rows?.find((item) => item.sha === sha), [rows, sha]);
+  const row = useMemo(() => rows?.find((item) => item.sha === sha) ?? (opened?.sha === sha ? opened : undefined), [rows, sha, opened]);
   return (
     <div className="fill history">
       <div className="window-tools">
@@ -121,10 +123,10 @@ export function History({ task, path, onPath, onOpen, onAct }: { task: Task; pat
       </div>
       <div className="columns">
         <ul className="log-rows">{rows?.map((item) => <li key={item.sha}><button aria-current={item.sha === sha || undefined} onClick={() => setSha(item.sha)}>
-          <span className={`subject ${item.merge ? "muted" : ""}`}>{item.refs.map((name) => <em key={name}>{name}</em>)}{item.subject}</span><span className="who">{item.author}</span><time>{day(item.date)}</time></button></li>)}
+          <span className={`subject ${item.merge ? "muted" : ""}`}>{item.refs.map((name) => <em key={name}>{name}</em>)}{item.subject}</span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {rows && !rows.length && <li className="empty">Nessun commit</li>}{more && <li><button onClick={() => void load(rows!.length)}>Altri commit</button></li>}</ul>
         <div className="log-detail">{!row ? <p className="empty">Scegli un commit per vedere cosa cambia</p> : <>
-          <pre className="message">{detail?.message ?? row.subject}</pre><p className="muted"><code>{row.sha.slice(0, 10)}</code> {row.author}, {day(row.date)}</p>
+          <pre className="message">{detail?.message ?? row.subject}</pre><p className="muted"><code>{row.sha.slice(0, 10)}</code> {row.author}, {moment(row.date)}</p>
           <div className="row"><button onClick={() => void navigator.clipboard.writeText(row.sha)}>Copia hash</button>{task.in_place && !row.merge && <><button onClick={() => setAsking("cherry-pick")}>Cherry-pick</button><button onClick={() => setAsking("revert")}>Revert</button></>}</div>
           {detail?.files.map((file) => <details key={file.path} open={detail.files.length === 1 || file.path === path}><summary><FileIcon path={file.path} /> <span className={`name ${file.status}`}>{file.path}</span> <span className="count">+{file.added} −{file.removed}</span></summary>
             <button className="link" onClick={() => onOpen(file.path)}>Apri il file</button><DiffText file={file} /></details>)}</>}</div>

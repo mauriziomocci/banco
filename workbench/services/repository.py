@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -208,15 +209,57 @@ def _resume(task: Task) -> None:
 
 
 def refuse_markers(task: Task) -> None:
-    """Committing a file with conflict markers inside is never what one wants."""
-    left = [
-        path
-        for path in conflicts(task)
-        if (file := Path(task.worktree, path)).is_file()
-        and re.search(rb"^(<{7}|>{7}) ", file.read_bytes(), re.MULTILINE)
-    ]
+    """Committing a file with conflict markers inside is never what one wants.
+
+    Nor is dropping one of two versions without a word: where git cannot write
+    markers, it leaves one version in the folder and the user has to choose.
+    """
+    left, waiting = [], []
+    for path, stages in _stages(task).items():
+        file = Path(task.worktree, path)
+        if file.is_file() and re.search(rb"^(<{7}|>{7}) ", file.read_bytes(), re.MULTILINE):
+            left.append(path)
+        elif (file.exists() or file.is_symlink()) and _untouched(task, path, stages):
+            waiting.append(path)
     if left:
         raise WorkbenchError("Ci sono ancora conflitti da risolvere in: " + ", ".join(left))
+    if waiting:
+        names = shlex.join(waiting)
+        raise WorkbenchError(
+            f"Di questi file git ha lasciato una sola versione: {', '.join(waiting)}. Se va"
+            " bene, o dopo averla corretta, scrivi nel terminale"
+            f" «git add -- {names}». Se il file non serve più, eliminalo."
+        )
+
+
+def _stages(task: Task) -> dict[str, dict[str, str]]:
+    """The versions of each file in conflict: 1 is the common one, 2 and 3 are the two sides."""
+    found: dict[str, dict[str, str]] = {}
+    for row in core.git(task.worktree, "ls-files", "-u", "-z").split("\0"):
+        if row:
+            meta, path = row.split("\t", 1)
+            _, blob, stage = meta.split()
+            found.setdefault(path, {})[stage] = blob
+    return found
+
+
+def _untouched(task: Task, path: str, stages: dict[str, str]) -> bool:
+    """Git could not merge this file, and what it left there is still as it was."""
+    file = Path(task.worktree, path)
+    if file.is_dir() or file.is_symlink():
+        return True  # A submodule or a link: only the user knows where it should point.
+    ours, theirs = stages.get("2"), stages.get("3")
+    if ours and theirs and _mergeable(task, path, ours, theirs):
+        return False
+    return core.git(task.worktree, "hash-object", "--", path).strip() in {ours, theirs}
+
+
+def _mergeable(task: Task, path: str, ours: str, theirs: str) -> bool:
+    """Whether git writes markers in this file: not in a binary, nor where it was told not to."""
+    if core.git(task.worktree, "diff", "--numstat", ours, theirs).startswith("-"):
+        return False
+    rule = core.git(task.worktree, "check-attr", "-z", "merge", "--", path).split("\0")[2]
+    return rule not in {"unset", "binary"}
 
 
 def rollback(task: Task, path: str) -> None:
@@ -284,7 +327,8 @@ def act(task: Task, action: str, data: dict[str, Any]) -> None:
 def log(
     task: Task, *, ref: str = "", path: str = "", text: str = "", skip: int = 0, limit: int = 100
 ) -> list[dict[str, Any]]:
-    form = FIELD.join(["%H", "%P", "%an", "%aI", "%D", "%s"]) + RECORD
+    # Not %s: without a blank line under it, git joins the subject and the body.
+    form = FIELD.join(["%H", "%P", "%an", "%aI", "%D", "%B"]) + RECORD
     args = ["log", f"-n{limit}", f"--skip={skip}", f"--format={form}", "--date-order"]
     if text:
         args += ["-i", "-F", f"--grep={text}"]
@@ -299,7 +343,7 @@ def log(
     for record in core.git(task.worktree, *args, timeout=120).split(RECORD):
         if not record.strip():
             continue
-        sha, parents, author, date, refs, subject = record.strip("\n").split(FIELD)
+        sha, parents, author, date, refs, message = record.strip("\n").split(FIELD, 5)
         rows.append(
             {
                 "sha": sha,
@@ -307,7 +351,7 @@ def log(
                 "author": author,
                 "date": date,
                 "refs": [item.removeprefix("HEAD -> ") for item in refs.split(", ") if item],
-                "subject": subject,
+                "subject": message.partition("\n")[0],
             }
         )
     return rows

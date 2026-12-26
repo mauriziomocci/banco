@@ -14,7 +14,7 @@ with sync_playwright() as pw:
     shot=lambda n:p.screenshot(path=f'/tmp/banco-e2e/g-{n}.png'); step=lambda n:print('·',n,flush=True)
     try:
         p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('text=Entra')
-        p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R/'shop')); p.locator('dialog form button').click()
+        p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R/'shop')); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
         br=p.locator('.bar .branch'); expect(br).to_contain_text('feature/pagamenti'); expect(p.locator('.tree')).to_contain_text('appunti.txt'); step('opens on the current branch')
         t=p.locator('.tree'); row=lambda n:t.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'$'))
         row('validations').dblclick(); row('services.py').dblclick(); expect(p.locator('.cm-content')).to_contain_text('or 1')
@@ -28,12 +28,12 @@ with sync_playwright() as pw:
         # merge with conflict
         br.click(); p.locator('.branches .name',has_text='feature/pagamenti').first.click(); p.click('text=Unisci in main'); expect(p.locator('.unfinished')).to_contain_text('services.py'); expect(p.locator('.cm-content')).to_contain_text('<<<<<<<'); shot('conflict')
         p.click('.unfinished >> text=Continua'); expect(p.locator('.notice.bad').first).to_contain_text('conflitti da risolvere')
-        p.locator('.cm-content').click(); p.keyboard.press('Control+a'); p.keyboard.insert_text(base.replace('return len(ticket.validations)','return len(list(ticket.validations)) or 1')); p.wait_for_timeout(1800)
+        p.locator('.cm-content').click(); p.keyboard.press('ControlOrMeta+a'); p.keyboard.insert_text(base.replace('return len(ticket.validations)','return len(list(ticket.validations)) or 1')); p.wait_for_timeout(1800)
         p.click('.unfinished >> text=Continua'); expect(p.locator('.unfinished')).to_have_count(0); assert len(g('log','-1','--format=%P').split())==2; step('merge with conflict')
         # history
-        p.click('[aria-label^="Git (Cmd"]'); expect(p.locator('.log-rows')).to_contain_text('count payments'); p.locator('.log-rows button',has_text='count payments').click(); expect(p.locator('.history-diff')).to_contain_text('or 1'); shot('history'); step('history')
+        p.click('[aria-label^="Git ("]'); expect(p.locator('.log-rows')).to_contain_text('count payments'); p.locator('.log-rows button',has_text='count payments').click(); expect(p.locator('.history-diff')).to_contain_text('or 1'); shot('history'); step('history')
         # partial commit + push
-        (R/'shop/README.txt').write_text('ciao\n'); (R/'shop/appunti.txt').write_text('mio\n'); p.evaluate("window.dispatchEvent(new Event('focus'))"); p.keyboard.press('Control+k'); expect(p.locator('.changes')).to_contain_text('README.txt'); p.uncheck('[aria-label="Includi appunti.txt"]'); p.fill('#commit','docs: add readme'); shot('commit'); p.click('text=Commit e push'); expect(p.locator('.changes li')).to_have_count(1); assert g('show','--format=','--name-only')=='README.txt'; assert g('rev-parse','origin/main')==g('rev-parse','HEAD'); step('partial commit and push')
+        (R/'shop/README.txt').write_text('ciao\n'); (R/'shop/appunti.txt').write_text('mio\n'); p.evaluate("window.dispatchEvent(new Event('focus'))"); p.keyboard.press('ControlOrMeta+k'); expect(p.locator('.changes')).to_contain_text('README.txt'); p.uncheck('[aria-label="Includi appunti.txt"]'); p.fill('#commit','docs: add readme'); shot('commit'); p.click('text=Commit e push'); expect(p.locator('.changes li')).to_have_count(1); assert g('show','--format=','--name-only')=='README.txt'; assert g('rev-parse','origin/main')==g('rev-parse','HEAD'); step('partial commit and push')
         # new branch, outside switch
         br.click(); p.locator('dialog >> text="Nuovo branch"').click(); p.fill('#new-branch','feature/nuovo'); p.click('text="Crea"'); expect(br).to_contain_text('feature/nuovo'); g('switch','-q','main'); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(br).to_contain_text('main'); step('new branch, follows outside changes')
         # terminals

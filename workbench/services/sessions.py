@@ -189,7 +189,7 @@ class SessionManager:
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.wait_for(asyncio.shield(run), 20)
         else:
-            await in_thread(self._close)(task_id, Task.Status.IDLE, "", True)
+            await in_thread(self._close)(task_id, Task.Status.IDLE)
 
     async def _recover(self) -> None:
         def interrupted() -> list[int]:
@@ -265,17 +265,23 @@ class SessionManager:
         )
 
     @staticmethod
-    def _close(task_id: int, status: str, error: str, stopped: bool) -> None:
+    def _close(task_id: int, status: str, error: str = "") -> None:
+        """End a turn: WORKING when it went well, FAILED on an error, IDLE when the user says stop.
+
+        What the user asked for next is dropped only by the user's own stop.
+        """
         Approval.objects.filter(task_id=task_id, status=Approval.Status.PENDING).update(
             status=Approval.Status.EXPIRED
         )
         AgentRun.objects.filter(task_id=task_id, status=AgentRun.Status.RUNNING).update(
-            status=AgentRun.Status.STOPPED if stopped else AgentRun.Status.COMPLETED
+            status=AgentRun.Status.COMPLETED
+            if status == Task.Status.WORKING
+            else AgentRun.Status.STOPPED
         )
         fields: dict[str, Any] = {"status": status, "error": error}
         if status != Task.Status.WORKING:
             fields["active_prompt"] = ""
-        if stopped:
+        if status == Task.Status.IDLE:
             fields["queue"] = []
         Task.objects.filter(pk=task_id).update(**fields)
         hub.task_changed(task_id)
@@ -298,16 +304,16 @@ class SessionManager:
                         await in_thread(plans.settle)(job, final)
                     finally:
                         await agent_tools.release(task_id)
-                    await close(task_id, Task.Status.WORKING, "", False)
+                    await close(task_id, Task.Status.WORKING)
             hub.task_changed(task_id)
             await checks.run_after_turn(task_id)
         except asyncio.CancelledError:
-            await close(task_id, Task.Status.IDLE, "", True)
+            await close(task_id, Task.Status.IDLE)
         except EngineError as error:
-            await close(task_id, Task.Status.FAILED, str(error), True)
+            await close(task_id, Task.Status.FAILED, str(error))
         except Exception as error:
             logger.exception("Task %s failed", task_id)
-            await close(task_id, Task.Status.FAILED, f"{type(error).__name__}: {error}", True)
+            await close(task_id, Task.Status.FAILED, f"{type(error).__name__}: {error}")
         finally:
             self._engines.pop(task_id, None)
             if self._runs.get(task_id) is asyncio.current_task():

@@ -10,7 +10,16 @@ from pathlib import Path
 
 from workbench.errors import WorkbenchError
 
-PRIVATE_VARIABLES = {"BANCO_SECRET_KEY", "DJANGO_SETTINGS_MODULE", "VIRTUAL_ENV", "PYTHONHOME"}
+PRIVATE_VARIABLES = {
+    "BANCO_SECRET_KEY",
+    "BANCO_USER",
+    "BANCO_PASSWORD",
+    # Claude Code takes it from the server. The code of a project must not see it.
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "DJANGO_SETTINGS_MODULE",
+    "VIRTUAL_ENV",
+    "PYTHONHOME",
+}
 
 
 def project_env(project_path: str, extra: dict[str, str] | None = None) -> dict[str, str]:

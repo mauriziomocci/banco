@@ -8,7 +8,7 @@ import { type Commands, Ide, MODES, TaskList, useStored } from "./ide";
 import { submitKey } from "./review";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
-import { Dialog, Field, Notice, useAction } from "./ui";
+import { Confirm, Dialog, Field, Notice, useAction } from "./ui";
 
 const never = () => false;
 
@@ -81,25 +81,28 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
     }
   };
   useEffect(() => { void open(last, true); }, []);
+  // From here on Banco runs what it finds in the folder: its Python, its checks, its start commands.
+  const [asked, setAsked] = useState("");
   const add = (path: string) => void run(async () => onDone((await api<Project>("projects/", "POST", { path })).id), "Progetto aggiunto.");
   const found = listing?.folders.filter((item) => item.name.toLowerCase().includes(filter.trim().toLowerCase())) ?? [];
   const parts = listing?.path.split("/").filter(Boolean) ?? [];
+  if (asked) return <Confirm title="Ti fidi di questo progetto?" text={`Banco esegue gli strumenti che trova in ${asked}: il suo Python, le verifiche, i comandi di avvio. Se non sai chi l'ha scritto, controllalo prima fuori da Banco.`} action="Mi fido, aggiungi" onYes={() => { setAsked(""); add(asked); }} onClose={() => setAsked("")} />;
   return (
     <Dialog title="Aggiungi progetto" onClose={onClose}>
       <div className="row"><p className="muted grow">Apri le cartelle fino al tuo repository git e premi Aggiungi.</p>
-        {window.banco && <button disabled={busy} onClick={() => void window.banco!.pickFolder().then((path) => { if (path) add(path); })}>Scegli dal Finder…</button>}</div>
+        {window.banco && <button disabled={busy} onClick={() => void window.banco!.pickFolder().then((path) => { if (path) setAsked(path); })}>Scegli dal Finder…</button>}</div>
       {listing && <>
         <nav className="path" aria-label="Percorso"><button className="text" onClick={() => void open(listing.home)}>Inizio</button><button className="text" aria-label="Disco" onClick={() => void open("/")}>/</button>
           {parts.map((part, index) => <button key={index} className="text" aria-current={index === parts.length - 1 || undefined} onClick={() => void open(`/${parts.slice(0, index + 1).join("/")}`)}>{part}</button>)}</nav>
         <div className="row"><button disabled={!listing.parent} onClick={() => void open(listing.parent)}>Su</button><input id="folder-filter" className="grow" autoFocus aria-label="Filtra le cartelle" placeholder="Filtra" value={filter} onChange={(e) => setFilter(e.target.value)} />
-          {listing.repository && <button className="primary" disabled={busy} onClick={() => add(listing.path)}>Aggiungi questa</button>}</div>
+          {listing.repository && <button className="primary" disabled={busy} onClick={() => setAsked(listing.path)}>Aggiungi questa</button>}</div>
         <ul className="folders">{found.map((item) => (
           <li key={item.path}><button className="name" onClick={() => void open(item.path)}><Icon name="files" /><span>{item.name}</span>{item.repository && <em>git</em>}</button>
-            {item.added ? <span className="muted">Già presente</span> : item.repository && <button className="primary" aria-label={`Aggiungi ${item.name}`} disabled={busy} onClick={() => add(item.path)}>Aggiungi</button>}</li>))}
+            {item.added ? <span className="muted">Già presente</span> : item.repository && <button className="primary" aria-label={`Aggiungi ${item.name}`} disabled={busy} onClick={() => setAsked(item.path)}>Aggiungi</button>}</li>))}
           {!found.length && <li className="empty">Nessuna cartella</li>}</ul></>}
       {error && <div className="row"><p className="warn grow" role="alert">{error}</p><button onClick={() => void open(listing?.path ?? last, true)}>Riprova</button></div>}
       <details><summary>Scrivi il percorso</summary>
-        <form className="row" onSubmit={(e) => { e.preventDefault(); add(typed); }}><input id="path" className="mono grow" required aria-label="Percorso del repository" placeholder="~/Projects/ticketing-api" value={typed} onChange={(e) => setTyped(e.target.value)} /><button disabled={busy}>Aggiungi</button></form></details>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); setAsked(typed); }}><input id="path" className="mono grow" required aria-label="Percorso del repository" placeholder="~/Projects/ticketing-api" value={typed} onChange={(e) => setTyped(e.target.value)} /><button disabled={busy}>Aggiungi</button></form></details>
     </Dialog>
   );
 }
@@ -108,15 +111,19 @@ function NewTask({ project, providers, agents, onClose, onDone }: {
   project: Project; providers: Provider[]; agents: AgentSpec[]; onClose: () => void; onDone: (id: number) => void;
 }) {
   const { busy, run } = useAction();
-  const [prompt, setPrompt] = useState("");
+  const draft = `banco-new-task-${project.id}`;
+  const [prompt, setPrompt] = useStored(draft, "");
   const [provider, setProvider] = useState((providers.find((p) => p.is_default) ?? providers[0])?.id);
   const [model, setModel] = useState("");
   const [mode, setMode] = useState("acceptEdits");
   const [team, setTeam] = useState<string[]>([]);
   const [planning, setPlanning] = useState(false);
   const chosen = providers.find((item) => item.id === provider);
-  const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => onDone((await api<{ id: number }>("tasks/", "POST",
-    { project: project.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" })).id));
+  const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => {
+    const { id } = await api<{ id: number }>("tasks/", "POST", { project: project.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" });
+    if (withAgent) localStorage.removeItem(draft);
+    onDone(id);
+  });
   return (
     <Dialog title={`Nuovo task in ${project.name}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void create(); }}>

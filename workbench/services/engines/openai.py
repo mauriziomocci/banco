@@ -21,6 +21,7 @@ from workbench.services.engines.base import (
     Sink,
     describe_tool,
 )
+from workbench.services.modules import inside_git
 from workbench.services.shell import capture, project_env, stream
 
 MAX_STEPS = 80
@@ -139,7 +140,7 @@ class Toolbox:
     def owner(self, target: Path) -> Path:
         """The worktree that holds a path."""
         for root in self.roots:
-            if target.is_relative_to(root) and ".git" not in target.relative_to(root).parts:
+            if target.is_relative_to(root) and not inside_git(target.relative_to(root)):
                 return root
         raise ToolError("Path outside the working directory.")
 

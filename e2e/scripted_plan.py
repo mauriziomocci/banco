@@ -1,6 +1,7 @@
 """Scripted model for plans, Spec Kit and the tools of Banco."""
 import json,sys,itertools
 from http.server import *
+from socketserver import ThreadingTCPServer
 ids=itertools.count(1)
 def script(b):
     ms=b['messages']; tools=[t['name'] for t in b.get('tools',[])]
@@ -40,4 +41,4 @@ class H(BaseHTTPRequestHandler):
         p=''.join(f'event: {n}\ndata: {json.dumps({"type":n}|d)}\n\n' for n,d in ev).encode()
         self.send_response(200);self.send_header('Content-Type','text/event-stream');self.send_header('Content-Length',str(len(p)));self.end_headers();self.wfile.write(p)
     def log_message(s,*a):pass
-ThreadingHTTPServer(('127.0.0.1',1299),H).serve_forever()
+ThreadingTCPServer(('127.0.0.1',1299),H).serve_forever()

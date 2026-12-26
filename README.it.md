@@ -37,7 +37,7 @@ cd banco
 ./banco
 ```
 
-Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il tuo account. La registrazione resta aperta solo finché Banco serve questa macchina: chi ha un account vede gli stessi progetti e può eseguire comandi.
+Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il tuo account. Dopo il primo account la registrazione si chiude, perché chi ha un account vede gli stessi progetti e può eseguire comandi. Per aggiungerne altri avvia Banco con `BANCO_SIGNUP=1`, sempre da questa macchina.
 
 | Comando | Cosa fa |
 | --- | --- |
@@ -45,16 +45,17 @@ Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il 
 | `./banco` | Avvia il server nel Terminale |
 | `./banco open` | Avvia il server in background, se serve, e apre la finestra |
 | `./banco stop` | Ferma il server. Le sessioni riprendono al prossimo avvio |
+| `./banco update [FILE]` | Aggiorna Banco, dal remoto o da un file `.bundle` |
 | `./banco login` | Collega il tuo abbonamento Claude, se `claude` non è già collegato su questa macchina |
 | `./banco password UTENTE` | Cambia la password |
 
-Per aggiornare: `./banco stop`, `git pull`, poi riapri Banco. Se cambi il `PATH` o sposti la cartella, riesegui `./banco app`.
+Per aggiornare: `./banco update`, oppure `./banco update FILE.bundle` se la versione nuova ti arriva come file. Banco si ferma, scarica il codice, aggiorna dipendenze e dati, ricrea l'app se l'avevi e riparte; le sessioni riprendono. Se un passaggio fallisce, o lo interrompi, torna in funzione la versione di prima con i suoi dati. L'aggiornamento non parte se la cartella di Banco ha modifiche non committate o non è sul branch `main`. Se cambi il `PATH` o sposti la cartella, riesegui `./banco app`.
 
 ## Come si usa
 
 ### 1. Aggiungi un progetto
 
-Scegli **Aggiungi progetto**, apri le cartelle fino a un repository git con almeno un commit e premi **Aggiungi**. Banco riconosce verifiche e configurazioni di avvio per Python, Django, Node, React e Java.
+Scegli **Aggiungi progetto**, apri le cartelle fino a un repository git con almeno un commit e premi **Aggiungi**. Banco ti chiede se ti fidi del progetto, perché da quel momento esegue gli strumenti che trova nella cartella. Riconosce verifiche e configurazioni di avvio per Python, Django, Node, React e Java.
 
 Il progetto si apre sulla tua cartella, come in ogni IDE: vedi e modifichi i file veri, sul branch attuale, comprese le modifiche non committate.
 
@@ -64,7 +65,7 @@ Il nome del **branch**, in alto, apre l'elenco dei branch locali e remoti. Da l�
 
 - **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è ancora sul remoto.
 - **Git** (Cmd/Ctrl + 9): cronologia, contenuto dei commit, cherry-pick e revert. Per un solo file: tasto destro, **Cronologia**.
-- **Autori**, sopra l'editor, mostra chi ha scritto ogni riga.
+- **Autori**, sopra l'editor o con il tasto destro sul margine sinistro, mostra chi ha scritto ogni riga, con giorno e ora. Lo stesso menu apre il commit della riga, la storia del file e il breakpoint, e manda a capo le righe lunghe.
 
 Nella tua cartella le verifiche avvisano ma non bloccano il commit. Nei task lo bloccano.
 
@@ -109,6 +110,8 @@ I file stanno a sinistra: doppio clic per aprire, tasto destro per creare, rinom
 | Cmd/Ctrl + Alt + R | Comandi `manage.py` |
 | Cmd/Ctrl + 1, 2, 3, 4, 5 | Progetto, task, agente, Spec Kit, debug |
 
+Banco mostra le scorciatoie come sono sulla tua tastiera. Nel terminale, fuori dal Mac, Ctrl con una lettera resta alla shell: Ctrl + K lì taglia la riga.
+
 Tutto si raggiunge anche dai menu in alto, con la scorciatoia accanto. **Aiuto** le elenca.
 
 Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo.
@@ -135,7 +138,8 @@ La **storia locale**, nel menu di un file, conserva per 60 giorni la versione pr
 La finestra **Database** trova da sola le connessioni di Django, e quelle verso un servizio Compose passano dalla porta pubblicata. Ne puoi aggiungere altre.
 
 - Ogni connessione è in sola lettura finché non attivi **Scrittura**. Se sembra di produzione devi scriverne il nome.
-- Quello che modifichi resta in sospeso finché non premi **Salva nel database**. Dopo 5 minuti si annulla.
+- Quello che modifichi resta in sospeso finché non premi **Salva nel database**. Dopo 5 minuti si annulla. Per questo `BEGIN`, `COMMIT`, `COPY`, `ATTACH` e simili qui non si possono usare.
+- La sola lettura ferma le scritture nel database, non le funzioni che agiscono fuori, come `dblink` o `lo_export`. Per un database di produzione usa un utente che può solo leggere.
 - Doppio clic su una cella prepara la query di modifica. **Diagramma** disegna le tabelle e i loro legami.
 - **All'agente** passa solo la struttura, mai i dati.
 
@@ -205,7 +209,7 @@ docker compose up -d --build
 - **LM Studio sullo stesso server:** usa `http://host.docker.internal:1234/v1`.
 - **Docker e interpreti in container:** qui non funzionano, perché servirebbe il socket di Docker, che equivale a dare i permessi di root. Se ti serve, usa `./banco`.
 
-> **Banco dà accesso a una shell. Non esporlo mai direttamente su internet.** La porta ascolta solo in locale: raggiungila con `ssh -L 8765:localhost:8765 server`, una VPN o un proxy HTTPS.
+> **Banco dà accesso a una shell. Non esporlo mai direttamente su internet.** La porta ascolta solo in locale: raggiungila con `ssh -L 8765:localhost:8765 server`, una VPN o un proxy HTTPS. Dietro un tunnel o un proxy i dieci tentativi di accesso al minuto sono in comune fra tutti.
 
 ## Variabili
 
@@ -218,14 +222,14 @@ docker compose up -d --build
 | `BANCO_IDE_COMMAND` | `open -a PyCharm` su Mac | Comando di "Apri nell'IDE" |
 | `BANCO_CLAUDE_CLI` | quella inclusa | Un'altra CLI di Claude Code |
 | `BANCO_BROWSER` | quello installato | Il browser degli agenti |
-| `BANCO_SIGNUP` | aperta solo in locale | Registrazione di nuovi account |
+| `BANCO_SIGNUP` | solo il primo account | `1` apre la registrazione di altri account da questa macchina, `0` la chiude del tutto |
 | `BANCO_CHECK_TIMEOUT` | `900` | Secondi per ogni verifica |
 
 I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usano il suo `.venv`. Per il resto c'è il comando di preparazione nelle impostazioni del progetto.
 
 ## Stato
 
-La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, un debugger vero e container veri. Kubernetes è stato provato con un `kubectl` simulato. Modelli reali, un cluster vero e l'immagine Docker di Banco vanno ancora provati sul campo.
+La versione 1.0 è nuova. I test automatici girano su Linux e macOS con modelli simulati, un debugger vero, container veri e PostgreSQL. Sul Mac ho provato davvero l'app, con chiusura e riapertura mentre un agente aspetta, e un turno con Claude: piano, debugger, browser, prove e il primo passo di Spec Kit. Kubernetes è stato provato con un `kubectl` simulato. LM Studio, un cluster vero e l'immagine Docker di Banco vanno ancora provati.
 
 Nel server ci sono già, senza ancora una finestra: Jira, merge request GitLab, rilasci guidati, analisi delle migrazioni, Celery e RabbitMQ, mappa, Markdown in Word, tentativi a confronto, task su più repository.
 

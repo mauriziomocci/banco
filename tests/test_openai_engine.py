@@ -3,12 +3,12 @@
 import json
 import threading
 from collections.abc import Callable, Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 import pytest
 
-from tests.conftest import wait_for
+from tests.conftest import serving, wait_for
 from tests.test_sessions import settled
 from workbench.models import Approval, Provider, Task
 from workbench.services.engines.openai import OMITTED, fit, repair, strip_reasoning
@@ -62,11 +62,9 @@ def endpoint() -> Iterator[Endpoint]:
 
         def log_message(self, *args: Any) -> None: ...
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    state.url = f"http://127.0.0.1:{server.server_port}/v1"  # type: ignore[attr-defined]
-    yield state
-    server.shutdown()
+    with serving(Handler) as port:
+        state.url = f"http://127.0.0.1:{port}/v1"  # type: ignore[attr-defined]
+        yield state
 
 
 @pytest.fixture
