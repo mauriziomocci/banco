@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from "@codemirror/autocomplete";
 import { copyLineDown, defaultKeymap, deleteLine, history, historyKeymap, indentWithTab, redo, selectAll, toggleComment, undo } from "@codemirror/commands";
 import { css } from "@codemirror/lang-css";
@@ -51,8 +52,8 @@ const press = (action: (line: number, view: EditorView, event: MouseEvent) => vo
   },
 });
 const dot = new Mark("dot");
-const run = new Mark("run-test", "▶", "Esegui il test. Con Alt: debug");
-const plus = new Mark("add-note", "+", "Commenta questa riga");
+const run = new Mark("run-test", "▶", t("Run the test. With Alt: debug"));
+const plus = new Mark("add-note", "+", t("Comment on this line"));
 
 const setPoints = StateEffect.define<number[]>();
 const points = StateField.define<RangeSet<GutterMarker>>({
@@ -75,7 +76,7 @@ class Author extends GutterMarker {
     node.className = "author";
     const date = this.line.time ? moment(Number(this.line.time) * 1000) : "";
     node.textContent = this.line.sha ? `${date} ${this.line.author.split(" ").at(-1)}` : "";
-    node.title = this.line.sha ? `${this.line.summary}\n${this.line.author}, ${date}\n${this.line.sha.slice(0, 10)}` : "Non ancora committata";
+    node.title = this.line.sha ? `${this.line.summary}\n${this.line.author}, ${date}\n${this.line.sha.slice(0, 10)}` : t("Not committed yet");
     return node;
   }
 }
@@ -133,8 +134,8 @@ const diffView = (original: string) => unifiedMergeView({
   original, gutter: true, highlightChanges: true, collapseUnchanged: { margin: 4, minSize: 8 },
   mergeControls: (type, action) => {
     const button = document.createElement("button");
-    button.textContent = "Ripristina";
-    button.title = "Riporta queste righe a com'erano";
+    button.textContent = t("Restore");
+    button.title = t("Put these lines back as they were");
     button.className = type === "reject" ? "revert" : "revert hidden";
     button.onmousedown = action;
     return button;
@@ -294,7 +295,7 @@ export function Editor(props: Props) {
               latest.current.onCursor(line.number, update.state.selection.main.head - line.from + 1);
             }
           }),
-          EditorView.contentAttributes.of({ "aria-label": `Codice di ${path}` }),
+          EditorView.contentAttributes.of({ "aria-label": t("Code of {0}", path) }),
         ],
       }),
     });

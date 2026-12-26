@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -22,9 +23,9 @@ export function Terminals({ task, command, onSent }: { task: Task; command: Shel
   });
   const add = () => {
     let number = 1;
-    while (names?.includes(`Terminale ${number}`)) number++;
-    setNames((old) => [...(old ?? []), `Terminale ${number}`]);
-    setActive(`Terminale ${number}`);
+    while (names?.includes(t("Terminal {0}", number))) number++;
+    setNames((old) => [...(old ?? []), t("Terminal {0}", number)]);
+    setActive(t("Terminal {0}", number));
   };
   const first = useRef(true);
   useEffect(() => {
@@ -38,10 +39,10 @@ export function Terminals({ task, command, onSent }: { task: Task; command: Shel
   return (
     <div className="fill terminals">
       <div className="shells">
-        <Tabs label="Terminali aperti" className="shell-tabs" items={names} active={active} closing="Chiudi, e ferma quello che gira" onPick={setActive} onClose={(name) => emit({ type: "terminal.close", task: task.id, name })}>{(name) => name}</Tabs>
-        <button className="icon" title="Nuovo terminale" aria-label="Nuovo terminale" onClick={add}><Icon name="plus" /></button>
+        <Tabs label={t("Open terminals")} className="shell-tabs" items={names} active={active} closing={t("Close, and stop what is running")} onPick={setActive} onClose={(name) => emit({ type: "terminal.close", task: task.id, name })}>{(name) => name}</Tabs>
+        <button className="icon" title={t("New terminal")} aria-label={t("New terminal")} onClick={add}><Icon name="plus" /></button>
       </div>
-      {names.includes(active) ? <Shell key={active} task={task} name={active} command={command?.name === active ? command.text : ""} onSent={onSent} /> : <p className="empty">Nessun terminale aperto</p>}
+      {names.includes(active) ? <Shell key={active} task={task} name={active} command={command?.name === active ? command.text : ""} onSent={onSent} /> : <p className="empty">{t("No open terminals")}</p>}
     </div>
   );
 }

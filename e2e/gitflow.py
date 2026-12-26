@@ -9,7 +9,7 @@ g('switch','-q','main'); f.write_text(base.replace('return len(ticket.validation
 g('switch','-q','feature/pagamenti'); (R/'shop/appunti.txt').write_text('mio\n')
 errs=[]
 with sync_playwright() as pw:
-    b=pw.chromium.launch(); p=b.new_context(viewport={'width':1440,'height':900},color_scheme='dark',locale='it-IT').new_page(); p.set_default_timeout(12000); expect.set_options(timeout=15000)
+    b=pw.chromium.launch(); p=b.new_context(viewport={'width':1440,'height':900},color_scheme='dark',locale='it-IT').new_page(); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=15000)
     p.on('pageerror',lambda e:errs.append(str(e))); p.on('console',lambda m:m.type=='error' and errs.append(m.text))
     shot=lambda n:p.screenshot(path=f'/tmp/banco-e2e/g-{n}.png'); step=lambda n:print('·',n,flush=True)
     try:

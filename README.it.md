@@ -4,7 +4,7 @@
 
 Un IDE classico con gli agenti dentro. Albero dei file, editor, debugger, terminale, Docker, Kubernetes e commit stanno dove li cerca chi usa PyCharm, con le stesse scorciatoie. In più, ogni task ha un agente che lavora su una copia isolata del repository.
 
-Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude, l'API Anthropic, LM Studio o qualsiasi API compatibile OpenAI.
+Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude, l'API Anthropic, LM Studio o qualsiasi API compatibile OpenAI. L'interfaccia è in inglese, italiano, francese, spagnolo e tedesco.
 
 ![Editor con le differenze del task](docs/editor.png)
 
@@ -52,6 +52,8 @@ Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il 
 Per aggiornare: `./banco update`, oppure `./banco update FILE.bundle` se la versione nuova ti arriva come file. Banco si ferma, scarica il codice, aggiorna dipendenze e dati, ricrea l'app se l'avevi e riparte; le sessioni riprendono. Se un passaggio fallisce, o lo interrompi, torna in funzione la versione di prima con i suoi dati. L'aggiornamento non parte se la cartella di Banco ha modifiche non committate o non è sul branch `main`. Se cambi il `PATH` o sposti la cartella, riesegui `./banco app`.
 
 ## Come si usa
+
+Banco parte in inglese. Scegli un'altra lingua quando accedi, o dall'ingranaggio in alto a destra: finestre, menu e messaggi cambiano insieme. I nomi salvati nel progetto, come una configurazione di avvio o un task, restano come sono stati scritti. L'agente risponde nella lingua in cui gli scrivi.
 
 ### 1. Aggiungi un progetto
 

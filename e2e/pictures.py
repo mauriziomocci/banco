@@ -205,6 +205,7 @@ def main() -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="it-IT")
+        page.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}])
         page.set_default_timeout(12000)
         expect.set_options(timeout=20000)
         album = Album(page)

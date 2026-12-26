@@ -10,7 +10,7 @@ with sync_playwright() as pw:
     b=pw.chromium.launch()
     def look(platform, first=False):
         """What one platform shows: icons, page, every menu, the menu of the editor and the list of shortcuts."""
-        p=b.new_page(viewport={'width':1600,'height':1000}); p.add_init_script(f"Object.defineProperty(navigator,'platform',{{get:()=>'{platform}'}})")
+        p=b.new_page(viewport={'width':1600,'height':1000}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.add_init_script(f"Object.defineProperty(navigator,'platform',{{get:()=>'{platform}'}})")
         p.goto('http://localhost:8799/')
         p.locator('#username').wait_for(); p.fill('#username','dev'); p.fill('#password','correct-horse-9')
         p.click('.primary'); p.locator('.welcome button').first.click()

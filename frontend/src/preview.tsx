@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 
 /** How a file can be looked at: "media" has only a preview, "text" has code and preview. */
@@ -45,7 +46,7 @@ function Page({ html, taskId, path, dark, onOpen }: { html: string; taskId: numb
       for (const code of page.querySelectorAll("code.language-mermaid")) {
         const figure = document.createElement("figure");
         figure.dataset.source = code.textContent ?? "";
-        try { figure.innerHTML = await drawDiagram(code.textContent ?? "", dark); } catch (error) { figure.className = "warn"; figure.textContent = `Diagramma non valido: ${(error as Error).message}`; }
+        try { figure.innerHTML = await drawDiagram(code.textContent ?? "", dark); } catch (error) { figure.className = "warn"; figure.textContent = t("Invalid diagram: {0}", (error as Error).message); }
         code.parentElement!.replaceWith(figure);
       }
       if (live && box.current) box.current.replaceChildren(...page.childNodes);
@@ -75,7 +76,7 @@ export function Diagram({ source, dark }: { source: string; dark: boolean }) {
 
 function Pdf({ url }: { url: string }) {
   const box = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState("Apro il PDF…");
+  const [state, setState] = useState(t("Opening the PDF…"));
   useEffect(() => {
     let live = true;
     let stop = () => {};
@@ -86,7 +87,7 @@ function Pdf({ url }: { url: string }) {
       stop = () => void task.destroy();
       const book = await task.promise;
       if (!live) return;
-      setState(book.numPages === 1 ? "1 pagina" : `${book.numPages} pagine`);
+      setState(book.numPages === 1 ? t("1 page") : t("{0} pages", book.numPages));
       const width = Math.min(box.current!.clientWidth - 24, 900);
       const draw = async (canvas: HTMLCanvasElement, number: number) => {
         const page = await book.getPage(number);
@@ -111,7 +112,7 @@ function Pdf({ url }: { url: string }) {
       }
       const old = stop;
       stop = () => { observer.disconnect(); old(); };
-    })().catch((error: Error) => { if (live) setState(`Non riesco ad aprire il PDF: ${error.message}`); });
+    })().catch((error: Error) => { if (live) setState(t("Cannot open the PDF: {0}", error.message)); });
     return () => { live = false; stop(); box.current?.replaceChildren(); };
   }, [url]);
   return <><p className="muted info">{state}</p><div className="pdf" ref={box} /></>;
@@ -144,9 +145,9 @@ function Csv({ text, tabs }: { text: string; tabs: boolean }) {
     else if (char !== "\r") row[row.length - 1] += char;
   }
   const [head, ...body] = rows.filter((row) => row.length > 1 || row[0]);
-  if (!head) return <p className="empty">File vuoto</p>;
+  if (!head) return <p className="empty">{t("Empty file")}</p>;
   return <div className="page"><table><thead><tr>{head.map((cell, i) => <th key={i}>{cell}</th>)}</tr></thead><tbody>{body.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody></table>
-    {rows.length > 500 && <p className="muted">Prime 500 righe</p>}</div>;
+    {rows.length > 500 && <p className="muted">{t("First 500 lines")}</p>}</div>;
 }
 
 export function Markdown({ text, ...rest }: { text: string; taskId: number; path: string; dark: boolean; onOpen: (path: string) => void }) {
@@ -189,7 +190,7 @@ export function Preview({ taskId, path, text, version, dark, onOpen }: { taskId:
   };
   return (
     <div className="preview" ref={box}>
-      {!/\.(pdf|svg|png|jpe?g|gif|webp|ico)$/i.test(path) && <div className="row preview-tools">{isDiagram && <button className="text" onClick={saveSvg}>Scarica SVG</button>}<button className="text" onClick={() => void print(box.current!, name.replace(/\.\w+$/, ""))}>Esporta PDF</button></div>}
+      {!/\.(pdf|svg|png|jpe?g|gif|webp|ico)$/i.test(path) && <div className="row preview-tools">{isDiagram && <button className="text" onClick={saveSvg}>{t("Download SVG")}</button>}<button className="text" onClick={() => void print(box.current!, name.replace(/\.\w+$/, ""))}>{t("Export PDF")}</button></div>}
       {/\.pdf$/i.test(path) ? <Pdf url={url} /> : /\.docx$/i.test(path) ? <Word url={url} {...common} /> : isDiagram ? <Diagram source={text} dark={dark} />
         : /\.(csv|tsv)$/i.test(path) ? <Csv text={text} tabs={/\.tsv$/i.test(path)} /> : previewKind(path) === "text" && !/\.svg$/i.test(path) ? <Markdown text={text} {...common} />
           : <div className="picture"><img src={url} alt={name} /></div>}

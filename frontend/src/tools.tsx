@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
@@ -86,11 +87,11 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
   return (
     <>
       <div className="window-tools">
-        <button className="icon" title="Nuovo file" aria-label="Nuovo file" disabled={locked} onClick={() => onAction("create", parentOf(selected))}><Icon name="plus" /></button>
-        <button className="icon" title="Mostra il file aperto" aria-label="Mostra il file aperto" onClick={() => reveal(active)}><Icon name="target" /></button>
-        <button className="icon" title="Comprimi tutto" aria-label="Comprimi tutto" onClick={() => setOpen(new Set())}><Icon name="hide" /></button>
+        <button className="icon" title={t("New file")} aria-label={t("New file")} disabled={locked} onClick={() => onAction("create", parentOf(selected))}><Icon name="plus" /></button>
+        <button className="icon" title={t("Show the open file")} aria-label={t("Show the open file")} onClick={() => reveal(active)}><Icon name="target" /></button>
+        <button className="icon" title={t("Collapse all")} aria-label={t("Collapse all")} onClick={() => setOpen(new Set())}><Icon name="hide" /></button>
       </div>
-      <div className="tree" role="tree" aria-label={`File di ${name}`} tabIndex={0} ref={list} onKeyDown={key}>
+      <div className="tree" role="tree" aria-label={t("Files of {0}", name)} tabIndex={0} ref={list} onKeyDown={key}>
         {rows.map(({ node, depth }) => (
           <div key={node.path} role="treeitem" aria-selected={selected === node.path} aria-expanded={node.children ? open.has(node.path) : undefined} aria-level={depth + 1}
             className={node.children ? dirtyFolders.has(node.path) ? "modified" : "" : status.get(node.path) ?? ""} style={{ paddingLeft: 8 + depth * 16 }}
@@ -100,17 +101,17 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
             {node.children ? <Icon name="files" /> : <FileIcon path={node.path} />}<span>{node.name}</span>
           </div>
         ))}
-        {!files.length && <p className="empty">Nessun file</p>}
+        {!files.length && <p className="empty">{t("No files")}</p>}
       </div>
       {menu && <div className="menu" role="menu" style={{ left: menu.x, top: menu.y }}>
-        {!menu.node.children && <button role="menuitem" onClick={() => onOpen(menu.node.path)}>Apri</button>}
-        <button role="menuitem" disabled={locked} onClick={() => onAction("create", parentOf(menu.node.path))}>Nuovo file</button>
-        {!menu.node.children && <><button role="menuitem" disabled={locked} onClick={() => onAction("rename", menu.node.path)}>Rinomina o sposta</button>
-          <button role="menuitem" disabled={locked} onClick={() => onAction("delete", menu.node.path)}>Elimina</button></>}
-        {!menu.node.children && <button role="menuitem" onClick={() => onAction("history", menu.node.path)}>Cronologia git</button>}
-        {!menu.node.children && <button role="menuitem" onClick={() => onAction("local", menu.node.path)}>Storia locale</button>}
-        {revertible && status.has(menu.node.path) && <button role="menuitem" disabled={locked} onClick={() => onAction("rollback", menu.node.path)}>Annulla le modifiche</button>}
-        <button role="menuitem" onClick={() => void navigator.clipboard.writeText(menu.node.path)}>Copia percorso</button>
+        {!menu.node.children && <button role="menuitem" onClick={() => onOpen(menu.node.path)}>{t("Open")}</button>}
+        <button role="menuitem" disabled={locked} onClick={() => onAction("create", parentOf(menu.node.path))}>{t("New file")}</button>
+        {!menu.node.children && <><button role="menuitem" disabled={locked} onClick={() => onAction("rename", menu.node.path)}>{t("Rename or move")}</button>
+          <button role="menuitem" disabled={locked} onClick={() => onAction("delete", menu.node.path)}>{t("Delete")}</button></>}
+        {!menu.node.children && <button role="menuitem" onClick={() => onAction("history", menu.node.path)}>{t("Git history")}</button>}
+        {!menu.node.children && <button role="menuitem" onClick={() => onAction("local", menu.node.path)}>{t("Local history")}</button>}
+        {revertible && status.has(menu.node.path) && <button role="menuitem" disabled={locked} onClick={() => onAction("rollback", menu.node.path)}>{t("Discard changes")}</button>}
+        <button role="menuitem" onClick={() => void navigator.clipboard.writeText(menu.node.path)}>{t("Copy path")}</button>
       </div>}
     </>
   );
@@ -128,9 +129,9 @@ export function Search({ taskId, wanted, onWanted, onOpen }: { taskId: number; w
   hits?.forEach((hit) => groups.set(hit.path, [...(groups.get(hit.path) ?? []), hit]));
   return (
     <div className="window-body">
-      <form onSubmit={(e) => { e.preventDefault(); if (text === wanted) void go(); else onWanted(text); }}><input id="search" type="search" autoFocus aria-label="Cerca nei file" placeholder="Cerca nei file, poi Invio" value={text} onChange={(e) => setText(e.target.value)} /></form>
-      {busy && <p className="empty">Cerco…</p>}
-      {hits && <p className="muted">{hits.length === 300 ? "Primi 300 risultati" : hits.length === 1 ? "1 risultato" : `${hits.length} risultati`}</p>}
+      <form onSubmit={(e) => { e.preventDefault(); if (text === wanted) void go(); else onWanted(text); }}><input id="search" type="search" autoFocus aria-label={t("Find in files")} placeholder={t("Search in files, then Enter")} value={text} onChange={(e) => setText(e.target.value)} /></form>
+      {busy && <p className="empty">{t("Searching…")}</p>}
+      {hits && <p className="muted">{hits.length === 300 ? t("First 300 results") : hits.length === 1 ? t("1 result") : t("{0} results", hits.length)}</p>}
       {[...groups].map(([path, found]) => (
         <details key={path} open className="hits"><summary><FileIcon path={path} /> {path}</summary>
           {found.map((hit) => <button key={hit.line} onClick={() => onOpen(hit.path, hit.line)}><i>{hit.line}</i>{hit.text.trim()}</button>)}</details>
@@ -148,15 +149,15 @@ export function QuickOpen({ files, onOpen, onSearch, onClose }: { files: string[
     .sort((a, b) => { const name = (path: string) => Number(!path.split("/").pop()!.toLowerCase().startsWith(parts[0] ?? "")); return name(a) - name(b) || a.length - b.length; }).slice(0, 40);
   const pick = (path?: string) => { if (path) { onOpen(path); onClose(); } };
   return (
-    <Dialog title="Vai al file" onClose={onClose}>
-      <input id="quick" autoFocus aria-label="Nome del file" placeholder="Nome del file" value={text} onChange={(e) => { setText(e.target.value); setIndex(0); }}
+    <Dialog title={t("Go to file")} onClose={onClose}>
+      <input id="quick" autoFocus aria-label={t("File name")} placeholder={t("File name")} value={text} onChange={(e) => { setText(e.target.value); setIndex(0); }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") { e.preventDefault(); setIndex(Math.min(index + 1, found.length - 1)); }
           if (e.key === "ArrowUp") { e.preventDefault(); setIndex(Math.max(index - 1, 0)); }
           if (e.key === "Enter") { e.preventDefault(); pick(found[index]); }
         }} />
       <ul className="quick">{found.map((path, n) => <li key={path}><button aria-current={n === index || undefined} onClick={() => pick(path)}><FileIcon path={path} />{path.split("/").pop()}<span className="where">{path.split("/").slice(0, -1).join("/")}</span></button></li>)}</ul>
-      {!found.length && <p className="empty">Nessun file con questo nome. <button className="link" onClick={() => { onClose(); onSearch(text); }}>Cerca «{text}» nei file</button></p>}
+      {!found.length && <p className="empty">{t("No file with this name.")} <button className="link" onClick={() => { onClose(); onSearch(text); }}>{t("Search files for “{0}”", text)}</button></p>}
     </Dialog>
   );
 }
@@ -167,20 +168,20 @@ const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 export function Endpoints({ task, onOpen, onRequest }: { task: Task; onOpen: (path: string, line: number) => void; onRequest: (endpoint: Endpoint, method: string) => void }) {
   const { data, error, reload } = useResource<DjangoInfo>(`tasks/${task.id}/django/`, () => false);
   const [filter, setFilter] = useState("");
-  if (error) return <div className="window-body"><pre className="bad">{error}</pre><button onClick={() => void reload()}>Riprova</button></div>;
-  if (!data) return <p className="empty">Leggo gli endpoint del progetto…</p>;
-  if (!data.django) return <p className="empty">Questa finestra è per i progetti Django: qui non c'è manage.py.</p>;
+  if (error) return <div className="window-body"><pre className="bad">{error}</pre><button onClick={() => void reload()}>{t("Retry")}</button></div>;
+  if (!data) return <p className="empty">{t("Reading the project's endpoints…")}</p>;
+  if (!data.django) return <p className="empty">{t("This window is for Django projects: there is no manage.py here.")}</p>;
   const found = data.endpoints.filter((item) => `${item.route} ${item.view} ${item.name}`.toLowerCase().includes(filter.toLowerCase()));
   return (
     <div className="window-body">
-      <div className="row"><input id="endpoint-filter" type="search" className="grow" aria-label="Filtra endpoint" placeholder="Filtra" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        <button className="icon" title="Aggiorna" aria-label="Aggiorna" onClick={() => void reload()}><Icon name="refresh" /></button></div>
+      <div className="row"><input id="endpoint-filter" type="search" className="grow" aria-label={t("Filter endpoints")} placeholder={t("Filter")} value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <button className="icon" title={t("Refresh")} aria-label={t("Refresh")} onClick={() => void reload()}><Icon name="refresh" /></button></div>
       <ul className="endpoints">{found.map((item, index) => (
         <li key={index}>
-          <button className="route" disabled={!item.path} title={item.path ? "Apri la view" : "View esterna al progetto"} onClick={() => onOpen(item.path, item.line)}><code>{item.route}</code><small>{item.view}{item.name && `, ${item.name}`}</small></button>
-          <div className="row">{(item.methods.length ? item.methods : ["GET"]).map((method) => <button key={method} className={`method ${method}`} title="Prepara la richiesta" onClick={() => onRequest(item, method)}>{method}</button>)}</div>
+          <button className="route" disabled={!item.path} title={item.path ? t("Open the view") : t("View outside the project")} onClick={() => onOpen(item.path, item.line)}><code>{item.route}</code><small>{item.view}{item.name && `, ${item.name}`}</small></button>
+          <div className="row">{(item.methods.length ? item.methods : ["GET"]).map((method) => <button key={method} className={`method ${method}`} title={t("Prepare the request")} onClick={() => onRequest(item, method)}>{method}</button>)}</div>
         </li>))}</ul>
-      {!found.length && <p className="empty">Nessun endpoint</p>}
+      {!found.length && <p className="empty">{t("No endpoints")}</p>}
     </div>
   );
 }
@@ -198,13 +199,13 @@ export function HttpClient({ taskId, draft, setDraft }: { taskId: number; draft:
   const set = (values: Partial<RequestDraft>) => setDraft({ ...draft, ...values });
   return (
     <div className="split"><form className="stack" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      <div className="row"><select id="http-method" aria-label="Metodo" value={draft.method} onChange={(e) => set({ method: e.target.value })}>{METHODS.map((m) => <option key={m}>{m}</option>)}</select>
-        <input id="http-url" className="grow mono" aria-label="Indirizzo" value={draft.url} onChange={(e) => set({ url: e.target.value })} /><button className="primary" disabled={busy}>{busy ? "Invio…" : "Invia"}</button></div>
-      <textarea id="http-headers" className="mono" rows={2} aria-label="Intestazioni" placeholder="Intestazioni, una per riga" value={draft.headers} onChange={(e) => set({ headers: e.target.value })} />
-      {draft.method !== "GET" && <textarea id="http-body" className="mono" rows={6} aria-label="Corpo" placeholder='{"campo": "valore"}' value={draft.body} onChange={(e) => set({ body: e.target.value })} />}
+      <div className="row"><select id="http-method" aria-label={t("Method")} value={draft.method} onChange={(e) => set({ method: e.target.value })}>{METHODS.map((m) => <option key={m}>{m}</option>)}</select>
+        <input id="http-url" className="grow mono" aria-label={t("Address")} value={draft.url} onChange={(e) => set({ url: e.target.value })} /><button className="primary" disabled={busy}>{busy ? t("Sending…") : t("Send")}</button></div>
+      <textarea id="http-headers" className="mono" rows={2} aria-label={t("Headers")} placeholder={t("Headers, one per line")} value={draft.headers} onChange={(e) => set({ headers: e.target.value })} />
+      {draft.method !== "GET" && <textarea id="http-body" className="mono" rows={6} aria-label={t("Body")} placeholder={t("{\"field\": \"value\"}")} value={draft.body} onChange={(e) => set({ body: e.target.value })} />}
     </form>
-      <div className="stack">{answer ? <><p><b className={answer.status < 400 ? "ok" : "warn"}>{answer.status} {answer.reason}</b> <span className="muted">{answer.ms} ms</span> <button className="link" disabled={busy} onClick={() => void run(() => api(`tasks/${taskId}/evidence/`, "POST", { kind: "http", title: `${draft.method} ${draft.url}`, text: `${draft.method} ${draft.url}\n${draft.body}\n\n${answer.status} ${answer.reason} (${answer.ms} ms)\n${answer.body}` }), "Salvata tra le prove.")}>Salva come prova</button></p><pre className="output">{answer.body || "Risposta vuota"}</pre>
-        <details><summary>Intestazioni</summary><pre>{Object.entries(answer.headers).map(([key, value]) => `${key}: ${value}`).join("\n")}</pre></details></> : <p className="empty">La risposta compare qui. Il server del progetto deve essere avviato.</p>}</div>
+      <div className="stack">{answer ? <><p><b className={answer.status < 400 ? "ok" : "warn"}>{answer.status} {answer.reason}</b> <span className="muted">{answer.ms} ms</span> <button className="link" disabled={busy} onClick={() => void run(() => api(`tasks/${taskId}/evidence/`, "POST", { kind: "http", title: `${draft.method} ${draft.url}`, text: `${draft.method} ${draft.url}\n${draft.body}\n\n${answer.status} ${answer.reason} (${answer.ms} ms)\n${answer.body}` }), t("Saved to evidence."))}>{t("Save as evidence")}</button></p><pre className="output">{answer.body || t("Empty response")}</pre>
+        <details><summary>{t("Headers")}</summary><pre>{Object.entries(answer.headers).map(([key, value]) => `${key}: ${value}`).join("\n")}</pre></details></> : <p className="empty">{t("The response appears here. The project's server must be running.")}</p>}</div>
     </div>
   );
 }
@@ -216,10 +217,10 @@ export function ManageDialog({ taskId, onRun, onClose }: { taskId: number; onRun
   const found = data?.commands.filter((item) => item.name.includes(word)) ?? [];
   const go = (command: string) => { onRun(command); onClose(); };
   return (
-    <Dialog title="Comandi manage.py" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) go(text.trim()); }}><input id="manage" className="mono" autoFocus aria-label="Comando" placeholder="migrate, makemigrations app, dbshell…" value={text} onChange={(e) => setText(e.target.value)} /></form>
+    <Dialog title={t("manage.py commands")} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) go(text.trim()); }}><input id="manage" className="mono" autoFocus aria-label={t("Command")} placeholder={t("migrate, makemigrations app, dbshell…")} value={text} onChange={(e) => setText(e.target.value)} /></form>
       {error && <pre className="bad">{error}</pre>}
-      {data && !data.django && <p>Qui non c'è manage.py.</p>}
+      {data && !data.django && <p>{t("There is no manage.py here.")}</p>}
       <ul className="quick">{found.map((item) => <li key={item.name}><button onClick={() => go(item.name)}>{item.name}<span className="where">{item.app}</span></button></li>)}</ul>
     </Dialog>
   );
@@ -265,28 +266,28 @@ export function Debugger({ taskId, project, command, view, frame, onAction, onFr
   return (
     <div className="debug">
       <div className="window-tools">
-        {active ? button("stop", "stop", "Ferma", true) : button("launch", "bug", "Avvia debug (Maiusc+F9)", true)}
-        {button("continue", "resume", "Riprendi (F9)", halted ?? false)}{button("pause", "pause", "Pausa", view?.state === "running")}
-        {button("next", "over", "Riga successiva (F8)", halted ?? false)}{button("step_in", "into", "Entra (F7)", halted ?? false)}{button("step_out", "out", "Esci (Maiusc+F8)", halted ?? false)}
-        {!active && project.debug_attach && <button onClick={() => onAction("attach")}>Collega a {project.debug_attach}</button>}
-        <span className="muted">{halted ? `Fermo in ${top?.file}:${top?.line}` : active ? "In esecuzione" : command}</span>
+        {active ? button("stop", "stop", t("Stop"), true) : button("launch", "bug", t("Start debugging (Shift+F9)"), true)}
+        {button("continue", "resume", t("Resume (F9)"), halted ?? false)}{button("pause", "pause", t("Pause"), view?.state === "running")}
+        {button("next", "over", t("Step over (F8)"), halted ?? false)}{button("step_in", "into", t("Step into (F7)"), halted ?? false)}{button("step_out", "out", t("Step out (Shift+F8)"), halted ?? false)}
+        {!active && project.debug_attach && <button onClick={() => onAction("attach")}>{t("Attach to {0}", project.debug_attach)}</button>}
+        <span className="muted">{halted ? t("Paused at {0}:{1}", top?.file, top?.line) : active ? t("Program running") : command}</span>
         {view?.reason && <span className="warn">{view.reason}</span>}
       </div>
       <div className="columns">
         {halted && <>
-          <ul className="frames" aria-label="Stack">{view.frames.map((item) => <li key={item.id}><button aria-current={item.id === frame || undefined} onClick={() => onFrame(item.id)}>{item.name}<span className="where">{item.file}:{item.line}</span></button></li>)}</ul>
-          <div className="vars"><input id="expression" className="mono" aria-label="Valuta un'espressione" placeholder="Valuta un'espressione, poi Invio" value={expression} onChange={(e) => setExpression(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void evaluate(); }} />
+          <ul className="frames" aria-label={t("Stack")}>{view.frames.map((item) => <li key={item.id}><button aria-current={item.id === frame || undefined} onClick={() => onFrame(item.id)}>{item.name}<span className="where">{item.file}:{item.line}</span></button></li>)}</ul>
+          <div className="vars"><input id="expression" className="mono" aria-label={t("Evaluate an expression")} placeholder={t("Evaluate an expression, then Enter")} value={expression} onChange={(e) => setExpression(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void evaluate(); }} />
             {results.map((item, index) => <code key={index} className="result">{item}</code>)}
             <ul key={`${frame}-${top?.line}`}>{(variables ?? view.variables).map((item) => <VariableRow key={item.name} item={item} taskId={taskId} />)}</ul></div>
         </>}
-        <pre className="console" ref={output}>{view?.output || "L'output del programma compare qui."}</pre>
+        <pre className="console" ref={output}>{view?.output || t("The program's output appears here.")}</pre>
       </div>
     </div>
   );
 }
 
 // --- docker --------------------------------------------------------------------------
-const SERVICE_STATE: Record<string, string> = { running: "Attivo", exited: "Fermo", absent: "Non creato", created: "Creato", restarting: "Riavvio", paused: "In pausa", dead: "Errore" };
+const SERVICE_STATE: Record<string, string> = { running: t("Active"), exited: t("Stopped"), absent: t("Not created"), created: t("Created"), restarting: t("Restarting"), paused: t("Paused"), dead: t("Error") };
 
 export function Docker({ task, onShell }: { task: Task; onShell: (name: string, command: string) => void }) {
   const { busy, run } = useAction();
@@ -297,18 +298,18 @@ export function Docker({ task, onShell }: { task: Task; onShell: (name: string, 
   useLive((event) => { if (event.type === "docker_log" && event.task === task.id) setLog((old) => (old + event.text).slice(-200_000)); });
   useEffect(() => { const box = output.current; if (box) box.scrollTop = box.scrollHeight; }, [log]);
   if (error) return <pre className="bad">{error}</pre>;
-  if (!view) return <p>Leggo lo stato di Docker…</p>;
-  if (!view.available) return <div className="stack"><p>{view.error}</p><div className="row"><button onClick={() => void reload()}>Riprova</button></div></div>;
+  if (!view) return <p>{t("Reading Docker status…")}</p>;
+  if (!view.available) return <div className="stack"><p>{view.error}</p><div className="row"><button onClick={() => void reload()}>{t("Retry")}</button></div></div>;
   const act = (action: string, service = "") => run(async () => { setLog(""); await api(`tasks/${task.id}/docker/`, "POST", { action, service }); await reload(); });
   const link = (port: number) => <a key={port} href={`http://${location.hostname}:${port}`} target="_blank" rel="noreferrer">{location.hostname}:{port}</a>;
   return (
     <div className="stack">
-      {!view.compose && !view.dockerfile && <p>Nel worktree non ci sono né un file Compose né un Dockerfile.</p>}
+      {!view.compose && !view.dockerfile && <p>{t("The worktree has neither a Compose file nor a Dockerfile.")}</p>}
       {view.compose && <>
-        <div className="row"><h3 className="grow">Docker Compose <span className="muted">{view.compose}</span></h3>
-          <button className="primary" disabled={busy} onClick={() => act("up")}>Avvia tutto</button>
+        <div className="row"><h3 className="grow">{t("Docker Compose")} <span className="muted">{view.compose}</span></h3>
+          <button className="primary" disabled={busy} onClick={() => act("up")}>{t("Start all")}</button>
           <button disabled={busy} onClick={() => act("logs")}>Log</button>
-          <button disabled={busy} onClick={() => act("down")}>Ferma tutto</button></div>
+          <button disabled={busy} onClick={() => act("down")}>{t("Stop all")}</button></div>
         {view.error && <pre className="bad">{view.error}</pre>}
         <ul className="rows">{view.services.map((service) => (
           <li key={service.name}>
@@ -316,17 +317,17 @@ export function Docker({ task, onShell }: { task: Task; onShell: (name: string, 
             <span className={`state ${service.state === "running" ? "passed" : ""}`}>{SERVICE_STATE[service.state] ?? service.state}{service.health && `, ${service.health}`}</span>
             <span className="ports">{service.ports.map(link)}</span>
             <button disabled={busy} onClick={() => act("logs", service.name)}>Log</button>
-            {service.state === "running" && <><button onClick={() => onShell(`${service.name} (container)`, `docker compose -p banco-${task.id} -f ${view.compose} exec ${service.name} sh`)}>Terminale</button><button disabled={busy} onClick={() => act("restart", service.name)}>Riavvia</button></>}
-            <button disabled={busy} onClick={() => act(service.state === "running" ? "stop" : "start", service.name)}>{service.state === "running" ? "Ferma" : "Avvia"}</button>
+            {service.state === "running" && <><button onClick={() => onShell(`${service.name} (container)`, `docker compose -p banco-${task.id} -f ${view.compose} exec ${service.name} sh`)}>{t("Terminal")}</button><button disabled={busy} onClick={() => act("restart", service.name)}>{t("Restart")}</button></>}
+            <button disabled={busy} onClick={() => act(service.state === "running" ? "stop" : "start", service.name)}>{service.state === "running" ? t("Stop") : t("Start")}</button>
           </li>))}</ul>
       </>}
-      {view.dockerfile && <div className="row"><h3 className="grow">Dockerfile</h3>
+      {view.dockerfile && <div className="row"><h3 className="grow">{t("Dockerfile")}</h3>
         {view.container && <><span className="state">{SERVICE_STATE[view.container.state] ?? view.container.state}</span><span className="ports">{view.container.ports.map(link)}</span>
-          {view.container.state === "running" && <button onClick={() => onShell("container", `docker exec -it banco-${task.id} sh`)}>Terminale</button>}
+          {view.container.state === "running" && <button onClick={() => onShell("container", `docker exec -it banco-${task.id} sh`)}>{t("Terminal")}</button>}
           <button disabled={busy} onClick={() => act("container_logs")}>Log</button>
-          <button disabled={busy} onClick={() => act("stop_container")}>Rimuovi</button></>}
-        <button className={view.compose ? "" : "primary"} disabled={busy} onClick={() => act("run")}>{view.container ? "Ricostruisci" : "Costruisci e avvia"}</button></div>}
-      {(log || view.running) && <><div className="row"><h3 className="grow">Output</h3>{view.running && <button onClick={() => act("cancel")}>Interrompi</button>}</div><pre className="log" ref={output}>{log}</pre></>}
+          <button disabled={busy} onClick={() => act("stop_container")}>{t("Remove")}</button></>}
+        <button className={view.compose ? "" : "primary"} disabled={busy} onClick={() => act("run")}>{view.container ? t("Rebuild") : t("Build and start")}</button></div>}
+      {(log || view.running) && <><div className="row"><h3 className="grow">{t("Output")}</h3>{view.running && <button onClick={() => act("cancel")}>{t("Interrupt")}</button>}</div><pre className="log" ref={output}>{log}</pre></>}
     </div>
   );
 }

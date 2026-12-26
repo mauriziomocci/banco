@@ -1,6 +1,7 @@
+import { t } from "./i18n";
 import { LOCAL, RunConfigs, debuggable } from "./run";
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, api, useResource } from "./api";
+import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, api, useResource, titleOf, nameOf } from "./api";
 import { type EditAction, Editor, type EditorHandle, placeComment } from "./editor";
 import { Kubernetes } from "./kubernetes";
 import { Preview, previewKind } from "./preview";
@@ -18,7 +19,7 @@ import { EvidenceList, Plan, SpecKit } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
 import { Confirm, Dialog, Field, Tabs, useAction } from "./ui";
 
-export const MODES: Record<string, string> = { acceptEdits: "Chiede per i comandi", default: "Chiede sempre", plan: "Prepara solo il piano" };
+export const MODES: Record<string, string> = { acceptEdits: t("Asks before commands"), default: t("Always asks"), plan: t("Prepares only the plan") };
 
 /** State that comes back at the next visit. */
 export function useStored<T>(key: string, initial: T) {
@@ -161,13 +162,13 @@ function useBuffers(task: Task, files: DiffFile[]) {
 type Left = "files" | "commit" | "tasks" | "search" | "endpoints";
 type Right = "agent" | "spec" | "plan" | "team";
 type Bottom = "evidence" | "database" | "usages" | "git" | "kubernetes" | "terminal" | "debug" | "run" | "checks" | "http";
-const LEFT: [Left, IconName, string][] = [["files", "files", `Progetto (${keys("⌘1")})`], ["commit", "commit", `Commit (${keys("⌘K")})`], ["tasks", "tasks", `Task (${keys("⌘2")})`], ["search", "search", `Cerca nei file (${keys("⇧⌘F")})`], ["endpoints", "endpoints", "Endpoint"]];
-const BOTTOM: [Bottom, IconName, string][] = [["git", "branch", `Git (${keys("⌘9")})`], ["database", "database", "Database"], ["run", "docker", "Docker"], ["kubernetes", "kubernetes", "Kubernetes"], ["checks", "checks", "Verifiche"], ["evidence", "evidence", "Prove"], ["debug", "bug", `Debug (${keys("⌘5")})`], ["terminal", "terminal", `Terminale (${keys("⌥F12")})`]];
-const RIGHT: [Right, IconName, string][] = [["agent", "agent", `Agente (${keys("⌘3")})`], ["spec", "spec", `Spec Kit (${keys("⌘4")})`], ["plan", "plan", "Piano"], ["team", "team", "Subagenti"]];
-const TITLES: Record<Left | Right | Bottom, string> = { files: "Progetto", commit: "Commit", tasks: "Task", search: "Cerca", endpoints: "Endpoint", agent: "Agente", spec: "Spec Kit", plan: "Piano", evidence: "Prove", team: "Subagenti", terminal: "Terminale", debug: "Debug", run: "Docker", database: "Database", usages: "Utilizzi", git: "Git", kubernetes: "Kubernetes", checks: "Verifiche", http: "Client HTTP" };
+const LEFT: [Left, IconName, string][] = [["files", "files", t("Project ({0})", keys("⌘1"))], ["commit", "commit", t("Commit ({0})", keys("⌘K"))], ["tasks", "tasks", t("Task ({0})", keys("⌘2"))], ["search", "search", t("Find in files ({0})", keys("⇧⌘F"))], ["endpoints", "endpoints", t("Endpoints")]];
+const BOTTOM: [Bottom, IconName, string][] = [["git", "branch", t("Git ({0})", keys("⌘9"))], ["database", "database", t("Database")], ["run", "docker", t("Docker")], ["kubernetes", "kubernetes", t("Kubernetes")], ["checks", "checks", t("Checks")], ["evidence", "evidence", t("Evidence")], ["debug", "bug", t("Debug ({0})", keys("⌘5"))], ["terminal", "terminal", t("Terminal ({0})", keys("⌥F12"))]];
+const RIGHT: [Right, IconName, string][] = [["agent", "agent", t("Agent ({0})", keys("⌘3"))], ["spec", "spec", t("Spec Kit ({0})", keys("⌘4"))], ["plan", "plan", t("Plan")], ["team", "team", t("Subagents")]];
+const TITLES: Record<Left | Right | Bottom, string> = { files: t("Project"), commit: t("Commit"), tasks: t("Task"), search: t("Search"), endpoints: t("Endpoints"), agent: t("Agent"), spec: t("Spec Kit"), plan: t("Plan"), evidence: t("Evidence"), team: t("Subagents"), terminal: t("Terminal"), debug: t("Debug"), run: t("Docker"), database: t("Database"), usages: t("Usages"), git: t("Git"), kubernetes: t("Kubernetes"), checks: t("Checks"), http: t("HTTP client") };
 
 function Window({ title, onHide, children, extra, className = "" }: { title: string; onHide: () => void; children: ReactNode; extra?: ReactNode; className?: string }) {
-  return <section className={`window ${className}`} aria-label={title}><header><h2>{title}</h2><span className="grow" />{extra}<button className="icon" title="Nascondi" aria-label={`Nascondi ${title}`} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
+  return <section className={`window ${className}`} aria-label={title}><header><h2>{title}</h2><span className="grow" />{extra}<button className="icon" title={t("Hide")} aria-label={t("Hide {0}", title)} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
 }
 
 function Splitter({ axis, onMove }: { axis: "x" | "y"; onMove: (delta: number) => void }) {
@@ -184,23 +185,23 @@ function Splitter({ axis, onMove }: { axis: "x" | "y"; onMove: (delta: number) =
 }
 
 const ACTIONS: [string, string][] = [
-  ["Spiega", "Spiegami come funziona {file}: scopo, flusso e punti delicati. Non modificare niente."],
-  ["Scrivi i test", "Scrivi i test mancanti per {file}, compresi casi limite ed errori. Eseguili."],
-  ["Documenta", "Scrivi la documentazione di {file} in docs/, in Markdown, con esempi d'uso reali e un diagramma Mermaid dove aiuta."],
-  ["Disegna l'architettura", "Crea docs/architecture.md con diagrammi Mermaid dell'architettura reale del progetto: componenti, flusso delle richieste e modello dei dati. Ricavali dal codice, senza inventare."],
-  ["Aggiorna il README", "Aggiorna il README: installazione, configurazione, comandi e variabili d'ambiente. Verifica ogni comando sul codice."],
-  ["Prepara Docker", "Prepara o migliora Dockerfile e compose.yaml: build a più stadi, utente non root, healthcheck e dipendenze tra servizi."],
-  ["Prepara Kubernetes", "Prepara i manifest Kubernetes in k8s/: Deployment con probe, risorse e securityContext, Service, ConfigMap e, dove serve, Ingress. Nessun segreto in chiaro. Non applicarli al cluster."],
+  [t("Explain this"), t("Explain to me how {file} works: purpose, flow and delicate points. Do not change anything.")],
+  [t("Write tests"), t("Write the missing tests for {file}, including edge cases and errors. Run them.")],
+  [t("Document"), t("Write the documentation of {file} in docs/, in Markdown, with real usage examples and a Mermaid diagram where it helps.")],
+  [t("Draw the architecture"), t("Create docs/architecture.md with Mermaid diagrams of the project's real architecture: components, request flow and data model. Derive them from the code, without making anything up.")],
+  [t("Update the README"), t("Update the README: installation, configuration, commands and environment variables. Check every command against the code.")],
+  [t("Set up Docker"), t("Create or improve the Dockerfile and compose.yaml: multi-stage build, non-root user, healthcheck and dependencies between services.")],
+  [t("Set up Kubernetes"), t("Create the Kubernetes manifests in k8s/: Deployment with probes, resources and securityContext, Service, ConfigMap and, where needed, Ingress. No plain-text secrets. Do not apply them to the cluster.")],
 ];
 const STATES: Record<string, [string, string]> = {
-  approval: ["Aspetta te", "warn"], queued: ["In coda", "info"], working: ["Al lavoro", "info"], failed: ["Errore", "warn"], checking: ["Verifiche in corso", "info"],
-  plan: ["Piano da approvare", "warn"], checks_failed: ["Verifica fallita", "warn"], comments: ["Commenti aperti", "warn"], review: ["Da approvare", ""], empty: ["Nessuna modifica", "quiet"], folder: ["Sul branch attuale", "quiet"], committed: ["Committato", "quiet"], missing: ["Worktree mancante", "warn"],
+  approval: [t("Waiting for you"), "warn"], queued: [t("Queued"), "info"], working: [t("Working"), "info"], failed: [t("Error"), "warn"], checking: [t("Checks running"), "info"],
+  plan: [t("Plan to approve"), "warn"], checks_failed: [t("Check failed"), "warn"], comments: [t("Open comments"), "warn"], review: [t("To approve"), ""], empty: [t("No changes"), "quiet"], folder: [t("On the current branch"), "quiet"], committed: [t("Committed"), "quiet"], missing: [t("Worktree missing"), "warn"],
 };
 export function TaskList({ tasks, current, onPick, onNew }: { tasks: TaskItem[]; current: number | null; onPick: (id: number) => void; onNew: () => void }) {
   return (
-    <div className="window-body tasks"><button className="primary" onClick={onNew}>Nuovo task</button>
-      {tasks.map((item) => { const [label, tone] = STATES[item.state] ?? [item.state, ""]; return <button key={item.id} aria-current={item.id === current || undefined} onClick={() => onPick(item.id)}><b>{item.title}</b><span className={tone}>{label}</span></button>; })}
-      {!tasks.length && <p className="empty">Nessun task in questo progetto</p>}</div>
+    <div className="window-body tasks"><button className="primary" onClick={onNew}>{t("New task")}</button>
+      {tasks.map((item) => { const [label, tone] = STATES[item.state] ?? [item.state, ""]; return <button key={item.id} aria-current={item.id === current || undefined} onClick={() => onPick(item.id)}><b>{titleOf(item)}</b><span className={tone}>{label}</span></button>; })}
+      {!tasks.length && <p className="empty">{t("No tasks in this project")}</p>}</div>
   );
 }
 
@@ -215,7 +216,7 @@ export function Ide(props: Props) {
   const { data: task, error, reload } = useResource<Task>(`tasks/${props.id}/`, (e) => e.type === "task" && e.task === props.id);
   // Branches and files may change outside Banco: look again when the user comes back.
   useEffect(() => { const look = () => void reload(); window.addEventListener("focus", look); return () => window.removeEventListener("focus", look); }, [reload]);
-  if (!task) return <div className="loading">{error ? <><pre className="bad">{error}</pre><button onClick={() => props.onPick(null)}>Torna ai task</button></> : <p className="empty">Apro il task…</p>}</div>;
+  if (!task) return <div className="loading">{error ? <><pre className="bad">{error}</pre><button onClick={() => props.onPick(null)}>{t("Back to tasks")}</button></> : <p className="empty">{t("Opening the task…")}</p>}</div>;
   return <TaskIde {...props} task={task} onRefresh={reload} />;
 }
 
@@ -322,20 +323,20 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     marking.current = api(`tasks/${task.id}/breakpoints/`, "PUT", { path, lines: lines.includes(line) ? lines.filter((n) => n !== line) : [...lines, line] }).then(() => onRefresh(), () => onRefresh());
   };
   const runTest = (path: string, name: string, withDebug: boolean) => {
-    const test = python("Test singolo", `-m pytest ${path}::${name}`);
+    const test = python(t("Single test"), `-m pytest ${path}::${name}`);
     if (withDebug) act("launch", test); else start(test);
   };
   const ask = () => {
     const selected = handles.current.get(open.active)?.selection();
     if (!open.active || !selected) return;
     const where = selected.from === selected.to ? `${open.active}:${selected.from}` : `${open.active}:${selected.from}-${selected.to}`;
-    setMessage((old) => `${old ? `${old}\n\n` : ""}In ${where}${selected.text.trim() ? `\n\`\`\`\n${selected.text}\n\`\`\`` : ""}\n`);
+    setMessage((old) => t("{0}In {1}{2}\n", old ? `${old}\n\n` : "", where, selected.text.trim() ? `\n\`\`\`\n${selected.text}\n\`\`\`` : ""));
     setRight("agent");
     setTimeout(() => { const box = document.getElementById("message") as HTMLTextAreaElement | null; box?.focus(); box?.setSelectionRange(box.value.length, box.value.length); }, 60);
   };
 
   const quick = (template: string) => {
-    setMessage(template.replaceAll("{file}", open.active || "il progetto"));
+    setMessage(template.replaceAll("{file}", open.active || t("the project")));
     setTimeout(() => document.getElementById("message")?.focus(), 60);
   };
 
@@ -397,28 +398,28 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const marginMenu = (path: string, line: number): MenuItem[] => {
     const written = annotated === path ? blame?.[line - 1] : undefined;
     return [
-      { label: annotated === path ? "Nascondi gli autori (Git Blame)" : "Mostra gli autori (Git Blame)", run: () => showAuthors(path) },
-      ...(written?.sha ? [{ label: `Apri il commit ${written.sha.slice(0, 7)}`, run: () => {
+      { label: annotated === path ? t("Hide authors (Git Blame)") : t("Show authors (Git Blame)"), run: () => showAuthors(path) },
+      ...(written?.sha ? [{ label: t("Open commit {0}", written.sha.slice(0, 7)), run: () => {
         setPast(path); setBottom("git");
         setCommit({ sha: written.sha, author: written.author, date: new Date(Number(written.time) * 1000).toISOString(), subject: written.summary, merge: false, refs: [] });
       } }] : []),
-      { label: "Storia del file", run: () => fileAction("history", path) }, "-",
-      { label: (task.breakpoints[path] ?? []).includes(line) ? "Togli il breakpoint" : "Metti il breakpoint", keys: "⌘F8", run: () => togglePoint(path, line) }, "-",
-      { label: "Manda a capo le righe lunghe", on: wrap, run: () => setWrap(!wrap) },
+      { label: t("File history"), run: () => fileAction("history", path) }, "-",
+      { label: (task.breakpoints[path] ?? []).includes(line) ? t("Remove breakpoint") : t("Set breakpoint"), keys: "⌘F8", run: () => togglePoint(path, line) }, "-",
+      { label: t("Line wrap"), on: wrap, run: () => setWrap(!wrap) },
     ];
   };
   const codeMenu = (path: string): MenuItem[] => {
     const act = (action: EditAction) => () => void run(async () => { await handles.current.get(path)?.edit(action); });
     const editing: MenuItem[] = working ? [] : [
       ...refactorings(path).map((action) => ({ label: `${refactorTitle(action)}…`, keys: SHORTCUTS[action], run: () => refactor(action) })),
-      { label: "Annulla l'ultimo refactoring", run: () => void undoRefactoring() }, "-",
-      ...(/\.(pyi?|[mc]?jsx?|tsx?|json|css|scss|html|md|ya?ml)$/.test(path) ? [{ label: "Riformatta il file", keys: "⌥⌘L", run: () => void run(async () => { await handles.current.get(path)?.reformat(); }) }] : []),
+      { label: t("Undo last refactoring"), run: () => void undoRefactoring() }, "-",
+      ...(/\.(pyi?|[mc]?jsx?|tsx?|json|css|scss|html|md|ya?ml)$/.test(path) ? [{ label: t("Reformat file"), keys: "⌥⌘L", run: () => void run(async () => { await handles.current.get(path)?.reformat(); }) }] : []),
     ];
     return [
-      { label: "Vai alla definizione", keys: SHORTCUTS.definition, run: define }, { label: "Trova utilizzi", keys: SHORTCUTS.usages, run: usages }, "-", ...editing,
-      { label: "Storia locale", run: () => fileAction("local", path) },
-      { label: "Metti o togli il breakpoint", keys: "⌘F8", run: () => { const place = here(); if (place) togglePoint(path, place.line); } }, { label: "Chiedi all'agente", keys: "⌥↩", run: ask }, "-",
-      ...(working ? [] : [{ label: "Taglia", keys: "⌘X", run: act("cut") }]), { label: "Copia", keys: "⌘C", run: act("copy") }, ...(working ? [] : [{ label: "Incolla", keys: "⌘V", run: act("paste") }]),
+      { label: t("Go to definition"), keys: SHORTCUTS.definition, run: define }, { label: t("Find usages"), keys: SHORTCUTS.usages, run: usages }, "-", ...editing,
+      { label: t("Local history"), run: () => fileAction("local", path) },
+      { label: t("Toggle breakpoint"), keys: "⌘F8", run: () => { const place = here(); if (place) togglePoint(path, place.line); } }, { label: t("Ask the agent"), keys: "⌥↩", run: ask }, "-",
+      ...(working ? [] : [{ label: t("Cut"), keys: "⌘X", run: act("cut") }]), { label: t("Copy"), keys: "⌘C", run: act("copy") }, ...(working ? [] : [{ label: t("Paste"), keys: "⌘V", run: act("paste") }]),
     ];
   };
   const define = () => { const place = here(); if (place) void run(async () => { await open.flush(place.path); const found = await api<{ path: string; line: number }>(`tasks/${task.id}/definition/?path=${encodeURIComponent(place.path)}&line=${place.line}&column=${place.column}`); go(found.path, found.line); }); };
@@ -428,13 +429,13 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     setFound(null); setBottom("usages");
     void run(async () => { await open.flush(place.path); setFound(await api<Usages>(`tasks/${task.id}/usages/?${new URLSearchParams({ path: place.path, line: String(place.line), column: String(place.column) })}`)); }).then((ok) => { if (!ok) setBottom(null); });
   };
-  const undoRefactoring = () => run(async () => { await Promise.all(open.tabs.map(open.flush)); await api(`tasks/${task.id}/refactor/`, "POST", { action: "undo" }); await onRefresh(); }, "Refactoring annullato.");
+  const undoRefactoring = () => run(async () => { await Promise.all(open.tabs.map(open.flush)); await api(`tasks/${task.id}/refactor/`, "POST", { action: "undo" }); await onRefresh(); }, t("Refactoring undone."));
 
   // --- file operations
   const [fixImports, setFixImports] = useState(true);
   const applyFile = () => {
     const { action, path, to } = fileDialog!;
-    if (action === "rollback") { setFileDialog(null); void git("rollback", { paths: [path] }, "Modifiche annullate."); return; }
+    if (action === "rollback") { setFileDialog(null); void git("rollback", { paths: [path] }, t("Changes discarded.")); return; }
     void run(async () => {
       await open.flush(path);
       await api(`tasks/${task.id}/files/`, "POST", action === "create" ? { action, path: to } : { action, path, to, imports: action === "rename" && fixImports });
@@ -463,39 +464,39 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const flow = (action: "next" | "step_in" | "step_out" | "continue", label: string, keys: string) => ({ label, keys, off: view?.state !== "stopped", run: () => act(action) });
   const possible = writable ? refactorings(open.active) : [];
   const menus: Menu[] = [
-    { title: "File", items: [
-      { label: "Aggiungi progetto…", run: general.project }, { label: "Nuovo file…", off: working, run: () => fileAction("create", open.active.split("/").slice(0, -1).concat("").join("/")) }, { label: "Nuovo task…", run: onNew }, "-",
-      { label: "Storia locale del file", off: !text, run: () => fileAction("local", open.active) }, { label: "File eliminati di recente", run: () => setDialog("deleted") }, { label: "Chiudi la scheda", keys: "⌘W", off: !open.active || wide, run: () => open.close(open.active) }, { label: "Chiudi tutte le schede", off: !open.tabs.length, run: () => open.tabs.forEach((path) => open.close(path)) }, "-",
-      { label: "Impostazioni del progetto…", run: general.settings }, { label: "Modelli…", run: general.models }, ...(system?.ide ? [{ label: "Apri nell'IDE esterno", run: () => void run(() => api(`tasks/${task.id}/open-ide/`, "POST")) }] : []), "-",
-      { label: task.in_place ? "Chiudi la cartella…" : "Elimina il task…", run: () => setDialog("delete") }, { label: "Esci dall'account", run: general.logout }] },
-    { title: "Modifica", items: [
-      { label: "Annulla", keys: "⌘Z", off: !writable, run: edit("undo") }, { label: "Ripeti", keys: "⇧⌘Z", off: !writable, run: edit("redo") }, "-",
-      { label: "Taglia", keys: "⌘X", off: !writable, run: edit("cut") }, { label: "Copia", keys: "⌘C", off: !text, run: edit("copy") }, { label: "Incolla", keys: "⌘V", off: !writable, run: edit("paste") }, { label: "Seleziona tutto", keys: "⌘A", off: !text, run: edit("selectAll") }, "-",
-      { label: "Trova e sostituisci nel file", keys: "⌘F", off: !text, run: edit("find") }, { label: "Cerca nei file", keys: "⇧⌘F", run: () => setLeft("search") }] },
-    { title: "Vista", items: [
-      { label: "Progetto", keys: "⌘1", on: left === "files", run: () => toggle(left, setLeft, "files") }, { label: "Commit", keys: "⌘K", on: left === "commit", run: () => toggle(left, setLeft, "commit") }, { label: "Task", keys: "⌘2", on: left === "tasks", run: () => toggle(left, setLeft, "tasks") }, { label: "Endpoint", on: left === "endpoints", run: () => toggle(left, setLeft, "endpoints") }, "-",
-      { label: "Agente", keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: "Allarga la conversazione", on: wide, run: () => { setRight("agent"); setWide(!wide); } }, { label: "Spec Kit", keys: "⌘4", on: right === "spec", run: () => toggle(right, setRight, "spec") }, { label: "Piano", on: right === "plan", run: () => toggle(right, setRight, "plan") }, { label: "Subagenti", on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
-      pane("terminal", "Terminale", "⌥F12"), pane("git", "Git", "⌘9"), pane("debug", "Debug", "⌘5"), pane("checks", "Verifiche"), pane("evidence", "Prove"), pane("database", "Database"), pane("run", "Docker"), pane("kubernetes", "Kubernetes"), "-",
-      { label: "Nascondi tutte le finestre", keys: "⇧⌘F12", run: () => { setLeft(null); setRight(null); setBottom(null); } }, { label: dark ? "Tema chiaro" : "Tema scuro", run: general.theme }] },
-    { title: "Naviga", items: [
-      { label: "Vai al file…", keys: "⇧⇧", run: () => setDialog("quick") }, { label: "Vai alla riga…", keys: "⌘L", off: !text, run: edit("line") }, { label: "Vai alla definizione", keys: SHORTCUTS.definition, off: !text, run: () => define() }, { label: "Trova utilizzi", keys: SHORTCUTS.usages, off: !text, run: usages }, { label: "Prossimo problema", keys: "F2", off: !text, run: edit("problem") }] },
-    { title: "Codice", items: [
-      { label: "Riformatta il file", keys: "⌥⌘L", off: !writable, run: () => void run(async () => { await handles.current.get(open.active)?.reformat(); }) }, { label: "Commenta o decommenta", keys: "⌘/", off: !writable, run: edit("comment") }, "-",
-      { label: "Differenze con l'ultimo commit", on: !!buffer?.diff, off: !text, run: () => open.toggleDiff(open.active) }, { label: "Autori delle righe", on: annotated === open.active && !!open.active, off: !text, run: () => showAuthors(open.active) }, { label: "Manda a capo le righe lunghe", on: wrap, run: () => setWrap(!wrap) }, "-",
-      { label: "Chiedi all'agente", keys: "⌥↩", off: !text, run: ask }] },
-    { title: "Refactor", items: [
+    { title: t("File"), items: [
+      { label: t("Add project…"), run: general.project }, { label: t("New file…"), off: working, run: () => fileAction("create", open.active.split("/").slice(0, -1).concat("").join("/")) }, { label: t("New task…"), run: onNew }, "-",
+      { label: t("Local file history"), off: !text, run: () => fileAction("local", open.active) }, { label: t("Recently deleted files"), run: () => setDialog("deleted") }, { label: t("Close tab"), keys: "⌘W", off: !open.active || wide, run: () => open.close(open.active) }, { label: t("Close all tabs"), off: !open.tabs.length, run: () => open.tabs.forEach((path) => open.close(path)) }, "-",
+      { label: t("Project settings…"), run: general.settings }, { label: t("Model connections…"), run: general.models }, ...(system?.ide ? [{ label: t("Open in external IDE"), run: () => void run(() => api(`tasks/${task.id}/open-ide/`, "POST")) }] : []), "-",
+      { label: task.in_place ? t("Close folder…") : t("Delete task…"), run: () => setDialog("delete") }, { label: t("Sign out"), run: general.logout }] },
+    { title: t("Edit|menu"), items: [
+      { label: t("Cancel"), keys: "⌘Z", off: !writable, run: edit("undo") }, { label: t("Redo"), keys: "⇧⌘Z", off: !writable, run: edit("redo") }, "-",
+      { label: t("Cut"), keys: "⌘X", off: !writable, run: edit("cut") }, { label: t("Copy"), keys: "⌘C", off: !text, run: edit("copy") }, { label: t("Paste"), keys: "⌘V", off: !writable, run: edit("paste") }, { label: t("Select all"), keys: "⌘A", off: !text, run: edit("selectAll") }, "-",
+      { label: t("Find and replace in file"), keys: "⌘F", off: !text, run: edit("find") }, { label: t("Find in files"), keys: "⇧⌘F", run: () => setLeft("search") }] },
+    { title: t("View"), items: [
+      { label: t("Project"), keys: "⌘1", on: left === "files", run: () => toggle(left, setLeft, "files") }, { label: t("Commit"), keys: "⌘K", on: left === "commit", run: () => toggle(left, setLeft, "commit") }, { label: t("Task"), keys: "⌘2", on: left === "tasks", run: () => toggle(left, setLeft, "tasks") }, { label: t("Endpoints"), on: left === "endpoints", run: () => toggle(left, setLeft, "endpoints") }, "-",
+      { label: t("Agent"), keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: t("Expand the conversation"), on: wide, run: () => { setRight("agent"); setWide(!wide); } }, { label: t("Spec Kit"), keys: "⌘4", on: right === "spec", run: () => toggle(right, setRight, "spec") }, { label: t("Plan"), on: right === "plan", run: () => toggle(right, setRight, "plan") }, { label: t("Subagents"), on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
+      pane("terminal", t("Terminal"), "⌥F12"), pane("git", t("Git"), "⌘9"), pane("debug", t("Debug"), "⌘5"), pane("checks", t("Checks")), pane("evidence", t("Evidence")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes")), "-",
+      { label: t("Hide all windows"), keys: "⇧⌘F12", run: () => { setLeft(null); setRight(null); setBottom(null); } }, { label: dark ? t("Light theme") : t("Dark theme"), run: general.theme }] },
+    { title: t("Navigate"), items: [
+      { label: t("Go to file…"), keys: "⇧⇧", run: () => setDialog("quick") }, { label: t("Go to line…"), keys: "⌘L", off: !text, run: edit("line") }, { label: t("Go to definition"), keys: SHORTCUTS.definition, off: !text, run: () => define() }, { label: t("Find usages"), keys: SHORTCUTS.usages, off: !text, run: usages }, { label: t("Next problem"), keys: "F2", off: !text, run: edit("problem") }] },
+    { title: t("Code"), items: [
+      { label: t("Reformat file"), keys: "⌥⌘L", off: !writable, run: () => void run(async () => { await handles.current.get(open.active)?.reformat(); }) }, { label: t("Comment or uncomment"), keys: "⌘/", off: !writable, run: edit("comment") }, "-",
+      { label: t("Changes since last commit"), on: !!buffer?.diff, off: !text, run: () => open.toggleDiff(open.active) }, { label: t("Line authors"), on: annotated === open.active && !!open.active, off: !text, run: () => showAuthors(open.active) }, { label: t("Line wrap"), on: wrap, run: () => setWrap(!wrap) }, "-",
+      { label: t("Ask the agent"), keys: "⌥↩", off: !text, run: ask }] },
+    { title: t("Refactor"), items: [
       ...(["rename", "extract_variable", "extract_function", "inline", "move", "signature", "imports"] as Refactoring[]).map((action) => ({ label: `${refactorTitle(action)}…`, keys: SHORTCUTS[action], off: !possible.includes(action), run: () => refactor(action) })), "-",
-      { label: "Annulla l'ultimo refactoring", off: working, run: () => void undoRefactoring() }] },
-    { title: "Esegui", items: [
-      { label: config ? `Esegui «${config.name}»` : "Esegui…", keys: "⇧F10", run: () => start() }, { label: config ? `Debug «${config.name}»` : "Debug…", keys: "⇧F9", off: debugging || !debuggable(config), run: () => act("launch") }, { label: "Ferma", keys: "⌘F2", off: !debugging, run: () => act("stop") }, "-",
-      flow("continue", "Riprendi", "F9"), flow("next", "Passo successivo", "F8"), flow("step_in", "Entra", "F7"), flow("step_out", "Esci dalla funzione", "⇧F8"), { label: "Metti o togli il breakpoint", off: !text, run: () => { const place = here(); if (place) togglePoint(open.active, place.line); } }, "-",
-      { label: "Esegui le verifiche", off: working || task.gate.checks.state === "none", run: () => { setBottom("checks"); void run(() => api(`tasks/${task.id}/checks/run/`, "POST")); } }, { label: "Modifica configurazioni…", run: () => setDialog("configs") }] },
-    { title: "Git", items: [
-      { label: "Commit…", keys: "⌘K", run: () => setLeft("commit") }, { label: "Push…", keys: "⇧⌘K", off: !task.in_place, run: () => setDialog("branches") }, { label: "Aggiorna dal remoto", off: !task.repository?.upstream || working, run: () => void git("pull", {}, "Branch aggiornato.") }, "-",
-      { label: "Branch…", off: !task.in_place, run: () => setDialog("branches") }, { label: "Cronologia", keys: "⌘9", run: () => { setPast(""); setBottom("git"); } }, { label: "Cronologia del file", off: !text, run: () => fileAction("history", open.active) }, { label: "Annulla le modifiche del file…", off: !task.in_place || !status.has(open.active) || working, run: () => fileAction("rollback", open.active) }] },
-    { title: "Strumenti", items: [
-      { label: "Comandi manage.py…", keys: "⌥⌘R", run: () => setDialog("manage") }, pane("http", "Client HTTP"), pane("database", "Database"), pane("run", "Docker"), pane("kubernetes", "Kubernetes")] },
-    { title: "Aiuto", items: [{ label: "Scorciatoie da tastiera", run: () => setDialog("keys") }] },
+      { label: t("Undo last refactoring"), off: working, run: () => void undoRefactoring() }] },
+    { title: t("Run"), items: [
+      { label: config ? t("Run “{0}”", config.name) : t("Run…"), keys: "⇧F10", run: () => start() }, { label: config ? t("Debug “{0}”", config.name) : t("Debug…"), keys: "⇧F9", off: debugging || !debuggable(config), run: () => act("launch") }, { label: t("Stop"), keys: "⌘F2", off: !debugging, run: () => act("stop") }, "-",
+      flow("continue", t("Resume"), "F9"), flow("next", t("Step over"), "F8"), flow("step_in", t("Step into"), "F7"), flow("step_out", t("Step out"), "⇧F8"), { label: t("Toggle breakpoint"), off: !text, run: () => { const place = here(); if (place) togglePoint(open.active, place.line); } }, "-",
+      { label: t("Run checks"), off: working || task.gate.checks.state === "none", run: () => { setBottom("checks"); void run(() => api(`tasks/${task.id}/checks/run/`, "POST")); } }, { label: t("Edit configurations…"), run: () => setDialog("configs") }] },
+    { title: t("Git"), items: [
+      { label: t("Commit…"), keys: "⌘K", run: () => setLeft("commit") }, { label: t("Push…"), keys: "⇧⌘K", off: !task.in_place, run: () => setDialog("branches") }, { label: t("Update from remote"), off: !task.repository?.upstream || working, run: () => void git("pull", {}, t("Branch updated.")) }, "-",
+      { label: t("Branch…"), off: !task.in_place, run: () => setDialog("branches") }, { label: t("History"), keys: "⌘9", run: () => { setPast(""); setBottom("git"); } }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
+    { title: t("Tools"), items: [
+      { label: t("manage.py commands…"), keys: "⌥⌘R", run: () => setDialog("manage") }, pane("http", t("HTTP client")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes"))] },
+    { title: t("Help"), items: [{ label: t("Keyboard shortcuts"), run: () => setDialog("keys") }] },
   ];
   const commands = menus.flatMap((menu) => menu.items.flatMap((item) => item === "-" || !item.keys ? [] : [{ menu: menu.title, ...item }]));
 
@@ -504,24 +505,24 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       <MenuBar menus={menus} />
       <header className="bar">
         {projects}
-        <select id="task" className="grow-little" aria-label="Task" value={task.id} onChange={(e) => onPick(Number(e.target.value))}>{tasks.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
-        <button className="icon" title="Nuovo task" aria-label="Nuovo task" onClick={onNew}><Icon name="plus" /></button>
-        <button className="branch" title={task.in_place ? "Branch della cartella" : "Branch del task"} onClick={() => task.in_place ? setDialog("branches") : setBottom("git")}><Icon name="branch" /><span>{task.branch}</span>{task.repository && task.repository.behind > 0 && <small>↓{task.repository.behind}</small>}{task.repository && task.repository.ahead > 0 && <small>↑{task.repository.ahead}</small>}</button>
+        <select id="task" className="grow-little" aria-label={t("Task")} value={task.id} onChange={(e) => onPick(Number(e.target.value))}>{tasks.map((item) => <option key={item.id} value={item.id}>{titleOf(item)}</option>)}</select>
+        <button className="icon" title={t("New task")} aria-label={t("New task")} onClick={onNew}><Icon name="plus" /></button>
+        <button className="branch" title={task.in_place ? t("Folder branch") : t("Task branch")} onClick={() => task.in_place ? setDialog("branches") : setBottom("git")}><Icon name="branch" /><span>{task.branch}</span>{task.repository && task.repository.behind > 0 && <small>↓{task.repository.behind}</small>}{task.repository && task.repository.ahead > 0 && <small>↑{task.repository.ahead}</small>}</button>
         <span className="grow" />
-        {working && <span className="pulse">{task.approvals.length ? "L'agente aspetta te" : "Agente al lavoro"}</span>}
-        <select id="run-config" aria-label="Configurazione di avvio" title={config?.command} value={config?.name ?? ""} onChange={(e) => { if (e.target.value === "\n") setDialog("configs"); else setPicked(e.target.value); }}>
-          {!config && <option value="">Nessuna configurazione</option>}{project.run_configs.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}<option value={"\n"}>Modifica configurazioni…</option></select>
-        <button className="icon go" title={`Esegui (${keys("⇧F10")})`} aria-label="Esegui" disabled={busy} onClick={() => start()}><Icon name="play" /></button>
-        <button className="icon go" title={debuggable(config) ? `Debug (${keys("⇧F9")})` : "Il debug c'è per Python, Node e Java"} aria-label="Debug" disabled={busy || debugging || !debuggable(config)} onClick={() => act("launch")}><Icon name="bug" /></button>
-        <button className="icon halt" title={`Ferma (${keys("⌘F2")})`} aria-label="Ferma" disabled={!debugging} onClick={() => act("stop")}><Icon name="stop" /></button>
+        {working && <span className="pulse">{task.approvals.length ? t("The agent is waiting for you") : t("Agent working")}</span>}
+        <select id="run-config" aria-label={t("Run configuration")} title={config?.command} value={config?.name ?? ""} onChange={(e) => { if (e.target.value === "\n") setDialog("configs"); else setPicked(e.target.value); }}>
+          {!config && <option value="">{t("No configurations")}</option>}{project.run_configs.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}<option value={"\n"}>{t("Edit configurations…")}</option></select>
+        <button className="icon go" title={t("Run ({0})", keys("⇧F10"))} aria-label={t("Run")} disabled={busy} onClick={() => start()}><Icon name="play" /></button>
+        <button className="icon go" title={debuggable(config) ? t("Debug ({0})", keys("⇧F9")) : t("Debugging is available for Python, Node and Java")} aria-label={t("Debug")} disabled={busy || debugging || !debuggable(config)} onClick={() => act("launch")}><Icon name="bug" /></button>
+        <button className="icon halt" title={t("Stop ({0})", keys("⌘F2"))} aria-label={t("Stop")} disabled={!debugging} onClick={() => act("stop")}><Icon name="stop" /></button>
         {menu(<>
-          <button onClick={() => setDialog("quick")}>Vai al file <kbd>{keys("⇧⇧")}</kbd></button><button onClick={() => setDialog("manage")}>Comandi manage.py <kbd>{keys("⌥⌘R")}</kbd></button><button onClick={() => setBottom("http")}>Client HTTP</button><button onClick={() => setDialog("deleted")}>File eliminati di recente</button>
-          {system?.ide && <button onClick={() => run(() => api(`tasks/${task.id}/open-ide/`, "POST"))}>Apri nell'IDE esterno</button>}<button onClick={() => setDialog("delete")}>{task.in_place ? "Chiudi la cartella" : "Elimina il task"}</button></>)}
+          <button onClick={() => setDialog("quick")}>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></button><button onClick={() => setDialog("manage")}>{t("manage.py commands")} <kbd>{keys("⌥⌘R")}</kbd></button><button onClick={() => setBottom("http")}>{t("HTTP client")}</button><button onClick={() => setDialog("deleted")}>{t("Recently deleted files")}</button>
+          {system?.ide && <button onClick={() => run(() => api(`tasks/${task.id}/open-ide/`, "POST"))}>{t("Open in external IDE")}</button>}<button onClick={() => setDialog("delete")}>{task.in_place ? t("Close folder") : t("Delete task")}</button></>)}
       </header>
       {notice}
       {task.in_place && <Unfinished task={task} onOpen={(path) => go(path)} onAct={git} onAsk={askFor} />}
       <div className="work">
-        <nav className="stripe" aria-label="Finestre">{stripe(LEFT, left, setLeft, (key) => key === "commit" ? changes.length : key === "tasks" ? tasks.filter((t) => t.state === "approval").length : 0)}<span className="grow" />{stripe(BOTTOM, bottom, setBottom, (key) => key === "checks" ? task.gate.checks.failed : 0)}</nav>
+        <nav className="stripe" aria-label={t("Windows")}>{stripe(LEFT, left, setLeft, (key) => key === "commit" ? changes.length : key === "tasks" ? tasks.filter((t) => t.state === "approval").length : 0)}<span className="grow" />{stripe(BOTTOM, bottom, setBottom, (key) => key === "checks" ? task.gate.checks.failed : 0)}</nav>
         <div className="center">
           <div className={`upper ${wide ? "talking" : ""}`}>
             {left && <><div className="side" style={{ width: size.left }}><Window title={left === "files" ? project.name : TITLES[left]} onHide={() => setLeft(null)}>
@@ -532,16 +533,16 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest({ ...request, method, url: `${request.url.match(/^https?:\/\/[^/]+/)?.[0] ?? "http://localhost:8001"}${item.route}` }); setBottom("http"); }} />}
             </Window></div><Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, left: Math.min(Math.max(old.left + d, 180), 700) }))} /></>}
             <main className="editors">
-              <Tabs label="File aperti" className="file-tabs" items={open.tabs} active={open.active} title={(path) => path} onPick={(path) => { open.setActive(path); setTarget(null); }} onClose={(path) => open.close(path)}>{(path) => { const b = open.buffers.get(path); return <>
-                <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title="Salvataggio in corso" />}</>; }}</Tabs>
+              <Tabs label={t("Open files")} className="file-tabs" items={open.tabs} active={open.active} title={(path) => path} onPick={(path) => { open.setActive(path); setTarget(null); }} onClose={(path) => open.close(path)}>{(path) => { const b = open.buffers.get(path); return <>
+                <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title={t("Saving")} />}</>; }}</Tabs>
               {buffer && !buffer.error && <div className="crumbs"><span className="grow">{open.active.split("/").join(" › ")}</span>
-                {(buffer.uses.length > 0 || buffer.usedBy.length > 0) && <details className="related"><summary>Moduli collegati</summary><div className="menu">
-                  {buffer.uses.length > 0 && <b>Usa</b>}{buffer.uses.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}{buffer.usedBy.length > 0 && <b>Usato da</b>}{buffer.usedBy.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}</div></details>}
-                {kind === "text" && (["code", "split", "preview"] as const).map((item) => <button key={item} className="text" aria-pressed={look === item} onClick={() => setViews({ ...views, [open.active]: item })}>{{ code: "Codice", split: "Affiancati", preview: "Anteprima" }[item]}</button>)}
-                <button className="text" onClick={ask} title={keys("⌥↩")}>Chiedi all'agente</button>
-                {!buffer.deleted && kind !== "media" && <button className="text" title="Chi ha scritto ogni riga" aria-pressed={annotated === open.active} onClick={() => showAuthors(open.active)}>Autori</button>}
-                {!buffer.deleted && kind !== "media" && <button className="text" aria-pressed={buffer.diff} onClick={() => open.toggleDiff(open.active)}>Differenze</button>}</div>}
-              {buffer?.conflict && <div className="notice bad"><span className="grow">Il file è cambiato su disco mentre lo modificavi.</span><button onClick={() => run(() => open.resolve(open.active, false))}>Ricarica dal disco</button><button onClick={() => run(() => open.resolve(open.active, true))}>Tieni la mia versione</button></div>}
+                {(buffer.uses.length > 0 || buffer.usedBy.length > 0) && <details className="related"><summary>{t("Linked modules")}</summary><div className="menu">
+                  {buffer.uses.length > 0 && <b>{t("Uses")}</b>}{buffer.uses.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}{buffer.usedBy.length > 0 && <b>{t("Used by")}</b>}{buffer.usedBy.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}</div></details>}
+                {kind === "text" && (["code", "split", "preview"] as const).map((item) => <button key={item} className="text" aria-pressed={look === item} onClick={() => setViews({ ...views, [open.active]: item })}>{{ code: t("Code"), split: t("Split"), preview: t("Preview") }[item]}</button>)}
+                <button className="text" onClick={ask} title={keys("⌥↩")}>{t("Ask the agent")}</button>
+                {!buffer.deleted && kind !== "media" && <button className="text" title={t("Who wrote each line")} aria-pressed={annotated === open.active} onClick={() => showAuthors(open.active)}>{t("Authors")}</button>}
+                {!buffer.deleted && kind !== "media" && <button className="text" aria-pressed={buffer.diff} onClick={() => open.toggleDiff(open.active)}>{t("Differences")}</button>}</div>}
+              {buffer?.conflict && <div className="notice bad"><span className="grow">{t("The file changed on disk while you were editing it.")}</span><button onClick={() => run(() => open.resolve(open.active, false))}>{t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(open.active, true))}>{t("Keep my version")}</button></div>}
               {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}
               {buffer?.error && <p className="empty">{buffer.error}</p>}
               <div className="panes">
@@ -554,13 +555,13 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
                   handle={(handle) => { if (handle) handles.current.set(path, handle); else handles.current.delete(path); }} />) : null; })}
               {buffer && !buffer.error && !buffer.deleted && look !== "code" && <Preview key={open.active} taskId={task.id} path={open.active} text={buffer.text} version={task.gate.tree} dark={dark} onOpen={(path) => go(path)} />}
               </div>
-              {!open.tabs.length && <div className="hints"><p>Vai al file <kbd>{keys("⇧⇧")}</kbd></p><p>Cerca nei file <kbd>{keys("⇧⌘F")}</kbd></p><p>Commit <kbd>{keys("⌘K")}</kbd></p><p>Agente <kbd>{keys("⌘3")}</kbd></p><p>Terminale <kbd>{keys("⌥F12")}</kbd></p><p className="muted">Doppio clic su un file per aprirlo</p></div>}
+              {!open.tabs.length && <div className="hints"><p>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></p><p>{t("Find in files")} <kbd>{keys("⇧⌘F")}</kbd></p><p>{t("Commit")} <kbd>{keys("⌘K")}</kbd></p><p>{t("Agent")} <kbd>{keys("⌘3")}</kbd></p><p>{t("Terminal")} <kbd>{keys("⌥F12")}</kbd></p><p className="muted">{t("Double-click a file to open it")}</p></div>}
             </main>
-            {right && <>{!wide && <Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, right: Math.min(Math.max(old.right - d, 260), 900) }))} />}<div className="side" style={{ width: size.right }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right" extra={right === "agent" && <button className="icon expand" title={wide ? "Riporta di lato" : "Allarga"} aria-label="Allarga la conversazione" aria-pressed={wide} onClick={() => setWide(!wide)}><Icon name="expand" /></button>}>
+            {right && <>{!wide && <Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, right: Math.min(Math.max(old.right - d, 260), 900) }))} />}<div className="side" style={{ width: size.right }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right" extra={right === "agent" && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => setWide(!wide)}><Icon name="expand" /></button>}>
               {right === "agent" ? <div className="window-body"><Conversation controls={<>
-                <select id="quick-actions" aria-label="Azioni rapide" title="Azioni rapide" value="" onChange={(e) => quick(e.target.value)}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>
-                <select id="task-mode" aria-label="Permessi" title="Permessi" value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
-                <select id="task-provider" aria-label="Chi lavora" title="Chi lavora" value={task.provider} disabled={busy} onChange={(e) => update({ provider: Number(e.target.value) })}>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+                <select id="quick-actions" aria-label={t("Quick actions")} title={t("Quick actions")} value="" onChange={(e) => quick(e.target.value)}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>
+                <select id="task-mode" aria-label={t("Permissions")} title={t("Permissions")} value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
+                <select id="task-provider" aria-label={t("Who does the work")} title={t("Who does the work")} value={task.provider} disabled={busy} onChange={(e) => update({ provider: Number(e.target.value) })}>{providers.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}</select>
                 <TaskModel key={`${task.provider}-${task.model}`} task={task} provider={provider} onSave={(model) => update({ model })} /></>} task={task} text={message} setText={setMessage} /></div> : right === "spec" ? <div className="window-body"><SpecKit task={task} onOpen={(path) => go(path)} onNew={onNew} /></div>
                 : right === "plan" ? <div className="window-body"><Plan key={task.plan_state} task={task} dark={dark} onOpen={(path) => go(path)} /></div> : <div className="window-body"><Agents task={task} available={agents} /></div>}
             </Window></div></>}
@@ -578,12 +579,12 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             {bottom === "http" && <div className="window-body"><HttpClient taskId={task.id} draft={request} setDraft={setRequest} /></div>}
           </Window></div></>}
         </div>
-        <nav className="stripe" aria-label="Finestre dell'agente">{stripe(RIGHT, right, setRight, (key) => key === "agent" ? task.approvals.length : key === "spec" ? 0 : key === "plan" ? (task.plan_state === "draft" ? 1 : 0) : task.agents.filter((a) => a.status === "running").length)}</nav>
+        <nav className="stripe" aria-label={t("Agent windows")}>{stripe(RIGHT, right, setRight, (key) => key === "agent" ? task.approvals.length : key === "spec" ? 0 : key === "plan" ? (task.plan_state === "draft" ? 1 : 0) : task.agents.filter((a) => a.status === "running").length)}</nav>
       </div>
       <footer className="status">
-        <button onClick={() => task.in_place ? setDialog("branches") : setLeft("commit")} title="Branch">{task.branch}</button>
+        <button onClick={() => task.in_place ? setDialog("branches") : setLeft("commit")} title={t("Branch")}>{task.branch}</button>
         <button className={["passed", "none"].includes(task.gate.checks.state) ? "" : "warn"} onClick={() => setBottom("checks")}>{checkText(task.gate.checks)}</button><span className="grow" />
-        {open.unsaved && <span>Salvo…</span>}<button className="wide" title="Interprete del progetto" onClick={onProject}>{project.interpreter === LOCAL ? "Python locale" : project.interpreter.replace(/^compose:/, "Compose: ").replace(/^image:/, "Docker: ")}</button>{buffer && <span>{cursor.line}:{cursor.column}</span>}<span className="wide">UTF-8</span><span>{online ? `Sessioni su ${system?.host ?? "…"}` : "Connessione persa. Riprovo…"}</span>
+        {open.unsaved && <span>{t("Saving…")}</span>}<button className="wide" title={t("Project interpreter")} onClick={onProject}>{project.interpreter === LOCAL ? t("Local Python") : project.interpreter.replace(/^compose:/, t("Compose: ")).replace(/^image:/, t("Docker: "))}</button>{buffer && <span>{cursor.line}:{cursor.column}</span>}<span className="wide">{t("UTF-8")}</span><span>{online ? t("Sessions on {0}", system?.host ?? "…") : t("Connection lost. Retrying…")}</span>
       </footer>
       {refactoring && <RefactorDialog taskId={task.id} {...refactoring} files={files} onClose={() => setRefactoring(null)} onDone={async (text) => { setRefactoring(null); await run(onRefresh, text); }} />}
       {menuAt && <ContextMenu at={menuAt} items={menuAt.items} onClose={closeMenu} />}
@@ -592,19 +593,19 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {dialog === "branches" && task.in_place && <Branches task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
       {dialog === "quick" && <QuickOpen files={files} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
       {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
-      {dialog === "keys" && <Dialog title="Scorciatoie da tastiera" onClose={() => setDialog(null)}><ul className="keys">{commands.map((item) => <li key={`${item.menu}-${item.label}`}><span>{item.label}</span><kbd>{keys(item.keys!)}</kbd></li>)}</ul>{!MAC && <p className="muted">Nel terminale Ctrl con una lettera resta alla shell: per usare queste scorciatoie torna prima nell'editor.</p>}</Dialog>}
+      {dialog === "keys" && <Dialog title={t("Keyboard shortcuts")} onClose={() => setDialog(null)}><ul className="keys">{commands.map((item) => <li key={`${item.menu}-${item.label}`}><span>{item.label}</span><kbd>{keys(item.keys!)}</kbd></li>)}</ul>{!MAC && <p className="muted">{t("In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.")}</p>}</Dialog>}
       {dialog === "manage" && <ManageDialog taskId={task.id} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={() => setDialog(null)} />}
-      {dialog === "delete" && <Confirm title={task.in_place ? "Chiudere la cartella?" : "Eliminare il task?"} action={task.in_place ? "Chiudi la cartella" : "Elimina il task"} onClose={() => setDialog(null)} text={task.in_place ? "Si perde la conversazione con l'agente. I tuoi file e i tuoi branch restano come sono." : `Si perdono la conversazione e le modifiche non committate.${task.gate.committed || task.commit_sha ? ` Il branch ${task.branch} con i suoi commit resta nel repository.` : ""}`}
-        onYes={() => run(() => api(`tasks/${task.id}/`, "DELETE"), "Task eliminato.").then((ok) => { setDialog(null); if (ok) onPick(null); })} />}
-      {fileDialog?.action === "delete" && <Confirm title="Eliminare il file?" text={fileDialog.path} action="Elimina" onYes={applyFile} onClose={() => setFileDialog(null)} />}
-      {fileDialog?.action === "rollback" && <Confirm title="Annullare le modifiche?" text={`${fileDialog.path} torna com'era nell'ultimo commit. Se è un file nuovo viene eliminato.`} action="Annulla le modifiche" onYes={applyFile} onClose={() => setFileDialog(null)} />}
-      {fileDialog && ["create", "rename"].includes(fileDialog.action) && <Dialog title={fileDialog.action === "create" ? "Nuovo file" : "Rinomina o sposta"} onClose={() => setFileDialog(null)}>
-        <form onSubmit={(e) => { e.preventDefault(); applyFile(); }}><Field label="Percorso nel progetto"><input id="file-path" className="mono" autoFocus required value={fileDialog.to} onChange={(e) => setFileDialog({ ...fileDialog, to: e.target.value })} /></Field>{fileDialog.action === "rename" && refactorings(fileDialog.path).length > 1 && <label className="check"><input type="checkbox" checked={fixImports} onChange={(e) => setFixImports(e.target.checked)} /> Correggi gli import negli altri file</label>}<button className="primary" disabled={busy}>{fileDialog.action === "create" ? "Crea" : "Rinomina"}</button></form></Dialog>}
+      {dialog === "delete" && <Confirm title={task.in_place ? t("Close the folder?") : t("Delete the task?")} action={task.in_place ? t("Close folder") : t("Delete task")} onClose={() => setDialog(null)} text={task.in_place ? t("The conversation with the agent will be lost. Your files and branches stay as they are.") : t("The conversation and the uncommitted changes will be lost.{0}", task.gate.committed || task.commit_sha ? t(" The branch {0} stays in the repository with its commits.", task.branch) : "")}
+        onYes={() => run(() => api(`tasks/${task.id}/`, "DELETE"), t("Task deleted.")).then((ok) => { setDialog(null); if (ok) onPick(null); })} />}
+      {fileDialog?.action === "delete" && <Confirm title={t("Delete the file?")} text={fileDialog.path} action={t("Delete")} onYes={applyFile} onClose={() => setFileDialog(null)} />}
+      {fileDialog?.action === "rollback" && <Confirm title={t("Discard the changes?")} text={t("{0} goes back to how it was in the last commit. If it is a new file, it is deleted.", fileDialog.path)} action={t("Discard changes")} onYes={applyFile} onClose={() => setFileDialog(null)} />}
+      {fileDialog && ["create", "rename"].includes(fileDialog.action) && <Dialog title={fileDialog.action === "create" ? t("New file") : t("Rename or move")} onClose={() => setFileDialog(null)}>
+        <form onSubmit={(e) => { e.preventDefault(); applyFile(); }}><Field label={t("Path in the project")}><input id="file-path" className="mono" autoFocus required value={fileDialog.to} onChange={(e) => setFileDialog({ ...fileDialog, to: e.target.value })} /></Field>{fileDialog.action === "rename" && refactorings(fileDialog.path).length > 1 && <label className="check"><input type="checkbox" checked={fixImports} onChange={(e) => setFixImports(e.target.checked)} /> {t("Fix imports in other files")}</label>}<button className="primary" disabled={busy}>{fileDialog.action === "create" ? t("Create") : t("Rename")}</button></form></Dialog>}
     </div>
   );
 }
 
 function TaskModel({ task, provider, onSave }: { task: Task; provider?: Provider; onSave: (model: string) => void }) {
   const [model, setModel] = useState(task.model);
-  return <span className="model" onBlur={() => { if (model !== task.model) onSave(model); }}><ModelInput id="task-model" label="Modello" provider={provider} value={model} onChange={setModel} /></span>;
+  return <span className="model" onBlur={() => { if (model !== task.model) onSave(model); }}><ModelInput id="task-model" label={t("Model")} provider={provider} value={model} onChange={setModel} /></span>;
 }
