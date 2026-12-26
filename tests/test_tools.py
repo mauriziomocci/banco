@@ -187,6 +187,12 @@ def live(client) -> WebsocketCommunicator:
     return socket
 
 
+@pytest.fixture(autouse=True)
+def plain_shell(monkeypatch) -> None:
+    """The shell of who runs the tests may take many seconds to read its own settings."""
+    monkeypatch.setenv("SHELL", "/bin/sh")
+
+
 @pytest.fixture
 def browser(client, django_user_model):
     client.force_login(django_user_model.objects.create_user("t", password="x"))
@@ -203,7 +209,7 @@ async def test_terminal_survives_a_closed_tab(task, browser) -> None:
     async def read_until(socket, text: str) -> str:
         seen = ""
         while text not in seen:
-            seen += (await socket.receive_json_from(timeout=10)).get("data", "")
+            seen += (await socket.receive_json_from(timeout=30)).get("data", "")
         return seen
 
     first = await connect()
@@ -227,7 +233,7 @@ async def test_several_terminals_are_independent(task, browser) -> None:
         )
 
     async def until(check) -> dict:
-        while not check(event := await socket.receive_json_from(timeout=10)):
+        while not check(event := await socket.receive_json_from(timeout=30)):
             pass
         return event
 
@@ -258,7 +264,7 @@ async def test_the_end_of_a_session_closes_its_shells(
     assert (await socket.connect())[0]
     shell = {"task": task.pk, "name": "Terminale 1"}
     await socket.send_json_to(shell | {"type": "terminal.open"})
-    while (await socket.receive_json_from(timeout=10))["type"] != "terminal_replay":
+    while (await socket.receive_json_from(timeout=30))["type"] != "terminal_replay":
         pass
     if way == "logout":
         assert (await sync_to_async(browser.delete)("/api/auth/")).status_code == 204
@@ -286,7 +292,7 @@ async def test_a_check_that_fails_closes_the_shell_too(task, browser, monkeypatc
     assert (await socket.connect())[0]
     shell = {"task": task.pk, "name": "Terminale 1"}
     await socket.send_json_to(shell | {"type": "terminal.open"})
-    while (await socket.receive_json_from(timeout=10))["type"] != "terminal_replay":
+    while (await socket.receive_json_from(timeout=30))["type"] != "terminal_replay":
         pass
     monkeypatch.setattr("workbench.consumers.signed_in", locked)
     while (event := await socket.receive_output(timeout=5))["type"] != "websocket.close":
