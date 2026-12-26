@@ -2,6 +2,7 @@ import { language, t } from "./i18n";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf } from "./api";
 import { FileIcon, Icon } from "./icons";
+import { keys } from "./keys";
 import { Confirm, Rich, useAction, useStored } from "./ui";
 
 export const submitKey = (action: () => void) => (event: KeyboardEvent) => {
@@ -79,9 +80,10 @@ function Request({ approval }: { approval: Approval }) {
 
 function Tools({ items }: { items: Message[] }) {
   const last = items[items.length - 1];
+  const said = `${last.author && `${last.author}: `}${last.text}`;
   return (
     <details className="tools">
-      <summary>{last.author && `${last.author}: `}{last.text}{items.length > 1 && <span>{t(" and {0} more operations", items.length - 1)}</span>}</summary>
+      <summary><span>{items.length > 1 ? t("{0} operations, the last one: {1}", items.length, said) : said}</span><Icon name="chevron" /></summary>
       <ol>{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{item.text}</li>)}</ol>
     </details>
   );
@@ -106,10 +108,18 @@ function useFollow(task: Task) {
     seen.current = task.messages.length;
     if (atEnd.current || mine) goDown(); else if (arrived.length || task.approvals.length) setFresh(true);
   }, [task.messages.length, task.approvals.length]);
+  useEffect(() => {
+    const watch = new ResizeObserver(() => { if (atEnd.current) goDown(); });
+    watch.observe(talk.current!);
+    watch.observe(talk.current!.parentElement!);
+    return () => watch.disconnect();
+  }, []);
   return { talk, fresh, goDown };
 }
 
-export function Conversation({ task, text, setText, controls }: { task: Task; text: string; setText: (text: string) => void; controls: ReactNode }) {
+export function Conversation({ task, text, setText, start, quick, controls }: {
+  task: Task; text: string; setText: (text: string | ((old: string) => string)) => void; start: ReactNode; quick: ReactNode; controls: ReactNode;
+}) {
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState<Message | null>(null);
   const { talk, fresh, goDown } = useFollow(task);
@@ -121,15 +131,18 @@ export function Conversation({ task, text, setText, controls }: { task: Task; te
   }
   const working = task.status === "working" || task.status === "queued";
   const send = async () => {
-    if (text.trim() && await run(() => api(`tasks/${task.id}/messages/`, "POST", { text }))) setText("");
+    if (busy || !text.trim()) return;
+    setText(""); // At once: what is written meanwhile is the next message.
+    if (!await run(() => api(`tasks/${task.id}/messages/`, "POST", { text }))) setText((later) => later ? `${text}\n\n${later}` : text);
   };
   return (
     <div className="talk" ref={talk}>
+      {!task.messages.length && start}
       {groups.map((group) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} /> : (
         <article key={group[0].id} className={group[0].role}>
-          <header><h3>{group[0].role === "user" ? t("You") : group[0].author || t("Agent")}</h3>
-            {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>{t("Restore to before")}</button>}</header>
+          <h3 className={group[0].role === "user" || !group[0].author ? "said" : ""}>{group[0].role === "user" ? t("You") : group[0].author || t("Agent")}</h3>
           {group[0].role === "user" ? <p className="plain">{group[0].text}</p> : <Rich text={group[0].text} />}
+          {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>{t("Restore to before")}</button>}
         </article>
       ))}
       {task.approvals.map((approval) => <Request key={approval.id} approval={approval} />)}
@@ -141,13 +154,14 @@ export function Conversation({ task, text, setText, controls }: { task: Task; te
       <div className="composer">
         {fresh && <button className="fresh" onClick={goDown}>{t("New messages")}</button>}
         {!working && task.queued > 0 && <p className="warn">{task.queued === 1 ? t("One message is still waiting: it goes before the next one you send.") : t("{0} messages are still waiting: they go before the next one you send.", task.queued)}</p>}
-        <p className="place">{task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in the task copy")}</p>
+        <div className="box">
         <textarea id="message" aria-label={t("New instruction")} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
-          placeholder={working ? t("It will be read at the end of the current turn") : t("New instruction")} />
-        <div className="row controls">{controls}<span className="grow" />
+          placeholder={working ? t("It will be read at the end of the current turn") : t("Say what to do. {0} to send", keys("⌘↩"))} />
+        <div className="row">{quick}<span className="grow" />
           {working && <button disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/stop/`, "POST"))}>{t("Stop")}</button>}
           <button className="primary" disabled={busy || !text.trim()} onClick={send}>{working ? t("Add to queue") : t("Send")}</button>
-        </div>
+        </div></div>
+        <div className="row controls"><p className="place">{task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in the task copy")}</p>{controls}</div>
       </div>
       {undoing && <Confirm title={t("Go back to before this point?")} action={t("Restore files")} onClose={() => setUndoing(null)}
         text={t("The task's files go back to how they were. The conversation and the commits stay, and you can undo this restore too.")}

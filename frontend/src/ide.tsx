@@ -165,14 +165,24 @@ function Window({ title, onHide, children, extra, className = "" }: { title: str
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 /** The edge of a window: drag it, move it with the arrows, double click for the size it had at first. */
-function Splitter({ axis, label, size, first, min, max, before = false, onSize }: {
-  axis: "x" | "y"; label: string; size: number; first: number; min: number; max: number; before?: boolean; onSize: (size: number) => void;
+function Splitter({ axis, label, min, max, before = false, onSize, onReset }: {
+  axis: "x" | "y"; label: string; min: number; max: number; before?: boolean; onSize: (size: number) => void; onReset: () => void;
 }) {
+  const edge = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState(min);
   const side = before ? -1 : 1; // An edge that comes before its window makes it larger by going back.
-  const move = (by: number) => onSize(clamp(size + side * by, min, max));
+  // The size on the screen: the one stored may not fit, or not be there.
+  const pane = () => edge.current![before ? "nextElementSibling" : "previousElementSibling"] as HTMLElement;
+  const measure = () => axis === "x" ? pane().offsetWidth : pane().offsetHeight;
+  useEffect(() => {
+    const watch = new ResizeObserver(() => setSize(measure()));
+    watch.observe(pane());
+    return () => watch.disconnect();
+  }, []);
+  const move = (from: number, by: number) => onSize(clamp(from + side * by, min, max));
   const down = (event: ReactPointerEvent) => {
-    const from = axis === "x" ? event.clientX : event.clientY;
-    const drag = (e: PointerEvent) => move((axis === "x" ? e.clientX : e.clientY) - from);
+    const from = measure(), start = axis === "x" ? event.clientX : event.clientY;
+    const drag = (e: PointerEvent) => move(from, (axis === "x" ? e.clientX : e.clientY) - start);
     const up = () => { window.removeEventListener("pointermove", drag); window.removeEventListener("pointerup", up); document.body.classList.remove("dragging"); };
     document.body.classList.add("dragging");
     window.addEventListener("pointermove", drag);
@@ -180,10 +190,10 @@ function Splitter({ axis, label, size, first, min, max, before = false, onSize }
   };
   const press = (event: ReactKeyboardEvent) => {
     const by = { x: { ArrowLeft: -24, ArrowRight: 24 }, y: { ArrowUp: -24, ArrowDown: 24 } }[axis][event.key as never] as number | undefined;
-    if (by) { event.preventDefault(); move(by); }
+    if (by) { event.preventDefault(); move(measure(), by); }
   };
-  return <div className={`splitter ${axis}`} role="separator" tabIndex={0} aria-label={label} title={label} aria-orientation={axis === "x" ? "vertical" : "horizontal"}
-    aria-valuenow={Math.round(size)} aria-valuemin={min} aria-valuemax={Math.round(max)} onPointerDown={down} onKeyDown={press} onDoubleClick={() => onSize(first)} />;
+  return <div ref={edge} className={`splitter ${axis}`} role="separator" tabIndex={0} aria-label={label} title={label} aria-orientation={axis === "x" ? "vertical" : "horizontal"}
+    aria-valuenow={size} aria-valuemin={min} aria-valuemax={Math.round(max)} onPointerDown={down} onKeyDown={press} onDoubleClick={onReset} />;
 }
 
 const SIZES = { left: 280, right: 380, bottom: 280 };
@@ -229,9 +239,9 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [left, setLeft] = useStored<Left | null>("banco-left", "files");
   const [right, setRight] = useStored<Right | null>("banco-right", "agent");
   const [bottom, setBottom] = useStored<Bottom | null>("banco-bottom", null);
-  // The conversation in the place of the editor. A task starts there, a folder starts from its files.
-  const [wide, setWide] = useStored(`banco-wide-${task.id}`, !task.in_place);
-  useEffect(() => { if (right !== "agent") setWide(false); }, [right]);
+  // How wide the conversation was made by hand; until then the style sheet shares the room with the editor.
+  const [talkWidth, setTalkWidth] = useStored<number | null>("banco-talk-width", null);
+  const [wide, setWide] = useStored(`banco-wide-${task.id}`, false);
   const [size, setSize] = useStored("banco-size", SIZES);
   const leftTitle = !left ? "" : left !== "files" ? TITLES[left] : task.in_place ? project.name : t("Task copy");
   const diff = useResource<DiffFile[]>(`tasks/${task.id}/diff/`, () => false);
@@ -260,6 +270,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const debugging = view ? ["starting", "running", "stopped"].includes(view.state) : false;
   const status = useMemo(() => new Map(changes.map((item) => [item.path, item.status])), [changes]);
   const files = listing.data ?? [];
+  // The conversation in the place of the editor: asked for, or because there is nothing to edit.
+  const alone = right === "agent" && (wide || !open.tabs.length);
   useEffect(() => { void diff.reload(); void listing.reload(); }, [task.gate.tree, task.base_commit]);
   useEffect(() => { if (task.approvals.length) setRight("agent"); }, [task.approvals.length]);
   useEffect(() => { if (task.plan_state === "draft" && task.plan) setRight("plan"); }, [task.plan_state, task.plan]);
@@ -289,7 +301,10 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     }
   };
   const git: GitAction = (action, values = {}, done) => run(async () => { const failure = await gitAction("git", { action, ...values }); if (failure) throw new Error(failure); }, done);
-  const askFor = (text: string) => { setMessage(text); setRight("agent"); setTimeout(() => document.getElementById("message")?.focus(), 60); };
+  const askFor = (text: string) => {
+    setMessage((old) => old ? `${old}\n\n${text}` : text); setRight("agent");
+    setTimeout(() => { const box = document.getElementById("message") as HTMLTextAreaElement | null; box?.focus(); box?.setSelectionRange(box.value.length, box.value.length); }, 60);
+  };
 
   // --- debugger
   const [picked, setPicked] = useStored(`banco-run-${project.id}`, "");
@@ -335,14 +350,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const selected = handles.current.get(open.active)?.selection();
     if (!open.active || !selected) return;
     const where = selected.from === selected.to ? `${open.active}:${selected.from}` : `${open.active}:${selected.from}-${selected.to}`;
-    setMessage((old) => t("{0}In {1}{2}\n", old ? `${old}\n\n` : "", where, selected.text.trim() ? `\n\`\`\`\n${selected.text}\n\`\`\`` : ""));
-    setRight("agent");
-    setTimeout(() => { const box = document.getElementById("message") as HTMLTextAreaElement | null; box?.focus(); box?.setSelectionRange(box.value.length, box.value.length); }, 60);
-  };
-
-  const quick = (template: string) => {
-    setMessage(template.replaceAll("{file}", open.active || t("the project")));
-    setTimeout(() => document.getElementById("message")?.focus(), 60);
+    askFor(t("{0}In {1}{2}\n", "", where, selected.text.trim() ? `\n\`\`\`\n${selected.text}\n\`\`\`` : ""));
   };
 
   // --- shortcuts, the ones PyCharm users have in their fingers
@@ -462,7 +470,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const orphans = buffer?.diff ? task.comments.filter((c) => c.path === open.active && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
 
   // --- the menus: everything that the windows and the shortcuts can do, in one place
-  const text = !wide && !!buffer && !buffer.error && kind !== "media"; // what works on a file needs to see it
+  const text = !alone && !!buffer && !buffer.error && kind !== "media"; // what works on a file needs to see it
   const writable = text && !working && !buffer?.deleted;
   const edit = (action: EditAction) => () => void run(async () => { await handles.current.get(open.active)?.edit(action); });
   const pane = (key: Bottom, label: string, keys?: string) => ({ label, keys, on: bottom === key, run: () => toggle(bottom, setBottom, key) });
@@ -471,7 +479,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const menus: Menu[] = [
     { title: t("File"), items: [
       { label: t("Add project…"), run: general.project }, { label: t("New file…"), off: working, run: () => fileAction("create", open.active.split("/").slice(0, -1).concat("").join("/")) }, { label: t("New task…"), run: onNew }, "-",
-      { label: t("Local file history"), off: !text, run: () => fileAction("local", open.active) }, { label: t("Recently deleted files"), run: () => setDialog("deleted") }, { label: t("Close tab"), keys: "⌘W", off: !open.active || wide, run: () => open.close(open.active) }, { label: t("Close all tabs"), off: !open.tabs.length, run: () => open.tabs.forEach((path) => open.close(path)) }, "-",
+      { label: t("Local file history"), off: !text, run: () => fileAction("local", open.active) }, { label: t("Recently deleted files"), run: () => setDialog("deleted") }, { label: t("Close tab"), keys: "⌘W", off: !open.active || alone, run: () => open.close(open.active) }, { label: t("Close all tabs"), off: !open.tabs.length, run: () => open.tabs.forEach((path) => open.close(path)) }, "-",
       { label: t("Project settings…"), run: general.settings }, { label: t("Model connections…"), run: general.models }, ...(system?.ide ? [{ label: t("Open in external IDE"), run: () => void run(() => api(`tasks/${task.id}/open-ide/`, "POST")) }] : []), "-",
       { label: task.in_place ? t("Close folder…") : t("Delete task…"), run: () => setDialog("delete") }, { label: t("Sign out"), run: general.logout }] },
     { title: t("Edit|menu"), items: [
@@ -480,7 +488,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       { label: t("Find and replace in file"), keys: "⌘F", off: !text, run: edit("find") }, { label: t("Find in files"), keys: "⇧⌘F", run: () => setLeft("search") }] },
     { title: t("View"), items: [
       { label: t("Project"), keys: "⌘1", on: left === "files", run: () => toggle(left, setLeft, "files") }, { label: t("Commit"), keys: "⌘K", on: left === "commit", run: () => toggle(left, setLeft, "commit") }, { label: t("Task"), keys: "⌘2", on: left === "tasks", run: () => toggle(left, setLeft, "tasks") }, { label: t("Endpoints"), on: left === "endpoints", run: () => toggle(left, setLeft, "endpoints") }, "-",
-      { label: t("Agent"), keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: t("Expand the conversation"), on: wide, run: () => { setRight("agent"); setWide(!wide); } }, { label: t("Spec Kit"), keys: "⌘4", on: right === "spec", run: () => toggle(right, setRight, "spec") }, { label: t("Plan"), on: right === "plan", run: () => toggle(right, setRight, "plan") }, { label: t("Subagents"), on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
+      { label: t("Agent"), keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: t("Expand the conversation"), on: wide, off: !open.tabs.length, run: () => { setRight("agent"); setWide(!wide); } }, { label: t("Spec Kit"), keys: "⌘4", on: right === "spec", run: () => toggle(right, setRight, "spec") }, { label: t("Plan"), on: right === "plan", run: () => toggle(right, setRight, "plan") }, { label: t("Subagents"), on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
       pane("terminal", t("Terminal"), "⌥F12"), pane("git", t("Git"), "⌘9"), pane("debug", t("Debug"), "⌘5"), pane("checks", t("Checks")), pane("evidence", t("Evidence")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes")), "-",
       { label: t("Hide all windows"), keys: "⇧⌘F12", run: () => { setLeft(null); setRight(null); setBottom(null); } }, { label: dark ? t("Light theme") : t("Dark theme"), run: general.theme }] },
     { title: t("Navigate"), items: [
@@ -505,6 +513,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   ];
   const commands = menus.flatMap((menu) => menu.items.flatMap((item) => item === "-" || !item.keys ? [] : [{ menu: menu.title, ...item }]));
 
+  const hints = <div className="hints"><p>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></p><p>{t("Find in files")} <kbd>{keys("⇧⌘F")}</kbd></p><p>{t("Commit")} <kbd>{keys("⌘K")}</kbd></p><p>{t("Agent")} <kbd>{keys("⌘3")}</kbd></p><p>{t("Terminal")} <kbd>{keys("⌥F12")}</kbd></p><p className="muted">{t("Double-click a file to open it")}</p></div>;
   return (
     <div className="ide">
       <MenuBar menus={menus} />
@@ -529,14 +538,14 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       <div className="work">
         <nav className="stripe" aria-label={t("Windows")}>{stripe(LEFT, left, setLeft, (key) => key === "commit" ? changes.length : key === "tasks" ? tasks.filter((t) => t.state === "approval").length : 0)}<span className="grow" />{stripe(BOTTOM, bottom, setBottom, (key) => key === "checks" ? task.gate.checks.failed : 0)}</nav>
         <div className="center">
-          <div className={`upper ${wide ? "talking" : ""}`}>
+          <div className={`upper ${alone ? "talking" : ""}`}>
             {left && <><div className="side" style={{ width: size.left }}><Window title={leftTitle} onHide={() => setLeft(null)}>
               {left === "files" && <Files name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} />}
               {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
               {left === "tasks" && <TaskList tasks={tasks} current={task.id} onPick={onPick} onNew={onNew} />}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
               {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest({ ...request, method, url: `${request.url.match(/^https?:\/\/[^/]+/)?.[0] ?? "http://localhost:8001"}${item.route}` }); setBottom("http"); }} />}
-            </Window></div><Splitter axis="x" label={t("Width of {0}", leftTitle)} size={size.left} first={SIZES.left} min={180} max={700} onSize={(left) => setSize({ ...size, left })} /></>}
+            </Window></div><Splitter axis="x" label={t("Width of {0}", leftTitle)} min={180} max={700} onSize={(left) => setSize({ ...size, left })} onReset={() => setSize({ ...size, left: SIZES.left })} /></>}
             <main className="editors">
               <Tabs label={t("Open files")} className="file-tabs" items={open.tabs} active={open.active} title={(path) => path} onPick={(path) => { open.setActive(path); setTarget(null); }} onClose={(path) => open.close(path)}>{(path) => { const b = open.buffers.get(path); return <>
                 <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title={t("Saving")} />}</>; }}</Tabs>
@@ -560,18 +569,18 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
                   handle={(handle) => { if (handle) handles.current.set(path, handle); else handles.current.delete(path); }} />) : null; })}
               {buffer && !buffer.error && !buffer.deleted && look !== "code" && <Preview key={open.active} taskId={task.id} path={open.active} text={buffer.text} version={task.gate.tree} dark={dark} onOpen={(path) => go(path)} />}
               </div>
-              {!open.tabs.length && <div className="hints"><p>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></p><p>{t("Find in files")} <kbd>{keys("⇧⌘F")}</kbd></p><p>{t("Commit")} <kbd>{keys("⌘K")}</kbd></p><p>{t("Agent")} <kbd>{keys("⌘3")}</kbd></p><p>{t("Terminal")} <kbd>{keys("⌥F12")}</kbd></p><p className="muted">{t("Double-click a file to open it")}</p></div>}
+              {!open.tabs.length && !alone && hints}
             </main>
-            {right && <>{!wide && <Splitter axis="x" label={t("Width of {0}", TITLES[right])} size={size.right} first={SIZES.right} min={260} max={900} before onSize={(right) => setSize({ ...size, right })} />}<div className="side" style={{ width: size.right }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right" extra={right === "agent" && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => setWide(!wide)}><Icon name="expand" /></button>}>
-              {right === "agent" ? <div className="window-body"><Conversation controls={<>
-                <select id="quick-actions" aria-label={t("Quick actions")} title={t("Quick actions")} value="" onChange={(e) => quick(e.target.value)}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>
+            {right && <>{!alone && <Splitter axis="x" label={t("Width of {0}", TITLES[right])} min={260} max={900} before {...(right === "agent" ? { onSize: setTalkWidth, onReset: () => setTalkWidth(null) } : { onSize: (right: number) => setSize({ ...size, right }), onReset: () => setSize({ ...size, right: SIZES.right }) })} />}<div className={`side ${right === "agent" && !talkWidth ? "free" : ""}`} style={{ width: right !== "agent" ? size.right : talkWidth ?? undefined }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right" extra={right === "agent" && open.tabs.length > 0 && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => setWide(!wide)}><Icon name="expand" /></button>}>
+              {right === "agent" ? <div className="window-body"><Conversation start={alone && hints} quick={
+                <select id="quick-actions" aria-label={t("Quick actions")} title={t("Quick actions")} value="" onChange={(e) => askFor(e.target.value.replaceAll("{file}", open.active || t("the project")))}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} controls={<>
                 <select id="task-mode" aria-label={t("Permissions")} title={t("Permissions")} value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
                 <select id="task-provider" aria-label={t("Who does the work")} title={t("Who does the work")} value={task.provider} disabled={busy} onChange={(e) => update({ provider: Number(e.target.value) })}>{providers.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}</select>
                 <TaskModel key={`${task.provider}-${task.model}`} task={task} provider={provider} onSave={(model) => update({ model })} /></>} task={task} text={message} setText={setMessage} /></div> : right === "spec" ? <div className="window-body"><SpecKit task={task} onOpen={(path) => go(path)} onNew={onNew} /></div>
                 : right === "plan" ? <div className="window-body"><Plan key={task.plan_state} task={task} dark={dark} onOpen={(path) => go(path)} /></div> : <div className="window-body"><Agents task={task} available={agents} /></div>}
             </Window></div></>}
           </div>
-          {bottom && <><Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} size={size.bottom} first={SIZES.bottom} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} /><div className="under" style={{ height: size.bottom }}><Window title={TITLES[bottom]} onHide={() => setBottom(null)}>
+          {bottom && <><Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} onReset={() => setSize({ ...size, bottom: SIZES.bottom })} /><div className="under" style={{ height: size.bottom }}><Window title={TITLES[bottom]} onHide={() => setBottom(null)}>
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
             {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}
