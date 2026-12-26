@@ -244,18 +244,13 @@ docker_ready = (
 
 
 @pytest.mark.skipif(not docker_ready, reason="Docker is not running")
-def test_compose_and_dockerfile_run_for_real(api, task, tmp_path) -> None:
-    source = tmp_path / "main.c"
-    source.write_text(
-        "#include <stdio.h>\n#include <unistd.h>\n"
-        'int main(){puts("ready");fflush(stdout);sleep(600);}\n'
-    )
-    binary = Path(task.worktree, "app")
-    subprocess.run(["gcc", "-static", "-o", binary, source], check=True)
+def test_compose_and_dockerfile_run_for_real(api, task) -> None:
     write(
         task.worktree,
         {
-            "Dockerfile": 'FROM scratch\nCOPY app /app\nEXPOSE 8000\nCMD ["/app"]\n',
+            # A shell as first process ignores the polite signal: stopping would take 10 seconds.
+            "Dockerfile": "FROM busybox\nEXPOSE 8000\nSTOPSIGNAL SIGKILL\n"
+            "CMD echo ready; sleep 600\n",
             "compose.yaml": "services:\n  web:\n    build: .\n    ports: ['127.0.0.1::8000']\n",
         },
     )

@@ -1,9 +1,12 @@
 """Fixtures: a throwaway home, a real git repository, and stand-ins for the model endpoints."""
 
 import subprocess
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from socketserver import BaseRequestHandler, ThreadingTCPServer
 from typing import Any
 
 import pytest
@@ -45,6 +48,19 @@ def wait_for(condition: Callable[[], Any], timeout: float = 30) -> Any:
             return result
         time.sleep(0.05)
     raise AssertionError("Condition not met in time")
+
+
+@contextmanager
+def serving(handler: type[BaseRequestHandler]) -> Iterator[int]:
+    """Answer on a free port of this machine, and give its number.
+
+    Not an HTTPServer: it asks the DNS for the name of this machine, which may take half a minute.
+    """
+    with ThreadingTCPServer(("127.0.0.1", 0), handler) as server:
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield server.server_address[1]
+        server.shutdown()
 
 
 @pytest.fixture(autouse=True)

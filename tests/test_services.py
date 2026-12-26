@@ -3,15 +3,14 @@
 import io
 import json
 import os
-import threading
 import zipfile
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
 from docx import Document
 
-from tests.conftest import run
+from tests.conftest import run, serving
 from workbench.errors import WorkbenchError
 from workbench.models import Integration, Project, Task
 from workbench.services import (
@@ -55,11 +54,9 @@ def service():
         def log_message(self, *args: object) -> None: ...
 
     state = type("State", (), {"answers": {}, "seen": []})()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    state.url = f"http://127.0.0.1:{server.server_port}"
-    yield state
-    server.shutdown()
+    with serving(Handler) as port:
+        state.url = f"http://127.0.0.1:{port}"
+        yield state
 
 
 def test_tokens_stay_with_their_host(api, project) -> None:
