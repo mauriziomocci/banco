@@ -1171,6 +1171,10 @@ msgstr "superada"
 msgid "recorded"
 msgstr "registrada"
 
+#: workbench/services/refactoring.py
+msgid "refactoring"
+msgstr "refactorización"
+
 #: workbench/views.py
 msgid "rename"
 msgstr "cambio de nombre"

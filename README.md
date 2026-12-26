@@ -53,7 +53,7 @@ To update: `./banco update`, or `./banco update FILE.bundle` when the new versio
 
 ## How to use it
 
-Banco starts in English. Choose another language when you sign in, or from the gear at the top right: windows, menus and messages change together. Names saved in the project, such as a run configuration or a task, stay as they were written. The agent answers in the language you write in. The pictures here still show the Italian interface.
+Banco starts in English. Choose another language when you sign in, or from the gear at the top right: windows, menus and messages change together. The commands of the terminal and the menus of the Mac app are in English only. Names saved in the project, such as a run configuration or a task, stay as they were written. The agent answers in the language you write in. The pictures here still show the Italian interface.
 
 ### 1. Add a project
 

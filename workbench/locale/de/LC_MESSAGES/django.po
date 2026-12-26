@@ -1171,6 +1171,10 @@ msgstr "bestanden"
 msgid "recorded"
 msgstr "aufgezeichnet"
 
+#: workbench/services/refactoring.py
+msgid "refactoring"
+msgstr "Refactoring"
+
 #: workbench/views.py
 msgid "rename"
 msgstr "Umbenennung"

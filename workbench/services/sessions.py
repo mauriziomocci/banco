@@ -163,6 +163,7 @@ class SessionManager:
 
         Long instructions that the user did not write are shown as a short line.
         """
+        language.remember()
         with transaction.atomic():
             locked = Task.objects.select_for_update().get(pk=task.pk)
             if locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
@@ -188,7 +189,6 @@ class SessionManager:
             if start:
                 locked.status, locked.error = Task.Status.QUEUED, ""
             locked.save(update_fields=["queue", "status", "error", "updated_at"])
-        language.remember()
         if start:
             runtime.run(self._launch(task.pk))
         hub.task_changed(task.pk)
@@ -217,7 +217,7 @@ class SessionManager:
         hub.task_changed(approval.task_id)
 
     def recover(self) -> None:
-        """At startup: resume the turns that a shutdown interrupted, in the language they had."""
+        """At startup: resume the interrupted turns, in the language last used here."""
         with translation.override(language.last()):
             runtime.spawn(self._recover())
 

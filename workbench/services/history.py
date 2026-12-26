@@ -11,6 +11,7 @@ from typing import Any
 
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_noop as noop
 
 from workbench.errors import WorkbenchError
 from workbench.models import FileVersion, Message, Task
@@ -23,7 +24,10 @@ QUIET = timedelta(minutes=1)
 
 
 def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
-    """Keep the file as it is now, before something changes it."""
+    """Keep the file as it is now, before something changes it.
+
+    The label is kept in English, and translated for who reads the history.
+    """
     target = safe_path(task.worktree, path)
     if not target.is_file() or target.stat().st_size > MAX_FILE_BYTES:
         return
@@ -49,7 +53,7 @@ def versions(task: Task, path: str) -> list[dict[str, Any]]:
         {
             "id": f"v{item.pk}",
             "date": item.created_at,
-            "label": _("Before: {label}").format(label=item.label),
+            "label": _("Before: {label}").format(label=_(item.label)),
         }
         for item in FileVersion.objects.filter(
             project=task.project, root=task.worktree, path=path
@@ -113,7 +117,7 @@ def compare(task: Task, path: str, version: str) -> list[dict[str, Any]]:
 
 def restore(task: Task, path: str, version: str) -> None:
     text = content(task, path, version)
-    remember(task, path, _("restoring a version"))
+    remember(task, path, noop("restoring a version"))
     target = safe_path(task.worktree, path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(text.encode())

@@ -317,7 +317,7 @@ export function Docker({ task, onShell }: { task: Task; onShell: (name: string, 
             <span className={`state ${service.state === "running" ? "passed" : ""}`}>{SERVICE_STATE[service.state] ?? service.state}{service.health && `, ${service.health}`}</span>
             <span className="ports">{service.ports.map(link)}</span>
             <button disabled={busy} onClick={() => act("logs", service.name)}>Log</button>
-            {service.state === "running" && <><button onClick={() => onShell(`${service.name} (container)`, `docker compose -p banco-${task.id} -f ${view.compose} exec ${service.name} sh`)}>{t("Terminal")}</button><button disabled={busy} onClick={() => act("restart", service.name)}>{t("Restart")}</button></>}
+            {service.state === "running" && <><button onClick={() => onShell(t("{0} (container)", service.name), `docker compose -p banco-${task.id} -f ${view.compose} exec ${service.name} sh`)}>{t("Terminal")}</button><button disabled={busy} onClick={() => act("restart", service.name)}>{t("Restart")}</button></>}
             <button disabled={busy} onClick={() => act(service.state === "running" ? "stop" : "start", service.name)}>{service.state === "running" ? t("Stop") : t("Start")}</button>
           </li>))}</ul>
       </>}

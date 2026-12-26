@@ -18,6 +18,7 @@ from typing import Any
 
 import jedi
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_noop as noop
 from rope.base.exceptions import RopeError
 from rope.base.project import Project as RopeProject
 from rope.refactor import inline, move, rename
@@ -422,7 +423,7 @@ def apply(task: Task, edits: list[dict[str, Any]], stamps: dict[str, str]) -> in
         windows = b"\r\n" in before[path]
         written[target] = (text.replace("\n", "\r\n") if windows else text).encode()
     for path in before:
-        history.remember(task, path, "refactoring")
+        history.remember(task, path, noop("refactoring"))
     for target, content in written.items():
         target.write_bytes(content)
     _last[task.pk] = {path: (old, fingerprint(root, path)) for path, old in before.items()}

@@ -18,6 +18,7 @@ from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_noop as noop
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.views.generic import TemplateView
 from rest_framework import mixins, status, viewsets
@@ -756,14 +757,14 @@ class TaskViewSet(
             if name == "create":
                 modules.create_file(task.worktree, path)
             elif name == "rename":
-                history.remember(task, path, _("rename"))
+                history.remember(task, path, noop("rename"))
                 target = str(request.data.get("to", ""))
                 if request.data.get("imports") is True:
                     refactoring.move_file(task, path, target)
                 else:
                     modules.rename_file(task.worktree, path, target)
             elif name == "delete":
-                history.remember(task, path, _("deletion"))
+                history.remember(task, path, noop("deletion"))
                 modules.delete_file(task.worktree, path)
             else:
                 raise WorkbenchError(_("Unknown file action."))
@@ -797,7 +798,7 @@ class TaskViewSet(
         if request.method == "PUT":
             self._idle(task)
             path = str(request.data["path"])
-            history.remember(task, path, _("edits in the editor"), always=False)
+            history.remember(task, path, noop("edits in the editor"), always=False)
             modules.write_file(
                 task.worktree, path, str(request.data["content"]), str(request.data["expected"])
             )

@@ -16,6 +16,7 @@ from tests.test_sessions import settled
 from tests.test_tools import live, write
 from workbench.errors import WorkbenchError
 from workbench.models import Provider
+from workbench.services import history
 from workbench.services.git import git
 from workbench.services.migrations import RULES
 from workbench.services.repository import HINTS
@@ -135,8 +136,31 @@ def test_the_agent_knows_of_a_restore_made_in_another_language(task, monkeypatch
 def test_git_answers_in_english_whatever_the_machine_speaks(repo, monkeypatch) -> None:
     """Banco reads the words of git to explain a refusal."""
     monkeypatch.setenv("LC_ALL", "it_IT.UTF-8")
-    run(repo, "git", "config", "alias.speak", "!echo $LC_ALL")
-    assert git(str(repo), "speak").strip() == "C.UTF-8"
+    monkeypatch.setenv("LANGUAGE", "it")
+    run(repo, "git", "config", "alias.speak", "!echo $LC_ALL $LANGUAGE.")
+    assert git(str(repo), "speak").strip() == "C.UTF-8 ."
+
+
+def test_the_history_of_a_file_is_in_the_language_of_who_reads(window, task) -> None:
+    write(task.worktree, {"old.txt": "one\n"})
+    speak(window, "it")
+    body = {"action": "delete", "path": "old.txt"}
+    answer = window.post(f"/api/tasks/{task.pk}/files/", body, "application/json")
+    assert answer.status_code == 200
+    with translation.override("de"):
+        assert history.versions(task, "old.txt")[0]["label"] == "Vor: Löschung"
+
+
+def test_a_language_that_cannot_be_saved_leaves_no_turn_behind(make_task, monkeypatch) -> None:
+    def full() -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr("workbench.services.language.remember", full)
+    task = make_task()
+    with pytest.raises(OSError):
+        manager.send(task, "Fix the bug")
+    task.refresh_from_db()
+    assert (task.status, task.queue) == ("idle", [])
 
 
 # --- every phrase is translated -------------------------------------------------------------------
@@ -152,10 +176,19 @@ def called(node: ast.AST) -> str:
 
 
 SHOWN = {"WorkbenchError", "EngineError", "ValidationError"}
-MARKS = {"_", "lazy"}
+MARKS = {"_", "lazy", "noop"}
 FIELDS = {"detail", "error", "why", "fix", "lock", "label", "name"}
 # What only an agent reads stays in English.
 FOR_AGENTS = ("Only pages on localhost", "Nothing visible matches")
+
+
+def shown(node: ast.AST) -> list[ast.expr]:
+    """The texts that this piece of code puts in front of a person."""
+    values = list(node.args) if called(node) in SHOWN else []
+    if isinstance(node, ast.Dict):
+        keys = [getattr(key, "value", None) for key in node.keys]
+        values += [v for k, v in zip(keys, node.values, strict=True) if k in FIELDS]
+    return [v for v in values if isinstance(v, ast.JoinedStr | ast.Constant)]
 
 
 def test_errors_for_people_can_be_translated() -> None:
@@ -169,20 +202,25 @@ def test_errors_for_people_can_be_translated() -> None:
             place = f"{path.relative_to(SOURCE)}:{getattr(node, 'lineno', 0)}"
             if called(node) in MARKS and any(isinstance(a, ast.JoinedStr) for a in node.args):
                 problems.append(f"{place} f-string in _()")
-            values = list(node.args) if called(node) in SHOWN else []
-            if isinstance(node, ast.Dict):
-                keys = [getattr(key, "value", None) for key in node.keys]
-                values += [v for k, v in zip(keys, node.values, strict=True) if k in FIELDS]
-            for value in values:
-                text = isinstance(value, ast.JoinedStr | ast.Constant) and ast.unparse(value)
-                if (
-                    text
-                    and " " in text
-                    and id(value) not in marked
-                    and not text.strip("f\"'").startswith(FOR_AGENTS)
-                ):
-                    problems.append(f"{place} {ast.unparse(value)[:60]}")
+            bare = [ast.unparse(v) for v in shown(node) if id(v) not in marked]
+            problems += [
+                f"{place} {text[:60]}"
+                for text in bare
+                if " " in text and not text.strip("f\"'").startswith(FOR_AGENTS)
+            ]
     assert not problems, "\n".join(problems)
+
+
+def test_the_history_keeps_its_labels_in_english() -> None:
+    """The reader translates them: a label that is already translated stays in that language."""
+    labels = [
+        node.args[2]
+        for __, tree in sources()
+        for node in ast.walk(tree)
+        if called(node) == "remember" and len(node.args) > 2
+    ]
+    assert len(labels) > 5
+    assert {called(label) for label in labels} == {"noop"}
 
 
 ITALIAN = re.compile(
@@ -233,7 +271,7 @@ def written() -> set[str]:
         node.args[0].value
         for __, tree in sources()
         for node in ast.walk(tree)
-        if called(node) in {"_", "lazy"} and isinstance(node.args[0], ast.Constant)
+        if called(node) in MARKS and isinstance(node.args[0], ast.Constant)
     }
 
 

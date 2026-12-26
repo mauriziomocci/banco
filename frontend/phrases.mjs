@@ -5,11 +5,11 @@ import { parseSync } from "vite";
 const SOURCE = new URL("./src/", import.meta.url);
 const SHOWN = new Set(["title", "aria-label", "placeholder", "alt", "label", "text", "hint", "closing"]);
 const HIDDEN = new Set(["className", "class", "style", "id", "href", "src", "key", "d", "viewBox", "transform"]);
-const PROSE = /(?:[A-Za-zÀ-ÿ]{2,}[,;:.!?]?|\d|\{\}) +[a-zà-ÿ]/;
+const PROSE = /(?:[A-Za-zÀ-ÿ]{2,}[,;:.!?]?|\d|\{\}) +\(?[a-zà-ÿ]/;
 const WORD = /[A-Za-zÀ-ÿ]{2,}/;
 // Names, commands and code: the same in every language.
 const NEUTRAL = new Set([
-  "Banco", "Git", "git", "stash", "NULL", "Pull", "Push", "Log", "ms", "YAML", "feature/nome", "ticketing-api:dev", "{} {} {} {} {} ({} ms) {}",
+  "Banco", "Git", "git", "stash", "NULL", "Pull", "Push", "Log", "ms", "YAML", "ticketing-api:dev", "{} {} {} {} {} ({} ms) {}",
   "UPDATE {} SET {} = {} WHERE {};", "Content-Type: application/json", "manage.py runserver --noreload 0.0.0.0:8000",
   "docker compose -p banco-{} -f {} exec {} sh", "docker exec -it banco-{} sh", "(prefers-color-scheme: dark)", "revert hidden", "not fully merged",
   ".menu button:not(:disabled)", "input, textarea, select", "Inter Tight Variable, sans-serif",
