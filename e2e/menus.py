@@ -5,7 +5,7 @@ with sync_playwright() as pw:
     p.on('console',lambda m:m.type in('error','warning') and errors.append(m.text)); p.on('pageerror',lambda e:errors.append('PAGE '+str(e)))
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','maurizio');p.fill('#password','correct-horse-9');p.fill('#password-again','nope'); p.click('.primary')
     expect(p.locator('[role=alert]')).to_contain_text('diverse'); p.screenshot(path='/tmp/signup.png'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
-    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click()
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
     p.locator('.hints').wait_for(); p.wait_for_timeout(500)
     p.click('.menubar >> text=Vista'); p.click('.menubar .menu >> text=Terminale'); expect(p.locator('.window[aria-label=Terminale]')).to_be_visible()
     p.locator('.tree [role=treeitem]',has_text='manage.py').dblclick(); p.locator('.cm-line').first.click(); p.keyboard.type('# x\n')

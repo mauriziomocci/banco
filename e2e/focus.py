@@ -9,7 +9,7 @@ def check(name, ok):
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1600,'height':1000})
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','tester'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
-    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); p.locator('.hints').wait_for()
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.hints').wait_for()
     names=['manage.py','Dockerfile']; before={n:Path(SAMPLE,n).read_text() for n in names}
     for n in names: p.locator('.tree [role=treeitem]',has_text=n).first.dblclick(); p.locator('.cm-content').last.wait_for(); p.wait_for_timeout(300)
     active=lambda: p.evaluate("document.activeElement.id || document.activeElement.getAttribute('aria-label') || document.activeElement.className")
@@ -51,6 +51,11 @@ with sync_playwright() as pw:
     p.fill('#message','da non perdere'); p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','anche questo'); p.wait_for_timeout(200); p.reload(); p.locator('#message').wait_for()
     check('an unsent message survives', p.input_value('#message')=='da non perdere')
     p.click('[aria-label="Nuovo task"]'); check('an unsent task too', p.input_value('#prompt')=='anche questo')
+    # A search typed by hand is still there after a look at the files.
+    p.locator('dialog header button').first.click(); p.keyboard.press('ControlOrMeta+Shift+f'); p.fill('#search','sell'); p.keyboard.press('Enter'); p.locator('.hits').first.wait_for(); p.keyboard.press('ControlOrMeta+1'); p.locator('.tree').wait_for(); p.keyboard.press('ControlOrMeta+Shift+f'); check('the search window keeps the last search', p.input_value('#search')=='sell'); p.keyboard.press('ControlOrMeta+1')
+    # Running something leaves the keyboard to who is writing.
+    p.locator('.cm-content:visible').click(); p.locator('button.go').first.click(); p.locator('.xterm').first.wait_for(); p.wait_for_timeout(1500); check('running does not take the keyboard', not p.evaluate("() => !!document.activeElement.closest('.xterm')"))
+    p.click('[aria-label="Nuovo task"]')
     # Once the task exists, its request is not a draft any more.
     p.click('dialog .primary'); expect(p.locator('dialog')).to_have_count(0,timeout=20000); p.click('[aria-label="Nuovo task"]'); check('a created task leaves no draft', p.input_value('#prompt')=='')
     b.close()

@@ -92,6 +92,7 @@ def entrance(page: Page, album: Album) -> None:
     page.fill("#path", PROJECT)
     album.take("aggiungi-progetto")
     page.locator("dialog form button").click()
+    page.click("text=Mi fido, aggiungi")
     page.locator(".hints").wait_for()
     album.take("progetto-aperto")
     page.click(".gear summary")

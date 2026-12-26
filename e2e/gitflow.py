@@ -14,7 +14,7 @@ with sync_playwright() as pw:
     shot=lambda n:p.screenshot(path=f'/tmp/banco-e2e/g-{n}.png'); step=lambda n:print('·',n,flush=True)
     try:
         p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('text=Entra')
-        p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R/'shop')); p.locator('dialog form button').click()
+        p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R/'shop')); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
         br=p.locator('.bar .branch'); expect(br).to_contain_text('feature/pagamenti'); expect(p.locator('.tree')).to_contain_text('appunti.txt'); step('opens on the current branch')
         t=p.locator('.tree'); row=lambda n:t.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'$'))
         row('validations').dblclick(); row('services.py').dblclick(); expect(p.locator('.cm-content')).to_contain_text('or 1')

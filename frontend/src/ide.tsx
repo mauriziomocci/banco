@@ -484,7 +484,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         <select id="run-config" aria-label="Configurazione di avvio" title={config?.command} value={config?.name ?? ""} onChange={(e) => { if (e.target.value === "\n") setDialog("configs"); else setPicked(e.target.value); }}>
           {!config && <option value="">Nessuna configurazione</option>}{project.run_configs.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}<option value={"\n"}>Modifica configurazioni…</option></select>
         <button className="icon go" title={`Esegui (${keys("⇧F10")})`} aria-label="Esegui" disabled={busy} onClick={() => start()}><Icon name="play" /></button>
-        <button className="icon go" title={debuggable(config) ? "Debug (Maiusc+F9)" : "Il debug c'è per Python, Node e Java"} aria-label="Debug" disabled={busy || debugging || !debuggable(config)} onClick={() => act("launch")}><Icon name="bug" /></button>
+        <button className="icon go" title={debuggable(config) ? `Debug (${keys("⇧F9")})` : "Il debug c'è per Python, Node e Java"} aria-label="Debug" disabled={busy || debugging || !debuggable(config)} onClick={() => act("launch")}><Icon name="bug" /></button>
         <button className="icon halt" title={`Ferma (${keys("⌘F2")})`} aria-label="Ferma" disabled={!debugging} onClick={() => act("stop")}><Icon name="stop" /></button>
         {menu(<>
           <button onClick={() => setDialog("quick")}>Vai al file <kbd>{keys("⇧⇧")}</kbd></button><button onClick={() => setDialog("manage")}>Comandi manage.py <kbd>{keys("⌥⌘R")}</kbd></button><button onClick={() => setBottom("http")}>Client HTTP</button><button onClick={() => setDialog("deleted")}>File eliminati di recente</button>
@@ -500,7 +500,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               {left === "files" && <Files name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} />}
               {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
               {left === "tasks" && <TaskList tasks={tasks} current={task.id} onPick={onPick} onNew={onNew} />}
-              {left === "search" && <Search key={wanted} taskId={task.id} start={wanted} onOpen={go} />}
+              {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
               {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest({ ...request, method, url: `${request.url.match(/^https?:\/\/[^/]+/)?.[0] ?? "http://localhost:8001"}${item.route}` }); setBottom("http"); }} />}
             </Window></div><Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, left: Math.min(Math.max(old.left + d, 180), 700) }))} /></>}
             <main className="editors">

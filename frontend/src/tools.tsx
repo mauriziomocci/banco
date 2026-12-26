@@ -117,17 +117,18 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
 }
 
 // --- search in files ------------------------------------------------------------------------
-export function Search({ taskId, start, onOpen }: { taskId: number; start: string; onOpen: (path: string, line: number) => void }) {
+/** The last text looked for lives outside: it is still there when the window opens again. */
+export function Search({ taskId, wanted, onWanted, onOpen }: { taskId: number; wanted: string; onWanted: (text: string) => void; onOpen: (path: string, line: number) => void }) {
   const { busy, run } = useAction();
-  const [text, setText] = useState(start);
+  const [text, setText] = useState(wanted);
   const [hits, setHits] = useState<Hit[] | null>(null);
-  const go = () => run(async () => setHits(await api<Hit[]>(`tasks/${taskId}/search/?text=${encodeURIComponent(text)}`)));
-  useEffect(() => { if (start) void go(); }, []);
+  const go = () => run(async () => setHits(await api<Hit[]>(`tasks/${taskId}/search/?text=${encodeURIComponent(wanted)}`)));
+  useEffect(() => { setText(wanted); if (wanted) void go(); }, [wanted]);
   const groups = new Map<string, Hit[]>();
   hits?.forEach((hit) => groups.set(hit.path, [...(groups.get(hit.path) ?? []), hit]));
   return (
     <div className="window-body">
-      <form onSubmit={(e) => { e.preventDefault(); void go(); }}><input id="search" type="search" autoFocus aria-label="Cerca nei file" placeholder="Cerca nei file, poi Invio" value={text} onChange={(e) => setText(e.target.value)} /></form>
+      <form onSubmit={(e) => { e.preventDefault(); if (text === wanted) void go(); else onWanted(text); }}><input id="search" type="search" autoFocus aria-label="Cerca nei file" placeholder="Cerca nei file, poi Invio" value={text} onChange={(e) => setText(e.target.value)} /></form>
       {busy && <p className="empty">Cerco…</p>}
       {hits && <p className="muted">{hits.length === 300 ? "Primi 300 risultati" : hits.length === 1 ? "1 risultato" : `${hits.length} risultati`}</p>}
       {[...groups].map(([path, found]) => (

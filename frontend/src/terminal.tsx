@@ -69,7 +69,8 @@ function Shell({ task, name, command, onSent }: { task: Task; name: string; comm
     const observer = new ResizeObserver(() => fit.fit());
     observer.observe(host.current!);
     send("open");
-    xterm.focus();
+    // A terminal opened to run something does not take the keyboard from who is writing.
+    if (!command) xterm.focus();
     return () => { observer.disconnect(); xterm.dispose(); };
   }, []);
   useLive((event) => {
