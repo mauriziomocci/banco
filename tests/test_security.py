@@ -80,6 +80,8 @@ def test_two_first_accounts_do_not_pass_together(monkeypatch, settings, django_u
     monkeypatch.setattr("workbench.views.can_sign_up", looked)
     assert Client().post(SIGN_UP, ACCOUNT, "application/json").status_code == 200
     assert together == [True]
+    # The transaction takes the turn when it begins, not at its first write.
+    assert configuration.DATABASES["default"]["OPTIONS"]["transaction_mode"] == "IMMEDIATE"
 
 
 @pytest.mark.parametrize(

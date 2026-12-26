@@ -78,8 +78,7 @@ class WorkbenchConsumer(AsyncJsonWebsocketConsumer):
     async def _send_all(self) -> None:
         try:
             await self._relay()
-        except Exception:
-            # Nobody waits for this task: a window left open would hear nothing any more.
+        except Exception:  # taste-exempt: nobody waits for this task, the window would go deaf
             logger.exception("The live connection stopped")
             await self.close(code=1011)
         finally:
