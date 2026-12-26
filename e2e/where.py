@@ -22,10 +22,15 @@ with sync_playwright() as pw:
         shape=mark.evaluate("(e) => [e.className.replace('cm-lint-marker ', ''), getComputedStyle(e).clipPath.slice(0, 8), getComputedStyle(e).forcedColorAdjust, getComputedStyle(e).backgroundColor]"); check(f'{name}: the mark has a shape of its own', shape[1]=='polygon(' and shape[2]=='none', shape)
         for theme in ('light','dark'):
             p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-{name[:-3]}-{theme}.png',clip={'x':320,'y':60,'width':500,'height':240})
-    # A fix holds for the text that was looked at: while a newer one is being looked at, its button would do nothing.
-    held=[]; p.route('**/inspect/', lambda route: held.append(route)); line=p.locator('.editor:not([hidden]) .cm-line',has_text='import os'); line.click(); p.keyboard.press('End'); p.keyboard.type('  # x'); p.wait_for_timeout(1500)
-    hint=p.locator('.cm-tooltip-hover'); underlined=p.locator('.editor:not([hidden]) .cm-lintRange-warning').first; underlined.hover(); expect(hint).to_contain_text('F401'); check('an old problem offers no fix', hint.locator('.cm-diagnosticAction').count()==0)
-    [route.continue_() for route in held]; p.unroute('**/inspect/'); p.mouse.move(700,700,steps=5); p.keyboard.type('y'); p.wait_for_timeout(2000); underlined.hover(); hint.locator('.cm-diagnosticAction').first.click(); expect(line).to_have_count(0); check('a fresh one does', True)
+    # A fix asked while a newer text waits for its look: from the underlined word and from the mark in the margin.
+    line=p.locator('.editor:not([hidden]) .cm-line',has_text='import os'); hint=p.locator('.cm-tooltip-lint')
+    for name, spot in (('the word','.cm-lintRange-warning'),('the margin','.cm-lint-marker-warning')):
+        held=[]; p.route('**/inspect/', lambda route: held.append(route)); line.click(); p.keyboard.press('End'); p.keyboard.type('  # x'); p.wait_for_timeout(1500)
+        p.locator(f'.editor:not([hidden]) {spot}').first.hover(); expect(hint.first).to_contain_text('F401'); action=hint.locator('.cm-diagnosticAction').first; there=action.count()==1; check(f'{name}: an old problem still offers its fix', there)
+        if there: action.click()
+        p.wait_for_timeout(300); [route.continue_() for route in held]; p.unroute('**/inspect/'); p.wait_for_timeout(1500); check(f'{name}: and the fix is made on the text as it is now', line.count()==0, line.count())
+        if not line.count(): p.locator('.editor:not([hidden]) .cm-content').focus(); p.keyboard.press('ControlOrMeta+z')
+        p.mouse.move(700,700,steps=5); p.wait_for_timeout(1800)
     check('folder: the path over the editor is short', words('.crumbs .grow')=='broken.py', words('.crumbs .grow'))
     p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\nRispondi 409.'); p.select_option('#provider',label='Claude Code locale'); p.click("text=Avvia l'agente"); request=p.locator('.request'); expect(request).to_contain_text('make deploy-staging')
     check('task: the tree says it is a copy', title()=='Copia del task', title())
