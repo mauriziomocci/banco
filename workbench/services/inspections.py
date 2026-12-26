@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services import refactoring
@@ -79,7 +81,7 @@ def _python(task: Task, path: str, text: str) -> list[dict[str, Any]]:
                 item["message"],
                 code=code,
                 severity="error" if serious else "warning",
-                fix={"title": fix.get("message") or "Correggi", "edits": edits} if fix else None,
+                fix={"title": fix.get("message") or _("Fix"), "edits": edits} if fix else None,
             )
         )
     return problems
@@ -97,10 +99,10 @@ def reformat(task: Task, path: str, text: str) -> str:
         found = (folder / "node_modules/.bin/prettier" for folder in [*near, *folders])
         prettier = next((item for item in found if item.exists()), None)
         if prettier is None:
-            raise WorkbenchError("Per questo file serve Prettier installato nel progetto.")
+            raise WorkbenchError(_("This file requires Prettier installed in the project."))
         command = [str(prettier), "--stdin-filepath", str(target)]
     result = capture(command, task.worktree, env=env, stdin=text, timeout=60)
     if result.returncode:
         detail = result.stderr.strip()[-600:]
-        raise WorkbenchError(f"Il file non si riesce a formattare:\n{detail}")
+        raise WorkbenchError(_("The file cannot be formatted:\n{detail}").format(detail=detail))
     return result.stdout

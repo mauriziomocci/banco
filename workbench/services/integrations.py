@@ -4,6 +4,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Integration, Project
@@ -37,19 +38,21 @@ def clean_url(value: str) -> str:
     url = value.strip().rstrip("/")
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username:
-        raise WorkbenchError("Indirizzo non valido: scrivi per esempio https://azienda.example")
+        raise WorkbenchError(_("Invalid address: enter, for example, https://company.example"))
     return url
 
 
 def save(project: Project, data: dict[str, Any]) -> Integration:
     kind = str(data.get("kind", ""))
     if kind not in Integration.Kind.values:
-        raise WorkbenchError("Integrazione sconosciuta.")
+        raise WorkbenchError(_("Unknown integration."))
     owner = None if kind in SHARED else project
     url, token = clean_url(str(data.get("url", ""))), str(data.get("token", ""))
     if urlsplit(url).scheme == "http" and kind in SHARED:
         if urlsplit(url).hostname not in LOCAL_HOSTS:
-            raise WorkbenchError("Serve un indirizzo https: il token non deve viaggiare in chiaro.")
+            raise WorkbenchError(
+                _("An https address is required: the token must not travel in clear text.")
+            )
     items = Integration.objects.filter(kind=kind, project=owner)
     if owner:
         item = items.filter(pk=data.get("id") or 0).first() or Integration(kind=kind, project=owner)
@@ -67,7 +70,7 @@ def save(project: Project, data: dict[str, Any]) -> Integration:
 def remove(project: Project, key: int) -> None:
     item = Integration.objects.filter(pk=key).first()
     if item is None or item.project_id not in {None, project.pk}:
-        raise WorkbenchError("Integrazione non trovata.")
+        raise WorkbenchError(_("Integration not found."))
     vault.put(vault_key(item), "")
     item.delete()
 
@@ -91,17 +94,29 @@ def call(item: Integration, method: str, path: str, **options: Any) -> Any:
         with httpx.Client(timeout=30, follow_redirects=False) as client:
             answer = client.request(method, item.url + path, headers=headers, auth=auth, **options)
     except (httpx.HTTPError, httpx.InvalidURL) as error:
-        raise WorkbenchError(f"{label} non risponde: {error}") from error
+        raise WorkbenchError(
+            _("{label} is not responding: {error}").format(label=label, error=error)
+        ) from error
     if answer.status_code in {401, 403}:
-        raise WorkbenchError(f"{label} rifiuta le credenziali: controlla utente, token e permessi.")
+        raise WorkbenchError(
+            _("{label} rejects the credentials: check the user, token and permissions.").format(
+                label=label
+            )
+        )
     if not answer.is_success:
-        raise WorkbenchError(f"{label} ha risposto {answer.status_code}: {reason(answer)}")
+        raise WorkbenchError(
+            _("{label} replied {status}: {reason}").format(
+                label=label, status=answer.status_code, reason=reason(answer)
+            )
+        )
     if not answer.content:
         return None
     try:
         return answer.json()
     except ValueError as error:
-        raise WorkbenchError(f"{label} non ha risposto con dati: controlla l'indirizzo.") from error
+        raise WorkbenchError(
+            _("{label} did not return data: check the address.").format(label=label)
+        ) from error
 
 
 def reason(answer: httpx.Response) -> str:

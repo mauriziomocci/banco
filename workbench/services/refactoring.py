@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import jedi
+from django.utils.translation import gettext as _
 from rope.base.exceptions import RopeError
 from rope.base.project import Project as RopeProject
 from rope.refactor import inline, move, rename
@@ -63,7 +64,7 @@ def offset(text: str, line: int, column: int) -> int:
     """From the editor's position, which counts UTF-16 units, to a Python index."""
     lines = text.split("\n")
     if not 1 <= line <= len(lines):
-        raise WorkbenchError("La posizione non esiste più: il file è cambiato.")
+        raise WorkbenchError(_("The position no longer exists: the file has changed."))
     content = lines[line - 1]
     inside = content.encode("utf-16-le")[: column * 2].decode("utf-16-le", "ignore")
     return sum(len(item) + 1 for item in lines[: line - 1]) + len(inside)
@@ -85,7 +86,7 @@ def word_at(text: str, position: int) -> tuple[int, int]:
             return match.span()
         if match.start() > position:
             break
-    raise WorkbenchError("Metti il cursore su un nome.")
+    raise WorkbenchError(_("Place the caret on a name."))
 
 
 def spot(text: str, position: int) -> tuple[int, str]:
@@ -135,10 +136,12 @@ class Python:
         try:
             return self._run(action, path, start, end, data)
         except RopeError as error:
-            raise WorkbenchError(f"Non si può fare qui: {error}") from error
+            raise WorkbenchError(
+                _("This cannot be done here: {error}").format(error=error)
+            ) from error
         except (SyntaxError, RecursionError) as error:
             raise WorkbenchError(
-                f"Il codice Python non si riesce ad analizzare: {error}"
+                _("The Python code cannot be parsed: {error}").format(error=error)
             ) from error
         finally:
             self.project.close()
@@ -162,7 +165,7 @@ class Python:
             case "move":
                 mover = move.create_move(project, resource, start)
                 if not isinstance(mover, move.MoveGlobal):
-                    raise WorkbenchError("Si possono spostare solo funzioni e classi di un modulo.")
+                    raise WorkbenchError(_("Only functions and classes of a module can be moved."))
                 target = project.get_resource(existing(self.root, str(data.get("to", "")), ".py"))
                 changes = mover.get_changes(target, resources=everywhere)
             case "imports":
@@ -172,7 +175,7 @@ class Python:
             case "move_file":
                 return self._move_file(resource, path, str(data.get("to", "")))
             case _:
-                raise WorkbenchError("Questa operazione non c'è per Python.")
+                raise WorkbenchError(_("This operation is not available for Python."))
         return self._edits(changes)
 
     def _move_file(self, resource: Any, path: str, target: str) -> Any:
@@ -184,11 +187,13 @@ class Python:
         everywhere = self._all()
         if old.parent != new.parent:
             if old.name != new.name:
-                raise WorkbenchError("Cambia il nome e la cartella in due passaggi.")
+                raise WorkbenchError(_("Change the name and the folder in two separate steps."))
             folder = str(new.parent) if str(new.parent) != "." else ""
             destination = self.project.get_resource(folder)
             if not (Path(self.root, folder) / "__init__.py").is_file() and folder:
-                raise WorkbenchError("La cartella di arrivo non è un package: manca __init__.py.")
+                raise WorkbenchError(
+                    _("The destination folder is not a package: __init__.py is missing.")
+                )
             changes = move.create_move(self.project, resource).get_changes(
                 destination, resources=everywhere
             )
@@ -196,7 +201,7 @@ class Python:
             changes = rename.Rename(self.project, resource).get_changes(
                 new.stem, resources=everywhere
             )
-        edits, _ = self._edits(changes)
+        edits = self._edits(changes)[0]
         return edits, []
 
 
@@ -206,7 +211,7 @@ def scripts(task: Task, action: str, path: str, start: int, end: int, data: Any)
     env = project_env(task.project.path)
     node = shutil.which("node", path=env["PATH"])
     if not node:
-        raise WorkbenchError("Per JavaScript e TypeScript serve Node installato.")
+        raise WorkbenchError(_("JavaScript and TypeScript require Node to be installed."))
     source = normalized(root, path)
     library = toolbox.folder(toolbox.TYPESCRIPT) / "package/lib/typescript.js"
     request = {
@@ -223,7 +228,9 @@ def scripts(task: Task, action: str, path: str, start: int, end: int, data: Any)
     command = [node, "--max-old-space-size=4096", str(toolbox.BUNDLED / "refactor.js")]
     result = capture(command, root, env=env, stdin=json.dumps(request), timeout=120)
     if result.returncode:
-        raise WorkbenchError(f"L'analisi non è riuscita:\n{result.stderr.strip()[-1200:]}")
+        raise WorkbenchError(
+            _("The analysis failed:\n{error}").format(error=result.stderr.strip()[-1200:])
+        )
     answer = json.loads(result.stdout)
     if answer.get("error"):
         raise WorkbenchError(answer["error"])
@@ -271,13 +278,13 @@ def renamed_words(path: str, old: str, new: str, word: str, name: str) -> list[E
 
 def valid_name(name: str) -> str:
     if not re.fullmatch(r"[^\W\d][\w$]*", name) or keyword.iskeyword(name):
-        raise WorkbenchError("Il nome non è valido.")
+        raise WorkbenchError(_("The name is not valid."))
     return name
 
 
 def existing(root: str, path: str, *endings: str) -> str:
     if not path.endswith(endings) or not safe_path(root, path).is_file():
-        raise WorkbenchError("Scegli un file del progetto che esiste già.")
+        raise WorkbenchError(_("Choose an existing file of the project."))
     return path
 
 
@@ -305,11 +312,11 @@ def rename_edits(task: Task, path: str, start: int, end: int, data: Any) -> list
     first, last = word_at(source, start)
     word = source[first:last]
     if word == name:
-        raise WorkbenchError("Il nome è rimasto uguale.")
+        raise WorkbenchError(_("The name has not changed."))
     sure: list[Edit] = []
     if path.endswith(".py"):
         python = Python(task)
-        changes, _ = python.run("rename", path, first, last, {"name": name})
+        changes = python.run("rename", path, first, last, {"name": name})[0]
         by_path = defaultdict(list)
         for edit in changes:
             by_path[edit.path].append(edit)
@@ -325,7 +332,7 @@ def applied(text: str, edits: list[Edit]) -> str:
     ordered = sorted(edits, key=lambda edit: (edit.start, edit.end))
     for before, after in zip(ordered, ordered[1:], strict=False):
         if before.end > after.start:
-            raise WorkbenchError("Due modifiche si sovrappongono: rifai l'anteprima.")
+            raise WorkbenchError(_("Two changes overlap: run the preview again."))
     for edit in reversed(ordered):
         text = text[: edit.start] + edit.text + text[edit.end :]
     return text
@@ -344,22 +351,22 @@ def preview(task: Task, action: str, path: str, data: dict[str, Any]) -> dict[st
         end -= len(chosen) - len(chosen.rstrip())
         start += len(chosen) - len(chosen.lstrip())
         if start >= end:
-            raise WorkbenchError("Seleziona prima il codice da estrarre.")
+            raise WorkbenchError(_("Select the code to extract first."))
     notes: list[str] = []
     if action == "rename":
         edits = rename_edits(task, path, start, end, data)
     elif action == "signature":
         if not path.endswith(".py"):
-            raise WorkbenchError("Cambiare la firma per ora si può solo in Python.")
+            raise WorkbenchError(_("Changing the signature is currently possible only in Python."))
         edits, notes = signature_edits(root, path, start, data.get("parameters") or [])
     elif path.endswith(".py"):
-        edits, _ = Python(task).run(action, path, start, end, data)
+        edits = Python(task).run(action, path, start, end, data)[0]
     elif path.endswith(SCRIPTS):
         if action == "move":
             existing(root, str(data.get("to", "")), *SCRIPTS)
         edits = script_edits(root, scripts(task, action, path, start, end, data))
     else:
-        raise WorkbenchError("Per questo tipo di file c'è solo la rinomina.")
+        raise WorkbenchError(_("Only rename is available for this file type."))
     if path.endswith(".py"):
         still_valid(root, [edit for edit in edits if edit.sure])
     rows = []
@@ -401,13 +408,15 @@ def apply(task: Task, edits: list[dict[str, Any]], stamps: dict[str, str]) -> in
         edit = Edit(str(item["path"]), int(item["start"]), int(item["end"]), str(item["text"]))
         by_path[edit.path].append(edit)
     if not by_path:
-        raise WorkbenchError("Scegli almeno una modifica.")
+        raise WorkbenchError(_("Select at least one change."))
     written: dict[Path, bytes] = {}
     before: dict[str, bytes] = {}
     for path, group in by_path.items():
         target = safe_path(root, path)
         if stamps.get(path) != fingerprint(root, path):
-            raise WorkbenchError(f"{path} è cambiato dopo l'anteprima: rifalla.")
+            raise WorkbenchError(
+                _("{path} changed after the preview: run it again.").format(path=path)
+            )
         before[path] = target.read_bytes()
         text = applied(normalized(root, path), group)
         windows = b"\r\n" in before[path]
@@ -424,10 +433,12 @@ def undo(task: Task) -> int:
     root = str(Path(task.worktree).resolve())
     last = _last.get(task.pk)
     if not last:
-        raise WorkbenchError("Non c'è un refactoring da annullare.")
-    if changed := [path for path, (_, stamp) in last.items() if fingerprint(root, path) != stamp]:
-        raise WorkbenchError(f"Non posso annullare: dopo è cambiato {', '.join(changed)}.")
-    for path, (old, _) in last.items():
+        raise WorkbenchError(_("There is no refactoring to undo."))
+    if changed := [path for path, (old, stamp) in last.items() if fingerprint(root, path) != stamp]:
+        raise WorkbenchError(
+            _("Cannot undo: {files} changed afterwards.").format(files=", ".join(changed))
+        )
+    for path, (old, _stamp) in last.items():
         safe_path(root, path).write_bytes(old)
     del _last[task.pk]
     return len(last)
@@ -435,7 +446,7 @@ def undo(task: Task) -> int:
 
 def parameters(task: Task, path: str, data: dict[str, Any]) -> list[str]:
     if not path.endswith(".py"):
-        raise WorkbenchError("Cambiare la firma per ora si può solo in Python.")
+        raise WorkbenchError(_("Changing the signature is currently possible only in Python."))
     source = normalized(task.worktree, path)
     start = offset(source, int(data.get("line", 1)), int(data.get("column", 0)))
     return signatures.find(source, word_at(source, start)[0]).editable
@@ -465,8 +476,8 @@ def signature_edits(
         for place in words(text, word):
             if place not in places[other] and text[place + len(word) :].lstrip(" ")[:1] == "(":
                 before = text[text.rfind("\n", 0, place) + 1 : place]
-                reason = "un'altra definizione con lo stesso nome" if "def " in before else ""
-                doubts.append((place, reason or "non so se è questa funzione"))
+                reason = _("another definition with the same name") if "def " in before else ""
+                doubts.append((place, reason or _("not sure it is this function")))
         notes += [f"{other}:{spot(text, place)[0]}, {why}" for place, why in sorted(doubts)]
     return edits, notes
 
@@ -479,7 +490,9 @@ def still_valid(root: str, edits: list[Edit]) -> None:
             ast.parse(new)
         except SyntaxError as error:
             raise WorkbenchError(
-                f"Così {path} non sarebbe più valido: {error.msg}, riga {error.lineno}."
+                _("This way {path} would no longer be valid: {error}, line {line}.").format(
+                    path=path, error=error.msg, line=error.lineno
+                )
             ) from error
 
 
@@ -506,10 +519,10 @@ def move_file(task: Task, path: str, target: str) -> None:
     """Rename or move a file, and correct the modules that import it."""
     root = str(Path(task.worktree).resolve())
     if safe_path(root, target).exists():
-        raise WorkbenchError("Esiste già un file con quel nome.")
+        raise WorkbenchError(_("A file with that name already exists."))
     edits: list[Edit] = []
     if path.endswith(".py"):
-        edits, _ = Python(task).run("move_file", path, 0, 0, {"to": target})
+        edits = Python(task).run("move_file", path, 0, 0, {"to": target})[0]
     elif path.endswith(SCRIPTS):
         edits = script_edits(root, scripts(task, "move_file", path, 0, 0, {"to": target}))
     if edits:

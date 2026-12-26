@@ -8,6 +8,8 @@ import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 
 PRIVATE_VARIABLES = {
@@ -62,9 +64,15 @@ def capture(
             check=False,
         )
     except FileNotFoundError as error:
-        raise WorkbenchError(f"Comando o cartella non trovati: {error.filename}") from error
+        raise WorkbenchError(
+            _("Command or folder not found: {name}").format(name=error.filename)
+        ) from error
     except subprocess.TimeoutExpired as error:
-        raise WorkbenchError(f"{args[0]} non ha risposto entro {timeout:.0f} secondi.") from error
+        raise WorkbenchError(
+            _("{command} did not respond within {timeout} seconds.").format(
+                command=args[0], timeout=timeout
+            )
+        ) from error
 
 
 def kill_group(process: asyncio.subprocess.Process) -> None:
@@ -111,7 +119,7 @@ async def stream(
     except TimeoutError:
         kill_group(process)
         await process.wait()
-        return 124, chunks + f"\nInterrotto dopo {timeout:.0f} secondi."
+        return 124, chunks + _("\nStopped after {timeout} seconds.").format(timeout=round(timeout))
     except asyncio.CancelledError:
         kill_group(process)
         await process.wait()

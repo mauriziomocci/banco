@@ -31,9 +31,9 @@ def test_reviewer_leaves_draft_comments(api, task, local, endpoint) -> None:  # 
     wait_for(lambda: not api.get(f"/api/tasks/{task.pk}/").json()["reviewing"])
     data = api.get(f"/api/tasks/{task.pk}/").json()
     [comment] = data["comments"]
-    assert (comment["author"], comment["state"]) == ("Revisore", "draft")
+    assert (comment["author"], comment["state"]) == ("Reviewer", "draft")
     assert comment["line_text"] == "    return True"
-    assert "1 osservazione" in data["messages"][-1]["text"]
+    assert "1 comment in the diff" in data["messages"][-1]["text"]
     prompt = endpoint.requests[0]["messages"][-1]["content"]
     assert "+def validate(ticket):" in prompt
 
@@ -46,7 +46,7 @@ def test_review_needs_changes(api, task, local) -> None:  # noqa: F811
 def test_unreadable_report_is_reported() -> None:
     assert parse_report("```review\n[]\n```") == []
     for text in ("nothing", "```review\n{broken\n```", '```review\n[{"path": 1}]\n```'):
-        with pytest.raises(Exception, match="revisore"):
+        with pytest.raises(Exception, match="reviewer"):
             parse_report(text)
 
 

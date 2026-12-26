@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from django.utils import timezone
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import FileVersion, Message, Task
@@ -45,7 +46,11 @@ def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
 def versions(task: Task, path: str) -> list[dict[str, Any]]:
     safe_path(task.worktree, path)
     rows = [
-        {"id": f"v{item.pk}", "date": item.created_at, "label": f"Prima di: {item.label}"}
+        {
+            "id": f"v{item.pk}",
+            "date": item.created_at,
+            "label": _("Before: {label}").format(label=item.label),
+        }
         for item in FileVersion.objects.filter(
             project=task.project, root=task.worktree, path=path
         ).defer("content")
@@ -56,7 +61,11 @@ def versions(task: Task, path: str) -> list[dict[str, Any]]:
         command = ["git", "rev-parse", "-q", "--verify", f"{message.checkpoint}:{path}"]
         blob = capture(command, task.worktree).stdout.strip()
         if blob and blob != seen:
-            label = f"Prima di: {message.text.strip().splitlines()[0][:80]}" if message.text else ""
+            label = (
+                _("Before: {text}").format(text=message.text.strip().splitlines()[0][:80])
+                if message.text
+                else ""
+            )
             rows.append(
                 {"id": f"c{message.checkpoint}", "date": message.created_at, "label": label}
             )
@@ -86,7 +95,7 @@ def content(task: Task, path: str, version: str) -> str:
         result = capture(["git", "show", f"{version[1:]}:{path}"], task.worktree)
         if not result.returncode:
             return result.stdout
-    raise WorkbenchError("Questa versione non c'è più.")
+    raise WorkbenchError(_("This version is gone."))
 
 
 def compare(task: Task, path: str, version: str) -> list[dict[str, Any]]:
@@ -104,7 +113,7 @@ def compare(task: Task, path: str, version: str) -> list[dict[str, Any]]:
 
 def restore(task: Task, path: str, version: str) -> None:
     text = content(task, path, version)
-    remember(task, path, "ripristino di una versione")
+    remember(task, path, _("restoring a version"))
     target = safe_path(task.worktree, path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(text.encode())

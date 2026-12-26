@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
 from workbench.services.shell import capture, project_env
@@ -28,20 +30,23 @@ def compose_file(root: str) -> str:
 
 def compose_command(task: Task) -> list[str]:
     if not (name := compose_file(task.worktree)):
-        raise WorkbenchError("Nel worktree non c'è un file Docker Compose.")
+        raise WorkbenchError(_("There is no Docker Compose file in the worktree."))
     return ["docker", "compose", "-p", f"banco-{task.pk}", "-f", name]
 
 
 def available(project: Project) -> list[dict[str, str]]:
     """Interpreters to offer: local, then the services of the Compose file."""
-    found = [{"id": LOCAL, "name": "Questa macchina"}]
+    found = [{"id": LOCAL, "name": _("This machine")}]
     name = compose_file(project.path)
     env = project_env(project.path)
     if name and shutil.which("docker", path=env["PATH"]):
         command = ["docker", "compose", "-f", name, "config", "--services"]
         result = capture(command, project.path, env=env)
         found += [
-            {"id": f"compose:{service}", "name": f"Compose, servizio {service}"}
+            {
+                "id": f"compose:{service}",
+                "name": _("Compose, service {service}").format(service=service),
+            }
             for service in sorted(result.stdout.split())
             if result.returncode == 0
         ]
@@ -64,11 +69,13 @@ NO_OPTIONS = Options()
 class Interpreter:
     def __init__(self, task: Task, choice: str = "") -> None:
         self.task = task
-        self.kind, _, self.target = (choice or task.project.interpreter or LOCAL).partition(":")
+        self.kind, _colon, self.target = (choice or task.project.interpreter or LOCAL).partition(
+            ":"
+        )
         if self.kind not in {LOCAL, "compose", "image"}:
-            raise WorkbenchError("Interprete sconosciuto.")
+            raise WorkbenchError(_("Unknown interpreter."))
         if self.kind != LOCAL and (not self.target or self.target.startswith("-")):
-            raise WorkbenchError("Scegli il servizio o l'immagine dell'interprete.")
+            raise WorkbenchError(_("Choose the service or image of the interpreter."))
 
     @property
     def is_container(self) -> bool:
@@ -86,7 +93,7 @@ class Interpreter:
             "python3", path=env["PATH"]
         )
         if not found:
-            raise WorkbenchError("Python non trovato nel progetto.")
+            raise WorkbenchError(_("Python not found in the project."))
         return found
 
     def wrap(self, command: list[str], options: Options = NO_OPTIONS) -> list[str]:
@@ -164,7 +171,7 @@ def run_line(task: Task, config: dict[str, str]) -> str:
     options = Options(ports=True, interactive=True)
     command = config.get("command", "").strip()
     if not command:
-        raise WorkbenchError("La configurazione non ha un comando.")
+        raise WorkbenchError(_("The configuration has no command."))
     if config.get("type") == "shell":
         if not interpreter.is_container:
             return command.removeprefix(HOST_PREFIX).strip()

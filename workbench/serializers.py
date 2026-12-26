@@ -1,6 +1,7 @@
 from typing import Any
 from uuid import uuid4
 
+from django.utils.translation import gettext as _
 from rest_framework import serializers
 
 from workbench.errors import WorkbenchError
@@ -45,7 +46,7 @@ class ProviderSerializer(serializers.ModelSerializer):
 
         if value("kind") in {Provider.Kind.OPENAI, Provider.Kind.ANTHROPIC_COMPATIBLE}:
             if not value("base_url"):
-                raise serializers.ValidationError({"base_url": "Serve l'indirizzo dell'API."})
+                raise serializers.ValidationError({"base_url": _("The API address is required.")})
         return data
 
     def save(self, **kwargs: Any) -> Provider:
@@ -95,7 +96,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     def validate_base_branch(self, value: str) -> str:
         if value.startswith("-"):
-            raise serializers.ValidationError("Branch non valido.")
+            raise serializers.ValidationError(_("Invalid branch."))
         if self.instance:
             git.git(self.instance.path, "rev-parse", "--verify", f"{value}^{{commit}}")
         return value
@@ -103,7 +104,9 @@ class ProjectSerializer(serializers.ModelSerializer):
     def create(self, data: dict[str, Any]) -> Project:
         root, branch = git.inspect_repository(data["path"])
         if Project.objects.filter(path=root).exists():
-            raise serializers.ValidationError({"path": "Questo repository è già presente."})
+            raise serializers.ValidationError(
+                {"path": _("This repository has already been added.")}
+            )
         return Project.objects.create(
             name=data.get("name") or root.rstrip("/").rsplit("/", 1)[-1],
             path=root,
@@ -214,7 +217,7 @@ class TaskCreateSerializer(serializers.ModelSerializer):
 
     def create(self, data: dict[str, Any]) -> Task:
         prompt = data.pop("prompt").strip()
-        first_line = prompt.splitlines()[0] if prompt else "Lavoro manuale"
+        first_line = prompt.splitlines()[0] if prompt else _("Manual work")
         title = first_line if len(first_line) <= 90 else f"{first_line[:87]}..."
         if data.pop("planning") and prompt:
             data["plan_state"] = Task.PlanState.WRITING

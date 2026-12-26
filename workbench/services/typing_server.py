@@ -9,6 +9,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.runtime import in_thread, runtime
@@ -73,7 +75,7 @@ class TypeServer:
 
     async def _send(self, message: dict[str, Any]) -> None:
         if not self.alive:
-            raise WorkbenchError("Il controllo dei tipi non è attivo.")
+            raise WorkbenchError(_("Type checking is not active."))
         assert self._process and self._process.stdin
         data = json.dumps({"jsonrpc": "2.0", **message}).encode()
         self._process.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(data), data))
@@ -104,7 +106,7 @@ class TypeServer:
                 await self._handle(message)
         for future in self._pending.values():
             if not future.done():
-                future.set_exception(WorkbenchError("Il controllo dei tipi si è chiuso."))
+                future.set_exception(WorkbenchError(_("Type checking has shut down.")))
 
     async def _handle(self, message: dict[str, Any]) -> None:
         match message:

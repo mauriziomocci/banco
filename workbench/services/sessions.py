@@ -9,10 +9,12 @@ from typing import Any
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
+from django.utils import translation
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Task
-from workbench.services import agent_tools, agents, git, plans, vault
+from workbench.services import agent_tools, agents, git, language, plans, vault
 from workbench.services.engines import engine_for
 from workbench.services.engines.base import PLANNING, Decision, Engine, EngineError, Job
 from workbench.services.interpreters import Interpreter
@@ -21,7 +23,6 @@ from workbench.services.runtime import hub, in_thread, runtime
 logger = logging.getLogger(__name__)
 COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
 ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
-RESTORED = "File riportati a prima di un turno precedente."
 RESUME = (
     "The previous turn was interrupted because the machine or the server stopped. Check the "
     "current state of the files, then finish this request:\n\n{prompt}"
@@ -129,11 +130,15 @@ class SessionManager:
         with transaction.atomic():
             locked = Task.objects.select_for_update().get(pk=task.pk)
             if locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
-                raise WorkbenchError("Aspetta la fine delle verifiche in corso.")
+                raise WorkbenchError(_("Wait for the running checks to finish."))
             if locked.lead_id:
-                raise WorkbenchError(f"Qui lavora l'agente di «{locked.lead}»: scrivi a lui.")
+                raise WorkbenchError(
+                    _("The agent of “{task}” works here: write to that one.").format(
+                        task=locked.lead
+                    )
+                )
             last = locked.messages.last()
-            if last and last.text == RESTORED:
+            if last and last.role == Message.Role.SYSTEM and last.checkpoint:
                 note = "Note: I restored the files to an earlier state. Read them again.\n\n"
             else:
                 note = ""
@@ -147,6 +152,7 @@ class SessionManager:
             if start:
                 locked.status, locked.error = Task.Status.QUEUED, ""
             locked.save(update_fields=["queue", "status", "error", "updated_at"])
+        language.remember()
         if start:
             runtime.run(self._launch(task.pk))
         hub.task_changed(task.pk)
@@ -169,14 +175,15 @@ class SessionManager:
         if not runtime.run(resolve()):
             Approval.objects.filter(pk=approval.pk).update(status=Approval.Status.EXPIRED)
             hub.task_changed(approval.task_id)
-            raise WorkbenchError("Questa richiesta non è più attiva.")
+            raise WorkbenchError(_("This request is no longer active."))
         status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
         Approval.objects.filter(pk=approval.pk).update(status=status)
         hub.task_changed(approval.task_id)
 
     def recover(self) -> None:
-        """At startup: resume the turns that a shutdown interrupted."""
-        runtime.spawn(self._recover())
+        """At startup: resume the turns that a shutdown interrupted, in the language they had."""
+        with translation.override(language.last()):
+            runtime.spawn(self._recover())
 
     # --- background loop ----------------------------------------------------
     async def _launch(self, task_id: int) -> None:
@@ -212,7 +219,7 @@ class SessionManager:
                     task=task,
                     role=Message.Role.SYSTEM,
                     author="Banco",
-                    text="Ripresa automatica dopo lo spegnimento.",
+                    text=_("Resumed automatically after the shutdown."),
                 )
             return list(busy.values_list("pk", flat=True))
 
@@ -323,11 +330,15 @@ class SessionManager:
 def restore(task: Task, message: Message) -> None:
     """Undo the turns from this message on. The state before the undo is kept as well."""
     if not message.checkpoint:
-        raise WorkbenchError("Questo messaggio non ha un punto di ripristino.")
+        raise WorkbenchError(_("This message has no restore point."))
     saved = git.checkpoint(task)
     git.restore(task, message.checkpoint)
     Message.objects.create(
-        task=task, role=Message.Role.SYSTEM, author="Banco", text=RESTORED, checkpoint=saved
+        task=task,
+        role=Message.Role.SYSTEM,
+        author="Banco",
+        checkpoint=saved,
+        text=_("Files restored to before an earlier turn."),
     )
     hub.task_changed(task.pk)
 

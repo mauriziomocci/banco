@@ -81,7 +81,7 @@ def test_commit_undo_and_push(api, task, repo, tmp_path) -> None:
     data = api.post(f"{url}/uncommit/").json()
     assert data["gate"]["changed"] and data["gate"]["checks"]["state"] == "passed"
     api.post(f"{url}/commit/", body, format="json")
-    assert "remoto" in api.post(f"{url}/push/").json()["detail"]
+    assert "remote" in api.post(f"{url}/push/").json()["detail"]
     run(tmp_path, "git", "init", "-q", "--bare", "remote.git")
     run(repo, "git", "remote", "add", "origin", str(tmp_path / "remote.git"))
     data = api.post(f"{url}/push/").json()
@@ -141,7 +141,7 @@ def test_create_and_delete_a_task(api, project, subscription, repo, fake_claude)
 def test_task_without_a_prompt_is_a_plain_worktree(api, project, subscription) -> None:
     body = {"project": project.pk, "provider": subscription.pk, "prompt": ""}
     task = Task.objects.get(pk=api.post("/api/tasks/", body, format="json").json()["id"])
-    assert (task.title, task.status, task.messages.count()) == ("Lavoro manuale", "idle", 0)
+    assert (task.title, task.status, task.messages.count()) == ("Manual work", "idle", 0)
 
 
 def test_setup_failure_leaves_nothing_behind(api, project, subscription, repo) -> None:

@@ -60,7 +60,7 @@ def test_invalid_interpreters_are_refused(task, choice) -> None:
 def test_run_configs_are_detected_and_saved(api, task, tmp_path) -> None:
     write(tmp_path, {"manage.py": "", "package.json": '{"scripts": {"dev": "vite"}}'})
     names = [item["name"] for item in detect_run_configs(str(tmp_path))]
-    assert names == ["Server Django", "Test", "npm dev"]
+    assert names == ["Django server", "Test", "npm dev"]
     url = f"/api/projects/{task.project_id}/"
     config = {"name": "Coda", "type": "shell", "command": "celery -A config worker"}
     assert api.patch(url, {"run_configs": [config]}, format="json").status_code == 200

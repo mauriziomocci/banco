@@ -13,12 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from django.conf import settings
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services import toolbox
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options
-from workbench.services.runtime import hub, runtime
+from workbench.services.runtime import hub, in_thread, runtime
 from workbench.services.shell import capture, kill_group, project_env, stream
 
 CONTAINER_PORT = 5678
@@ -65,14 +66,16 @@ class Channel:
 
     async def request(self, command: str, **arguments: Any) -> dict[str, Any]:
         if self._writer is None or self.closed:
-            raise WorkbenchError("Il debug non è attivo.")
+            raise WorkbenchError(_("The debugger is not active."))
         future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         self._pending[self._sequence + 1] = future
         await self._send({"type": "request", "command": command, "arguments": arguments})
         response = await asyncio.wait_for(future, 30)
         if not response["success"]:
             detail = ((response.get("body") or {}).get("error") or {}).get("format")
-            raise WorkbenchError(detail or response.get("message") or f"{command} non riuscito")
+            raise WorkbenchError(
+                detail or response.get("message") or _("{command} failed").format(command=command)
+            )
         return response.get("body") or {}
 
     async def _send(self, message: dict[str, Any]) -> None:
@@ -116,7 +119,7 @@ class Channel:
         self.closed = True
         for future in self._pending.values():
             if not future.done():
-                future.set_exception(WorkbenchError("Il debug è terminato."))
+                future.set_exception(WorkbenchError(_("The debug session has ended.")))
         self._pending.clear()
         if self._writer:
             self._writer.close()
@@ -198,10 +201,12 @@ class DebugSession:
             except (OSError, asyncio.IncompleteReadError, TimeoutError) as error:
                 if self._process and self._process.returncode is not None:
                     raise WorkbenchError(
-                        "Il programma è terminato subito:\n" + "".join(self.output)[-1500:]
+                        _("The program exited immediately:\n") + "".join(self.output)[-1500:]
                     ) from error
                 if loop.time() >= deadline:
-                    raise WorkbenchError(f"Nessun debugger in ascolto su {host}:{port}.") from error
+                    raise WorkbenchError(
+                        _("No debugger listening on {host}:{port}.").format(host=host, port=port)
+                    ) from error
                 await asyncio.sleep(0.2)
 
     async def _attach(self, host: str, port: int, breakpoints: Any, patience: float) -> None:
@@ -275,7 +280,11 @@ class DebugSession:
             self.current = channel
             self.thread = body.get("threadId", self.thread)
             detail = body.get("text") or body.get("description") or ""
-            self.reason = f"Eccezione: {detail}" if body.get("reason") == "exception" else ""
+            self.reason = (
+                _("Exception: {detail}").format(detail=detail)
+                if body.get("reason") == "exception"
+                else ""
+            )
             self._spawn(self._inspect())
         elif name == "continued":
             if channel is self.current:
@@ -292,7 +301,7 @@ class DebugSession:
 
     async def _request(self, command: str, **arguments: Any) -> dict[str, Any]:
         if self.current is None or self.state == "ended":
-            raise WorkbenchError("Il debug non è attivo.")
+            raise WorkbenchError(_("The debugger is not active."))
         return await self.current.request(command, **arguments)
 
     # --- inspection --------------------------------------------------------------
@@ -350,7 +359,7 @@ class DebugSession:
 
     async def step(self, action: str) -> None:
         if self.state != "stopped":
-            raise WorkbenchError("Il programma non è fermo.")
+            raise WorkbenchError(_("The program is not paused."))
         self._running()
         await self._request(STEPS[action], threadId=self.thread)
 
@@ -386,10 +395,10 @@ class NodeSession(DebugSession):
     exceptions = ("uncaught",)
 
     async def start(self, words: list[str], env: dict[str, str], breakpoints: Any) -> None:
-        folder = await asyncio.to_thread(toolbox.folder, toolbox.JS_DEBUG)
+        folder = await in_thread(toolbox.folder)(toolbox.JS_DEBUG)
         node = shutil.which("node", path=env["PATH"])
         if not node:
-            raise WorkbenchError("Serve Node installato.")
+            raise WorkbenchError(_("Node must be installed."))
         self.breakpoints = {path: list(lines) for path, lines in breakpoints.items()}
         self.port = free_port()
         script = folder / "js-debug/src/dapDebugServer.js"
@@ -443,7 +452,11 @@ class NodeSession(DebugSession):
             with contextlib.suppress(WorkbenchError, TimeoutError):
                 info = await self._request("exceptionInfo", threadId=self.thread)
                 detail = info.get("description") or info.get("exceptionId") or ""
-                self.reason = f"Eccezione: {detail.splitlines()[0]}" if detail else self.reason
+                self.reason = (
+                    _("Exception: {detail}").format(detail=detail.splitlines()[0])
+                    if detail
+                    else self.reason
+                )
         await super()._inspect()
 
     def _terminated(self, channel: Channel) -> None:
@@ -469,7 +482,7 @@ class JavaSession(DebugSession):
         if home := env.get("JAVA_HOME"):
             java = shutil.which("java", path=f"{home}/bin") or java
         if not java:
-            raise WorkbenchError("Serve un JDK installato, versione 17 o successiva.")
+            raise WorkbenchError(_("A JDK, version 17 or later, must be installed."))
         self.breakpoints = {path: list(lines) for path, lines in breakpoints.items()}
         port, wire = free_port(), free_port()
         source = toolbox.BUNDLED / "JavaDebugAdapter.java"
@@ -563,8 +576,10 @@ class DebugManager:
         """Node and Java programs, on this machine."""
         if Interpreter(task, interpreter).is_container and not command.startswith(HOST_PREFIX):
             raise WorkbenchError(
-                "Il debug di Node e Java per ora gira solo su questa macchina: nella "
-                "configurazione scegli Questa macchina, oppure inizia il comando con host:"
+                _(
+                    "Node and Java debugging currently runs only on this machine: choose This "
+                    "machine in the configuration, or start the command with host:"
+                )
             )
         command = command.removeprefix(HOST_PREFIX).strip()
         self.stop(task.pk)
@@ -572,15 +587,17 @@ class DebugManager:
         kind = kinds.get(language(command))
         if kind is None:
             raise WorkbenchError(
-                "Per questo comando non c'è un debugger. Per Node inizia con node, npm, npx, yarn "
-                "o pnpm; per Java con java, mvn o gradle. Senza && né |."
+                _(
+                    "There is no debugger for this command. For Node, start with node, npm, "
+                    "npx, yarn or pnpm; for Java, with java, mvn or gradle. Without && or |."
+                )
             )
         session = self._sessions[task.pk] = kind(task.pk, task.worktree)
         env = project_env(task.project.path)
         try:
             runtime.run(session.start(shlex.split(command), env, task.breakpoints), 90)
         except (WorkbenchError, TimeoutError, OSError) as error:
-            session.error = str(error) or "Il debugger non risponde."
+            session.error = str(error) or _("The debugger is not responding.")
             runtime.run(session.close())
             raise WorkbenchError(session.error) from error
 
@@ -593,14 +610,14 @@ class DebugManager:
         self._sessions[task.pk] = session
         try:
             if attach:
-                host, _, port = project.debug_attach.rpartition(":")
+                host, _colon, port = project.debug_attach.rpartition(":")
                 if not (host and port.isdigit()):
-                    raise WorkbenchError("Indirizzo del debugger non valido: usa host:porta.")
+                    raise WorkbenchError(_("Invalid debugger address: use host:port."))
                 runtime.run(session.attach(host, int(port), task.breakpoints), 40)
                 return
             program = shlex.split(command.strip().removeprefix("python3 ").removeprefix("python "))
             if not program:
-                raise WorkbenchError("La configurazione non ha un comando Python.")
+                raise WorkbenchError(_("The configuration has no Python command."))
             port_number = free_port()
             env = project_env(project.path, {"PYTHONUNBUFFERED": "1"})
             if place.is_container:
@@ -640,7 +657,7 @@ class DebugManager:
             launch = session.launch(line, port_number, env, task.breakpoints, patience)
             runtime.run(launch, patience + 40)
         except (WorkbenchError, TimeoutError) as error:
-            session.error = str(error) or "Il debugger non risponde."
+            session.error = str(error) or _("The debugger is not responding.")
             runtime.run(session.close())
             raise WorkbenchError(session.error) from error
 
@@ -651,7 +668,7 @@ class DebugManager:
     def active(self, task_id: int) -> DebugSession:
         session = self._sessions.get(task_id)
         if session is None or session.state == "ended":
-            raise WorkbenchError("Il debug non è attivo.")
+            raise WorkbenchError(_("The debugger is not active."))
         return session
 
     def sync_breakpoints(self, task_id: int, path: str, lines: list[int]) -> None:

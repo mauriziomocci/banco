@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.utils.text import slugify
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
@@ -26,10 +27,13 @@ def git(
     stdin: str | None = None,
     timeout: float = 60,
 ) -> str:
+    # Banco reads the words of git: in English, whatever the machine speaks.
+    env = {**(os.environ if env is None else env), "LC_ALL": "C.UTF-8"}
+    env.pop("LANGUAGE", None)
     result = capture(["git", *args], cwd, env=env, stdin=stdin, timeout=timeout)
     if result.returncode:
         detail = (result.stderr or result.stdout).strip()
-        raise WorkbenchError(detail[-2000:] or f"git {args[0]} non riuscito")
+        raise WorkbenchError(detail[-2000:] or _("git {command} failed").format(command=args[0]))
     return result.stdout
 
 
@@ -37,14 +41,14 @@ def inspect_repository(path: str) -> tuple[str, str]:
     """Return the repository root and its current branch."""
     folder = Path(path).expanduser()
     if not folder.is_dir():
-        raise WorkbenchError("La cartella non esiste sulla macchina dove gira Banco.")
+        raise WorkbenchError(_("The folder does not exist on the machine where Banco runs."))
     try:
         root = git(folder, "rev-parse", "--show-toplevel").strip()
         branch = git(root, "symbolic-ref", "--short", "HEAD").strip()
         git(root, "rev-parse", "HEAD")
     except WorkbenchError as error:
         raise WorkbenchError(
-            "Serve un repository git con almeno un commit e un branch attivo."
+            _("A git repository with at least one commit and an active branch is required.")
         ) from error
     return root, branch
 
@@ -294,21 +298,23 @@ def is_pushed(task: Task) -> bool:
 
 
 def undo_commit(task: Task) -> None:
-    current, _ = head(task)
+    current = head(task)[0]
     if not task.commit_sha or current != task.commit_sha:
-        raise WorkbenchError("L'ultimo commit del branch non è quello creato da Banco.")
+        raise WorkbenchError(_("The last commit of the branch is not the one created by Banco."))
     if task.pushed_sha == current or is_pushed(task):
-        raise WorkbenchError("Il commit è già stato inviato al remoto: annullalo con un revert.")
+        raise WorkbenchError(
+            _("The commit has already been pushed to the remote: undo it with a revert.")
+        )
     git(task.worktree, "reset", "--soft", "HEAD~1")
 
 
 def push(task: Task) -> str:
     remotes = git(task.worktree, "remote").split()
     if not remotes:
-        raise WorkbenchError("Il repository non ha un remoto configurato.")
+        raise WorkbenchError(_("The repository has no remote configured."))
     remote = "origin" if "origin" in remotes else remotes[0]
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
     if task.branch.startswith("HEAD "):
-        raise WorkbenchError("Non sei su un branch: creane uno prima di inviare.")
+        raise WorkbenchError(_("You are not on a branch: create one before pushing."))
     git(task.worktree, "push", "-u", remote, task.branch, env=env, timeout=180)
     return remote

@@ -36,7 +36,7 @@ def test_default_is_home_and_bad_paths_are_explained(api, tmp_path, monkeypatch)
     assert data["path"] == data["home"] == str(tmp_path)
     assert not data["folders"][0]["repository"]
     assert api.get(URL, {"path": "relative"}).status_code == 409
-    assert "non si può aprire" in str(api.get(URL, {"path": "/missing/x"}).json())
+    assert "cannot be opened" in str(api.get(URL, {"path": "/missing/x"}).json())
 
 
 def test_browsing_needs_a_login(client) -> None:

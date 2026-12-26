@@ -212,4 +212,4 @@ def test_containers_are_refused_for_now(debug, task) -> None:
 
     Project.objects.update(interpreter="image:node:22")
     data = debug.launch("npm start", 409)
-    assert "questa macchina" in str(data)
+    assert "only on this machine" in str(data)

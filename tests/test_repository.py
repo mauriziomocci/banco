@@ -81,7 +81,7 @@ def test_create_switch_and_delete_branches(repo, folder, call, detail) -> None:
     add(repo, "a.txt", "a", "feat: a")
     assert call("switch", name="main")["branch"] == "main"
     assert not (repo / "a.txt").exists()
-    assert "commit che non sono" in str(call("delete", 409, name="feature/a"))
+    assert "has commits that are not" in str(call("delete", 409, name="feature/a"))
     call("delete", name="feature/a", force=True)
     call("create", 409, name="bad name")
     call("create", 409, name="-f")
@@ -93,7 +93,7 @@ def test_dirty_files_that_would_be_lost_stop_a_switch(repo, folder, call) -> Non
     add(repo, "pytest.ini", "[pytest]\n", "test: ini")
     run(repo, "git", "switch", "-q", "main")
     (repo / "pytest.ini").write_text("mine")
-    assert "non committate" in str(call("switch", 409, name="other"))
+    assert "uncommitted changes" in str(call("switch", 409, name="other"))
     assert (repo / "pytest.ini").read_text() == "mine"
     call("stash", name="provvisorio")
     call("switch", name="other")
@@ -128,7 +128,7 @@ def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, det
     add(repo, "pytest.ini", "main\n", "test: main")
     state = call("merge", name="other")["repository"]
     assert (state["operation"], state["conflicts"]) == ("merge", ["pytest.ini"])
-    assert "conflitti da risolvere" in str(call("continue", 409))
+    assert "still conflicts to resolve" in str(call("continue", 409))
     body = {"message": "x", "tree": detail()["gate"]["tree"]}
     refused = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
     assert refused.status_code == 409

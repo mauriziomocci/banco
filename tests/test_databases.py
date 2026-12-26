@@ -62,7 +62,7 @@ def test_schema_and_reading(do, sqlite) -> None:
 
 def test_read_only_until_asked_then_confirmed(do, sqlite, task) -> None:
     change = "update line set name = 'X' where id = 1"
-    assert "sola lettura" in str(do("run", 409, connection=sqlite, sql=change))
+    assert "read-only: to write" in str(do("run", 409, connection=sqlite, sql=change))
     do("write", connection=sqlite, writable=True)
 
     def names() -> list:
@@ -176,7 +176,7 @@ def test_postgres_schema_and_values(do, postgres) -> None:
 @needs_postgres
 def test_postgres_guards_writes_hidden_in_functions(do, postgres) -> None:
     call = "select shop.touch()"
-    assert "sola lettura" in str(do("run", 409, connection=postgres, sql=call))
+    assert "read-only: to write" in str(do("run", 409, connection=postgres, sql=call))
     do("write", connection=postgres, writable=True)
     data = do("run", connection=postgres, sql=call)
     assert data["pending"]
@@ -202,7 +202,7 @@ def test_postgres_query_can_be_stopped(do, postgres, task) -> None:
     time.sleep(1)
     databases.cancel(task, "tok")
     thread.join(10)
-    assert "interrotta" in answers[0]
+    assert "stopped" in answers[0]
     assert time.monotonic() - started < 8
 
 
@@ -211,7 +211,7 @@ def test_postgres_explains_a_wrong_password(do) -> None:
     host, port, user, _, database = POSTGRES.split(":")
     body = {"host": host, "port": int(port), "user": user, "password": "wrong"}
     found = do("save", name="Bad", engine="postgres", database=database, **body)["connections"]
-    assert "non riuscita" in str(do("schema", 409, connection=found[-1]["key"]))
+    assert "Connection failed" in str(do("schema", 409, connection=found[-1]["key"]))
 
 
 @needs_postgres

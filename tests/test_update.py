@@ -178,7 +178,7 @@ def test_nothing_new_leaves_the_server_alone(installed: Installation) -> None:
     run(installed.root, "git", "bundle", "create", "-q", str(installed.bundle), "main")
     before = installed.pid
     result = installed.banco("update", str(installed.bundle))
-    assert result.returncode == 0 and "già aggiornato" in result.stdout
+    assert result.returncode == 0 and "already up to date" in result.stdout
     assert installed.pid == before and installed.answer == "one"
 
 
@@ -199,7 +199,7 @@ def test_a_failure_brings_the_old_version_back(
     if version == "mute":
         # A server that dies at once is not waited for as one that is slow to answer.
         assert time.monotonic() - started < 12
-    assert result.returncode != 0 and "versione precedente" in result.stderr
+    assert result.returncode != 0 and "previous version stays" in result.stderr
     assert (installed.head, installed.answer) == (old, "one")
     assert installed.migrated == {"one"}
     assert marker.exists() and not (installed.root / ".venv.old").exists()
@@ -209,7 +209,7 @@ def test_a_way_back_that_fails_says_so_and_keeps_the_data(installed: Installatio
     old = installed.head
     new = installed.publish("locked broken")
     result = installed.banco("update", str(installed.bundle))
-    assert result.returncode != 0 and "già riavviata" not in result.stderr
+    assert result.returncode != 0 and "running again" not in result.stderr
     assert installed.head == new
     with sqlite3.connect(installed.home / "before-update.sqlite3") as backup:
         assert backup.execute("select version from seen").fetchall() == [("one",)]
@@ -267,11 +267,11 @@ def test_an_interruption_brings_the_old_version_back(
 @pytest.mark.parametrize(
     ("problem", "message"),
     [
-        ("changes", "modifiche non committate"),
-        ("branch", "branch main"),
-        ("diverged", "commit che la nuova versione non ha"),
+        ("changes", "uncommitted changes"),
+        ("branch", "the branch main"),
+        ("diverged", "commits here that the new version does not have"),
         ("file", "missing.bundle"),
-        ("remote", "non riesco a leggere la nuova versione"),
+        ("remote", "the new version cannot be read"),
     ],
 )
 def test_what_cannot_be_updated_is_refused_before_stopping(
@@ -301,8 +301,8 @@ def test_nobody_starts_banco_in_the_middle(installed: Installation) -> None:
     lock = installed.home / "updating"
     lock.write_text(str(os.getpid()))
     result = installed.banco("serve")
-    assert result.returncode != 0 and "aggiornando" in result.stderr
-    assert "già aggiornando" in installed.banco("update").stderr
+    assert result.returncode != 0 and "is updating" in result.stderr
+    assert "already updating" in installed.banco("update").stderr
     gone = subprocess.Popen(["true"])
     gone.wait()
     lock.write_text(str(gone.pid))  # left by an update that was killed

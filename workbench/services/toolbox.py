@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 from django.conf import settings
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 
@@ -72,7 +73,14 @@ def _download(tool: Tool, archive: Path) -> None:
                 file.write(chunk)
     except httpx.HTTPError as error:
         raise WorkbenchError(
-            f"Serve {tool.name}, che si scarica la prima volta, ma la rete non risponde: {error}"
+            _(
+                "{tool} is required and is downloaded the first time, but the network is "
+                "not responding: {error}"
+            ).format(tool=tool.name, error=error)
         ) from error
     if digest.hexdigest() != tool.sha256:
-        raise WorkbenchError(f"Il file di {tool.name} non è quello atteso: non lo uso.")
+        raise WorkbenchError(
+            _("The {tool} file is not the expected one: it will not be used.").format(
+                tool=tool.name
+            )
+        )

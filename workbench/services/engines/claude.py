@@ -31,6 +31,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import TERMINAL_TASK_STATUSES, TaskUpdatedMessage
 from django.conf import settings
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Provider
@@ -51,11 +52,11 @@ def provider_env(job: Job) -> dict[str, str]:
     """
     if job.kind == Provider.Kind.ANTHROPIC:
         if not job.api_key:
-            raise EngineError("Manca la chiave API di Anthropic: aggiungila in Modelli.")
+            raise EngineError(_("The Anthropic API key is missing: add it in Model connections."))
         return {"ANTHROPIC_API_KEY": job.api_key}
     if job.kind == Provider.Kind.ANTHROPIC_COMPATIBLE:
         if not (job.base_url and job.model):
-            raise EngineError("Per un endpoint compatibile servono indirizzo e modello.")
+            raise EngineError(_("A compatible endpoint requires an address and a model."))
         aliases = (
             "ANTHROPIC_DEFAULT_HAIKU_MODEL",
             "ANTHROPIC_DEFAULT_SONNET_MODEL",
@@ -116,7 +117,7 @@ class ClaudeEngine(Engine):
         except ClaudeSDKError as error:
             detail = "\n".join(errors) or str(error)
             if job.session_id and "No conversation found" in detail:
-                await sink.say("La sessione salvata non c'è più: ne apro una nuova.", "Banco")
+                await sink.say(_("The saved session is gone: starting a new one."), "Banco")
                 return await self._turn(job, sink, "", errors)
             raise EngineError(detail[-2000:]) from error
 
@@ -196,9 +197,9 @@ class ClaudeEngine(Engine):
     def _explain(message: ResultMessage, errors: deque[str]) -> str:
         text = message.result or "\n".join(errors) or message.subtype
         if "login" in text.lower():
-            return (
-                "Claude Code non è collegato al tuo abbonamento su questa macchina. "
-                "Nella cartella di Banco esegui: ./banco login"
+            return _(
+                "Claude Code is not connected to your subscription on this machine. In the "
+                "Banco folder, run: ./banco login"
             )
         return text[-2000:]
 

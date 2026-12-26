@@ -10,9 +10,17 @@ from functools import partial
 from typing import Any
 
 from channels.db import database_sync_to_async
+from django.utils import translation
 
 logger = logging.getLogger(__name__)
 in_thread = partial(database_sync_to_async, thread_sensitive=False)
+
+
+async def _speaking(language: str | None, coroutine: Coroutine[Any, Any, Any]) -> Any:
+    """The language is a value of the thread that set it: here it is set again, on the loop."""
+    if language:
+        translation.activate(language)
+    return await coroutine
 
 
 class Runtime:
@@ -31,7 +39,8 @@ class Runtime:
 
     def submit(self, coroutine: Coroutine[Any, Any, Any]) -> Future[Any]:
         # An empty context: work must not inherit the thread or lifetime of the calling request.
-        return Context().run(asyncio.run_coroutine_threadsafe, coroutine, self.loop)
+        work = _speaking(translation.get_language(), coroutine)
+        return Context().run(asyncio.run_coroutine_threadsafe, work, self.loop)
 
     def spawn(self, coroutine: Coroutine[Any, Any, Any]) -> None:
         """Fire and forget, but never lose an error."""

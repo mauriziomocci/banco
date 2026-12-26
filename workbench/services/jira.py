@@ -4,6 +4,8 @@ import re
 from typing import Any
 from urllib.parse import quote
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Integration, Task
 from workbench.services import integrations
@@ -16,13 +18,13 @@ KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*-\d+$")
 def connection() -> Integration:
     item = integrations.shared(Integration.Kind.JIRA)
     if item is None:
-        raise WorkbenchError("Jira non è collegato: aggiungilo dalle integrazioni.")
+        raise WorkbenchError(_("Jira is not connected: add it from the integrations."))
     return item
 
 
 def checked(key: str) -> str:
     if not KEY.match(key):
-        raise WorkbenchError("Codice del ticket non valido.")
+        raise WorkbenchError(_("Invalid ticket key."))
     return key.upper()
 
 
@@ -89,9 +91,9 @@ def issue(key: str) -> dict[str, Any]:
 def answer(task: Task, text: str, transition: str) -> None:
     """Comment the ticket of the task, and move it when the user chose where."""
     if not (key := task.ticket.get("key")):
-        raise WorkbenchError("Questo task non viene da un ticket.")
+        raise WorkbenchError(_("This task does not come from a ticket."))
     if not text.strip():
-        raise WorkbenchError("Scrivi il commento.")
+        raise WorkbenchError(_("Write the comment."))
     item, path = connection(), f"/rest/api/2/issue/{quote(checked(key))}"
     integrations.call(item, "POST", f"{path}/comment", json={"body": wiki(text)})
     if transition:

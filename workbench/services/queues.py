@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Integration, Project, Task
 from workbench.services import integrations
@@ -84,7 +86,7 @@ elif action == "retry":
         args, kwargs = literal(row.task_args, []), literal(row.task_kwargs, {})
         assert isinstance(args, (list, tuple)) and isinstance(kwargs, dict)
     except Exception:
-        answer["error"] = "Gli argomenti salvati non sono valori semplici: non si possono ripetere."
+        answer["error"] = "arguments"
     else:
         answer["id"] = app.send_task(row.task_name, args=args, kwargs=kwargs).id
 elif action == "revoke":
@@ -131,10 +133,12 @@ def celery(task: Task, action: str, **values: Any) -> dict[str, Any]:
     row = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
     if not row:
         detail = (result.stderr or result.stdout).strip()[-1500:]
-        raise WorkbenchError(f"Celery non risponde:\n{detail}")
+        raise WorkbenchError(_("Celery is not responding:\n{detail}").format(detail=detail))
     data = json.loads(row.removeprefix(MARK))
-    if error := data.get("error"):
-        raise WorkbenchError(error)
+    if data.get("error") == "arguments":
+        raise WorkbenchError(
+            _("The saved arguments are not simple values: the task cannot be repeated.")
+        )
     return {"celery": True, "app": f"{module}:{name}", **data}
 
 
@@ -142,7 +146,7 @@ def celery(task: Task, action: str, **values: Any) -> dict[str, Any]:
 def broker(project: Project, key: int) -> Integration:
     item = project.integrations.filter(kind=Integration.Kind.RABBITMQ, pk=key).first()
     if item is None:
-        raise WorkbenchError("Broker non trovato.")
+        raise WorkbenchError(_("Broker not found."))
     return item
 
 
@@ -192,5 +196,5 @@ def peek(project: Project, key: int, vhost: str, name: str) -> list[dict[str, An
 
 def purge(project: Project, key: int, vhost: str, name: str, confirm: str) -> None:
     if confirm != name:
-        raise WorkbenchError("Per svuotare la coda scrivi il suo nome.")
+        raise WorkbenchError(_("To empty the queue, type its name."))
     integrations.call(broker(project, key), "DELETE", f"{place(vhost, name)}/contents")

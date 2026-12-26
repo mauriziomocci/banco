@@ -142,7 +142,7 @@ def test_recovery_resumes_an_interrupted_turn(make_task, fake_claude: Path) -> N
     settled(task)
     assert Approval.objects.get().status == "expired"
     assert "--resume=old-session" in json.loads(fake_claude.read_text())["args"]
-    assert task.messages.filter(text__contains="Ripresa automatica").exists()
+    assert task.messages.filter(text__contains="Resumed automatically").exists()
     assert task.commit_message
 
 

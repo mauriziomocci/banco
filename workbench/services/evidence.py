@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
 from workbench.services import git
@@ -22,9 +24,9 @@ def record(
     author: str = "agent",
 ) -> Evidence:
     if kind not in Evidence.Kind.values:
-        raise WorkbenchError("Tipo di prova sconosciuto.")
+        raise WorkbenchError(_("Unknown evidence type."))
     if task.evidence.count() >= MAX_ITEMS:
-        raise WorkbenchError("Troppe prove per questo task: eliminane qualcuna.")
+        raise WorkbenchError(_("Too much evidence for this task: delete some of it."))
     item = Evidence.objects.create(
         task=task,
         kind=kind,
@@ -55,28 +57,11 @@ def listing(task: Task) -> list[dict[str, Any]]:
     return found
 
 
-WORDS = {
-    "en": {
-        True: "passed",
-        False: "failed",
-        None: "recorded",
-        "before": " (before the change)",
-        "between": " (on an earlier version)",
-    },
-    "it": {
-        True: "superata",
-        False: "fallita",
-        None: "registrata",
-        "before": " (prima della modifica)",
-        "between": " (su una versione precedente)",
-    },
-}
-
-
-def summary(task: Task, language: str) -> str:
-    """Markdown lines for a merge request or a ticket."""
-    words = WORDS[language]
+def summary(task: Task) -> str:
+    """Markdown lines for a merge request or a ticket, in the active language."""
+    outcome = {True: _("passed"), False: _("failed"), None: _("recorded")}
+    moment = {"before": _(" (before the change)"), "between": _(" (on an earlier version)")}
     return "\n".join(
-        f"- {item['title']}: {words[item['passed']]}{words.get(item['moment'], '')}"
+        f"- {item['title']}: {outcome[item['passed']]}{moment.get(item['moment'], '')}"
         for item in listing(task)
     )

@@ -118,7 +118,7 @@ async def http_request(
 
     async def send() -> str:
         values = {str(key): str(value) for key, value in (headers or {}).items()}
-        answer = await asyncio.to_thread(django_tools.send_request, method, url, values, body)
+        answer = await in_thread(django_tools.send_request)(method, url, values, body)
         lines = [f"{method} {url}", *([body, ""] if body else [])]
         lines += [f"{answer['status']} {answer['reason']} ({answer['ms']} ms)", answer["body"]]
         content = "\n".join(lines)

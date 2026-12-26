@@ -6,6 +6,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.git import git
@@ -21,13 +23,19 @@ NAME = re.compile(r"^[a-zA-Z0-9][\w.:/@-]*$")
 def checked(value: str, what: str) -> str:
     """Names go on a command line: refuse anything that could pass for an option."""
     if not NAME.match(value):
-        raise WorkbenchError(f"{what} non valido.")
+        raise WorkbenchError(_("Invalid value: {what}.").format(what=what))
     return value
 
 
 def kubectl(task: Task, *args: str, context: str, timeout: float = 30) -> str:
     env = project_env(task.project.path)
-    command = ["kubectl", "--context", checked(context, "Contesto"), "--request-timeout=20s", *args]
+    command = [
+        "kubectl",
+        "--context",
+        checked(context, _("context")),
+        "--request-timeout=20s",
+        *args,
+    ]
     result = capture(command, task.worktree, env=env, timeout=timeout)
     # "diff" uses exit code 1 to say that it found differences.
     if result.returncode > (1 if args[0] == "diff" else 0):
@@ -103,7 +111,10 @@ def describe(item: dict[str, Any]) -> dict[str, Any]:
         ports = ", ".join(str(port["port"]) for port in spec.get("ports", []))
         text = f"{spec.get('type', '')} {ports}".strip()
     elif kind == "job":
-        text, healthy = f"{status.get('succeeded', 0)} riusciti", not status.get("failed")
+        text, healthy = (
+            _("{count} succeeded").format(count=status.get("succeeded", 0)),
+            not status.get("failed"),
+        )
     elif kind == "cronjob":
         text = spec.get("schedule", "")
     template = spec.get("template", {}).get("spec", {}) or spec
@@ -120,8 +131,8 @@ def describe(item: dict[str, Any]) -> dict[str, Any]:
 
 def read(task: Task, action: str, context: str, namespace: str, kind: str, name: str) -> str:
     if kind not in KINDS:
-        raise WorkbenchError("Tipo di risorsa sconosciuto.")
-    target = f"{kind}/{checked(name, 'Nome')}"
+        raise WorkbenchError(_("Unknown resource type."))
+    target = f"{kind}/{checked(name, _('name'))}"
     scope = ("-n", checked(namespace, "Namespace"))
     if action == "logs":
         arguments = ("logs", target, *scope, "--tail=500", "--all-containers", "--prefix")
@@ -130,14 +141,14 @@ def read(task: Task, action: str, context: str, namespace: str, kind: str, name:
     elif action == "yaml":
         arguments = ("get", target, *scope, "-o", "yaml")
     else:
-        raise WorkbenchError("Azione Kubernetes sconosciuta.")
+        raise WorkbenchError(_("Unknown Kubernetes action."))
     return kubectl(task, *arguments, context=context, timeout=60)[-300_000:]
 
 
 def manifest_flags(task: Task, path: str) -> tuple[str, str]:
     target = safe_path(task.worktree, path)
     if not target.is_file():
-        raise WorkbenchError("Il manifest non esiste.")
+        raise WorkbenchError(_("The manifest does not exist."))
     if target.stem == "kustomization":
         return "-k", str(target.parent)
     return "-f", str(target)
@@ -151,7 +162,7 @@ def diff(task: Task, context: str, namespace: str, path: str) -> str:
 def change(task: Task, context: str, namespace: str, confirm: str, **options: str) -> str:
     """Apply a manifest or restart a workload. The page sends back the context the user saw."""
     if confirm != context:
-        raise WorkbenchError("Conferma il contesto su cui intervenire.")
+        raise WorkbenchError(_("Confirm the context to act on."))
     scope = ("-n", checked(namespace, "Namespace"))
     if path := options.get("path"):
         return kubectl(
@@ -159,6 +170,6 @@ def change(task: Task, context: str, namespace: str, confirm: str, **options: st
         )
     kind, name = options.get("kind", ""), options.get("name", "")
     if kind not in RESTARTABLE:
-        raise WorkbenchError("Questa risorsa non si può riavviare.")
-    target = f"{kind}/{checked(name, 'Nome')}"
+        raise WorkbenchError(_("This resource cannot be restarted."))
+    target = f"{kind}/{checked(name, _('name'))}"
     return kubectl(task, "rollout", "restart", target, *scope, context=context, timeout=60)

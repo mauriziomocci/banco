@@ -6,6 +6,9 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy as lazy
+
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Provider, Task
 from workbench.services import git as core
@@ -23,20 +26,23 @@ OPERATIONS = {
     "REVERT_HEAD": "revert",
 }
 HINTS = (
-    ("would be overwritten", "Hai modifiche non committate su file che cambierebbero"),
-    ("commit or stash", "Hai modifiche non committate"),
-    ("unstaged changes", "Hai modifiche non committate"),
+    ("would be overwritten", lazy("You have uncommitted changes to files that would change")),
+    ("commit or stash", lazy("You have uncommitted changes")),
+    ("unstaged changes", lazy("You have uncommitted changes")),
     (
         "Not possible to fast-forward",
-        "Il branch locale e quello remoto sono andati avanti entrambi",
+        lazy("The local and remote branches have both moved on"),
     ),
-    ("already used by worktree", "Questo branch è già aperto in un task o in un altro worktree"),
-    ("already checked out", "Questo branch è già aperto in un task o in un altro worktree"),
-    ("not fully merged", "Il branch ha commit che non sono in quello attuale"),
-    ("Could not read from remote", "Il remoto non risponde o rifiuta le credenziali"),
+    (
+        "already used by worktree",
+        lazy("This branch is already open in a task or in another worktree"),
+    ),
+    ("already checked out", lazy("This branch is already open in a task or in another worktree")),
+    ("not fully merged", lazy("The branch has commits that are not in the current one")),
+    ("Could not read from remote", lazy("The remote is not responding or rejects the credentials")),
     (
         "could not read Username",
-        "Il remoto chiede le credenziali: fai un pull dal Terminale una volta",
+        lazy("The remote asks for credentials: run a pull from the Terminal once"),
     ),
 )
 
@@ -59,12 +65,12 @@ def open_folder(project: Project) -> Task:
         return task
     provider = Provider.objects.order_by("-is_default", "pk").first()
     if not provider:
-        raise WorkbenchError("Aggiungi prima un modello.")
+        raise WorkbenchError(_("Add a model connection first."))
     root, branch = core.inspect_repository(project.path)
     return Task.objects.create(
         project=project,
         provider=provider,
-        title="Cartella del progetto",
+        title="Project folder",
         in_place=True,
         worktree=root,
         branch=branch,
@@ -156,17 +162,17 @@ def branches(task: Task) -> dict[str, Any]:
 def valid_name(task: Task, name: str) -> str:
     check = capture(["git", "check-ref-format", "--branch", name], task.worktree)
     if not name or name.startswith("-") or check.returncode:
-        raise WorkbenchError("Il nome del branch non è valido.")
+        raise WorkbenchError(_("The branch name is not valid."))
     return name
 
 
 def valid_revision(task: Task, name: str) -> str:
     """A branch or a commit that exists, never an option."""
     if name.startswith("-") or not name.strip():
-        raise WorkbenchError("Branch o commit non valido.")
+        raise WorkbenchError(_("Invalid branch or commit."))
     found = capture(["git", "rev-parse", "--verify", "-q", f"{name}^{{commit}}"], task.worktree)
     if found.returncode:
-        raise WorkbenchError(f"{name} non esiste in questo repository.")
+        raise WorkbenchError(_("{name} does not exist in this repository.").format(name=name))
     return name
 
 
@@ -198,7 +204,7 @@ def _resume(task: Task) -> None:
     refuse_markers(task)
     current = operation(task)
     if not current:
-        raise WorkbenchError("Non c'è niente da continuare.")
+        raise WorkbenchError(_("There is nothing to continue."))
     # Only what the merge touched: other changes in the folder are not part of it.
     if paths := conflicts(task):
         core.git(task.worktree, "--literal-pathspecs", "add", "-A", "--", *paths)
@@ -222,13 +228,15 @@ def refuse_markers(task: Task) -> None:
         elif (file.exists() or file.is_symlink()) and _untouched(task, path, stages):
             waiting.append(path)
     if left:
-        raise WorkbenchError("Ci sono ancora conflitti da risolvere in: " + ", ".join(left))
+        raise WorkbenchError(_("There are still conflicts to resolve in: ") + ", ".join(left))
     if waiting:
         names = shlex.join(waiting)
         raise WorkbenchError(
-            f"Di questi file git ha lasciato una sola versione: {', '.join(waiting)}. Se va"
-            " bene, o dopo averla corretta, scrivi nel terminale"
-            f" «git add -- {names}». Se il file non serve più, eliminalo."
+            _(
+                "git left only one version of these files: {files}. If that is fine, or "
+                "after fixing it, type “git add -- {names}” in the terminal. If the file "
+                "is no longer needed, delete it."
+            ).format(files=", ".join(waiting), names=names)
         )
 
 
@@ -265,7 +273,7 @@ def _mergeable(task: Task, path: str, ours: str, theirs: str) -> bool:
 def rollback(task: Task, path: str) -> None:
     """Throw away the uncommitted changes of one file."""
     target = safe_path(task.worktree, path)
-    history.remember(task, path, "annullamento delle modifiche")
+    history.remember(task, path, _("undone changes"))
     known = capture(["git", "cat-file", "-e", f"HEAD:{path}"], task.worktree)
     literal = ("--literal-pathspecs",)
     if known.returncode == 0:
@@ -305,13 +313,13 @@ def act(task: Task, action: str, data: dict[str, Any]) -> None:
             _resume(task)
         case "abort":
             if not (current := operation(task)):
-                raise WorkbenchError("Non c'è niente da annullare.")
+                raise WorkbenchError(_("There is nothing to abort."))
             run(task, current, "--abort", timeout=180)
         case "stash":
             run(task, "stash", "push", "-u", "-m", name or "Banco", timeout=180)
         case "unstash" | "drop":
             if not re.fullmatch(r"stash@\{\d+\}", name):
-                raise WorkbenchError("Stash non valido.")
+                raise WorkbenchError(_("Invalid stash."))
             if action == "drop":
                 run(task, "stash", "drop", name)
             else:
@@ -320,7 +328,7 @@ def act(task: Task, action: str, data: dict[str, Any]) -> None:
             for path in data.get("paths", []):
                 rollback(task, str(path))
         case _:
-            raise WorkbenchError("Operazione git sconosciuta.")
+            raise WorkbenchError(_("Unknown git operation."))
 
 
 # --- history -----------------------------------------------------------------------------------
@@ -360,7 +368,7 @@ def log(
 def show(task: Task, sha: str) -> dict[str, Any]:
     """Message and changes of a commit. For a merge, what it brought to the first parent."""
     if not SHA.fullmatch(sha):
-        raise WorkbenchError("Commit non valido.")
+        raise WorkbenchError(_("Invalid commit."))
     message = core.git(task.worktree, "show", "-s", "--format=%B", sha)
     options = ("--format=", "--no-color", "--no-ext-diff", "-M", "-m", "--first-parent")
     raw = core.git(task.worktree, "-c", "core.quotepath=off", "show", *options, sha, timeout=120)

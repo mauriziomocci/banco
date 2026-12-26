@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Project
 
@@ -22,7 +24,7 @@ def browse(path: str) -> dict[str, Any]:
     home = Path.home()
     folder = Path(path or home).expanduser()
     if not folder.is_absolute():
-        raise WorkbenchError("Serve un percorso completo.")
+        raise WorkbenchError(_("A full path is required."))
     folder = Path(os.path.normpath(folder))
     added = set(Project.objects.values_list("path", flat=True))
     folders = []
@@ -43,11 +45,15 @@ def browse(path: str) -> dict[str, Any]:
                 )
     except PermissionError as error:
         raise WorkbenchError(
-            f"Il sistema non permette di leggere {folder}. Su Mac si consente in Impostazioni "
-            "di Sistema, Privacy e sicurezza, File e cartelle."
+            _(
+                "The system does not allow reading {folder}. On a Mac, you can allow it in "
+                "System Settings, Privacy & Security, Files and Folders."
+            ).format(folder=folder)
         ) from error
     except OSError as error:
-        raise WorkbenchError(f"La cartella {folder} non si può aprire.") from error
+        raise WorkbenchError(
+            _("The folder {folder} cannot be opened.").format(folder=folder)
+        ) from error
     folders.sort(key=lambda item: (not item["repository"], item["name"].lower()))
     return {
         "path": str(folder),

@@ -15,10 +15,10 @@ class Provider(TimeStampedModel):
     """Where the model runs and how it is reached. Keys are kept outside the database."""
 
     class Kind(models.TextChoices):
-        SUBSCRIPTION = "subscription", "Abbonamento Claude"
-        ANTHROPIC = "anthropic", "API Anthropic"
-        OPENAI = "openai", "API compatibile OpenAI o LM Studio"
-        ANTHROPIC_COMPATIBLE = "anthropic_compatible", "Endpoint compatibile Anthropic"
+        SUBSCRIPTION = "subscription", "Claude subscription"
+        ANTHROPIC = "anthropic", "Anthropic API"
+        OPENAI = "openai", "OpenAI compatible API or LM Studio"
+        ANTHROPIC_COMPATIBLE = "anthropic_compatible", "Anthropic compatible endpoint"
 
     name = models.CharField(max_length=80, unique=True)
     kind = models.CharField(max_length=24, choices=Kind.choices)
@@ -131,20 +131,20 @@ class Integration(models.Model):
 
 class Task(TimeStampedModel):
     class Status(models.TextChoices):
-        IDLE = "idle", "Fermo"
-        QUEUED = "queued", "In coda"
-        WORKING = "working", "Al lavoro"
-        FAILED = "failed", "Errore"
+        IDLE = "idle", "Idle"
+        QUEUED = "queued", "Queued"
+        WORKING = "working", "Working"
+        FAILED = "failed", "Failed"
 
     class PermissionMode(models.TextChoices):
-        ACCEPT_EDITS = "acceptEdits", "Modifica i file, chiede per i comandi"
-        DEFAULT = "default", "Chiede sempre"
-        PLAN = "plan", "Solo piano, nessuna modifica"
+        ACCEPT_EDITS = "acceptEdits", "Edits files, asks for commands"
+        DEFAULT = "default", "Always asks"
+        PLAN = "plan", "Plan only, no changes"
 
     class PlanState(models.TextChoices):
-        WRITING = "writing", "In preparazione"
-        DRAFT = "draft", "Da approvare"
-        APPROVED = "approved", "Approvato"
+        WRITING = "writing", "In preparation"
+        DRAFT = "draft", "To approve"
+        APPROVED = "approved", "Approved"
 
     project = models.ForeignKey(Project, models.CASCADE, related_name="tasks")
     provider = models.ForeignKey(Provider, models.PROTECT, related_name="tasks")
@@ -224,10 +224,10 @@ class Message(models.Model):
 
 class AgentRun(TimeStampedModel):
     class Status(models.TextChoices):
-        RUNNING = "running", "Attivo"
-        COMPLETED = "completed", "Finito"
-        FAILED = "failed", "Errore"
-        STOPPED = "stopped", "Fermato"
+        RUNNING = "running", "Running"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+        STOPPED = "stopped", "Stopped"
 
     task = models.ForeignKey(Task, models.CASCADE, related_name="agent_runs")
     call_id = models.CharField(max_length=120)
@@ -269,9 +269,9 @@ class Approval(models.Model):
 
 class Comment(models.Model):
     class State(models.TextChoices):
-        DRAFT = "draft", "Da inviare"
-        SENT = "sent", "Inviato"
-        RESOLVED = "resolved", "Risolto"
+        DRAFT = "draft", "To send"
+        SENT = "sent", "Sent"
+        RESOLVED = "resolved", "Resolved"
 
     task = models.ForeignKey(Task, models.CASCADE, related_name="comments")
     path = models.CharField(max_length=1024)
@@ -292,9 +292,9 @@ class Comment(models.Model):
 
 class CheckRun(models.Model):
     class Status(models.TextChoices):
-        RUNNING = "running", "In corso"
-        PASSED = "passed", "Superata"
-        FAILED = "failed", "Fallita"
+        RUNNING = "running", "Running"
+        PASSED = "passed", "Passed"
+        FAILED = "failed", "Failed"
 
     task = models.ForeignKey(Task, models.CASCADE, related_name="check_runs")
     position = models.PositiveSmallIntegerField(default=0)
@@ -316,9 +316,9 @@ class Evidence(models.Model):
     """Something that really happened while working on a task, recorded by Banco."""
 
     class Kind(models.TextChoices):
-        COMMAND = "command", "Comando"
-        HTTP = "http", "Richiesta HTTP"
-        PAGE = "page", "Pagina"
+        COMMAND = "command", "Command"
+        HTTP = "http", "HTTP request"
+        PAGE = "page", "Page"
         DEBUG = "debug", "Debug"
         QUERY = "query", "Query"
 
