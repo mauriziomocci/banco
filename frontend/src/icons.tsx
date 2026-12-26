@@ -30,6 +30,9 @@ const PATHS = {
   undo: "M5.500 3L2.500 6l3 3M2.500 6h7a3.500 3.500 0 0 1 0 7H6",
   refresh: "M13 8a5 5 0 1 1-1.500-3.600M13 2.500v2.700h-2.700",
   more: "M8 3.500h.01M8 8h.01M8 12.500h.01",
+  spec: "M4 2h6l3 3v9H4zM10 2v3h3M6 8h5M6 10.500h5",
+  plan: "M2.500 3.500h11v9h-11zM5 6.500l1 1 1.800-1.800M9.500 6.700h2M5 10l1 1 1.800-1.800M9.500 10.200h2",
+  evidence: "M2 4.500h3l1-1.500h4l1 1.500h3v8.500H2zM8 6.200a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z",
   hide: "M3 8h10",
 };
 export type IconName = keyof typeof PATHS;

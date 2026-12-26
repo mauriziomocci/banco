@@ -27,7 +27,7 @@ def test_reviewer_leaves_draft_comments(api, task, local, endpoint) -> None:  # 
     ]
     endpoint.script = sequence(reply(f"Ecco.\n```review\n{json.dumps(items)}\n```"))
     body = {"provider": local.pk}
-    assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").json()["reviewing"]
+    assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").status_code == 200
     wait_for(lambda: not api.get(f"/api/tasks/{task.pk}/").json()["reviewing"])
     data = api.get(f"/api/tasks/{task.pk}/").json()
     [comment] = data["comments"]

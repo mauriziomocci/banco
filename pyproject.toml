@@ -38,7 +38,7 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100
-extend-exclude = ["workbench/migrations", "frontend"]
+extend-exclude = ["workbench/migrations", "frontend", "e2e"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "DJ", "ASYNC"]

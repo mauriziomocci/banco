@@ -113,9 +113,10 @@ function NewTask({ project, providers, agents, onClose, onDone }: {
   const [model, setModel] = useState("");
   const [mode, setMode] = useState("acceptEdits");
   const [team, setTeam] = useState<string[]>([]);
+  const [planning, setPlanning] = useState(false);
   const chosen = providers.find((item) => item.id === provider);
   const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => onDone((await api<{ id: number }>("tasks/", "POST",
-    { project: project.id, provider, model, permission_mode: mode, team, prompt: withAgent ? prompt : "" })).id));
+    { project: project.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" })).id));
   return (
     <Dialog title={`Nuovo task in ${project.name}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
@@ -125,9 +126,10 @@ function NewTask({ project, providers, agents, onClose, onDone }: {
           <Field label="Modello"><ModelInput id="model" provider={chosen} value={model} onChange={setModel} /></Field>
         </div>
         <Field label="Permessi"><select id="mode" value={mode} onChange={(e) => setMode(e.target.value)}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
+        <label className="check"><input id="planning" type="checkbox" checked={planning} onChange={(e) => setPlanning(e.target.checked)} /> Prima un piano: lo leggi, lo modifichi e solo dopo si tocca il codice</label>
         <details><summary>Team di subagenti{team.length > 0 && `: ${team.join(", ")}`}</summary>
           <div className="team">{agents.map((agent) => <label key={agent.name}><input type="checkbox" checked={team.includes(agent.name)} onChange={(e) => setTeam(e.target.checked ? [...team, agent.name] : team.filter((n) => n !== agent.name))} /><span><b>{agent.name}</b><small>{agent.description}</small></span></label>)}</div></details>
-        <div className="row"><button className="primary" disabled={busy || !prompt.trim()}>{busy ? "Preparo il worktree…" : "Avvia l'agente"}</button>
+        <div className="row"><button className="primary" disabled={busy || !prompt.trim()}>{busy ? "Preparo il worktree…" : planning ? "Prepara il piano" : "Avvia l'agente"}</button>
           <button type="button" disabled={busy} title="Un branch nuovo per lavorare a mano" onClick={() => void create(false)}>Apri senza agente</button></div>
       </form>
     </Dialog>

@@ -82,8 +82,6 @@ class Job:
                 "worktrees, with absolute paths; each one is reviewed and committed on its own. "
                 f"Keep their contracts consistent:\n{folders}"
             )
-        if self.planning:
-            parts.append(PLANNING)
         if self.instructions:
             parts.append(f"Project instructions:\n{self.instructions}")
         if self.team:

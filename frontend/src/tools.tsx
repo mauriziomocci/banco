@@ -200,7 +200,7 @@ export function HttpClient({ taskId, draft, setDraft }: { taskId: number; draft:
       <textarea id="http-headers" className="mono" rows={2} aria-label="Intestazioni" placeholder="Intestazioni, una per riga" value={draft.headers} onChange={(e) => set({ headers: e.target.value })} />
       {draft.method !== "GET" && <textarea id="http-body" className="mono" rows={6} aria-label="Corpo" placeholder='{"campo": "valore"}' value={draft.body} onChange={(e) => set({ body: e.target.value })} />}
     </form>
-      <div className="stack">{answer ? <><p><b className={answer.status < 400 ? "ok" : "warn"}>{answer.status} {answer.reason}</b> <span className="muted">{answer.ms} ms</span></p><pre className="output">{answer.body || "Risposta vuota"}</pre>
+      <div className="stack">{answer ? <><p><b className={answer.status < 400 ? "ok" : "warn"}>{answer.status} {answer.reason}</b> <span className="muted">{answer.ms} ms</span> <button className="link" disabled={busy} onClick={() => void run(() => api(`tasks/${taskId}/evidence/`, "POST", { kind: "http", title: `${draft.method} ${draft.url}`, text: `${draft.method} ${draft.url}\n${draft.body}\n\n${answer.status} ${answer.reason} (${answer.ms} ms)\n${answer.body}` }), "Salvata tra le prove.")}>Salva come prova</button></p><pre className="output">{answer.body || "Risposta vuota"}</pre>
         <details><summary>Intestazioni</summary><pre>{Object.entries(answer.headers).map(([key, value]) => `${key}: ${value}`).join("\n")}</pre></details></> : <p className="empty">La risposta compare qui. Il server del progetto deve essere avviato.</p>}</div>
     </div>
   );

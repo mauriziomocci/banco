@@ -10,7 +10,8 @@ from workbench.services.runtime import hub
 
 APPROVED = """\
 The user approved this plan, maybe after editing it. This text replaces every earlier version. \
-Carry it out now; if you find that something in it is wrong, stop and say so.
+The planning phase is over: you may change files. Carry it out now; if you find that something in \
+it is wrong, stop and say so.
 
 {plan}"""
 

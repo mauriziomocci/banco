@@ -22,6 +22,9 @@ Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude,
 - **Terminali.** Quanti ne servono, in schede che restano vive quando chiudi la finestra.
 - **Task isolati.** Ognuno ha il suo worktree git, il suo branch e la sua conversazione. La tua cartella di lavoro non viene toccata.
 - **Controllo sul lavoro degli agenti.** Verifiche automatiche, revisione da parte di un secondo modello, punti di ripristino. Una verifica fallita o non aggiornata blocca il commit.
+- **Spec Kit incluso.** Specifica, chiarimenti, piano, attività e realizzazione con [GitHub Spec Kit](https://github.com/github/spec-kit), in ogni progetto e con qualunque modello.
+- **Prima un piano.** L'agente legge il codice e propone un piano: lo modifichi, lo commenti, lo approvi, e solo dopo si tocca il codice.
+- **Prove.** L'agente usa il debugger vero, le richieste HTTP e un browser. Quello che ha eseguito resta accanto al diff, con l'indicazione di quale versione del codice riguarda.
 - **Sessioni persistenti.** I turni interrotti da uno spegnimento riprendono quando riavvii Banco.
 
 ## Installazione
@@ -34,7 +37,7 @@ cd banco
 ./banco
 ```
 
-Il primo avvio installa le dipendenze e ti fa creare l'utente. Poi apri http://localhost:8765.
+Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il tuo account. La registrazione resta aperta solo finché Banco serve questa macchina: chi ha un account vede gli stessi progetti e può eseguire comandi.
 
 | Comando | Cosa fa |
 | --- | --- |
@@ -73,7 +76,19 @@ Un task serve quando vuoi far lavorare un agente senza toccare la tua cartella: 
 
 Premi **+** e scrivi cosa va fatto, oppure scegli **Apri senza agente** per lavorare a mano. Scegli il modello, i permessi (modifica i file e chiede per i comandi, chiede sempre, solo piano) e i subagenti, compresi quelli che hai in `~/.claude/agents`.
 
+Con **Prima un piano** l'agente non modifica niente finché non approvi. Il piano compare a destra: lo correggi a mano, oppure selezioni un punto e lo commenti.
+
 La conversazione sta a destra. Quando l'agente vuole eseguire un comando puoi consentirlo, consentirlo per tutto il turno, oppure negarlo e dire cosa fare invece. **Azioni rapide** prepara le richieste più comuni: test, documentazione, diagrammi, Docker, Kubernetes. Mentre l'agente lavora i file sono in sola lettura.
+
+### Spec Kit
+
+La finestra **Spec Kit** (Cmd/Ctrl + 4) guida un passo alla volta: specifica, chiarisci, piano tecnico, attività, controllo di coerenza, realizza, verifica cosa manca. Ogni passo si apre quando esiste il documento che gli serve. I documenti finiscono in `specs/` e si committano; gli script restano fuori dal repository. Se il progetto ha già il suo Spec Kit, Banco usa quello.
+
+![I passi di Spec Kit](docs/speckit.png)
+
+### Prove
+
+La finestra **Prove** raccoglie comandi, richieste, schermate e punti di debug. A ognuna Banco associa la versione del codice: prima della modifica, attuale o superata. Il browser degli agenti raggiunge solo `localhost` e richiede Chrome, Chromium, Edge o Brave.
 
 ### 3. Scrivi codice
 
@@ -92,9 +107,11 @@ I file stanno a sinistra: doppio clic per aprire, tasto destro per creare, rinom
 | Cmd/Ctrl + W | Chiudi il file (nell'app) |
 | Alt + F12 | Terminale |
 | Cmd/Ctrl + Alt + R | Comandi `manage.py` |
-| Cmd/Ctrl + 1, 2, 3, 5 | Progetto, task, agente, debug |
+| Cmd/Ctrl + 1, 2, 3, 4, 5 | Progetto, task, agente, Spec Kit, debug |
 
-Gli errori compaiono sottolineati mentre scrivi: Ruff per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo.
+Tutto si raggiunge anche dai menu in alto, con la scorciatoia accanto. **Aiuto** le elenca.
+
+Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo.
 
 ### Refactoring
 
@@ -170,7 +187,7 @@ Si gestiscono da **Modelli**. Ogni task può usarne uno diverso.
 
 **LM Studio:** avvia il server locale, carica un modello che sappia usare gli strumenti con almeno 32.000 token di contesto, poi apri Modelli, LM Studio, e scegli il modello.
 
-Il motore di Banco ha strumenti per file, ricerca, comandi e subagenti. Server MCP e skill ci sono solo con Claude Code, che usa anche i tuoi `CLAUDE.md` e i permessi già impostati.
+Il motore di Banco ha strumenti per file, ricerca, comandi, subagenti, debugger, richieste e browser. Server MCP e skill ci sono solo con Claude Code, che usa anche i tuoi `CLAUDE.md` e i permessi già impostati.
 
 Banco ignora `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` e `ANTHROPIC_BASE_URL` della shell, così l'abbonamento non diventa un addebito a consumo per sbaglio. Le chiavi stanno in `~/.banco/keys.json`, leggibile solo da te.
 
@@ -200,13 +217,17 @@ docker compose up -d --build
 | `BANCO_AUTO_RESUME` | `true` | Riprende i turni interrotti |
 | `BANCO_IDE_COMMAND` | `open -a PyCharm` su Mac | Comando di "Apri nell'IDE" |
 | `BANCO_CLAUDE_CLI` | quella inclusa | Un'altra CLI di Claude Code |
+| `BANCO_BROWSER` | quello installato | Il browser degli agenti |
+| `BANCO_SIGNUP` | aperta solo in locale | Registrazione di nuovi account |
 | `BANCO_CHECK_TIMEOUT` | `900` | Secondi per ogni verifica |
 
 I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usano il suo `.venv`. Per il resto c'è il comando di preparazione nelle impostazioni del progetto.
 
 ## Stato
 
-La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, un debugger vero e container veri. Kubernetes è stato provato con un `kubectl` simulato. Modelli reali, un cluster vero, l'app su macOS e l'immagine Docker di Banco vanno ancora provati sul campo.
+La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, un debugger vero e container veri. Kubernetes è stato provato con un `kubectl` simulato. Modelli reali, un cluster vero e l'immagine Docker di Banco vanno ancora provati sul campo.
+
+Nel server ci sono già, senza ancora una finestra: Jira, merge request GitLab, rilasci guidati, analisi delle migrazioni, Celery e RabbitMQ, mappa, Markdown in Word, tentativi a confronto, task su più repository.
 
 ## Sviluppo
 
@@ -216,4 +237,4 @@ La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, 
 cd frontend && npm ci && npm run build
 ```
 
-Un solo processo ASGI: Django e DRF per l'API, un WebSocket per gli eventi e un event loop in background per ciò che dura più di una richiesta. Le regole stanno in `workbench/services/`. I motori degli agenti stanno in `workbench/services/engines/`, dietro l'interfaccia `Engine`. L'interfaccia compilata è in `workbench/web`: ricompilala quando cambi `frontend`.
+Un solo processo ASGI: Django e DRF per l'API, un WebSocket per gli eventi e un event loop in background per ciò che dura più di una richiesta. Le regole stanno in `workbench/services/`. Le convenzioni sono in `CLAUDE.md`, le prove nel browser in `e2e/`. I motori degli agenti stanno in `workbench/services/engines/`, dietro l'interfaccia `Engine`. L'interfaccia compilata è in `workbench/web`: ricompilala quando cambi `frontend`.

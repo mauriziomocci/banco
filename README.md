@@ -22,6 +22,9 @@ It runs in the browser, on your computer or on your own server, with a Claude su
 - **Terminals.** As many as you need, in tabs that stay alive when you close the window.
 - **Isolated tasks.** Each one has its own git worktree, branch and conversation. Your working folder is not touched.
 - **Control over the agents' work.** Automatic checks, review by a second model, restore points. A failed or stale check blocks the commit.
+- **Spec Kit included.** Specification, clarification, plan, tasks and implementation with [GitHub Spec Kit](https://github.com/github/spec-kit), in every project and with any model.
+- **Plan first.** The agent reads the code and proposes a plan: you edit it, comment on it and approve it, and only then does the code change.
+- **Evidence.** The agent uses the real debugger, HTTP requests and a browser. What it ran stays next to the diff, marked with the version of the code it refers to.
 - **Durable sessions.** Turns interrupted by a shutdown resume when you restart Banco.
 
 ## Install
@@ -34,7 +37,7 @@ cd banco
 ./banco
 ```
 
-The first start installs the dependencies and asks you to create a user. Then open http://localhost:8765.
+The first start installs the dependencies. Then open http://localhost:8765 and create your account. Sign-up stays open only while Banco serves this machine alone: whoever has an account sees the same projects and can run commands.
 
 | Command | What it does |
 | --- | --- |
@@ -75,7 +78,19 @@ Use a task to let an agent work without touching your folder: it has its own bra
 
 Press **+** and write what has to be done, or choose **Apri senza agente** (open without an agent) to work by hand. Pick the model, the permissions (edits files and asks for commands, always asks, plan only) and the subagents, including the ones you have in `~/.claude/agents`.
 
+With **Prima un piano** (plan first) the agent changes nothing until you approve. The plan opens on the right: edit it by hand, or select a passage and comment on it.
+
 The conversation is on the right. When the agent wants to run a command you can allow it, allow it for the whole turn, or deny it and say what to do instead. **Azioni rapide** prepares common requests: tests, documentation, diagrams, Docker, Kubernetes. Files are read-only while the agent works.
+
+### Spec Kit
+
+The **Spec Kit** window (Cmd/Ctrl + 4) leads one step at a time: specify, clarify, plan, tasks, analyze, implement, converge. A step opens when the document it needs exists. Documents go to `specs/` and are committed; the scripts stay out of the repository. A project that already has its own Spec Kit keeps using it.
+
+![The steps of Spec Kit](docs/speckit.png)
+
+### Evidence
+
+The **Prove** window collects commands, requests, screenshots and debugger stops. Banco ties each one to a version of the code: before the change, current, or outdated. The agents' browser reaches only `localhost` and needs Chrome, Chromium, Edge or Brave.
 
 ### 3. Write code
 
@@ -94,9 +109,11 @@ Files are on the left: double click to open, right click to create, rename or de
 | Cmd/Ctrl + W | Close the file (in the app) |
 | Alt + F12 | Terminal |
 | Cmd/Ctrl + Alt + R | `manage.py` commands |
-| Cmd/Ctrl + 1, 2, 3, 5 | Project, tasks, agent, debug |
+| Cmd/Ctrl + 1, 2, 3, 4, 5 | Project, tasks, agent, Spec Kit, debug |
 
-Problems are underlined while you type: Ruff for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next.
+Everything is also in the menus at the top, with its shortcut. **Aiuto** (Help) lists them.
+
+Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next.
 
 ### Refactoring
 
@@ -172,7 +189,7 @@ Manage them in **Modelli** (Models). Each task can use a different one.
 
 **LM Studio:** start its local server, load a model that supports tool use with at least 32,000 tokens of context, then open Modelli, LM Studio, and pick the model.
 
-Banco's own engine has tools for files, search, commands and subagents. MCP servers and skills are available only with Claude Code, which also uses your `CLAUDE.md` files and permission settings.
+Banco's own engine has tools for files, search, commands, subagents, debugger, requests and browser. MCP servers and skills are available only with Claude Code, which also uses your `CLAUDE.md` files and permission settings.
 
 Banco ignores `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` from your shell, so a subscription never turns into pay-as-you-go by accident. Keys are stored in `~/.banco/keys.json`, readable only by you.
 
@@ -202,13 +219,17 @@ docker compose up -d --build
 | `BANCO_AUTO_RESUME` | `true` | Resume interrupted turns |
 | `BANCO_IDE_COMMAND` | `open -a PyCharm` on a Mac | Command behind "Apri nell'IDE" (open in the external IDE) |
 | `BANCO_CLAUDE_CLI` | the bundled one | Another Claude Code CLI |
+| `BANCO_BROWSER` | the installed one | Browser for the agents |
+| `BANCO_SIGNUP` | open only locally | Sign-up of new accounts |
 | `BANCO_CHECK_TIMEOUT` | `900` | Seconds allowed for each check |
 
 New worktrees receive the project's `.env` and `node_modules`, and commands use its `.venv`. For anything else, set a preparation command in the project settings.
 
 ## Status
 
-Version 1.0 is new. The automated tests cover Linux with scripted models, a real debugger and real containers. Kubernetes was tested against a simulated `kubectl`. Live models, a real cluster, the app on macOS and the Docker image of Banco still need testing in the field.
+Version 1.0 is new. The automated tests cover Linux with scripted models, a real debugger and real containers. Kubernetes was tested against a simulated `kubectl`. Live models, a real cluster and the Docker image of Banco still need testing in the field.
+
+The server already has these, still without a window: Jira, GitLab merge requests, guided releases, migration analysis, Celery and RabbitMQ, map, Markdown to Word, compared attempts, tasks over several repositories.
 
 ## Development
 
@@ -218,4 +239,4 @@ Version 1.0 is new. The automated tests cover Linux with scripted models, a real
 cd frontend && npm ci && npm run build
 ```
 
-One ASGI process: Django and DRF for the API, a WebSocket for events, and a background event loop for whatever outlives a request. The rules live in `workbench/services/`. Agent engines live in `workbench/services/engines/`, behind the `Engine` interface. The built interface is committed in `workbench/web`, so rebuild it when you change `frontend`.
+One ASGI process: Django and DRF for the API, a WebSocket for events, and a background event loop for whatever outlives a request. The rules live in `workbench/services/`. Conventions are in `CLAUDE.md`, browser walkthroughs in `e2e/`. Agent engines live in `workbench/services/engines/`, behind the `Engine` interface. The built interface is committed in `workbench/web`, so rebuild it when you change `frontend`.

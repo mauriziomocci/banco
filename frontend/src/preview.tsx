@@ -149,7 +149,7 @@ function Csv({ text, tabs }: { text: string; tabs: boolean }) {
     {rows.length > 500 && <p className="muted">Prime 500 righe</p>}</div>;
 }
 
-function Markdown({ text, ...rest }: { text: string; taskId: number; path: string; dark: boolean; onOpen: (path: string) => void }) {
+export function Markdown({ text, ...rest }: { text: string; taskId: number; path: string; dark: boolean; onOpen: (path: string) => void }) {
   const [html, setHtml] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => void import("marked").then(({ marked }) => setHtml(marked.parse(text, { gfm: true, async: false }))), 200);

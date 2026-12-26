@@ -13,6 +13,7 @@ import { type Place, RefactorDialog, type Refactoring, SHORTCUTS, type Usages, U
 import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
 import { Branches, type GitAction, History, Unfinished } from "./git";
+import { EvidenceList, Plan, SpecKit } from "./method";
 import { type Menu, MenuBar } from "./menubar";
 import { Confirm, Dialog, Field, useAction } from "./ui";
 
@@ -157,12 +158,12 @@ function useBuffers(task: Task, files: DiffFile[]) {
 
 // --- layout -------------------------------------------------------------------------------
 type Left = "files" | "commit" | "tasks" | "search" | "endpoints";
-type Right = "agent" | "team";
-type Bottom = "database" | "usages" | "git" | "kubernetes" | "terminal" | "debug" | "run" | "checks" | "http";
+type Right = "agent" | "spec" | "plan" | "team";
+type Bottom = "evidence" | "database" | "usages" | "git" | "kubernetes" | "terminal" | "debug" | "run" | "checks" | "http";
 const LEFT: [Left, IconName, string][] = [["files", "files", "Progetto (Cmd+1)"], ["commit", "commit", "Commit (Cmd+K)"], ["tasks", "tasks", "Task (Cmd+2)"], ["search", "search", "Cerca nei file (Cmd+Maiusc+F)"], ["endpoints", "endpoints", "Endpoint"]];
-const BOTTOM: [Bottom, IconName, string][] = [["git", "branch", "Git (Cmd+9)"], ["database", "database", "Database"], ["run", "docker", "Docker"], ["kubernetes", "kubernetes", "Kubernetes"], ["checks", "checks", "Verifiche"], ["debug", "bug", "Debug (Cmd+5)"], ["terminal", "terminal", "Terminale (Alt+F12)"]];
-const RIGHT: [Right, IconName, string][] = [["agent", "agent", "Agente (Cmd+3)"], ["team", "team", "Subagenti"]];
-const TITLES: Record<Left | Right | Bottom, string> = { files: "Progetto", commit: "Commit", tasks: "Task", search: "Cerca", endpoints: "Endpoint", agent: "Agente", team: "Subagenti", terminal: "Terminale", debug: "Debug", run: "Docker", database: "Database", usages: "Utilizzi", git: "Git", kubernetes: "Kubernetes", checks: "Verifiche", http: "Client HTTP" };
+const BOTTOM: [Bottom, IconName, string][] = [["git", "branch", "Git (Cmd+9)"], ["database", "database", "Database"], ["run", "docker", "Docker"], ["kubernetes", "kubernetes", "Kubernetes"], ["checks", "checks", "Verifiche"], ["evidence", "evidence", "Prove"], ["debug", "bug", "Debug (Cmd+5)"], ["terminal", "terminal", "Terminale (Alt+F12)"]];
+const RIGHT: [Right, IconName, string][] = [["agent", "agent", "Agente (Cmd+3)"], ["spec", "spec", "Spec Kit (Cmd+4)"], ["plan", "plan", "Piano"], ["team", "team", "Subagenti"]];
+const TITLES: Record<Left | Right | Bottom, string> = { files: "Progetto", commit: "Commit", tasks: "Task", search: "Cerca", endpoints: "Endpoint", agent: "Agente", spec: "Spec Kit", plan: "Piano", evidence: "Prove", team: "Subagenti", terminal: "Terminale", debug: "Debug", run: "Docker", database: "Database", usages: "Utilizzi", git: "Git", kubernetes: "Kubernetes", checks: "Verifiche", http: "Client HTTP" };
 
 function Window({ title, onHide, children, className = "" }: { title: string; onHide: () => void; children: ReactNode; className?: string }) {
   return <section className={`window ${className}`} aria-label={title}><header><h2>{title}</h2><button className="icon" title="Nascondi" aria-label={`Nascondi ${title}`} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
@@ -192,7 +193,7 @@ const ACTIONS: [string, string][] = [
 ];
 const STATES: Record<string, [string, string]> = {
   approval: ["Aspetta te", "warn"], queued: ["In coda", "info"], working: ["Al lavoro", "info"], failed: ["Errore", "warn"], checking: ["Verifiche in corso", "info"],
-  checks_failed: ["Verifica fallita", "warn"], comments: ["Commenti aperti", "warn"], review: ["Da approvare", ""], empty: ["Nessuna modifica", "quiet"], folder: ["Sul branch attuale", "quiet"], committed: ["Committato", "quiet"], missing: ["Worktree mancante", "warn"],
+  plan: ["Piano da approvare", "warn"], checks_failed: ["Verifica fallita", "warn"], comments: ["Commenti aperti", "warn"], review: ["Da approvare", ""], empty: ["Nessuna modifica", "quiet"], folder: ["Sul branch attuale", "quiet"], committed: ["Committato", "quiet"], missing: ["Worktree mancante", "warn"],
 };
 export function TaskList({ tasks, current, onPick, onNew }: { tasks: TaskItem[]; current: number | null; onPick: (id: number) => void; onNew: () => void }) {
   return (
@@ -248,6 +249,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const files = listing.data ?? [];
   useEffect(() => { void diff.reload(); void listing.reload(); }, [task.gate.tree, task.base_commit]);
   useEffect(() => { if (task.approvals.length) setRight("agent"); }, [task.approvals.length]);
+  useEffect(() => { if (task.plan_state === "draft" && task.plan) setRight("plan"); }, [task.plan_state, task.plan]);
 
   const go = (path: string, line?: number, asDiff?: boolean) => { open.open(path, asDiff); setTarget(line ? { path, line } : null); if (matchMedia("(max-width: 900px)").matches) { setLeft(null); setBottom(null); setRight(null); } };
   const toggle = <T,>(value: T | null, set: (next: T | null) => void, next: T) => set(value === next ? null : next);
@@ -343,7 +345,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const name = `${mod ? "Mod-" : ""}${event.altKey ? "Alt-" : ""}${event.shiftKey ? "Shift-" : ""}${event.altKey && /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : event.key.length === 1 ? event.key.toLowerCase() : event.key}`;
     const halted = view?.state === "stopped";
     const actions: Record<string, (() => void) | false> = {
-      "Mod-1": () => toggle(left, setLeft, "files"), "Mod-2": () => toggle(left, setLeft, "tasks"), "Mod-3": () => toggle(right, setRight, "agent"), "Mod-5": () => toggle(bottom, setBottom, "debug"), "Mod-w": () => { if (open.active) open.close(open.active); }, "Mod-9": () => toggle(bottom, setBottom, "git"), "Mod-Shift-k": task.in_place && (() => setDialog("branches")),
+      "Mod-1": () => toggle(left, setLeft, "files"), "Mod-2": () => toggle(left, setLeft, "tasks"), "Mod-3": () => toggle(right, setRight, "agent"), "Mod-4": () => toggle(right, setRight, "spec"), "Mod-5": () => toggle(bottom, setBottom, "debug"), "Mod-w": () => { if (open.active) open.close(open.active); }, "Mod-9": () => toggle(bottom, setBottom, "git"), "Mod-Shift-k": task.in_place && (() => setDialog("branches")),
       "Mod-k": () => setLeft("commit"), "Mod-Shift-f": () => setLeft("search"), "Mod-Shift-o": () => setDialog("quick"), "Mod-Shift-n": () => setDialog("quick"), "Alt-F12": () => toggle(bottom, setBottom, "terminal"), "Mod-Shift-F12": () => { setLeft(null); setRight(null); setBottom(null); }, "Mod-Alt-r": () => setDialog("manage"),
       "Shift-F10": () => start(), "Shift-F9": () => { if (debuggable(config)) act("launch"); }, F9: halted && (() => act("continue")), F8: halted && (() => act("next")), F7: halted && (() => act("step_in")), "Shift-F8": halted && (() => act("step_out")), "Mod-F2": debugging && (() => act("stop")),
     };
@@ -441,8 +443,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       { label: "Trova e sostituisci nel file", keys: "⌘F", off: !text, run: edit("find") }, { label: "Cerca nei file", keys: "⇧⌘F", run: () => setLeft("search") }] },
     { title: "Vista", items: [
       { label: "Progetto", keys: "⌘1", on: left === "files", run: () => toggle(left, setLeft, "files") }, { label: "Commit", keys: "⌘K", on: left === "commit", run: () => toggle(left, setLeft, "commit") }, { label: "Task", keys: "⌘2", on: left === "tasks", run: () => toggle(left, setLeft, "tasks") }, { label: "Endpoint", on: left === "endpoints", run: () => toggle(left, setLeft, "endpoints") }, "-",
-      { label: "Agente", keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: "Subagenti", on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
-      pane("terminal", "Terminale", "⌥F12"), pane("git", "Git", "⌘9"), pane("debug", "Debug", "⌘5"), pane("checks", "Verifiche"), pane("database", "Database"), pane("run", "Docker"), pane("kubernetes", "Kubernetes"), "-",
+      { label: "Agente", keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: "Spec Kit", keys: "⌘4", on: right === "spec", run: () => toggle(right, setRight, "spec") }, { label: "Piano", on: right === "plan", run: () => toggle(right, setRight, "plan") }, { label: "Subagenti", on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
+      pane("terminal", "Terminale", "⌥F12"), pane("git", "Git", "⌘9"), pane("debug", "Debug", "⌘5"), pane("checks", "Verifiche"), pane("evidence", "Prove"), pane("database", "Database"), pane("run", "Docker"), pane("kubernetes", "Kubernetes"), "-",
       { label: "Nascondi tutte le finestre", keys: "⇧⌘F12", run: () => { setLeft(null); setRight(null); setBottom(null); } }, { label: dark ? "Tema chiaro" : "Tema scuro", run: general.theme }] },
     { title: "Naviga", items: [
       { label: "Vai al file…", keys: "⇧⇧", run: () => setDialog("quick") }, { label: "Vai alla riga…", keys: "⌘L", off: !text, run: edit("line") }, { label: "Vai alla definizione", keys: SHORTCUTS.definition, off: !text, run: () => define() }, { label: "Trova utilizzi", keys: SHORTCUTS.usages, off: !text, run: usages }, { label: "Prossimo problema", keys: "F2", off: !text, run: edit("problem") }] },
@@ -530,7 +532,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
                 <select id="task-provider" aria-label="Chi lavora" value={task.provider} disabled={busy} onChange={(e) => update({ provider: Number(e.target.value) })}>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
                 <TaskModel key={`${task.provider}-${task.model}`} task={task} provider={provider} onSave={(model) => update({ model })} />
                 <select id="task-mode" aria-label="Permessi" value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
-                <div className="window-body"><Conversation actions={<select id="quick-actions" aria-label="Azioni rapide" value="" onChange={(e) => quick(e.target.value)}><option value="">Azioni rapide…</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} task={task} text={message} setText={setMessage} /></div></> : <div className="window-body"><Agents task={task} available={agents} /></div>}
+                <div className="window-body"><Conversation actions={<select id="quick-actions" aria-label="Azioni rapide" value="" onChange={(e) => quick(e.target.value)}><option value="">Azioni rapide…</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} task={task} text={message} setText={setMessage} /></div></> : right === "spec" ? <div className="window-body"><SpecKit task={task} onOpen={(path) => go(path)} onNew={onNew} /></div>
+                : right === "plan" ? <div className="window-body"><Plan key={task.plan_state} task={task} dark={dark} onOpen={(path) => go(path)} /></div> : <div className="window-body"><Agents task={task} available={agents} /></div>}
             </Window></div></>}
           </div>
           {bottom && <><Splitter axis="y" onMove={(d) => setSize((old) => ({ ...old, bottom: Math.min(Math.max(old.bottom - d, 120), innerHeight - 220) }))} /><div className="under" style={{ height: size.bottom }}><Window title={TITLES[bottom]} onHide={() => setBottom(null)}>
@@ -542,10 +545,11 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             {bottom === "run" && <div className="window-body"><Docker task={task} onShell={shell} /></div>}
             {bottom === "kubernetes" && <div className="window-body"><Kubernetes task={task} onOpen={(path) => go(path)} /></div>}
             {bottom === "checks" && <div className="window-body"><Checks task={task} onSettings={onProject} /></div>}
+            {bottom === "evidence" && <div className="window-body"><EvidenceList task={task} /></div>}
             {bottom === "http" && <div className="window-body"><HttpClient taskId={task.id} draft={request} setDraft={setRequest} /></div>}
           </Window></div></>}
         </div>
-        <nav className="stripe" aria-label="Finestre dell'agente">{stripe(RIGHT, right, setRight, (key) => key === "agent" ? task.approvals.length : task.agents.filter((a) => a.status === "running").length)}</nav>
+        <nav className="stripe" aria-label="Finestre dell'agente">{stripe(RIGHT, right, setRight, (key) => key === "agent" ? task.approvals.length : key === "spec" ? 0 : key === "plan" ? (task.plan_state === "draft" ? 1 : 0) : task.agents.filter((a) => a.status === "running").length)}</nav>
       </div>
       <footer className="status">
         <button onClick={() => task.in_place ? setDialog("branches") : setLeft("commit")} title="Branch">{task.branch}</button>

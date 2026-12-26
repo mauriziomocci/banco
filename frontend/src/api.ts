@@ -43,6 +43,7 @@ export type Task = {
   permission_mode: string; team: string[]; commit_message: string; commit_sha: string;
   pushed_sha: string; breakpoints: Record<string, number[]>; messages: Message[];
   agents: AgentRun[]; approvals: Approval[]; comments: Comment[]; checks: Check[]; gate: Gate;
+  plan: string; plan_state: "" | "writing" | "draft" | "approved";
   queued: number; reviewing: boolean; request_url: string;
 };
 export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx"; old: number | null; new: number | null; text: string };

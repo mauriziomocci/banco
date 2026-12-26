@@ -101,6 +101,8 @@ class Page:
             "--remote-debugging-port=0",
             f"--user-data-dir={self._profile}",
             f"--host-resolver-rules={ONLY_LOCAL}",
+            # A proxy would resolve names on its own, around the rule above.
+            "--no-proxy-server",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-networking",

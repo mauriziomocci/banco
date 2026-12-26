@@ -14,7 +14,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Task
 from workbench.services import agent_tools, agents, git, plans, vault
 from workbench.services.engines import engine_for
-from workbench.services.engines.base import Decision, Engine, EngineError, Job
+from workbench.services.engines.base import PLANNING, Decision, Engine, EngineError, Job
 from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import hub, in_thread, runtime
 
@@ -121,8 +121,11 @@ class SessionManager:
         self._slots: asyncio.Semaphore | None = None
 
     # --- called from request threads ---------------------------------------
-    def send(self, task: Task, text: str) -> None:
-        """Start a turn, or queue the message behind the one that is running."""
+    def send(self, task: Task, text: str, shown: str = "") -> None:
+        """Start a turn, or queue the message behind the one that is running.
+
+        Long instructions that the user did not write are shown as a short line.
+        """
         with transaction.atomic():
             locked = Task.objects.select_for_update().get(pk=task.pk)
             if locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
@@ -135,7 +138,9 @@ class SessionManager:
             else:
                 note = ""
             saved = "" if locked.is_busy else git.checkpoint(locked)
-            Message.objects.create(task=locked, role=Message.Role.USER, text=text, checkpoint=saved)
+            Message.objects.create(
+                task=locked, role=Message.Role.USER, text=shown or text, checkpoint=saved
+            )
             text = note + text
             locked.queue = [*locked.queue, text]
             start = not locked.is_busy
@@ -237,7 +242,8 @@ class SessionManager:
         planning = task.plan_state in {Task.PlanState.WRITING, Task.PlanState.DRAFT}
         return Job(
             task_id=task.pk,
-            prompt=prompt,
+            # In the message, not in the system prompt: a resumed session keeps its first one.
+            prompt=f"{PLANNING}\n{prompt}" if planning else prompt,
             worktree=task.worktree,
             project_path=task.project.path,
             branch=task.branch,

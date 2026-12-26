@@ -72,6 +72,7 @@ from workbench.services import (
     refactoring,
     releases,
     repository,
+    speckit,
     vault,
 )
 from workbench.services.containers import containers
@@ -398,8 +399,21 @@ class TaskViewSet(
         if request.method == "PUT":
             plans.save(task, str(request.data.get("plan", "")))
         else:
-            manager.send(task, plans.approve(task))
+            manager.send(task, plans.approve(task), "Piano approvato: procedi.")
         return self._detail(task)
+
+    @action(detail=True, methods=["get", "post"], url_path="spec")
+    def spec(self, request: Request, pk: str) -> Response:
+        """Spec Kit: where the feature stands, and the next step."""
+        task = self.get_object()
+        if request.method == "POST":
+            self._idle(task)
+            if name := request.data.get("feature"):
+                speckit.choose(task, str(name))
+            else:
+                text = str(request.data.get("text", ""))
+                manager.send(task, *speckit.prompt(task, str(request.data.get("step", "")), text))
+        return Response(speckit.view(task))
 
     @action(detail=True, methods=["post"])
     def ticket(self, request: Request, pk: str) -> Response:

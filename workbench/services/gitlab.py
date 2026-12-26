@@ -30,16 +30,17 @@ def available(task: Task) -> bool:
 
 def draft(task: Task) -> dict[str, Any]:
     """Title and description, taken from the commits and the evidence."""
-    commits = git.git(
-        task.worktree, "log", "--reverse", "--format=%s", f"{task.base_commit}..HEAD"
-    ).splitlines()
-    body = git.git(task.worktree, "log", "-1", "--format=%b").strip()
-    parts = [body if len(commits) == 1 else "\n".join(f"- {line}" for line in commits)]
+    # The whole text: the subject line of git would swallow a CHANGE line right below it.
+    raw = git.git(task.worktree, "log", "--reverse", "--format=%B%x00", f"{task.base_commit}..HEAD")
+    commits = [text.strip().partition("\n") for text in raw.split("\0") if text.strip()]
+    subjects = [subject for subject, _, _ in commits]
+    single = len(commits) == 1
+    parts = [commits[0][2].strip() if single else "\n".join(f"- {line}" for line in subjects)]
     if task.ticket:
         parts.append(f"Ticket: [{task.ticket['key']}]({task.ticket['url']})")
     if proof := evidence.summary(task, "en"):
         parts.append(f"Evidence:\n{proof}")
-    title = commits[0] if len(commits) == 1 else task.title
+    title = subjects[0] if single else task.title
     text = "\n\n".join(filter(None, parts))
     return {"title": title, "description": text, "target": task.project.base_branch}
 
