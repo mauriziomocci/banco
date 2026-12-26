@@ -1,7 +1,7 @@
 from playwright.sync_api import sync_playwright, expect
 errors=[]
 with sync_playwright() as pw:
-    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1600,'height':1000},color_scheme='dark'); p.set_default_timeout(20000); expect.set_options(timeout=40000)
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1600,'height':1000},color_scheme='dark'); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(20000); expect.set_options(timeout=40000)
     p.on('console',lambda m:m.type in('error','warning') and errors.append(m.text)); p.on('pageerror',lambda e:errors.append('PAGE '+str(e)))
     p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('.primary')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.hints').wait_for()

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Provider = {
@@ -14,6 +15,11 @@ export type Project = {
 };
 export type AgentSpec = { name: string; description: string; source: "banco" | "user" | "project" };
 export type TaskItem = { id: number; project: number; title: string; state: string; in_place: boolean };
+/** The connection every Banco starts with, under the name of its first version too: nobody typed it. */
+const FIRST = /^(Claude subscription|Abbonamento Claude)$/;
+export const nameOf = (item: Pick<Provider, "name">) => FIRST.test(item.name) ? t("Claude subscription") : item.name;
+/** The folder of the project is not a task somebody named: its title follows the language. */
+export const titleOf = (item: Pick<TaskItem, "title" | "in_place">) => item.in_place ? t("Project folder") : item.title;
 export type Message = { id: number; role: "user" | "assistant" | "tool" | "system"; author: string; text: string; checkpoint: string };
 export type AgentRun = {
   id: number; name: string; description: string; activity: string; status: string; can_stop: boolean;
@@ -89,7 +95,7 @@ function readable(data: unknown): string {
     if ("detail" in data) return String(data.detail);
     return Object.values(data).flat().map(String).join(" ");
   }
-  return "Il server ha risposto con un errore.";
+  return t("The server returned an error.");
 }
 
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -101,7 +107,7 @@ export async function api<T>(path: string, method = "GET", body?: unknown): Prom
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError("Il server non risponde.", 0);
+    throw new ApiError(t("The server is not responding."), 0);
   }
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => null);

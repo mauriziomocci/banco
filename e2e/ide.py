@@ -3,6 +3,7 @@ from playwright.sync_api import sync_playwright, expect
 errors=[]
 with sync_playwright() as pw:
     b=pw.chromium.launch(); c=b.new_context(viewport={'width':1440,'height':900},color_scheme='dark',locale='it-IT'); p=c.new_page()
+    p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}])
     p.set_default_timeout(15000); expect.set_options(timeout=25000)
     p.on('console',lambda m:m.type in('error','warning') and errors.append(m.text)); p.on('pageerror',lambda e:errors.append('PAGE '+str(e)))
     shot=lambda n:p.screenshot(path=f'i-{n}.png')

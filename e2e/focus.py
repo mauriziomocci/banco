@@ -8,6 +8,7 @@ def check(name, ok):
     if not ok: failed.append(name)
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1600,'height':1000})
+    p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}])
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','tester'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click()
     # The folder may hold anything: nothing is added before a yes.

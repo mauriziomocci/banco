@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { keys as shown } from "./keys";
@@ -70,7 +71,7 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
     event.stopPropagation();
   };
   return (
-    <nav className="menubar" ref={bar} aria-label="Menu principale" onKeyDown={keys}>
+    <nav className="menubar" ref={bar} aria-label={t("Main menu")} onKeyDown={keys}>
       {menus.map((menu, index) => (
         <div key={menu.title}>
           <button data-menu={index} aria-haspopup="menu" aria-expanded={open === index} onClick={() => setOpen(open === index ? -1 : index)} onPointerEnter={() => { if (open >= 0) setOpen(index); }}>{menu.title}</button>

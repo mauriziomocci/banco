@@ -4,7 +4,7 @@
 
 A classic IDE with agents inside. The file tree, editor, debugger, terminal, Docker, Kubernetes and commit window are where a PyCharm user looks for them, with the same shortcuts. On top of that, each task has an agent working on an isolated copy of the repository.
 
-It runs in the browser, on your computer or on your own server, with a Claude subscription, the Anthropic API, LM Studio or any OpenAI-compatible API. The interface is in Italian.
+It runs in the browser, on your computer or on your own server, with a Claude subscription, the Anthropic API, LM Studio or any OpenAI-compatible API. The interface is in English, Italian, French, Spanish and German.
 
 ![Editor showing the changes of a task](docs/editor.png)
 
@@ -53,21 +53,21 @@ To update: `./banco update`, or `./banco update FILE.bundle` when the new versio
 
 ## How to use it
 
-Button names below are the Italian ones you see on screen.
+Banco starts in English. Choose another language when you sign in, or from the gear at the top right: windows, menus and messages change together. Names saved in the project, such as a run configuration or a task, stay as they were written. The agent answers in the language you write in. The pictures here still show the Italian interface.
 
 ### 1. Add a project
 
-Choose **Aggiungi progetto**, open folders until you reach a git repository with at least one commit, and press **Aggiungi**. Banco asks whether you trust the project, because from then on it runs the tools it finds in the folder. It detects checks and run configurations for Python, Django, Node, React and Java.
+Choose **Add project**, open folders until you reach a git repository with at least one commit, and press **Add**. Banco asks whether you trust the project, because from then on it runs the tools it finds in the folder. It detects checks and run configurations for Python, Django, Node, React and Java.
 
 The project opens on your own folder, like in any IDE: you see and edit the real files, on the current branch, uncommitted changes included.
 
 ### Git
 
-The **branch** name at the top opens the list of local and remote branches. From there you switch, create, fetch, pull, push, merge, rebase and stash. If a merge finds conflicts, a bar lists the files: fix them in the editor, or ask the agent, and press **Continua** (continue).
+The **branch** name at the top opens the list of local and remote branches. From there you switch, create, fetch, pull, push, merge, rebase and stash. If a merge finds conflicts, a bar lists the files: fix them in the editor, or ask the agent, and press **Continue**.
 
 - **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it is not on the remote yet.
-- **Git** (Cmd/Ctrl + 9): history, what each commit changed, cherry-pick and revert. For a single file: right click, **Cronologia** (history).
-- **Autori** (authors), above the editor or with a right click on the left margin, shows who wrote each line, with day and time. The same menu opens the commit of the line, the history of the file and the breakpoint, and wraps long lines.
+- **Git** (Cmd/Ctrl + 9): history, what each commit changed, cherry-pick and revert. For a single file: right click, **History**.
+- **Authors**, above the editor or with a right click on the left margin, shows who wrote each line, with day and time. The same menu opens the commit of the line, the history of the file and the breakpoint, and wraps long lines.
 
 In your own folder checks warn but do not block the commit. In tasks they do.
 
@@ -77,11 +77,11 @@ In your own folder checks warn but do not block the commit. In tasks they do.
 
 Use a task to let an agent work without touching your folder: it has its own branch and a copy of the files, starting from the last commit of the base branch.
 
-Press **+** and write what has to be done, or choose **Apri senza agente** (open without an agent) to work by hand. Pick the model, the permissions (edits files and asks for commands, always asks, plan only) and the subagents, including the ones you have in `~/.claude/agents`.
+Press **+** and write what has to be done, or choose **Open without agent** to work by hand. Pick the model, the permissions (edits files and asks for commands, always asks, plan only) and the subagents, including the ones you have in `~/.claude/agents`.
 
-With **Prima un piano** (plan first) the agent changes nothing until you approve. The plan opens on the right: edit it by hand, or select a passage and comment on it.
+With **Plan first** the agent changes nothing until you approve. The plan opens on the right: edit it by hand, or select a passage and comment on it.
 
-The conversation is on the right. **Allarga** puts it in the place of the editor, and opening a file moves it back to the side. A new task starts that way. Permissions and model are chosen under the text. When the agent wants to run a command you can allow it, allow it for the whole turn, or deny it and say what to do instead. The **+** next to them prepares common requests: tests, documentation, diagrams, Docker, Kubernetes. Files are read-only while the agent works.
+The conversation is on the right. **Expand** puts it in the place of the editor, and opening a file moves it back to the side. A new task starts that way. Permissions and model are chosen under the text. When the agent wants to run a command you can allow it, allow it for the whole turn, or deny it and say what to do instead. The **+** next to them prepares common requests: tests, documentation, diagrams, Docker, Kubernetes. Files are read-only while the agent works.
 
 ### Spec Kit
 
@@ -91,7 +91,7 @@ The **Spec Kit** window (Cmd/Ctrl + 4) leads one step at a time: specify, clarif
 
 ### Evidence
 
-The **Prove** window collects commands, requests, screenshots and debugger stops. Banco ties each one to a version of the code: before the change, current, or outdated. The agents' browser reaches only `localhost` and needs Chrome, Chromium, Edge or Brave.
+The **Evidence** window collects commands, requests, screenshots and debugger stops. Banco ties each one to a version of the code: before the change, current, or outdated. The agents' browser reaches only `localhost` and needs Chrome, Chromium, Edge or Brave.
 
 ### 3. Write code
 
@@ -114,13 +114,13 @@ Files are on the left: double click to open, right click to create, rename or de
 
 Banco shows the shortcuts as your keyboard has them. In the terminal, outside the Mac, Ctrl with a letter belongs to the shell: Ctrl + K cuts the line there.
 
-Everything is also in the menus at the top, with its shortcut. **Aiuto** (Help) lists them.
+Everything is also in the menus at the top, with its shortcut. **Help** lists them.
 
 Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next.
 
 ### Refactoring
 
-Right click in the editor, or use PyCharm's shortcuts. You always see a preview and choose what to change. **Annulla l'ultimo refactoring** takes everything back.
+Right click in the editor, or use PyCharm's shortcuts. You always see a preview and choose what to change. **Undo last refactoring** takes everything back.
 
 | Shortcut | Action |
 | --- | --- |
@@ -133,17 +133,17 @@ Right click in the editor, or use PyCharm's shortcuts. You always see a preview 
 
 When renaming, the certain occurrences are already ticked. Those in strings, templates and comments, or whose type is unknown, are listed apart for you to choose. For Java and other languages a rename only looks at the text.
 
-**Storia locale** (local history), in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. Deleted files are in the menu at the top right.
+**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. Deleted files are in the menu at the top right.
 
 ### Databases
 
 The **Database** window finds Django's connections by itself, and those to a Compose service go through its published port. You can add others.
 
-- Every connection is read-only until you turn on **Scrittura** (write). If it looks like production you have to type its name.
-- What you change stays pending until you press **Salva nel database** (save). After 5 minutes it is undone. For this reason `BEGIN`, `COMMIT`, `COPY`, `ATTACH` and the like cannot be used here.
+- Every connection is read-only until you turn on **Write**. If it looks like production you have to type its name.
+- What you change stays pending until you press **Save to database**. After 5 minutes it is undone. For this reason `BEGIN`, `COMMIT`, `COPY`, `ATTACH` and the like cannot be used here.
 - Read-only stops what writes in the database, not the functions that act outside of it, such as `dblink` or `lo_export`. For a production database use a user that can only read.
-- Double click a cell to prepare its update query. **Diagramma** draws the tables and their links.
-- **All'agente** sends the agent only the structure, never the data.
+- Double click a cell to prepare its update query. **Diagram** draws the tables and their links.
+- **To agent** sends the agent only the structure, never the data.
 
 ![The Database window](docs/database.png)
 
@@ -151,13 +151,13 @@ The **Database** window finds Django's connections by itself, and those to a Com
 
 Pick and edit **run configurations** from the menu at the top. Python ones can be debugged. So can commands starting with `node`, `npm`, `npx`, `yarn`, `pnpm`, `java`, `mvn` or `gradle`, but only on this machine. Java needs a JDK 17 or later.
 
-The project **interpreter** is in **Impostazioni progetto**: this machine, a service of the Compose file or a Docker image. A configuration can use a different one. With a container:
+The project **interpreter** is in **Project settings**: this machine, a service of the Compose file or a Docker image. A configuration can use a different one. With a container:
 
 - the task's code is mounted in `/app`, or in the folder you set;
 - the services it depends on, such as the database, start too;
 - the debugger needs no change to the image: Banco brings `debugpy`;
 - checks run there as well, except `docker`, `kubectl` and `git` commands and those starting with `host:`;
-- after changing the Dockerfile, **Avvia tutto** in the Docker window rebuilds the images;
+- after changing the Dockerfile, **Start all** in the Docker window rebuilds the images;
 - ports are those of the service, so stop the service before debugging it.
 
 ![The debugger stopped inside a container](docs/debug.png)
@@ -170,19 +170,19 @@ Completion reads the packages installed on this machine, not those in the contai
 
 ### 5. Review and commit
 
-**Commit** lists the changed files and opens them with their differences. You can fix them there, comment a line with the **+** in the gutter and send the comments to the agent, or ask another model for a review. **Torna a prima**, on a message, takes the files back to that point.
+**Commit** lists the changed files and opens them with their differences. You can fix them there, comment a line with the **+** in the gutter and send the comments to the agent, or ask another model for a review. **Restore to before**, on a message, takes the files back to that point.
 
 The commit opens when checks pass and no comment is open. Afterwards you can undo it or push the branch.
 
 ### Documents
 
-Markdown and Mermaid are shown next to the source while you type. **Esporta PDF** uses the browser's print dialog.
+Markdown and Mermaid are shown next to the source while you type. **Export PDF** uses the browser's print dialog.
 
 ![Markdown with a diagram](docs/documents.png)
 
 ## Models
 
-Manage them in **Modelli** (Models). Each task can use a different one.
+Manage them in **Model connections**. Each task can use a different one.
 
 | Type | Engine | Notes |
 | --- | --- | --- |
@@ -223,7 +223,7 @@ docker compose up -d --build
 | `BANCO_HOST`, `BANCO_PORT` | `127.0.0.1`, `8765` | Listening address |
 | `BANCO_MAX_SESSIONS` | `4` | Parallel sessions, about 1 GB each |
 | `BANCO_AUTO_RESUME` | `true` | Resume interrupted turns |
-| `BANCO_IDE_COMMAND` | `open -a PyCharm` on a Mac | Command behind "Apri nell'IDE" (open in the external IDE) |
+| `BANCO_IDE_COMMAND` | `open -a PyCharm` on a Mac | Command behind **Open in external IDE** |
 | `BANCO_CLAUDE_CLI` | the bundled one | Another Claude Code CLI |
 | `BANCO_BROWSER` | the installed one | Browser for the agents |
 | `BANCO_SIGNUP` | first account only | `1` opens sign-up of other accounts from this machine, `0` closes it altogether |
@@ -233,7 +233,7 @@ New worktrees receive the project's `.env` and `node_modules`, and commands use 
 
 ## Status
 
-Version 1.0 is new. The automated tests run on Linux and macOS with scripted models, a real debugger, real containers and PostgreSQL. On a Mac the app was tried for real, closed and reopened while an agent was waiting, and so was a turn with Claude: plan, debugger, browser, evidence and the first Spec Kit step. Kubernetes was tested against a simulated `kubectl`. LM Studio, a real cluster and the Docker image of Banco still need testing.
+Version 1.0 is new. The automated tests run on Linux and macOS with scripted models, a real debugger, real containers and PostgreSQL. On a Mac the app was tried for real, closed and reopened while an agent was waiting, and so was a turn with Claude: plan, debugger, browser, evidence and the first Spec Kit step. Kubernetes was tested against a simulated `kubectl`. All five languages were tried in the browser, in light and dark theme, but nobody who speaks French, Spanish or German as a first language has read the texts yet. LM Studio, a real cluster and the Docker image of Banco still need testing.
 
 The server already has these, still without a window: Jira, GitLab merge requests, guided releases, migration analysis, Celery and RabbitMQ, map, Markdown to Word, compared attempts, tasks over several repositories.
 
