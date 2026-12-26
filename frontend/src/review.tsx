@@ -87,10 +87,32 @@ function Tools({ items }: { items: Message[] }) {
   );
 }
 
+/** The conversation follows whoever is at its end. Who reads above stays there, and is told that something came. */
+function useFollow(task: Task) {
+  const talk = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  const seen = useRef(0);
+  const [fresh, setFresh] = useState(false);
+  const goDown = () => { const box = talk.current!.parentElement!; box.scrollTop = box.scrollHeight; setFresh(false); };
+  useEffect(() => {
+    const box = talk.current!.parentElement!;
+    const look = () => { atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40; if (atEnd.current) setFresh(false); };
+    box.addEventListener("scroll", look);
+    return () => box.removeEventListener("scroll", look);
+  }, []);
+  useEffect(() => {
+    const arrived = task.messages.slice(seen.current);
+    const mine = arrived.some((message) => message.role === "user");
+    seen.current = task.messages.length;
+    if (atEnd.current || mine) goDown(); else if (arrived.length || task.approvals.length) setFresh(true);
+  }, [task.messages.length, task.approvals.length]);
+  return { talk, fresh, goDown };
+}
+
 export function Conversation({ task, text, setText, controls }: { task: Task; text: string; setText: (text: string) => void; controls: ReactNode }) {
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState<Message | null>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const { talk, fresh, goDown } = useFollow(task);
   const groups: Message[][] = [];
   for (const message of task.messages) {
     const last = groups[groups.length - 1];
@@ -98,12 +120,11 @@ export function Conversation({ task, text, setText, controls }: { task: Task; te
     else groups.push([message]);
   }
   const working = task.status === "working" || task.status === "queued";
-  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [task.messages.length, task.approvals.length]);
   const send = async () => {
     if (text.trim() && await run(() => api(`tasks/${task.id}/messages/`, "POST", { text }))) setText("");
   };
   return (
-    <div className="talk">
+    <div className="talk" ref={talk}>
       {groups.map((group) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} /> : (
         <article key={group[0].id} className={group[0].role}>
           <header><h3>{group[0].role === "user" ? t("You") : group[0].author || t("Agent")}</h3>
@@ -118,6 +139,7 @@ export function Conversation({ task, text, setText, controls }: { task: Task; te
           {task.queued > 0 && task.status === "working" && t(", {0} queued", task.queued)}</p>
       )}
       <div className="composer">
+        {fresh && <button className="fresh" onClick={goDown}>{t("New messages")}</button>}
         {!working && task.queued > 0 && <p className="warn">{task.queued === 1 ? t("One message is still waiting: it goes before the next one you send.") : t("{0} messages are still waiting: they go before the next one you send.", task.queued)}</p>}
         <p className="place">{task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in the task copy")}</p>
         <textarea id="message" aria-label={t("New instruction")} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
@@ -127,7 +149,6 @@ export function Conversation({ task, text, setText, controls }: { task: Task; te
           <button className="primary" disabled={busy || !text.trim()} onClick={send}>{working ? t("Add to queue") : t("Send")}</button>
         </div>
       </div>
-      <div ref={end} />
       {undoing && <Confirm title={t("Go back to before this point?")} action={t("Restore files")} onClose={() => setUndoing(null)}
         text={t("The task's files go back to how they were. The conversation and the commits stay, and you can undo this restore too.")}
         onYes={() => { const { id } = undoing; setUndoing(null); void run(() => api(`tasks/${task.id}/messages/${id}/restore/`, "POST"), t("Files restored.")); }} />}

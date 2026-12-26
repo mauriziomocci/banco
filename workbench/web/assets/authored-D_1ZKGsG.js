@@ -1,1 +1,0 @@
-import{z as e}from"./dist-IN-U1Enx.js";function t(t){let n=t.themeVariables,r=new Set;if(typeof n!=`object`||!n)return r;for(let[t,i]of Object.entries(n))typeof i==`string`&&e(i)!==void 0&&r.add(t);return r}export{t};

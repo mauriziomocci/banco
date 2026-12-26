@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import { LOCAL, RunConfigs, debuggable } from "./run";
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, api, useResource, titleOf, nameOf } from "./api";
 import { type EditAction, Editor, type EditorHandle, placeComment } from "./editor";
 import { Kubernetes } from "./kubernetes";
@@ -162,18 +162,31 @@ function Window({ title, onHide, children, extra, className = "" }: { title: str
   return <section className={`window ${className}`} aria-label={title}><header><h2>{title}</h2><span className="grow" />{extra}<button className="icon" title={t("Hide")} aria-label={t("Hide {0}", title)} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
 }
 
-function Splitter({ axis, onMove }: { axis: "x" | "y"; onMove: (delta: number) => void }) {
+const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+
+/** The edge of a window: drag it, move it with the arrows, double click for the size it had at first. */
+function Splitter({ axis, label, size, first, min, max, before = false, onSize }: {
+  axis: "x" | "y"; label: string; size: number; first: number; min: number; max: number; before?: boolean; onSize: (size: number) => void;
+}) {
+  const side = before ? -1 : 1; // An edge that comes before its window makes it larger by going back.
+  const move = (by: number) => onSize(clamp(size + side * by, min, max));
   const down = (event: ReactPointerEvent) => {
-    event.preventDefault();
-    let last = axis === "x" ? event.clientX : event.clientY;
-    const move = (e: PointerEvent) => { const now = axis === "x" ? e.clientX : e.clientY; onMove(now - last); last = now; };
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); document.body.classList.remove("dragging"); };
+    const from = axis === "x" ? event.clientX : event.clientY;
+    const drag = (e: PointerEvent) => move((axis === "x" ? e.clientX : e.clientY) - from);
+    const up = () => { window.removeEventListener("pointermove", drag); window.removeEventListener("pointerup", up); document.body.classList.remove("dragging"); };
     document.body.classList.add("dragging");
-    window.addEventListener("pointermove", move);
+    window.addEventListener("pointermove", drag);
     window.addEventListener("pointerup", up);
   };
-  return <div className={`splitter ${axis}`} role="separator" aria-orientation={axis === "x" ? "vertical" : "horizontal"} onPointerDown={down} />;
+  const press = (event: ReactKeyboardEvent) => {
+    const by = { x: { ArrowLeft: -24, ArrowRight: 24 }, y: { ArrowUp: -24, ArrowDown: 24 } }[axis][event.key as never] as number | undefined;
+    if (by) { event.preventDefault(); move(by); }
+  };
+  return <div className={`splitter ${axis}`} role="separator" tabIndex={0} aria-label={label} title={label} aria-orientation={axis === "x" ? "vertical" : "horizontal"}
+    aria-valuenow={Math.round(size)} aria-valuemin={min} aria-valuemax={Math.round(max)} onPointerDown={down} onKeyDown={press} onDoubleClick={() => onSize(first)} />;
 }
+
+const SIZES = { left: 280, right: 380, bottom: 280 };
 
 const ACTIONS: [string, string][] = [
   [t("Explain this"), t("Explain to me how {file} works: purpose, flow and delicate points. Do not change anything.")],
@@ -219,7 +232,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   // The conversation in the place of the editor. A task starts there, a folder starts from its files.
   const [wide, setWide] = useStored(`banco-wide-${task.id}`, !task.in_place);
   useEffect(() => { if (right !== "agent") setWide(false); }, [right]);
-  const [size, setSize] = useStored("banco-size", { left: 280, right: 380, bottom: 280 });
+  const [size, setSize] = useStored("banco-size", SIZES);
+  const leftTitle = !left ? "" : left !== "files" ? TITLES[left] : task.in_place ? project.name : t("Task copy");
   const diff = useResource<DiffFile[]>(`tasks/${task.id}/diff/`, () => false);
   const listing = useResource<string[]>(`tasks/${task.id}/files/`, () => false);
   const debug = useResource<DebugView>(`tasks/${task.id}/debug/`, (e) => e.type === "debug" && e.task === task.id);
@@ -516,13 +530,13 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         <nav className="stripe" aria-label={t("Windows")}>{stripe(LEFT, left, setLeft, (key) => key === "commit" ? changes.length : key === "tasks" ? tasks.filter((t) => t.state === "approval").length : 0)}<span className="grow" />{stripe(BOTTOM, bottom, setBottom, (key) => key === "checks" ? task.gate.checks.failed : 0)}</nav>
         <div className="center">
           <div className={`upper ${wide ? "talking" : ""}`}>
-            {left && <><div className="side" style={{ width: size.left }}><Window title={left !== "files" ? TITLES[left] : task.in_place ? project.name : t("Task copy")} onHide={() => setLeft(null)}>
+            {left && <><div className="side" style={{ width: size.left }}><Window title={leftTitle} onHide={() => setLeft(null)}>
               {left === "files" && <Files name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} />}
               {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
               {left === "tasks" && <TaskList tasks={tasks} current={task.id} onPick={onPick} onNew={onNew} />}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
               {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest({ ...request, method, url: `${request.url.match(/^https?:\/\/[^/]+/)?.[0] ?? "http://localhost:8001"}${item.route}` }); setBottom("http"); }} />}
-            </Window></div><Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, left: Math.min(Math.max(old.left + d, 180), 700) }))} /></>}
+            </Window></div><Splitter axis="x" label={t("Width of {0}", leftTitle)} size={size.left} first={SIZES.left} min={180} max={700} onSize={(left) => setSize({ ...size, left })} /></>}
             <main className="editors">
               <Tabs label={t("Open files")} className="file-tabs" items={open.tabs} active={open.active} title={(path) => path} onPick={(path) => { open.setActive(path); setTarget(null); }} onClose={(path) => open.close(path)}>{(path) => { const b = open.buffers.get(path); return <>
                 <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title={t("Saving")} />}</>; }}</Tabs>
@@ -548,7 +562,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               </div>
               {!open.tabs.length && <div className="hints"><p>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></p><p>{t("Find in files")} <kbd>{keys("⇧⌘F")}</kbd></p><p>{t("Commit")} <kbd>{keys("⌘K")}</kbd></p><p>{t("Agent")} <kbd>{keys("⌘3")}</kbd></p><p>{t("Terminal")} <kbd>{keys("⌥F12")}</kbd></p><p className="muted">{t("Double-click a file to open it")}</p></div>}
             </main>
-            {right && <>{!wide && <Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, right: Math.min(Math.max(old.right - d, 260), 900) }))} />}<div className="side" style={{ width: size.right }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right" extra={right === "agent" && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => setWide(!wide)}><Icon name="expand" /></button>}>
+            {right && <>{!wide && <Splitter axis="x" label={t("Width of {0}", TITLES[right])} size={size.right} first={SIZES.right} min={260} max={900} before onSize={(right) => setSize({ ...size, right })} />}<div className="side" style={{ width: size.right }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right" extra={right === "agent" && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => setWide(!wide)}><Icon name="expand" /></button>}>
               {right === "agent" ? <div className="window-body"><Conversation controls={<>
                 <select id="quick-actions" aria-label={t("Quick actions")} title={t("Quick actions")} value="" onChange={(e) => quick(e.target.value)}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>
                 <select id="task-mode" aria-label={t("Permissions")} title={t("Permissions")} value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
@@ -557,7 +571,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
                 : right === "plan" ? <div className="window-body"><Plan key={task.plan_state} task={task} dark={dark} onOpen={(path) => go(path)} /></div> : <div className="window-body"><Agents task={task} available={agents} /></div>}
             </Window></div></>}
           </div>
-          {bottom && <><Splitter axis="y" onMove={(d) => setSize((old) => ({ ...old, bottom: Math.min(Math.max(old.bottom - d, 120), innerHeight - 220) }))} /><div className="under" style={{ height: size.bottom }}><Window title={TITLES[bottom]} onHide={() => setBottom(null)}>
+          {bottom && <><Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} size={size.bottom} first={SIZES.bottom} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} /><div className="under" style={{ height: size.bottom }}><Window title={TITLES[bottom]} onHide={() => setBottom(null)}>
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
             {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}
