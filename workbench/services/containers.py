@@ -8,6 +8,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.interpreters import compose_command, compose_file
@@ -47,13 +49,13 @@ class Containers:
             "running": self._labels.get(task.pk, ""),
         }
         if not shutil.which("docker"):
-            return view | {"available": False, "error": "Docker non è installato."}
+            return view | {"available": False, "error": _("Docker is not installed.")}
         env = project_env(task.project.path)
         ping = capture(
             ["docker", "version", "--format", "{{.Server.Version}}"], task.worktree, env=env
         )
         if ping.returncode:
-            return view | {"available": False, "error": "Docker è installato ma non è avviato."}
+            return view | {"available": False, "error": _("Docker is installed but not running.")}
         if view["compose"]:
             view["services"], view["error"] = self._services(task, env)
         if view["dockerfile"]:
@@ -103,7 +105,7 @@ class Containers:
     def act(self, task: Task, action: str, service: str = "") -> None:
         name = self._name(task)
         if service and service.startswith("-"):
-            raise WorkbenchError("Servizio non valido.")
+            raise WorkbenchError(_("Invalid service."))
         target = [service] if service else []
         if action in {"up", "down", "logs"} | SERVICE_ACTIONS:
             base = compose_command(task)
@@ -127,7 +129,7 @@ class Containers:
         elif action == "cancel":
             steps = []
         else:
-            raise WorkbenchError("Azione Docker sconosciuta.")
+            raise WorkbenchError(_("Unknown Docker action."))
         env = project_env(task.project.path, {"BUILDKIT_PROGRESS": "plain", "NO_COLOR": "1"})
         runtime.run(self._start(task.pk, task.worktree, action, steps, env))
 
@@ -154,9 +156,9 @@ class Containers:
         try:
             for step in steps:
                 emit(f"$ {' '.join(step)}\n")
-                code, _ = await stream(step, cwd, env, emit)
+                code = (await stream(step, cwd, env, emit))[0]
                 if code and step[1:3] != ["rm", "-f"]:
-                    emit(f"\nUscito con codice {code}\n")
+                    emit(_("\nExited with code {code}\n").format(code=code))
                     break
         except OSError as error:
             emit(f"{error}{os.linesep}")

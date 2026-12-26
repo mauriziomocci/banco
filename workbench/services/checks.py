@@ -9,6 +9,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import CheckRun, Project, Task
@@ -71,7 +72,7 @@ def detect_run_configs(root: str) -> list[dict[str, str]]:
         found.append({"name": name, "type": kind, "command": command, "interpreter": ""})
 
     if (folder / "manage.py").exists():
-        add("Server Django", "python", "manage.py runserver --noreload 0.0.0.0:8000")
+        add(_("Django server"), "python", "manage.py runserver --noreload 0.0.0.0:8000")
     if list(folder.glob("*.py")) or (folder / "pyproject.toml").exists():
         add("Test", "python", "-m pytest -q")
     if (folder / "package.json").exists():
@@ -98,11 +99,11 @@ def place_command(task: Task, command: str) -> list[str]:
 def start(task: Task) -> None:
     commands = task.project.checks
     if not commands:
-        raise WorkbenchError("Il progetto non ha verifiche: aggiungile nelle impostazioni.")
+        raise WorkbenchError(_("The project has no checks: add them in the settings."))
     with transaction.atomic():
         locked = Task.objects.select_for_update().get(pk=task.pk)
         if locked.is_busy or locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
-            raise WorkbenchError("Il task è già al lavoro.")
+            raise WorkbenchError(_("The task is already running."))
         locked.check_runs.all().delete()
         runs = [
             CheckRun.objects.create(task=locked, position=position, command=command)

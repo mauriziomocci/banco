@@ -65,7 +65,7 @@ def test_evidence_knows_which_code_it_refers_to(task) -> None:
     assert [(row["passed"], row["moment"]) for row in rows] == [(False, "before"), (True, "now")]
     file.write_text("y")
     assert evidence.listing(task)[1]["moment"] == "between"
-    assert "before the change" in evidence.summary(task, "en")
+    assert "before the change" in evidence.summary(task)
 
 
 def test_the_agent_uses_the_real_debugger(task) -> None:

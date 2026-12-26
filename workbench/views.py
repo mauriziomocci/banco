@@ -17,6 +17,8 @@ from django.http import FileResponse, HttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_noop as noop
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.views.generic import TemplateView
 from rest_framework import mixins, status, viewsets
@@ -73,16 +75,18 @@ from workbench.services import (
     releases,
     repository,
     speckit,
+    tree,
     vault,
 )
 from workbench.services.containers import containers
 from workbench.services.debug import STEPS, debugger
+from workbench.services.engines import claude
 from workbench.services.engines.base import Decision, EngineError
 from workbench.services.engines.claude import claude_cli
 from workbench.services.engines.openai import list_models
 from workbench.services.review import reviews
 from workbench.services.runtime import hub, runtime
-from workbench.services.sessions import comments_prompt, manager, restore
+from workbench.services.sessions import check_effort, comments_prompt, manager, restore
 from workbench.services.shell import capture, project_env
 from workbench.services.terminal import terminals
 from workbench.services.typing_server import type_servers
@@ -114,8 +118,10 @@ class SignUpView(APIView):
     def post(self, request: Request) -> Response:
         if not can_sign_up(request):
             raise WorkbenchError(
-                "La registrazione è chiusa: c'è già un account, o Banco è raggiungibile da altri. "
-                "Per aprirla avvia Banco con BANCO_SIGNUP=1."
+                _(
+                    "Sign-up is closed: an account already exists, or others can reach Banco. "
+                    "To open it, start Banco with BANCO_SIGNUP=1."
+                )
             )
         users = get_user_model()
         name, password = (str(request.data.get(key, "")) for key in ("username", "password"))
@@ -126,7 +132,7 @@ class SignUpView(APIView):
         except ValidationError as error:
             raise WorkbenchError(" ".join(error.messages)) from error
         if users.objects.filter(username__iexact=user.username).exists():
-            raise WorkbenchError("Questo nome utente esiste già.")
+            raise WorkbenchError(_("This username already exists."))
         user.set_password(password)
         user.is_staff = user.is_superuser = not users.objects.exists()
         user.save()
@@ -158,7 +164,7 @@ class AuthView(APIView):
             password=str(request.data.get("password", "")),
         )
         if user is None:
-            return Response({"detail": "Nome utente o password errati."}, status=400)
+            return Response({"detail": _("Wrong username or password.")}, status=400)
         login(request, user)
         return Response({"authenticated": True, "csrf": get_token(request)})
 
@@ -198,26 +204,23 @@ class ProviderViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, provider: Provider) -> None:
         if provider.tasks.exists():
-            raise WorkbenchError(
-                "Alcuni task usano questo provider: prima elimina o cambia quelli."
-            )
+            raise WorkbenchError(_("Some tasks use this provider: delete or change those first."))
         if provider.is_default:
-            raise WorkbenchError("Prima scegli un altro provider predefinito.")
+            raise WorkbenchError(_("First choose another default provider."))
         vault.put(provider.pk, "")
         provider.delete()
 
     @action(detail=True, methods=["get"])
     def models(self, request: Request, pk: str) -> Response:
         provider = self.get_object()
-        if provider.kind == Provider.Kind.SUBSCRIPTION:
-            return Response(["opus", "sonnet", "haiku"])
+        key = vault.get(provider.pk)
         base = provider.base_url.rstrip("/")
-        if provider.kind == Provider.Kind.ANTHROPIC:
-            return Response(["opus", "sonnet", "haiku"])
         if provider.kind == Provider.Kind.ANTHROPIC_COMPATIBLE and not base.endswith("/v1"):
             base = f"{base}/v1"
         try:
-            return Response(runtime.run(list_models(base, vault.get(provider.pk))))
+            if provider.has_levels:
+                return Response(runtime.run(claude.list_models(provider.kind, key)))
+            return Response(runtime.run(list_models(base, key)))
         except EngineError as error:
             raise WorkbenchError(str(error)) from error
 
@@ -230,6 +233,7 @@ def discard(task: Task) -> None:
     type_servers.forget(task)
     containers.forget(task)
     git.remove_worktree(task)
+    tree.close_gap(task)
     task.delete()
 
 
@@ -239,9 +243,7 @@ class ProjectViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, project: Project) -> None:
         if project.tasks.filter(in_place=False).exists():
-            raise WorkbenchError(
-                "Prima elimina i task del progetto. I tuoi file non vengono toccati."
-            )
+            raise WorkbenchError(_("First delete the project's tasks. Your files are not touched."))
         for task in project.tasks.all():
             discard(task)
         project.delete()
@@ -317,9 +319,9 @@ class TaskViewSet(
 
     def _idle(self, task: Task) -> None:
         if task.is_busy:
-            raise WorkbenchError("Il modello sta lavorando: aspetta o fermalo.")
+            raise WorkbenchError(_("The model is working: wait or stop it."))
         if task.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
-            raise WorkbenchError("Aspetta la fine delle verifiche in corso.")
+            raise WorkbenchError(_("Wait for the running checks to finish."))
 
     # --- lifecycle -------------------------------------------------------------
     def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
@@ -332,9 +334,9 @@ class TaskViewSet(
             data["ticket"] = {name: issue[name] for name in ("key", "url", "summary")}
             data["prompt"] = plans.ticket_prompt(issue, str(data.get("prompt", "")))
         if attempts and others:
-            raise WorkbenchError("Scegli: più tentativi, oppure più repository.")
+            raise WorkbenchError(_("Choose: several attempts, or several repositories."))
         if len(attempts) > 4:
-            raise WorkbenchError("Al massimo cinque tentativi insieme.")
+            raise WorkbenchError(_("At most five attempts at once."))
         made: list[Task] = []
         group = uuid4().hex if attempts else ""
         try:
@@ -345,7 +347,8 @@ class TaskViewSet(
                 made.append(task)
             for project in others:
                 body = {**data, "project": project, "prompt": prompt, "planning": False}
-                task, _ = self._new(body)
+                body.pop("parent", None)  # The tree shows it under the task that leads it.
+                task = self._new(body)[0]
                 made.append(task)
                 task.lead = made[0]
                 task.save(update_fields=["lead"])
@@ -376,11 +379,19 @@ class TaskViewSet(
                 detail = (result.stderr or result.stdout)[-1500:]
                 git.remove_worktree(task)
                 task.delete()
-                raise WorkbenchError(f"La preparazione del worktree è fallita:\n{detail}")
+                raise WorkbenchError(
+                    _("Preparing the worktree failed:\n{detail}").format(detail=detail)
+                )
         return task, prompt
 
     def perform_update(self, serializer: Any) -> None:
         old = serializer.instance
+        if serializer.validated_data.get("archived"):
+            tree.check_put_away(old)
+        check_effort(
+            serializer.validated_data.get("provider", old.provider),
+            serializer.validated_data.get("effort", ""),
+        )
         engine_changed = "provider" in serializer.validated_data and (
             serializer.validated_data["provider"] != old.provider
         )
@@ -388,7 +399,10 @@ class TaskViewSet(
             self._idle(old)
             # Sessions belong to one engine and account: the next turn starts a fresh one.
             serializer.save(
-                session_id="", history=[], model=serializer.validated_data.get("model", "")
+                session_id="",
+                history=[],
+                model=serializer.validated_data.get("model", ""),
+                effort=serializer.validated_data.get("effort", ""),
             )
         else:
             serializer.save()
@@ -408,7 +422,7 @@ class TaskViewSet(
         if request.method == "PUT":
             plans.save(task, str(request.data.get("plan", "")))
         else:
-            manager.send(task, plans.approve(task), "Piano approvato: procedi.")
+            manager.send(task, plans.approve(task), _("Plan approved: go ahead."))
         return self._detail(task)
 
     @action(detail=True, methods=["get", "post"], url_path="spec")
@@ -513,7 +527,7 @@ class TaskViewSet(
         if request.method == "POST":
             name, key = str(request.data.get("action", "")), str(request.data.get("id", ""))
             if name not in {"retry", "revoke"} or not key:
-                raise WorkbenchError("Azione sconosciuta.")
+                raise WorkbenchError(_("Unknown action."))
             queues.celery(task, name, id=key, terminate=request.data.get("terminate") is True)
         return Response(queues.celery(task, "view"))
 
@@ -553,7 +567,7 @@ class TaskViewSet(
     def messages(self, request: Request, pk: str) -> Response:
         text = str(request.data.get("text", "")).strip()
         if not text:
-            raise WorkbenchError("Scrivi un messaggio.")
+            raise WorkbenchError(_("Enter a message."))
         task = self.get_object()
         manager.send(task, text)
         return self._detail(task)
@@ -568,7 +582,7 @@ class TaskViewSet(
     def stop_agent(self, request: Request, pk: str, run_id: str) -> Response:
         run = get_object_or_404(AgentRun, pk=run_id, task_id=pk)
         if not manager.stop_agent(run):
-            raise WorkbenchError("Questo agente non si può fermare da solo: ferma il task.")
+            raise WorkbenchError(_("This agent cannot be stopped on its own: stop the task."))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     # --- review --------------------------------------------------------------------
@@ -592,7 +606,7 @@ class TaskViewSet(
         with transaction.atomic():
             drafts = list(task.comments.filter(state=Comment.State.DRAFT))
             if not drafts:
-                raise WorkbenchError("Non ci sono commenti da inviare.")
+                raise WorkbenchError(_("There are no comments to send."))
             task.comments.filter(state=Comment.State.DRAFT).update(state=Comment.State.SENT)
         manager.send(task, comments_prompt(drafts))
         return self._detail(task)
@@ -660,29 +674,21 @@ class TaskViewSet(
         task = self.get_object()
         message = str(request.data.get("message", "")).strip()
         if not message:
-            raise WorkbenchError("Scrivi il messaggio di commit.")
+            raise WorkbenchError(_("Enter the commit message."))
         current = gate(task)
         if not current["ready"]:
-            raise WorkbenchError("Il task non è approvabile: controlla verifiche e commenti.")
+            raise WorkbenchError(_("The task cannot be approved: check the checks and comments."))
         if request.data.get("tree") != current["tree"]:
-            raise WorkbenchError("Il codice è cambiato da quando lo hai letto: rivedi il diff.")
-        amend = request.data.get("amend") is True
-        paths = request.data.get("paths")
+            raise WorkbenchError(
+                _("The code has changed since you read it: review the diff again.")
+            )
         if task.in_place:
-            repository.refuse_markers(task)
-            unfinished = bool(repository.operation(task))
-            amend = amend and not unfinished
-            if unfinished and paths is not None:
-                paths = sorted({*paths, *repository.conflicts(task)})
-            if amend and git.is_pushed(task):
-                raise WorkbenchError("L'ultimo commit è già sul remoto: fanne uno nuovo.")
+            paths, amend = request.data.get("paths"), request.data.get("amend") is True
+            task.commit_sha = repository.commit(task, message, paths, amend=amend)
         else:
-            amend, paths, unfinished = False, None, False
-        if paths is not None and not paths:
-            raise WorkbenchError("Scegli almeno un file.")
+            task.commit_sha = git.commit(task, message)
         # An in-place task keeps no draft: the next commit starts from an empty message.
         task.commit_message = "" if task.in_place else message
-        task.commit_sha = git.commit(task, message, paths, amend=amend, unfinished=unfinished)
         task.save(update_fields=["commit_message", "commit_sha", "updated_at"])
         hub.task_changed(task.pk)
         return self._detail(task)
@@ -714,7 +720,7 @@ class TaskViewSet(
         if request.method == "GET":
             return Response(repository.branches(task))
         if not task.in_place:
-            raise WorkbenchError("Il branch di un task è suo: apri la cartella del progetto.")
+            raise WorkbenchError(_("A task's branch belongs to it: open the project folder."))
         self._idle(task)
         data = dict(request.data.items())
         try:
@@ -753,17 +759,17 @@ class TaskViewSet(
             if name == "create":
                 modules.create_file(task.worktree, path)
             elif name == "rename":
-                history.remember(task, path, "rinomina")
+                history.remember(task, path, noop("rename"))
                 target = str(request.data.get("to", ""))
                 if request.data.get("imports") is True:
                     refactoring.move_file(task, path, target)
                 else:
                     modules.rename_file(task.worktree, path, target)
             elif name == "delete":
-                history.remember(task, path, "eliminazione")
+                history.remember(task, path, noop("deletion"))
                 modules.delete_file(task.worktree, path)
             else:
-                raise WorkbenchError("Azione sui file sconosciuta.")
+                raise WorkbenchError(_("Unknown file action."))
             hub.task_changed(task.pk)
         return Response(modules.list_files(task.worktree))
 
@@ -794,7 +800,7 @@ class TaskViewSet(
         if request.method == "PUT":
             self._idle(task)
             path = str(request.data["path"])
-            history.remember(task, path, "modifiche nell'editor", always=False)
+            history.remember(task, path, noop("edits in the editor"), always=False)
             modules.write_file(
                 task.worktree, path, str(request.data["content"]), str(request.data["expected"])
             )
@@ -864,7 +870,7 @@ class TaskViewSet(
                 case "csv":
                     return Response({"csv": databases.export(task, key, str(data.get("sql", "")))})
                 case _:
-                    raise WorkbenchError("Azione sconosciuta.")
+                    raise WorkbenchError(_("Unknown action."))
         found, problem = databases.targets(task)
         return Response({"connections": [item.view() for item in found], "problem": problem})
 
@@ -898,13 +904,13 @@ class TaskViewSet(
             self.get_object().worktree, query["path"], int(query["line"]), int(query["column"])
         )
         if found is None:
-            raise WorkbenchError("Definizione non trovata nel progetto.")
+            raise WorkbenchError(_("Definition not found in the project."))
         return Response(found)
 
     @action(detail=True, methods=["post"], url_path="open-ide")
     def open_ide(self, request: Request, pk: str) -> Response:
         if request.META.get("REMOTE_ADDR") not in {"127.0.0.1", "::1"}:
-            raise WorkbenchError("Si può aprire l'IDE solo dalla macchina dove gira Banco.")
+            raise WorkbenchError(_("The IDE can be opened only from the machine where Banco runs."))
         command = settings.BANCO_IDE_COMMAND or (
             "open -a PyCharm" if sys.platform == "darwin" else "pycharm"
         )
@@ -916,7 +922,7 @@ class TaskViewSet(
                 start_new_session=True,
             )
         except OSError as error:
-            raise WorkbenchError(f"Non riesco ad avviare: {command}") from error
+            raise WorkbenchError(_("Cannot start: {command}").format(command=command)) from error
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     # --- debug and containers -------------------------------------------------------------
@@ -950,7 +956,7 @@ class TaskViewSet(
                 result = session.evaluate(str(data["expression"]), int(data["frame"]))
                 return Response({"result": runtime.run(result)})
             else:
-                raise WorkbenchError("Azione di debug sconosciuta.")
+                raise WorkbenchError(_("Unknown debug action."))
         return Response(debugger.view(task.pk))
 
     @action(detail=True, methods=["put"])

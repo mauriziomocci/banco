@@ -8,20 +8,28 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
+from django.utils import translation
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
-from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Task
-from workbench.services import agent_tools, agents, git, plans, vault
+from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Provider, Task
+from workbench.services import agent_tools, agents, git, language, plans, vault
 from workbench.services.engines import engine_for
-from workbench.services.engines.base import PLANNING, Decision, Engine, EngineError, Job
+from workbench.services.engines.base import (
+    PLANNING,
+    Decision,
+    Engine,
+    EngineError,
+    Job,
+    describe_tool,
+)
 from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import hub, in_thread, runtime
 
 logger = logging.getLogger(__name__)
 COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
 ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
-RESTORED = "File riportati a prima di un turno precedente."
 RESUME = (
     "The previous turn was interrupted because the machine or the server stopped. Check the "
     "current state of the files, then finish this request:\n\n{prompt}"
@@ -108,9 +116,56 @@ class TaskSink:
         self._waiting[approval.pk] = future
         hub.publish({"type": "attention", "task": self.task_id})
         try:
-            return await future
+            decision = await future
         finally:
             self._waiting.pop(approval.pk, None)
+        if not decision.allowed and "questions" not in payload:
+            # Written before the agent goes on, so that its answer comes after.
+            await self._write(_note_denied, approval, decision.message)
+        return decision
+
+
+def _note_denied(approval: Approval, reason: str) -> None:
+    """Among the operations of the turn, a command that was refused looks like one that ran."""
+    parts = [_("Plan not approved.")]
+    if "plan" not in approval.payload:
+        parts = [_("Not run, because you denied it:"), _quoted(approval)]
+    if reason.strip():
+        parts.append(_("You told the agent: “{reason}”").format(reason=reason.strip()))
+    _note(approval, parts)
+
+
+def _quoted(approval: Approval) -> str:
+    """The whole command, or what the tool was going to touch, as a block of code."""
+    line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
+    if command := approval.payload.get("command"):
+        line = f"{approval.tool}: {command}"
+    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", line)), default=0))
+    return f"{fence}\n{line}\n{fence}"
+
+
+def _note(approval: Approval, parts: list[str]) -> None:
+    Message.objects.create(
+        task_id=approval.task_id,
+        role=Message.Role.SYSTEM,
+        author="Banco",
+        text="\n\n".join(parts),
+    )
+
+
+def _expire(approvals: QuerySet[Approval]) -> None:
+    """A stop, an error or a restart: nobody can answer these questions any more."""
+    waiting = approvals.filter(status=Approval.Status.PENDING)
+    for approval in waiting.select_related("task"):
+        if not approval.payload.keys() & {"plan", "questions"}:
+            why = _("Not run, because the agent stopped before your answer:")
+            _note(approval, [why, _quoted(approval)])
+    waiting.update(status=Approval.Status.EXPIRED)
+
+
+def check_effort(provider: Provider, effort: str) -> None:
+    if effort and not provider.has_levels:
+        raise WorkbenchError(_("This connection does not say which levels it accepts."))
 
 
 class SessionManager:
@@ -126,14 +181,19 @@ class SessionManager:
 
         Long instructions that the user did not write are shown as a short line.
         """
+        language.remember()
         with transaction.atomic():
             locked = Task.objects.select_for_update().get(pk=task.pk)
             if locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
-                raise WorkbenchError("Aspetta la fine delle verifiche in corso.")
+                raise WorkbenchError(_("Wait for the running checks to finish."))
             if locked.lead_id:
-                raise WorkbenchError(f"Qui lavora l'agente di «{locked.lead}»: scrivi a lui.")
+                raise WorkbenchError(
+                    _("The agent of “{task}” works here: write to that one.").format(
+                        task=locked.lead
+                    )
+                )
             last = locked.messages.last()
-            if last and last.text == RESTORED:
+            if last and last.role == Message.Role.SYSTEM and last.checkpoint:
                 note = "Note: I restored the files to an earlier state. Read them again.\n\n"
             else:
                 note = ""
@@ -146,7 +206,8 @@ class SessionManager:
             start = not locked.is_busy
             if start:
                 locked.status, locked.error = Task.Status.QUEUED, ""
-            locked.save(update_fields=["queue", "status", "error", "updated_at"])
+            locked.archived = False
+            locked.save(update_fields=["queue", "status", "error", "archived", "updated_at"])
         if start:
             runtime.run(self._launch(task.pk))
         hub.task_changed(task.pk)
@@ -159,24 +220,33 @@ class SessionManager:
         return bool(engine and runtime.run(engine.stop_agent(run.sdk_task_id)))
 
     def decide(self, approval: Approval, decision: Decision) -> None:
+        answered = Approval.objects.filter(pk=approval.pk)
+        status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
+
         async def resolve() -> bool:
             future = self._waiting.get(approval.pk)
             if future is None or future.done():
+                return False
+            # Written before the agent goes on: a stop would call it a question nobody answered.
+            waiting = answered.filter(status=Approval.Status.PENDING)
+            if not await in_thread(waiting.update)(status=status):
+                return False
+            if future.done():  # The stop came meanwhile: the answer reached nobody.
+                await in_thread(answered.update)(status=Approval.Status.PENDING)
                 return False
             future.set_result(decision)
             return True
 
         if not runtime.run(resolve()):
-            Approval.objects.filter(pk=approval.pk).update(status=Approval.Status.EXPIRED)
+            _expire(answered)
             hub.task_changed(approval.task_id)
-            raise WorkbenchError("Questa richiesta non è più attiva.")
-        status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
-        Approval.objects.filter(pk=approval.pk).update(status=status)
+            raise WorkbenchError(_("This request is no longer active."))
         hub.task_changed(approval.task_id)
 
     def recover(self) -> None:
-        """At startup: resume the turns that a shutdown interrupted."""
-        runtime.spawn(self._recover())
+        """At startup: resume the interrupted turns, in the language last used here."""
+        with translation.override(language.last()):
+            runtime.spawn(self._recover())
 
     # --- background loop ----------------------------------------------------
     async def _launch(self, task_id: int) -> None:
@@ -193,9 +263,7 @@ class SessionManager:
 
     async def _recover(self) -> None:
         def interrupted() -> list[int]:
-            Approval.objects.filter(status=Approval.Status.PENDING).update(
-                status=Approval.Status.EXPIRED
-            )
+            _expire(Approval.objects.all())
             AgentRun.objects.filter(status=AgentRun.Status.RUNNING).update(
                 status=AgentRun.Status.STOPPED
             )
@@ -212,7 +280,7 @@ class SessionManager:
                     task=task,
                     role=Message.Role.SYSTEM,
                     author="Banco",
-                    text="Ripresa automatica dopo lo spegnimento.",
+                    text=_("Resumed automatically after the shutdown."),
                 )
             return list(busy.values_list("pk", flat=True))
 
@@ -252,6 +320,7 @@ class SessionManager:
             base_url=provider.base_url,
             api_key=vault.get(provider.pk),
             model=task.model or provider.model,
+            effort=task.effort,
             context_tokens=provider.context_tokens,
             permission_mode="plan" if planning else task.permission_mode,
             planning=planning,
@@ -270,9 +339,7 @@ class SessionManager:
 
         What the user asked for next is dropped only by the user's own stop.
         """
-        Approval.objects.filter(task_id=task_id, status=Approval.Status.PENDING).update(
-            status=Approval.Status.EXPIRED
-        )
+        _expire(Approval.objects.filter(task_id=task_id))
         AgentRun.objects.filter(task_id=task_id, status=AgentRun.Status.RUNNING).update(
             status=AgentRun.Status.COMPLETED
             if status == Task.Status.WORKING
@@ -323,11 +390,15 @@ class SessionManager:
 def restore(task: Task, message: Message) -> None:
     """Undo the turns from this message on. The state before the undo is kept as well."""
     if not message.checkpoint:
-        raise WorkbenchError("Questo messaggio non ha un punto di ripristino.")
+        raise WorkbenchError(_("This message has no restore point."))
     saved = git.checkpoint(task)
     git.restore(task, message.checkpoint)
     Message.objects.create(
-        task=task, role=Message.Role.SYSTEM, author="Banco", text=RESTORED, checkpoint=saved
+        task=task,
+        role=Message.Role.SYSTEM,
+        author="Banco",
+        checkpoint=saved,
+        text=_("Files restored to before an earlier turn."),
     )
     hub.task_changed(task.pk)
 

@@ -70,6 +70,7 @@ class Job:
     # Worktrees of other repositories that belong to the same job.
     companions: list[str] = field(default_factory=list)
     planning: bool = False
+    effort: str = ""
 
     @property
     def system_prompt(self) -> str:

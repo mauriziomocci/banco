@@ -2,9 +2,9 @@
 
 [Read in English](README.md)
 
-Un IDE classico con gli agenti dentro. Albero dei file, editor, debugger, terminale, Docker, Kubernetes e commit stanno dove li cerca chi usa PyCharm, con le stesse scorciatoie. In più, ogni task ha un agente che lavora su una copia isolata del repository.
+Un IDE classico con gli agenti dentro. Albero dei file, editor, debugger, terminale, Docker, Kubernetes e commit stanno dove li cerca chi usa PyCharm, con le scorciatoie più usate (sono elencate più sotto). In più, ogni task ha un agente che lavora su una copia isolata del repository.
 
-Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude, l'API Anthropic, LM Studio o qualsiasi API compatibile OpenAI.
+Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude, l'API Anthropic, LM Studio o qualsiasi API compatibile OpenAI. L'interfaccia è in inglese, italiano, francese, spagnolo e tedesco.
 
 ![Editor con le differenze del task](docs/editor.png)
 
@@ -44,7 +44,7 @@ Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il 
 | `./banco app` | Crea l'app per il Mac in `~/Applications` (scarica Electron, circa 120 MB, solo la prima volta). Un clic avvia Banco e apre la finestra |
 | `./banco` | Avvia il server nel Terminale |
 | `./banco open` | Avvia il server in background, se serve, e apre la finestra |
-| `./banco stop` | Ferma il server. Le sessioni riprendono al prossimo avvio |
+| `./banco stop` | Ferma il server e i programmi che stava eseguendo, anche nei container. I container avviati dalla loro finestra restano, e così i servizi che Compose avvia come dipendenze. Le sessioni riprendono al prossimo avvio |
 | `./banco update [FILE]` | Aggiorna Banco, dal remoto o da un file `.bundle` |
 | `./banco login` | Collega il tuo abbonamento Claude, se `claude` non è già collegato su questa macchina |
 | `./banco password UTENTE` | Cambia la password |
@@ -52,6 +52,8 @@ Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il 
 Per aggiornare: `./banco update`, oppure `./banco update FILE.bundle` se la versione nuova ti arriva come file. Banco si ferma, scarica il codice, aggiorna dipendenze e dati, ricrea l'app se l'avevi e riparte; le sessioni riprendono. Se un passaggio fallisce, o lo interrompi, torna in funzione la versione di prima con i suoi dati. L'aggiornamento non parte se la cartella di Banco ha modifiche non committate o non è sul branch `main`. Se cambi il `PATH` o sposti la cartella, riesegui `./banco app`.
 
 ## Come si usa
+
+Banco parte in inglese. Scegli un'altra lingua quando accedi, o dall'ingranaggio in alto a destra: finestre, menu e messaggi cambiano insieme. I comandi del terminale e i menu dell'app per Mac sono solo in inglese. I nomi salvati nel progetto, come una configurazione di avvio o un task, restano come sono stati scritti. L'agente risponde nella lingua in cui gli scrivi.
 
 ### 1. Aggiungi un progetto
 
@@ -63,7 +65,7 @@ Il progetto si apre sulla tua cartella, come in ogni IDE: vedi e modifichi i fil
 
 Il nome del **branch**, in alto, apre l'elenco dei branch locali e remoti. Da lì cambi branch, ne crei uno, fai fetch, pull, push, merge, rebase e stash. Se un merge trova conflitti, una barra elenca i file: li correggi nell'editor, o chiedi all'agente, e premi **Continua**.
 
-- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è ancora sul remoto.
+- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è ancora sul remoto. I file nuovi partono senza spunta, anche quelli creati dall'agente nella cartella del progetto: un file privato resta fuori finché non lo dici tu. Durante un merge i suoi file entrano comunque, e Banco non sa dirti quali dei nuovi sono.
 - **Git** (Cmd/Ctrl + 9): cronologia, contenuto dei commit, cherry-pick e revert. Per un solo file: tasto destro, **Cronologia**.
 - **Autori**, sopra l'editor o con il tasto destro sul margine sinistro, mostra chi ha scritto ogni riga, con giorno e ora. Lo stesso menu apre il commit della riga, la storia del file e il breakpoint, e manda a capo le righe lunghe.
 
@@ -79,7 +81,9 @@ Premi **+** e scrivi cosa va fatto, oppure scegli **Apri senza agente** per lavo
 
 Con **Prima un piano** l'agente non modifica niente finché non approvi. Il piano compare a destra: lo correggi a mano, oppure selezioni un punto e lo commenti.
 
-La conversazione sta a destra. Quando l'agente vuole eseguire un comando puoi consentirlo, consentirlo per tutto il turno, oppure negarlo e dire cosa fare invece. **Azioni rapide** prepara le richieste più comuni: test, documentazione, diagrammi, Docker, Kubernetes. Mentre l'agente lavora i file sono in sola lettura.
+La conversazione sta a destra e il suo bordo si trascina: con un doppio clic riprende la sua larghezza. Senza file aperti prende il posto dell'editor. **Allarga** fa lo stesso con i file aperti, e aprire un file la rimette di lato. I permessi e il modello si scelgono sotto il testo: il pulsante del modello elenca quelli della sua connessione, con la versione, e le altre connessioni. **Modello predefinito** lascia la scelta alle impostazioni di Claude Code. Con Claude scegli anche l'impegno, da basso a massimo: più è alto, più il modello ragiona e consuma. Un modello di un'altra connessione non ricorda la conversazione. Quando l'agente vuole eseguire un comando puoi consentirlo, consentirlo per tutto il turno, oppure negarlo e dire cosa fare invece. Il **+** nel riquadro del testo prepara le richieste più comuni: test, documentazione, diagrammi, Docker, Kubernetes. Mentre l'agente lavora i file sono in sola lettura.
+
+**Task** (⌘2) è l'albero delle conversazioni di tutti i progetti. Un task creato con **Nuovo task da qui…** resta sotto quello da cui nasce. Un punto colorato e una parola dicono chi lavora, chi aspetta te e che cosa è da rivedere, e **Rispondi** risponde a una richiesta senza lasciare il task aperto. Il menu di una riga rinomina, archivia e riporta. Un task archiviato conserva file, branch e conversazione.
 
 ### Spec Kit
 
@@ -210,6 +214,8 @@ docker compose up -d --build
 - **Docker e interpreti in container:** qui non funzionano, perché servirebbe il socket di Docker, che equivale a dare i permessi di root. Se ti serve, usa `./banco`.
 
 > **Banco dà accesso a una shell. Non esporlo mai direttamente su internet.** La porta ascolta solo in locale: raggiungila con `ssh -L 8765:localhost:8765 server`, una VPN o un proxy HTTPS. Dietro un tunnel o un proxy i dieci tentativi di accesso al minuto sono in comune fra tutti.
+>
+> **I cookie non distinguono le porte.** Il browser manda la sessione di Banco anche agli altri server aperti su `localhost`: avvia in locale solo programmi di cui ti fidi.
 
 ## Variabili
 

@@ -12,12 +12,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from django.conf import settings
+from django.utils.translation import gettext as _
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
 from workbench.errors import WorkbenchError
 from workbench.services.integrations import LOCAL_HOSTS
-from workbench.services.shell import kill_group
+from workbench.services.shell import kill_group, start
 
 MAC_BROWSERS = (
     "Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -69,7 +70,7 @@ def executable() -> str:
                 return str(base / name)
     if found := next(filter(None, map(shutil.which, NAMES)), None):
         return found
-    raise WorkbenchError("Serve Chrome, Chromium, Edge o Brave installato su questa macchina.")
+    raise WorkbenchError(_("Chrome, Chromium, Edge or Brave must be installed on this machine."))
 
 
 def local_url(value: str) -> str:
@@ -95,25 +96,26 @@ class Page:
 
     async def start(self) -> None:
         self._profile = tempfile.mkdtemp(prefix="banco-browser-")
-        self._process = await asyncio.create_subprocess_exec(
-            executable(),
-            "--headless=new",
-            "--remote-debugging-port=0",
-            f"--user-data-dir={self._profile}",
-            f"--host-resolver-rules={ONLY_LOCAL}",
-            # A proxy would resolve names on its own, around the rule above.
-            "--no-proxy-server",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-background-networking",
-            "--disable-extensions",
-            "--window-size=1280,900",
-            *settings.BANCO_BROWSER_FLAGS,
-            "about:blank",
+        self._process = await start(
+            [
+                executable(),
+                "--headless=new",
+                "--remote-debugging-port=0",
+                f"--user-data-dir={self._profile}",
+                f"--host-resolver-rules={ONLY_LOCAL}",
+                # A proxy would resolve names on its own, around the rule above.
+                "--no-proxy-server",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-background-networking",
+                "--disable-extensions",
+                "--window-size=1280,900",
+                *settings.BANCO_BROWSER_FLAGS,
+                "about:blank",
+            ],
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True,
         )
         try:
             await self._open(await self._endpoint())
@@ -124,14 +126,14 @@ class Page:
     async def _endpoint(self) -> str:
         assert self._process
         port_file = Path(self._profile, "DevToolsActivePort")
-        for _ in range(150):
+        for _try in range(150):
             if self._process.returncode is not None:
-                raise WorkbenchError("Il browser si è chiuso appena avviato.")
+                raise WorkbenchError(_("The browser closed as soon as it started."))
             with contextlib.suppress(OSError, ValueError):
                 port, path = port_file.read_text().split()
                 return f"ws://127.0.0.1:{port}{path}"
             await asyncio.sleep(0.1)
-        raise WorkbenchError("Il browser non risponde.")
+        raise WorkbenchError(_("The browser is not responding."))
 
     async def _open(self, endpoint: str) -> None:
         self._socket = await connect(endpoint, max_size=60_000_000, proxy=None)
@@ -145,7 +147,7 @@ class Page:
 
     async def send(self, method: str, **params: Any) -> dict[str, Any]:
         if self._socket is None:
-            raise WorkbenchError("Il browser è chiuso.")
+            raise WorkbenchError(_("The browser is closed."))
         self._sequence += 1
         future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         self._pending[self._sequence] = future
@@ -169,7 +171,7 @@ class Page:
                     self._event(message.get("method", ""), message.get("params", {}))
         for future in self._pending.values():
             if not future.done():
-                future.set_exception(WorkbenchError("Il browser si è chiuso."))
+                future.set_exception(WorkbenchError(_("The browser closed.")))
 
     def _event(self, name: str, body: dict[str, Any]) -> None:
         if name == "Page.loadEventFired":
@@ -193,7 +195,7 @@ class Page:
             "Runtime.evaluate", expression=call, returnByValue=True, awaitPromise=True
         )
         if "exceptionDetails" in result:
-            raise WorkbenchError("Lo script nella pagina è fallito.")
+            raise WorkbenchError(_("The script in the page failed."))
         return result["result"].get("value")
 
     async def open(self, url: str) -> None:
@@ -201,7 +203,7 @@ class Page:
         self._loaded.clear()
         result = await self.send("Page.navigate", url=local_url(url))
         if problem := result.get("errorText"):
-            raise WorkbenchError(f"La pagina non si apre: {problem}")
+            raise WorkbenchError(_("The page does not open: {problem}").format(problem=problem))
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._loaded.wait(), 20)
         await self.settle()

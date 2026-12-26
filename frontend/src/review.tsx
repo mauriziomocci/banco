@@ -1,7 +1,9 @@
+import { language, t } from "./i18n";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api } from "./api";
+import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf } from "./api";
 import { FileIcon, Icon } from "./icons";
-import { Confirm, Rich, useAction } from "./ui";
+import { keys } from "./keys";
+import { Confirm, Rich, useAction, useStored } from "./ui";
 
 export const submitKey = (action: () => void) => (event: KeyboardEvent) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); action(); }
@@ -32,7 +34,7 @@ function Questions({ approval, decide }: { approval: Approval; decide: (body: ob
                 onClick={() => toggle(question, option.label)}>{option.label}</button>
             ))}
           </div>
-          <input id={`custom-${approval.id}-${index}`} aria-label="Altra risposta" placeholder="Altra risposta"
+          <input id={`custom-${approval.id}-${index}`} aria-label={t("Other answer")} placeholder={t("Other answer")}
             value={custom[question.question] ?? ""}
             onChange={(e) => setCustom({ ...custom, [question.question]: e.target.value })} />
         </fieldset>
@@ -40,35 +42,37 @@ function Questions({ approval, decide }: { approval: Approval; decide: (body: ob
       <div className="row">
         <button className="primary" disabled={questions.some((question) => !value(question))}
           onClick={() => decide({ allow: true, answers: Object.fromEntries(questions.map((q) => [q.question, value(q)])) })}>
-          Rispondi
+          {t("Reply")}
         </button>
       </div>
     </>
   );
 }
 
-function Request({ approval }: { approval: Approval }) {
+export function Request({ approval }: { approval: Approval }) {
   const { busy, run } = useAction();
   const [reason, setReason] = useState("");
   const { payload, tool } = approval;
   const decide = (body: object) => run(() => api(`approvals/${approval.id}/`, "POST", body));
   if (Array.isArray(payload.questions)) {
-    return <section className="request"><h3>Una domanda per te</h3><Questions approval={approval} decide={decide} /></section>;
+    return <section className="request"><h3>{t("A question for you")}</h3><Questions approval={approval} decide={decide} /></section>;
   }
   const plan = typeof payload.plan === "string" ? payload.plan : "";
   const command = typeof payload.command === "string" ? payload.command : "";
+  const why = command && typeof payload.description === "string" ? payload.description : "";
   return (
     <section className="request">
-      <h3>{plan ? "Il piano è pronto" : command ? "Posso eseguire questo comando?" : `Posso usare ${tool}?`}</h3>
+      <h3>{plan ? t("The plan is ready") : command ? t("May I run this command?") : t("May I use {0}?", tool)}</h3>
       {plan ? <Rich text={plan} /> : <pre>{command || JSON.stringify(payload, null, 2)}</pre>}
-      <input id={`reason-${approval.id}`} aria-label="Cosa fare invece" placeholder="Se neghi: cosa fare invece (facoltativo)"
+      {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
+      <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If you deny: what to do instead (optional)")}
         value={reason} onChange={(e) => setReason(e.target.value)} />
       <div className="row">
         <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>
-          {plan ? "Approva e procedi" : "Consenti"}
+          {plan ? t("Approve and proceed") : t("Allow")}
         </button>
-        {!plan && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>Consenti sempre in questo turno</button>}
-        <button disabled={busy} onClick={() => decide({ allow: false, message: reason })}>Nega</button>
+        {!plan && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{t("Always allow in this turn")}</button>}
+        <button disabled={busy} onClick={() => decide({ allow: false, message: reason })}>{t("Deny")}</button>
       </div>
     </section>
   );
@@ -76,18 +80,49 @@ function Request({ approval }: { approval: Approval }) {
 
 function Tools({ items }: { items: Message[] }) {
   const last = items[items.length - 1];
+  const said = `${last.author && `${last.author}: `}${last.text}`;
   return (
     <details className="tools">
-      <summary>{last.author && `${last.author}: `}{last.text}{items.length > 1 && <span> e altre {items.length - 1} operazioni</span>}</summary>
+      <summary><span>{items.length > 1 ? t("{0} operations, the last one: {1}", items.length, said) : said}</span><Icon name="chevron" /></summary>
       <ol>{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{item.text}</li>)}</ol>
     </details>
   );
 }
 
-export function Conversation({ task, text, setText, actions }: { task: Task; text: string; setText: (text: string) => void; actions: ReactNode }) {
+/** The conversation follows whoever is at its end. Who reads above stays there, and is told that something came. */
+function useFollow(task: Task) {
+  const talk = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  const seen = useRef(0);
+  const [fresh, setFresh] = useState(false);
+  const goDown = () => { const box = talk.current?.parentElement; if (!box) return; box.scrollTop = box.scrollHeight; setFresh(false); };
+  useEffect(() => {
+    const box = talk.current!.parentElement!;
+    const look = () => { atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40; if (atEnd.current) setFresh(false); };
+    box.addEventListener("scroll", look);
+    return () => box.removeEventListener("scroll", look);
+  }, []);
+  useEffect(() => {
+    const arrived = task.messages.slice(seen.current);
+    const mine = arrived.some((message) => message.role === "user");
+    seen.current = task.messages.length;
+    if (atEnd.current || mine) goDown(); else if (arrived.length || task.approvals.length) setFresh(true);
+  }, [task.messages.length, task.approvals.length]);
+  useEffect(() => {
+    const watch = new ResizeObserver(() => { if (atEnd.current) goDown(); });
+    watch.observe(talk.current!);
+    watch.observe(talk.current!.parentElement!);
+    return () => watch.disconnect();
+  }, []);
+  return { talk, fresh, goDown };
+}
+
+export function Conversation({ task, text, setText, start, quick, controls }: {
+  task: Task; text: string; setText: (text: string | ((old: string) => string)) => void; start: ReactNode; quick: ReactNode; controls: ReactNode;
+}) {
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState<Message | null>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const { talk, fresh, goDown } = useFollow(task);
   const groups: Message[][] = [];
   for (const message of task.messages) {
     const last = groups[groups.length - 1];
@@ -95,71 +130,74 @@ export function Conversation({ task, text, setText, actions }: { task: Task; tex
     else groups.push([message]);
   }
   const working = task.status === "working" || task.status === "queued";
-  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [task.messages.length, task.approvals.length]);
   const send = async () => {
-    if (text.trim() && await run(() => api(`tasks/${task.id}/messages/`, "POST", { text }))) setText("");
+    if (busy || !text.trim()) return;
+    setText(""); // At once: what is written meanwhile is the next message.
+    if (!await run(() => api(`tasks/${task.id}/messages/`, "POST", { text }))) setText((later) => later ? `${text}\n\n${later}` : text);
   };
   return (
-    <div className="talk">
+    <div className="talk" ref={talk}>
+      {!task.messages.length && start}
       {groups.map((group) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} /> : (
         <article key={group[0].id} className={group[0].role}>
-          <header><h3>{group[0].role === "user" ? "Tu" : group[0].author || "Agente"}</h3>
-            {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>Torna a prima</button>}</header>
+          <h3 className={group[0].role === "user" || !group[0].author ? "said" : ""}>{group[0].role === "user" ? t("You") : group[0].author || t("Agent")}</h3>
           {group[0].role === "user" ? <p className="plain">{group[0].text}</p> : <Rich text={group[0].text} />}
+          {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>{t("Restore to before")}</button>}
         </article>
       ))}
       {task.approvals.map((approval) => <Request key={approval.id} approval={approval} />)}
       {task.error && <pre className="bad">{task.error}</pre>}
       {working && !task.approvals.length && (
-        <p className="pulse">{task.status === "queued" ? "In attesa di una sessione libera" : "Al lavoro"}
-          {task.queued > 0 && task.status === "working" && `, ${task.queued} in coda`}</p>
+        <p className="pulse">{task.status === "queued" ? t("Waiting for a free session") : t("Working")}
+          {task.queued > 0 && task.status === "working" && t(", {0} queued", task.queued)}</p>
       )}
       <div className="composer">
-        {!working && task.queued > 0 && <p className="warn">{task.queued === 1 ? "Un messaggio aspetta ancora: parte prima del prossimo che invii." : `${task.queued} messaggi aspettano ancora: partono prima del prossimo che invii.`}</p>}
-        <div className="row"><label htmlFor="message" className="grow"><b>Nuova istruzione</b></label>{actions}</div>
-        <textarea id="message" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
-          placeholder={working ? "Verrà letta alla fine del turno in corso" : ""} />
-        <div className="row">
-          <button className="primary" disabled={busy || !text.trim()} onClick={send}>{working ? "Metti in coda" : "Invia"}</button>
-          {working && <button disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/stop/`, "POST"))}>Ferma</button>}
-        </div>
+        {fresh && <button className="fresh" onClick={goDown}>{t("New messages")}</button>}
+        {!working && task.queued > 0 && <p className="warn">{task.queued === 1 ? t("One message is still waiting: it goes before the next one you send.") : t("{0} messages are still waiting: they go before the next one you send.", task.queued)}</p>}
+        <div className="box">
+        <textarea id="message" aria-label={t("New instruction")} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
+          placeholder={working ? t("It will be read at the end of the current turn") : t("Say what to do. {0} to send", keys("⌘↩"))} />
+        <div className="row">{quick}<span className="grow" />
+          {working && <button disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/stop/`, "POST"))}>{t("Stop")}</button>}
+          <button className="primary" disabled={busy || !text.trim()} onClick={send}>{working ? t("Add to queue") : t("Send")}</button>
+        </div></div>
+        <div className="row controls"><p className="place">{task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in the task copy")}</p>{controls}</div>
       </div>
-      <div ref={end} />
-      {undoing && <Confirm title="Tornare a prima di questo punto?" action="Ripristina i file" onClose={() => setUndoing(null)}
-        text="I file del task tornano com'erano. La conversazione e i commit restano, e puoi annullare anche questo ripristino."
-        onYes={() => { const { id } = undoing; setUndoing(null); void run(() => api(`tasks/${task.id}/messages/${id}/restore/`, "POST"), "File ripristinati."); }} />}
+      {undoing && <Confirm title={t("Go back to before this point?")} action={t("Restore files")} onClose={() => setUndoing(null)}
+        text={t("The task's files go back to how they were. The conversation and the commits stay, and you can undo this restore too.")}
+        onYes={() => { const { id } = undoing; setUndoing(null); void run(() => api(`tasks/${task.id}/messages/${id}/restore/`, "POST"), t("Files restored.")); }} />}
     </div>
   );
 }
 
 // --- agents ------------------------------------------------------------------------
-const AGENT_STATE: Record<string, string> = { running: "Attivo", completed: "Finito", failed: "Errore", stopped: "Fermato" };
+const AGENT_STATE: Record<string, string> = { running: t("Active"), completed: t("Completed"), failed: t("Error"), stopped: t("Stopped") };
 
 export function Agents({ task, available }: { task: Task; available: { name: string; description: string; source: string }[] }) {
   const { busy, run } = useAction();
   const setTeam = (team: string[]) => run(() => api(`tasks/${task.id}/`, "PATCH", { team }));
   return (
     <div className="stack">
-      <h3>Team per i prossimi turni</h3>
+      <h3>{t("Team for the next turns")}</h3>
       <div className="team">
         {available.map((agent) => (
           <label key={agent.name}>
             <input type="checkbox" checked={task.team.includes(agent.name)} disabled={busy}
               onChange={(e) => setTeam(e.target.checked ? [...task.team, agent.name] : task.team.filter((n) => n !== agent.name))} />
-            <span><b>{agent.name}</b>{agent.source !== "banco" && <em> {agent.source === "user" ? "tuo" : "del progetto"}</em>}
+            <span><b>{agent.name}</b>{agent.source !== "banco" && <em> {agent.source === "user" ? t("yours") : t("from the project")}</em>}
               <small>{agent.description}</small></span>
           </label>
         ))}
       </div>
-      <h3>Attività</h3>
-      {!task.agents.length && <p>Nessun subagente ancora. Il coordinatore li avvia quando servono.</p>}
+      <h3>{t("Activity")}</h3>
+      {!task.agents.length && <p>{t("No subagents yet. The coordinator starts them when needed.")}</p>}
       <ul className="rows">
         {[...task.agents].reverse().map((agent) => (
           <li key={agent.id}>
             <div className="grow"><b>{agent.name}</b><small>{agent.description}</small>
               {agent.status === "running" && agent.activity && <code>{agent.activity}</code>}</div>
             <span className={`state ${agent.status}`}>{AGENT_STATE[agent.status]}</span>
-            {agent.can_stop && <button disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/agents/${agent.id}/stop/`, "POST"))}>Ferma</button>}
+            {agent.can_stop && <button disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/agents/${agent.id}/stop/`, "POST"))}>{t("Stop")}</button>}
           </li>
         ))}
       </ul>
@@ -174,9 +212,9 @@ export function Note({ comment, task }: { comment: Comment; task: Task }) {
   return (
     <div className="note">
       <p className="plain">{comment.author && <b>{comment.author}: </b>}{comment.body}</p>
-      <div className="row"><span className="grow">{comment.state === "draft" ? "Da inviare" : "Inviato all'agente"}</span>
+      <div className="row"><span className="grow">{comment.state === "draft" ? t("Not sent yet") : t("Sent to the agent")}</span>
         <button className="link" disabled={busy} onClick={() => run(() => api(url, comment.state === "draft" ? "DELETE" : "PATCH"))}>
-          {comment.state === "draft" ? "Elimina" : "Segna risolto"}</button></div>
+          {comment.state === "draft" ? t("Delete") : t("Mark as resolved")}</button></div>
     </div>
   );
 }
@@ -189,87 +227,116 @@ export function Draft({ task, path, line, text, onClose }: { task: Task; path: s
   };
   return (
     <div className="note">
-      <textarea autoFocus rows={2} aria-label="Commento sulla riga" placeholder="Cosa va cambiato qui?" value={body} onChange={(e) => setBody(e.target.value)}
+      <textarea autoFocus rows={2} aria-label={t("Comment on the line")} placeholder={t("What needs to change here?")} value={body} onChange={(e) => setBody(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Escape") onClose(); submitKey(save)(e); }} />
-      <div className="row"><button className="primary" disabled={busy || !body.trim()} onClick={save}>Aggiungi commento</button><button onClick={onClose}>Annulla</button></div>
+      <div className="row"><button className="primary" disabled={busy || !body.trim()} onClick={save}>{t("Add comment")}</button><button onClick={onClose}>{t("Cancel")}</button></div>
     </div>
   );
 }
 
 // --- commit window -------------------------------------------------------------------------
 const CHECK_TEXT: Record<string, string> = {
-  none: "Nessuna verifica configurata", missing: "Verifiche da eseguire", running: "Verifiche in corso", stale: "Verifiche da rieseguire", passed: "Tutte le verifiche superate",
+  none: t("No checks configured"), missing: t("Checks to run"), running: t("Checks running"), stale: t("Checks to run again"), passed: t("All checks passed"),
 };
-export const checkText = ({ state, failed }: Task["gate"]["checks"]) => CHECK_TEXT[state] ?? (failed === 1 ? "1 verifica fallita" : `${failed} verifiche fallite`);
+export const checkText = ({ state, failed }: Task["gate"]["checks"]) => CHECK_TEXT[state] ?? (failed === 1 ? t("1 check failed") : t("{0} checks failed", failed));
+
+/** What goes in the commit and what it says, kept while the window is closed. */
+function useDraft(task: Task, files: DiffFile[]) {
+  const [ticks, setTicks] = useStored<Record<string, boolean>>(`banco-ticks-${task.id}`, {});
+  const [draft, setDraft] = useStored(`banco-commit-${task.id}`, { proposal: task.commit_message, text: task.commit_message });
+  // A new file may be private: it waits for a tick.
+  const ticked = (file: DiffFile) => !task.in_place || (ticks[file.path] ?? file.status !== "added");
+  return {
+    ticked, chosen: files.filter(ticked),
+    // Forgets the files no longer listed: one that comes back there is new again.
+    settle: () => setTicks((old) => Object.fromEntries(files.map((file) => [file.path, old[file.path] ?? file.status !== "added"]))),
+    tick: (some: DiffFile[], on: boolean) => setTicks((old) => ({ ...old, ...Object.fromEntries(some.map((file) => [file.path, on])) })),
+    // A new proposal of the agent takes the place of what was written for the one before.
+    message: draft.proposal === task.commit_message ? draft.text : task.commit_message,
+    setMessage: (text: string) => setDraft({ proposal: task.commit_message, text }),
+  };
+}
+
+/** Whoever forgets a file finds out here, not from a colleague. */
+const named = (files: DiffFile[], phrase: (names: string) => string) => {
+  const names = files.slice(0, 3).map((file) => file.path.split("/").pop()).join(", ");
+  return files.length ? ` ${phrase(files.length > 3 ? t("{0} and {1} more", names, files.length - 3) : names)}` : "";
+};
 
 export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   task: Task; files: DiffFile[]; providers: Provider[]; unsaved: boolean; onOpen: (path: string) => void; onChecks: () => void;
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
-  const [message, setMessage] = useState(task.commit_message);
   const [reviewer, setReviewer] = useState(0);
-  const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [amend, setAmend] = useState(false);
   const [undoing, setUndoing] = useState("");
   const pick = task.in_place;
-  const chosenFiles = files.filter((file) => !skipped.has(file.path));
+  const { ticked, chosen: chosenFiles, tick, settle, message, setMessage } = useDraft(task, files);
+  const added = pick ? files.filter((file) => file.status === "added") : [];
+  // Git closes a merge with the files it brought, ticked or not.
+  const operation = task.repository?.operation;
   const commit = (push: boolean) => run(async () => {
-    const paths = pick && chosenFiles.length < files.length ? chosenFiles.flatMap((file) => [...new Set([file.path, file.old_path])]) : undefined;
+    const paths = operation || chosenFiles.length < files.length ? chosenFiles.flatMap((file) => [...new Set([file.path, file.old_path])]) : undefined;
     await api(`tasks/${task.id}/commit/`, "POST", { message, tree: gate.tree, amend, paths });
     setAmend(false);
-    if (task.in_place) setMessage("");
+    if (task.in_place) { setMessage(""); settle(); }
     if (push) await api(`tasks/${task.id}/push/`, "POST", {});
-  }, push ? "Commit creato e inviato." : "Commit creato.");
-  useEffect(() => { setMessage(task.commit_message); }, [task.commit_message]);
+  }, (push ? t("Commit created and pushed.") : t("Commit created.")) + (operation ? "" : named(files.filter((file) => !ticked(file)), (names) => t("Left out: {0}.", names))));
   const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
   const working = task.status === "working" || task.status === "queued";
   const drafts = task.comments.filter((c) => c.state === "draft").length;
   const others = providers.filter((p) => p.id !== task.provider);
   const chosen = reviewer || others[0]?.id || task.provider;
+  const some = chosenFiles.length > 0 || !!operation;
+  // One filled button: the next step of what is ticked.
+  const next = drafts ? "comments" : gate.changed && some ? "commit" : "push";
+  const row = (file: DiffFile) => {
+    const notes = task.comments.filter((c) => c.path === file.path && c.state !== "resolved").length;
+    return (
+      <li key={file.path}>{pick && <label className="tick"><input type="checkbox" aria-label={t("Include {0}", file.path)} checked={ticked(file)} onChange={(e) => tick([file], e.target.checked)} /></label>}<button onClick={() => onOpen(file.path)} title={file.path}>
+        <FileIcon path={file.path} /><span className={`name ${file.status}`}>{file.path.split("/").pop()}</span>
+        <span className="where">{file.path.split("/").slice(0, -1).join("/")}</span>
+        {notes > 0 && <span className="badge">{notes}</span>}<span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title={t("Discard changes")} aria-label={t("Discard changes to {0}", file.path)} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
+    );
+  };
   return (
     <div className="window-body commit">
       <ul className="changes">
-        {files.map((file) => {
-          const notes = task.comments.filter((c) => c.path === file.path && c.state !== "resolved").length;
-          return (
-            <li key={file.path}>{pick && <input type="checkbox" aria-label={`Includi ${file.path}`} checked={!skipped.has(file.path)} onChange={(e) => { const next = new Set(skipped); if (e.target.checked) next.delete(file.path); else next.add(file.path); setSkipped(next); }} />}<button onClick={() => onOpen(file.path)} title={file.path}>
-              <FileIcon path={file.path} /><span className={`name ${file.status}`}>{file.path.split("/").pop()}</span>
-              <span className="where">{file.path.split("/").slice(0, -1).join("/")}</span>
-              {notes > 0 && <span className="badge">{notes}</span>}<span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title="Annulla le modifiche" aria-label={`Annulla le modifiche di ${file.path}`} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
-          );
-        })}
-        {!files.length && <li className="empty">Nessuna modifica</li>}
+        {files.filter((file) => !added.includes(file)).map(row)}
+        {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("New: tick the ones to commit")}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
+        {added.map(row)}
+        {!files.length && <li className="empty">{t("No changes")}</li>}
       </ul>
-      {drafts > 0 && <button className="primary" disabled={busy} onClick={() => call("comments/send")}>Invia {drafts === 1 ? "1 commento" : `${drafts} commenti`} all'agente</button>}
+      {drafts > 0 && <button className="primary" disabled={busy} onClick={() => call("comments/send")}>{drafts === 1 ? t("Send the comment to the agent") : t("Send {0} comments to the agent", drafts)}</button>}
       {gate.changed && <div className="row review">
-        <select id="reviewer" aria-label="Chi rivede" value={chosen} onChange={(e) => setReviewer(Number(e.target.value))}>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        <button disabled={busy || working || task.reviewing} onClick={() => call("review", { provider: chosen })}>{task.reviewing ? "Revisione in corso…" : "Fai rivedere"}</button>
+        <select id="reviewer" aria-label={t("Reviewer")} value={chosen} onChange={(e) => setReviewer(Number(e.target.value))}>{providers.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}</select>
+        <button disabled={busy || working || task.reviewing} onClick={() => call("review", { provider: chosen })}>{task.reviewing ? t("Review in progress…") : t("Request review")}</button>
       </div>}
       {gate.changed ? <>
-        <textarea id="commit" className="mono" rows={5} aria-label="Messaggio di commit" placeholder="Messaggio di commit" value={message} onChange={(e) => setMessage(e.target.value)} />
+        <textarea id="commit" className="mono" rows={5} aria-label={t("Commit message")} placeholder={t("Say what changes: the commit needs it")} value={message} onChange={(e) => setMessage(e.target.value)} />
         <ul className="gates">
-          <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{working ? "L'agente sta lavorando" : checkText(gate.checks)}</button></li>
-          <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? "1 commento aperto" : `${gate.open_comments} commenti aperti` : "Nessun commento aperto"}</li>
-          {unsaved && <li className="warn">Salvataggio in corso</li>}
+          <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{working ? t("The agent is working") : checkText(gate.checks)}</button></li>
+          <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? t("1 open comment") : t("{0} open comments", gate.open_comments) : t("No open comments")}</li>
+          {unsaved && <li className="warn">{t("Saving")}</li>}
         </ul>
-        <button className="primary" disabled={busy || unsaved || !gate.ready || !message.trim() || (pick && !chosenFiles.length)} onClick={() => void commit(false)}>Commit</button>
-        {task.in_place && <div className="row"><button disabled={busy || unsaved || !gate.ready || !message.trim() || !chosenFiles.length || !task.repository?.remote} onClick={() => void commit(true)}>Commit e push</button>
-          {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> Aggiungi all'ultimo commit</label>}</div>}
-      </> : <p className="empty">{gate.committed ? <>Commit eseguito su <code>{task.branch}</code></> : "Il commit si apre quando c'è una modifica."}</p>}
+        <button className={next === "commit" ? "primary" : ""} disabled={busy || unsaved || !gate.ready || !message.trim() || !some} onClick={() => void commit(false)}>{t("Commit")}</button>
+        {task.in_place && <div className="row"><button disabled={busy || unsaved || !gate.ready || !message.trim() || !some || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
+          {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
+      </> : <p className="empty">{gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>}
       <div className="row">
-        {gate.can_push && <button className="primary" disabled={busy} onClick={() => call("push", undefined, "Branch inviato al remoto.")}>Push</button>}
-        {gate.can_undo && <button disabled={busy} onClick={() => call("uncommit", undefined, "Commit annullato, modifiche conservate.")}>Annulla commit</button>}
-        {undoing && <Confirm title="Annullare le modifiche?" text={`${undoing} torna com'era nell'ultimo commit. Se è un file nuovo viene eliminato.`} action="Annulla le modifiche" onClose={() => setUndoing("")}
+        {gate.can_push && <button className={next === "push" ? "primary" : ""} disabled={busy} onClick={() => call("push", undefined, t("Branch pushed to the remote.") + named(pick ? files : [], (names) => t("Not committed: {0}.", names)))}>{t("Push")}</button>}
+        {gate.can_undo && <button disabled={busy} onClick={() => call("uncommit", undefined, t("Commit undone, changes kept."))}>{t("Undo commit")}</button>}
+        {undoing && <Confirm title={t("Discard the changes?")} text={t("{0} goes back to how it was in the last commit. If it is a new file, it is deleted.", undoing)} action={t("Discard changes")} onClose={() => setUndoing("")}
           onYes={() => { const file = files.find((item) => item.path === undoing)!; setUndoing(""); void call("git", { action: "rollback", paths: [...new Set([file.path, file.old_path])] }); }} />}
-        {task.request_url && <a href={task.request_url} target="_blank" rel="noreferrer">Apri la richiesta di merge</a>}
+        {task.request_url && <a href={task.request_url} target="_blank" rel="noreferrer">{t("Open merge request")}</a>}
       </div>
     </div>
   );
 }
 
 // --- checks ---------------------------------------------------------------------------
-const CHECK_STATE = { running: "In corso", passed: "Superata", failed: "Fallita" };
+const CHECK_STATE = { running: t("Running"), passed: t("Passed"), failed: t("Failed") };
 
 export function Checks({ task, onSettings }: { task: Task; onSettings: () => void }) {
   const { busy, run } = useAction();
@@ -277,27 +344,27 @@ export function Checks({ task, onSettings }: { task: Task; onSettings: () => voi
   const working = task.status === "working" || task.status === "queued";
   return (
     <div className="stack">
-      {state === "none" && <p>Il progetto non ha verifiche. Senza, il commit dipende solo dalla tua lettura del diff.</p>}
-      {state === "missing" && <p>Verifiche non ancora eseguite su questo task.</p>}
-      {state === "stale" && <p className="warn">Il codice è cambiato dopo l'ultima esecuzione: rieseguile prima del commit.</p>}
+      {state === "none" && <p>{t("The project has no checks. Without them, the commit relies only on your reading of the diff.")}</p>}
+      {state === "missing" && <p>{t("Checks not run yet on this task.")}</p>}
+      {state === "stale" && <p className="warn">{t("The code has changed since the last run: run them again before committing.")}</p>}
       <ul className="rows">
         {task.checks.map((check) => (
           <li key={check.id} className="wrap">
             <span className={`state ${check.status}`}>{CHECK_STATE[check.status]}</span>
             <code className="grow">{check.command}</code>
-            {check.status !== "running" && <span className="muted">{check.seconds.toLocaleString("it")} s</span>}
+            {check.status !== "running" && <span className="muted">{check.seconds.toLocaleString(language)} s</span>}
             {check.status === "failed" && (
-              <button className="primary" disabled={busy || working} onClick={() => run(() => api(`tasks/${task.id}/checks/${check.id}/fix/`, "POST"), "Errore passato all'agente.")}>
-                Passa l'errore all'agente
+              <button className="primary" disabled={busy || working} onClick={() => run(() => api(`tasks/${task.id}/checks/${check.id}/fix/`, "POST"), t("Error sent to the agent."))}>
+                {t("Send the error to the agent")}
               </button>
             )}
-            {check.output && <details open={check.status === "failed"}><summary>Output</summary><pre className={check.status === "failed" ? "bad" : ""}>{check.output}</pre></details>}
+            {check.output && <details open={check.status === "failed"}><summary>{t("Output")}</summary><pre className={check.status === "failed" ? "bad" : ""}>{check.output}</pre></details>}
           </li>
         ))}
       </ul>
       <div className="row">
-        {state !== "none" && <button disabled={busy || working || state === "running"} onClick={() => run(() => api(`tasks/${task.id}/checks/run/`, "POST"))}>Esegui tutte</button>}
-        <button onClick={onSettings}>Modifica verifiche</button>
+        {state !== "none" && <button disabled={busy || working || state === "running"} onClick={() => run(() => api(`tasks/${task.id}/checks/run/`, "POST"))}>{t("Run all")}</button>}
+        <button onClick={onSettings}>{t("Edit checks")}</button>
       </div>
     </div>
   );

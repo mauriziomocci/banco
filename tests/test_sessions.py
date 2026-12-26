@@ -1,16 +1,21 @@
 """Turns through the real Agent SDK, with a scripted CLI on the other side."""
 
+import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tests.conftest import wait_for
+from workbench.errors import WorkbenchError
 from workbench.models import Approval, Message, Provider, Task
 from workbench.services import vault
-from workbench.services.engines.base import EngineError
+from workbench.services.engines.base import Decision, EngineError
 from workbench.services.engines.claude import ClaudeEngine
-from workbench.services.sessions import RESUME, extract_commit, manager
+from workbench.services.runtime import runtime
+from workbench.services.sessions import RESUME, TaskSink, extract_commit, manager
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -103,6 +108,107 @@ def test_commands_wait_for_the_user(api, task, fake_claude, allow, expected) -> 
     assert api.post(url, {"allow": True}, format="json").status_code == 404
 
 
+def test_what_was_denied_stays_written(api, task, fake_claude) -> None:
+    """Among the operations of the turn a denied command looks like one that ran."""
+    manager.send(task, "run a command")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    body = {"allow": False, "message": "No deploy."}
+    api.post(f"/api/approvals/{approval.pk}/", body, format="json")
+    settled(task)
+    [denied] = task.messages.filter(role="system")
+    assert denied.text == (
+        "Not run, because you denied it:\n\n```\nBash: make deploy\n```\n\n"
+        "You told the agent: “No deploy.”"
+    )
+
+
+def test_a_command_nobody_answered_is_not_left_as_if_it_ran(api, task, fake_claude) -> None:
+    manager.send(task, "run a command")
+    wait_for(lambda: Approval.objects.filter(status="pending").first())
+    manager.stop(task.pk)
+    settled(task)
+    [stopped] = task.messages.filter(role="system")
+    assert stopped.text == (
+        "Not run, because the agent stopped before your answer:\n\n```\nBash: make deploy\n```"
+    )
+
+
+class Refused(dict[int, asyncio.Future[Decision]]):
+    """Whoever answers says no at once."""
+
+    def __setitem__(self, key: int, value: asyncio.Future[Decision]) -> None:
+        value.set_result(Decision(False, message="Too long."))
+        super().__setitem__(key, value)
+
+
+def test_a_denied_command_is_written_whole(task) -> None:
+    command = "make build\nmake deploy  # ```"
+    runtime.run(TaskSink(task.pk, Refused()).ask("Bash", {"command": command}))
+    assert f"\n````\nBash: {command}\n````\n" in task.messages.get().text
+
+
+def test_a_plan_nobody_answered_was_not_refused(task) -> None:
+    Approval.objects.create(task=task, tool="ExitPlanMode", payload={"plan": "# Plan"})
+    manager.stop(task.pk)
+    assert Approval.objects.get().status == "expired"
+    assert not task.messages.exists()
+
+
+def test_a_question_without_an_answer_leaves_no_note(task) -> None:
+    """Nothing was going to run: there is nothing to say that it did not."""
+    question = {"questions": [{"question": "Which one?", "options": []}]}
+    runtime.run(TaskSink(task.pk, Refused()).ask("AskUserQuestion", question))
+    Approval.objects.create(task=task, tool="AskUserQuestion", payload=question)
+    manager.stop(task.pk)
+    assert not task.messages.exists()
+
+
+def test_the_answer_is_written_before_the_agent_goes_on(task, monkeypatch) -> None:
+    """Otherwise a stop in between would say that nobody answered."""
+    approval = Approval.objects.create(task=task, tool="Bash", payload={"command": "make"})
+    seen: list[str] = []
+
+    class Waiting:
+        def done(self) -> bool:
+            return False
+
+        def set_result(self, decision: Decision) -> None:
+            with ThreadPoolExecutor() as pool:
+                seen.append(pool.submit(Approval.objects.get, pk=approval.pk).result().status)
+
+    monkeypatch.setitem(manager._waiting, approval.pk, Waiting())
+    manager.decide(approval, Decision(True))
+    assert seen == ["allowed"]
+
+
+def test_an_answer_that_comes_with_the_stop_is_not_kept(task, monkeypatch) -> None:
+    approval = Approval.objects.create(task=task, tool="Bash", payload={"command": "make"})
+    stopped = iter([False, True])
+    waiting = SimpleNamespace(done=lambda: next(stopped))
+    monkeypatch.setitem(manager._waiting, approval.pk, waiting)
+    with pytest.raises(WorkbenchError, match="no longer active"):
+        manager.decide(approval, Decision(True))
+    approval.refresh_from_db()
+    assert approval.status == "expired"
+    assert task.messages.get().text.startswith("Not run, because the agent stopped")
+
+
+def test_an_answer_to_an_expired_question_goes_nowhere(task, monkeypatch) -> None:
+    approval = Approval.objects.create(task=task, tool="Bash", payload={}, status="expired")
+    given: list[Decision] = []
+    waiting = SimpleNamespace(done=lambda: False, set_result=given.append)
+    monkeypatch.setitem(manager._waiting, approval.pk, waiting)
+    with pytest.raises(WorkbenchError, match="no longer active"):
+        manager.decide(approval, Decision(True))
+    approval.refresh_from_db()
+    assert (approval.status, given) == ("expired", [])
+
+
+def test_a_plan_that_was_refused_is_written_without_the_plan(task) -> None:
+    runtime.run(TaskSink(task.pk, Refused()).ask("ExitPlanMode", {"plan": "# Long plan"}))
+    assert task.messages.get().text == "Plan not approved.\n\nYou told the agent: “Too long.”"
+
+
 def test_questions_return_the_chosen_answers(api, task, fake_claude) -> None:
     manager.send(task, "ask a question")
     approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
@@ -141,8 +247,9 @@ def test_recovery_resumes_an_interrupted_turn(make_task, fake_claude: Path) -> N
     manager.recover()
     settled(task)
     assert Approval.objects.get().status == "expired"
+    assert task.messages.filter(text__startswith="Not run, because the agent stopped").exists()
     assert "--resume=old-session" in json.loads(fake_claude.read_text())["args"]
-    assert task.messages.filter(text__contains="Ripresa automatica").exists()
+    assert task.messages.filter(text__contains="Resumed automatically").exists()
     assert task.commit_message
 
 

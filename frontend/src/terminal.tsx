@@ -1,9 +1,11 @@
+import { t } from "./i18n";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
 import { type Task, emit, useLive } from "./api";
 import { Icon } from "./icons";
+import { Tabs } from "./ui";
 
 /** A line to run in the shell with this name. Running it again replaces what is going on there. */
 export type ShellCommand = { name: string; text: string };
@@ -21,9 +23,9 @@ export function Terminals({ task, command, onSent }: { task: Task; command: Shel
   });
   const add = () => {
     let number = 1;
-    while (names?.includes(`Terminale ${number}`)) number++;
-    setNames((old) => [...(old ?? []), `Terminale ${number}`]);
-    setActive(`Terminale ${number}`);
+    while (names?.includes(t("Terminal {0}", number))) number++;
+    setNames((old) => [...(old ?? []), t("Terminal {0}", number)]);
+    setActive(t("Terminal {0}", number));
   };
   const first = useRef(true);
   useEffect(() => {
@@ -36,12 +38,11 @@ export function Terminals({ task, command, onSent }: { task: Task; command: Shel
   if (!names) return null;
   return (
     <div className="fill terminals">
-      <div className="shell-tabs" role="tablist">
-        {names.map((name) => <div key={name} role="tab" aria-selected={name === active} tabIndex={0} onClick={() => setActive(name)} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); setActive(name); } }}>
-          <span>{name}</span><button className="icon" title="Chiudi, e ferma quello che gira" aria-label={`Chiudi ${name}`} onClick={(e) => { e.stopPropagation(); emit({ type: "terminal.close", task: task.id, name }); }}><Icon name="close" /></button></div>)}
-        <button className="icon" title="Nuovo terminale" aria-label="Nuovo terminale" onClick={add}><Icon name="plus" /></button>
+      <div className="shells">
+        <Tabs label={t("Open terminals")} className="shell-tabs" items={names} active={active} closing={t("Close, and stop what is running")} onPick={setActive} onClose={(name) => emit({ type: "terminal.close", task: task.id, name })}>{(name) => name}</Tabs>
+        <button className="icon" title={t("New terminal")} aria-label={t("New terminal")} onClick={add}><Icon name="plus" /></button>
       </div>
-      {names.includes(active) ? <Shell key={active} task={task} name={active} command={command?.name === active ? command.text : ""} onSent={onSent} /> : <p className="empty">Nessun terminale aperto</p>}
+      {names.includes(active) ? <Shell key={active} task={task} name={active} command={command?.name === active ? command.text : ""} onSent={onSent} /> : <p className="empty">{t("No open terminals")}</p>}
     </div>
   );
 }

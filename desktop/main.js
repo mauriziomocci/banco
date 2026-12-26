@@ -30,7 +30,7 @@ async function load() {
   if (!window) return;
   if (started.ok) { await window.loadURL(`${origin}/`).catch(() => {}); return; }
   const { response } = await dialog.showMessageBox(window, {
-    type: "error", message: "Banco non parte", detail: started.output.trim() || "Il server non risponde.", buttons: ["Riprova", "Chiudi"], cancelId: 1,
+    type: "error", message: "Banco does not start", detail: started.output.trim() || "The server is not responding.", buttons: ["Try again", "Quit"], cancelId: 1,
   });
   if (response === 0) await load(); else app.quit();
 }
@@ -57,7 +57,7 @@ function open() {
   webContents.on("will-navigate", (event, url) => { if (!ours(url)) { event.preventDefault(); outside(url); } });
   webContents.on("did-fail-load", (event, code, text, url, main) => { if (main && code !== -3) void load(); });
   webContents.on("will-prevent-unload", (event) => {
-    const choice = dialog.showMessageBoxSync(window, { type: "warning", message: "Un file si sta ancora salvando", buttons: ["Aspetta", "Chiudi lo stesso"], defaultId: 0, cancelId: 0 });
+    const choice = dialog.showMessageBoxSync(window, { type: "warning", message: "A file is still being saved", buttons: ["Wait", "Close anyway"], defaultId: 0, cancelId: 0 });
     if (choice === 1) event.preventDefault();
   });
   // If the server was stopped meanwhile, coming back is enough to have it again.
@@ -71,25 +71,24 @@ function open() {
 
 function menu() {
   const mac = process.platform === "darwin";
-  const stop = { label: "Esci e ferma gli agenti", click: async () => { await banco("stop"); app.quit(); } };
-  const edit = [["undo", "Annulla"], ["redo", "Ripeti"], null, ["cut", "Taglia"], ["copy", "Copia"], ["paste", "Incolla"], ["selectAll", "Seleziona tutto"]];
+  const stop = { label: "Quit and stop the agents", click: async () => { await banco("stop"); app.quit(); } };
+  const roles = (...names) => names.map((role) => role ? { role } : { type: "separator" }); // Electron names them, in English
   // Cmd+W, Cmd+R and the like belong to the editor, so no item here takes them.
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Banco", submenu: [
-      ...(mac ? [{ role: "about", label: "Informazioni su Banco" }, { type: "separator" }, { role: "hide", label: "Nascondi Banco" }, { role: "hideOthers", label: "Nascondi altre" }, { type: "separator" }] : []),
-      stop, { role: "quit", label: "Esci (gli agenti continuano)" }] },
-    { label: "Modifica", submenu: edit.map((item) => item ? { role: item[0], label: item[1] } : { type: "separator" }) },
-    { label: "Vista", submenu: [
-      { label: "Ricarica", click: () => window?.webContents.reload() }, { type: "separator" },
-      { role: "resetZoom", label: "Dimensioni reali" }, { role: "zoomIn", label: "Ingrandisci" }, { role: "zoomOut", label: "Riduci" }, { type: "separator" },
-      { role: "togglefullscreen", label: "Schermo intero" }, { label: "Strumenti di sviluppo", click: () => window?.webContents.toggleDevTools() }] },
-    { label: "Finestra", submenu: [{ role: "minimize", label: "Contrai" }, ...(mac ? [{ role: "zoom", label: "Ridimensiona" }, { role: "front", label: "Porta tutto in primo piano" }] : [])] },
+      ...(mac ? roles("about", null, "hide", "hideOthers", null) : []),
+      stop, { role: "quit", label: "Quit (the agents keep working)" }] },
+    { label: "Edit", submenu: roles("undo", "redo", null, "cut", "copy", "paste", "selectAll") },
+    { label: "View", submenu: [
+      { label: "Reload", click: () => window?.webContents.reload() }, { type: "separator" },
+      ...roles("resetZoom", "zoomIn", "zoomOut", null, "togglefullscreen"), { label: "Developer Tools", click: () => window?.webContents.toggleDevTools() }] },
+    { label: "Window", submenu: roles("minimize", ...(mac ? ["zoom", "front"] : [])) },
   ]));
 }
 
 ipcMain.handle("pick-folder", async (event) => {
   if (!window || !ours(event.senderFrame?.url ?? "")) return "";
-  const picked = await dialog.showOpenDialog(window, { title: "Scegli il repository", buttonLabel: "Apri", properties: ["openDirectory", "createDirectory"] });
+  const picked = await dialog.showOpenDialog(window, { title: "Choose the repository", buttonLabel: "Open", properties: ["openDirectory", "createDirectory"] });
   return picked.canceled ? "" : picked.filePaths[0];
 });
 

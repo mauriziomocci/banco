@@ -9,7 +9,7 @@ import pytest
 from tests.conftest import wait_for
 from tests.test_tools import write
 from workbench.services import toolbox
-from workbench.services.debug import language
+from workbench.services.debug import debugger, language
 
 pytestmark = pytest.mark.django_db(transaction=True)
 needs_node = pytest.mark.skipif(not shutil.which("node"), reason="Node is not installed")
@@ -109,6 +109,16 @@ def test_node_stops_steps_and_evaluates(debug, task, tools, command) -> None:
     assert {v["name"]: v["value"] for v in view["variables"]}["base"] == "6"
     debug.act(action="continue")
     assert "price 7" in debug.until("ended")["output"]
+
+
+@needs_node
+def test_nothing_of_the_debugger_outlives_the_program(debug, task, tools) -> None:
+    """Its adapter waits for another client for ever: every session left one more process."""
+    write(task.worktree, {"short.js": "console.log('done');\n"})
+    debug.launch("node short.js")
+    debug.until("ended")
+    adapter = debugger._sessions[task.pk]._process
+    wait_for(lambda: adapter.returncode is not None)
 
 
 @needs_node
@@ -212,4 +222,4 @@ def test_containers_are_refused_for_now(debug, task) -> None:
 
     Project.objects.update(interpreter="image:node:22")
     data = debug.launch("npm start", 409)
-    assert "questa macchina" in str(data)
+    assert "only on this machine" in str(data)

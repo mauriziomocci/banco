@@ -238,7 +238,7 @@ def test_signature_tells_what_it_cannot_change(code, do, at) -> None:
     found = do(action="signature", parameters=wanted, **at("shop/other.py", "run(self"))
     assert len(found["edits"]) == 2
     assert any(note.startswith("shop/other.py:7,") for note in found["notes"])
-    assert any("senza chiamarla" in note for note in found["notes"])
+    assert any("used without being called" in note for note in found["notes"])
 
 
 def test_renaming_a_module_updates_its_imports(api, code) -> None:

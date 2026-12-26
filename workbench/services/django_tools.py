@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
@@ -60,7 +61,7 @@ def inspect_project(task: Task) -> dict[str, Any]:
     line = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
     if not line:
         raise WorkbenchError(
-            (result.stderr or result.stdout).strip()[-2000:] or "Django non risponde."
+            (result.stderr or result.stdout).strip()[-2000:] or _("Django is not responding.")
         )
     data = json.loads(line.removeprefix(MARK))
     for row in data["endpoints"]:
@@ -75,7 +76,7 @@ def send_request(method: str, url: str, headers: dict[str, str], body: str) -> d
         with httpx.Client(timeout=30, follow_redirects=False) as client:
             response = client.request(method, url, headers=headers, content=body.encode() or None)
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
-        raise WorkbenchError(f"Richiesta non riuscita: {error}") from error
+        raise WorkbenchError(_("Request failed: {error}").format(error=error)) from error
     text = response.text[:500_000]
     if "json" in response.headers.get("content-type", ""):
         with contextlib.suppress(ValueError):

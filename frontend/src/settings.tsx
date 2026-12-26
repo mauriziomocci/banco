@@ -1,30 +1,39 @@
+import { t } from "./i18n";
 import { InterpreterSelect, LOCAL } from "./run";
 import { useEffect, useState } from "react";
-import { type Project, type Provider, type System, api } from "./api";
+import { type Project, type Provider, type System, api, nameOf, type Model } from "./api";
 import { Confirm, Dialog, Field, useAction } from "./ui";
 
 const KINDS: Record<Provider["kind"], [string, string]> = {
-  subscription: ["Abbonamento Claude", "Usa Claude Code con il login di questa macchina. Consuma i limiti del tuo piano."],
-  anthropic: ["API Anthropic", "Usa Claude Code con una chiave della Console, a consumo."],
-  openai: ["LM Studio o API compatibile OpenAI", "Usa il motore di Banco. Va bene per LM Studio, Ollama, OpenAI, OpenRouter e simili."],
-  anthropic_compatible: ["Claude Code su altro endpoint", "Claude Code verso un endpoint compatibile Anthropic. Anthropic non dà supporto per i modelli non Claude."],
+  subscription: [t("Claude subscription"), t("Uses Claude Code with this machine's login. It counts against your plan's limits.")],
+  anthropic: [t("Anthropic API"), t("Uses Claude Code with a Console key, pay as you go.")],
+  openai: [t("LM Studio or OpenAI-compatible API"), t("Uses Banco's engine. Works with LM Studio, Ollama, OpenAI, OpenRouter and similar.")],
+  anthropic_compatible: [t("Claude Code on another endpoint"), t("Claude Code against an Anthropic-compatible endpoint. Anthropic does not support non-Claude models.")],
 };
 
-export function ModelInput({ provider, value, onChange, id }: { provider?: Provider; value: string; onChange: (value: string) => void; id: string }) {
-  const [models, setModels] = useState<string[]>([]);
+/** The models of a connection. `asked` grows to read them again, with the old ones still there. */
+export function useModels(provider: Provider | undefined, asked = 0) {
+  const [models, setModels] = useState<Model[] | null>(null);
   const [error, setError] = useState("");
+  const connection = [provider?.id, provider?.base_url, provider?.has_key];
+  useEffect(() => { setModels(null); setError(""); }, connection);
   useEffect(() => {
+    if (!provider) return;
     let live = true;
-    setModels([]); setError("");
-    if (provider) api<string[]>(`providers/${provider.id}/models/`)
-      .then((found) => { if (live) setModels(found); }, (reason: Error) => { if (live) setError(reason.message); });
+    api<Model[]>(`providers/${provider.id}/models/`)
+      .then((found) => { if (live) { setModels(found); setError(""); } }, (reason: Error) => { if (live) setError(reason.message); });
     return () => { live = false; };
-  }, [provider?.id, provider?.base_url, provider?.has_key]);
+  }, [asked, ...connection]);
+  return { models, error };
+}
+
+export function ModelInput({ provider, value, onChange, id, label }: { provider?: Provider; value: string; onChange: (value: string) => void; id: string; label?: string }) {
+  const { models, error } = useModels(provider);
   return (
     <>
-      <input id={id} list={`${id}-list`} value={value} onChange={(e) => onChange(e.target.value)}
-        placeholder={provider?.model || (provider?.kind === "openai" ? "Scegli o scrivi un modello" : "Predefinito")} />
-      <datalist id={`${id}-list`}>{models.map((model) => <option key={model} value={model} />)}</datalist>
+      <input id={id} aria-label={label} list={`${id}-list`} value={value} onChange={(e) => onChange(e.target.value)}
+        placeholder={provider?.model || (provider?.kind === "openai" ? t("Choose or type a model") : t("Default model"))} />
+      <datalist id={`${id}-list`}>{models?.filter((model) => model.id).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</datalist>
       {error && <small className="warn">{error}</small>}
     </>
   );
@@ -41,30 +50,30 @@ function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone:
   const save = async () => {
     const { api_key, ...rest } = data;
     const body = { ...rest, base_url: remote ? rest.base_url : "", ...(api_key ? { api_key } : {}) };
-    if (await run(() => api(provider ? `providers/${provider.id}/` : "providers/", provider ? "PATCH" : "POST", body), "Modello salvato.")) onDone();
+    if (await run(() => api(provider ? `providers/${provider.id}/` : "providers/", provider ? "PATCH" : "POST", body), t("Model saved."))) onDone();
   };
   return (
     <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <Field label="Nome"><input id="provider-name" required value={data.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-      <Field label="Tipo" hint={KINDS[data.kind][1]}>
+      <Field label={t("Name")}><input id="provider-name" required value={data.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+      <Field label={t("Type")} hint={KINDS[data.kind][1]}>
         <select id="provider-kind" value={data.kind} onChange={(e) => set({ kind: e.target.value as Provider["kind"] })}>
           {Object.entries(KINDS).map(([kind, [label]]) => <option key={kind} value={kind}>{label}</option>)}
         </select>
       </Field>
-      {remote && <Field label="Indirizzo" hint={data.kind === "openai" ? "Con /v1 finale. LM Studio: http://localhost:1234/v1" : "Senza /v1. LM Studio: http://localhost:1234"}>
+      {remote && <Field label={t("Address")} hint={data.kind === "openai" ? t("With the trailing /v1. LM Studio: http://localhost:1234/v1") : t("Without /v1. LM Studio: http://localhost:1234")}>
         <input id="provider-url" type="url" required value={data.base_url} onChange={(e) => set({ base_url: e.target.value })} /></Field>}
-      {data.kind !== "subscription" && <Field label="Chiave API" hint={provider?.has_key ? "Già salvata. Scrivi qui solo per sostituirla." : remote ? "Facoltativa per i server locali." : undefined}>
+      {data.kind !== "subscription" && <Field label={t("API key")} hint={provider?.has_key ? t("Already saved. Type here only to replace it.") : remote ? t("Optional for local servers.") : undefined}>
         <input id="provider-key" type="password" autoComplete="off" value={data.api_key} onChange={(e) => set({ api_key: e.target.value })} /></Field>}
-      <Field label="Modello predefinito">{provider
+      <Field label={t("Default model")}>{provider
         ? <ModelInput id="provider-model" provider={provider} value={data.model} onChange={(model) => set({ model })} />
         : <input id="provider-model" value={data.model} onChange={(e) => set({ model: e.target.value })} />}</Field>
-      {data.kind === "openai" && <Field label="Contesto in token" hint="Lo stesso valore con cui carichi il modello. Per lavorare bene servono almeno 32.000 token.">
+      {data.kind === "openai" && <Field label={t("Context in tokens")} hint={t("The same value you load the model with. To work well it needs at least 32,000 tokens.")}>
         <input id="provider-context" type="number" min={4000} step={1000} value={data.context_tokens} onChange={(e) => set({ context_tokens: Number(e.target.value) })} /></Field>}
-      <label className="check"><input type="checkbox" checked={data.is_default} onChange={(e) => set({ is_default: e.target.checked })} /> Predefinito per i nuovi task</label>
-      <div className="row"><button className="primary" disabled={busy}>Salva</button>
-        {provider && <button type="button" disabled={busy} onClick={() => setRemoving(true)}>Elimina</button>}</div>
-      {removing && <Confirm title="Eliminare questo modello?" text={`${provider!.name} e la sua chiave vengono rimossi da Banco.`} action="Elimina" onClose={() => setRemoving(false)}
-        onYes={() => run(() => api(`providers/${provider!.id}/`, "DELETE"), "Modello eliminato.").then((ok) => { setRemoving(false); if (ok) onDone(); })} />}
+      <label className="check"><input type="checkbox" checked={data.is_default} onChange={(e) => set({ is_default: e.target.checked })} /> {t("Default for new tasks")}</label>
+      <div className="row"><button className="primary" disabled={busy}>{t("Save")}</button>
+        {provider && <button type="button" disabled={busy} onClick={() => setRemoving(true)}>{t("Delete")}</button>}</div>
+      {removing && <Confirm title={t("Delete this model?")} text={t("{0} and its key are removed from Banco.", provider!.name)} action={t("Delete")} onClose={() => setRemoving(false)}
+        onYes={() => run(() => api(`providers/${provider!.id}/`, "DELETE"), t("Model deleted.")).then((ok) => { setRemoving(false); if (ok) onDone(); })} />}
     </form>
   );
 }
@@ -73,21 +82,21 @@ export function Providers({ providers, system, onChange, onClose }: { providers:
   const [editing, setEditing] = useState<number | "new" | null>(null);
   const done = () => { setEditing(null); onChange(); };
   return (
-    <Dialog title="Modelli" onClose={onClose}>
+    <Dialog title={t("Model connections")} onClose={onClose}>
       <ul className="rows">
         {providers.map((provider) => (
           <li key={provider.id} className="wrap">
-            <div className="grow"><b>{provider.name}</b>{provider.is_default && <em> predefinito</em>}
+            <div className="grow"><b>{nameOf(provider)}</b>{provider.is_default && <em> {t("default")}</em>}
               <small>{KINDS[provider.kind][0]}{provider.base_url && `, ${provider.base_url}`}</small>
               {provider.kind === "subscription" && system && <small className={system.claude.logged_in ? "" : "warn"}>
-                {system.claude.logged_in ? `Collegato${system.claude.plan ? `, piano ${system.claude.plan}` : ""}` : "Non collegato: nella cartella di Banco esegui ./banco login"}</small>}
+                {system.claude.logged_in ? t("Connected{0}", system.claude.plan ? t(", {0} plan", system.claude.plan) : "") : t("Not connected: in the Banco folder run ./banco login")}</small>}
             </div>
-            <button onClick={() => setEditing(editing === provider.id ? null : provider.id)}>{editing === provider.id ? "Annulla" : "Modifica"}</button>
+            <button onClick={() => setEditing(editing === provider.id ? null : provider.id)}>{editing === provider.id ? t("Cancel") : t("Edit")}</button>
             {editing === provider.id && <ProviderForm provider={provider} onDone={done} />}
           </li>
         ))}
       </ul>
-      {editing === "new" ? <ProviderForm provider={null} onDone={done} /> : <button onClick={() => setEditing("new")}>Aggiungi modello</button>}
+      {editing === "new" ? <ProviderForm provider={null} onDone={done} /> : <button onClick={() => setEditing("new")}>{t("Add model")}</button>}
     </Dialog>
   );
 }
@@ -98,26 +107,26 @@ export function ProjectSettings({ project, onChange, onClose }: { project: Proje
   const [removing, setRemoving] = useState(false);
   const set = (values: Partial<typeof data>) => setData({ ...data, ...values });
   const save = async () => {
-    if (await run(() => api(`projects/${project.id}/`, "PATCH", { ...data, checks: data.checks.split("\n") }), "Progetto salvato.")) { onChange(); onClose(); }
+    if (await run(() => api(`projects/${project.id}/`, "PATCH", { ...data, checks: data.checks.split("\n") }), t("Project saved."))) { onChange(); onClose(); }
   };
   return (
     <Dialog title={project.name} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <p className="muted"><code>{project.path}</code></p>
-        <Field label="Branch di partenza"><input id="p-base" required value={data.base_branch} onChange={(e) => set({ base_branch: e.target.value })} /></Field>
-        <Field label="Verifiche, una per riga" hint="Girano nel worktree del task, con il virtualenv del progetto se c'è. Con un interprete in container girano lì dentro, tranne i comandi docker, kubectl e git e quelli che iniziano con host:">
+        <Field label={t("Base branch")}><input id="p-base" required value={data.base_branch} onChange={(e) => set({ base_branch: e.target.value })} /></Field>
+        <Field label={t("Checks, one per line")} hint={t("They run in the task's worktree, with the project's virtualenv if there is one. With a containerized interpreter they run inside it, except docker, kubectl and git commands and those starting with host:")}>
           <textarea id="p-checks" className="mono" rows={5} value={data.checks} onChange={(e) => set({ checks: e.target.value })} /></Field>
-        <label className="check"><input type="checkbox" checked={data.auto_checks} onChange={(e) => set({ auto_checks: e.target.checked })} /> Eseguile da sole quando l'agente finisce</label>
-        <Field label="Istruzioni per gli agenti" hint="Si aggiungono al CLAUDE.md del progetto."><textarea id="p-notes" rows={3} value={data.instructions} onChange={(e) => set({ instructions: e.target.value })} /></Field>
-        <Field label="Preparazione del worktree" hint="Comando eseguito alla creazione di ogni task. $BANCO_PROJECT è la cartella del progetto. .env e node_modules arrivano già da soli."><textarea id="p-setup" className="mono" rows={2} value={data.setup_command} onChange={(e) => set({ setup_command: e.target.value })} /></Field>
-        <Field label="Interprete" hint="Esecuzione, debug, test, verifiche e manage.py girano qui. In un container il codice del task viene montato nella cartella indicata sotto."><InterpreterSelect id="p-interpreter" project={project} value={data.interpreter} onChange={(interpreter) => set({ interpreter })} /></Field>
-        {data.interpreter !== LOCAL && <Field label="Python nel container"><input id="p-python" className="mono" value={data.interpreter_python} onChange={(e) => set({ interpreter_python: e.target.value })} /></Field>}
-        <Field label="Debugger già in ascolto" hint="Serve solo per collegarsi a un processo avviato altrove, per esempio 127.0.0.1:5678 dove gira debugpy --listen 0.0.0.0:5678."><input id="p-attach" className="mono" value={data.debug_attach} onChange={(e) => set({ debug_attach: e.target.value })} /></Field>
-        <Field label="Cartella del codice nel container"><input id="p-root" className="mono" value={data.debug_remote_root} onChange={(e) => set({ debug_remote_root: e.target.value })} /></Field>
-        <div className="row"><button className="primary" disabled={busy}>Salva</button><button type="button" onClick={() => setRemoving(true)}>Togli da Banco</button></div>
+        <label className="check"><input type="checkbox" checked={data.auto_checks} onChange={(e) => set({ auto_checks: e.target.checked })} /> {t("Run them automatically when the agent finishes")}</label>
+        <Field label={t("Instructions for the agents")} hint={t("They are added to the project's CLAUDE.md.")}><textarea id="p-notes" rows={3} value={data.instructions} onChange={(e) => set({ instructions: e.target.value })} /></Field>
+        <Field label={t("Worktree setup")} hint={t("Command run when each task is created. $BANCO_PROJECT is the project folder. .env and node_modules are already brought over automatically.")}><textarea id="p-setup" className="mono" rows={2} value={data.setup_command} onChange={(e) => set({ setup_command: e.target.value })} /></Field>
+        <Field label={t("Interpreter")} hint={t("Run, debug, tests, checks and manage.py run here. In a container, the task's code is mounted in the folder given below.")}><InterpreterSelect id="p-interpreter" project={project} value={data.interpreter} onChange={(interpreter) => set({ interpreter })} /></Field>
+        {data.interpreter !== LOCAL && <Field label={t("Python in the container")}><input id="p-python" className="mono" value={data.interpreter_python} onChange={(e) => set({ interpreter_python: e.target.value })} /></Field>}
+        <Field label={t("Debugger already listening")} hint={t("Only needed to attach to a process started elsewhere, for example 127.0.0.1:5678 where debugpy --listen 0.0.0.0:5678 is running.")}><input id="p-attach" className="mono" value={data.debug_attach} onChange={(e) => set({ debug_attach: e.target.value })} /></Field>
+        <Field label={t("Code folder in the container")}><input id="p-root" className="mono" value={data.debug_remote_root} onChange={(e) => set({ debug_remote_root: e.target.value })} /></Field>
+        <div className="row"><button className="primary" disabled={busy}>{t("Save")}</button><button type="button" onClick={() => setRemoving(true)}>{t("Remove from Banco")}</button></div>
       </form>
-      {removing && <Confirm title="Togliere il progetto?" text="Il repository sul disco resta com'è." action="Togli" onClose={() => setRemoving(false)}
-        onYes={() => run(() => api(`projects/${project.id}/`, "DELETE"), "Progetto tolto.").then((ok) => { setRemoving(false); if (ok) { onChange(); onClose(); } })} />}
+      {removing && <Confirm title={t("Remove the project?")} text={t("The repository on disk stays as it is.")} action={t("Remove")} onClose={() => setRemoving(false)}
+        onYes={() => run(() => api(`projects/${project.id}/`, "DELETE"), t("Project removed.")).then((ok) => { setRemoving(false); if (ok) { onChange(); onClose(); } })} />}
     </Dialog>
   );
 }

@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Comment, Message, Provider, Task
 from workbench.services import git, vault
@@ -12,7 +14,6 @@ from workbench.services.engines import engine_for
 from workbench.services.engines.base import Decision, EngineError, Job
 from workbench.services.runtime import hub, in_thread, runtime
 
-AUTHOR = "Revisore"
 PROMPT = """\
 You are an independent reviewer. You did not write this change: look for what is wrong with it.
 
@@ -52,7 +53,7 @@ class ReviewSink:
 def parse_report(text: str) -> list[dict[str, Any]]:
     blocks = BLOCK.findall(text)
     if not blocks:
-        raise EngineError("Il revisore non ha risposto nel formato richiesto.")
+        raise EngineError(_("The reviewer did not reply in the requested format."))
     try:
         items = json.loads(blocks[-1])
         return [
@@ -60,7 +61,7 @@ def parse_report(text: str) -> list[dict[str, Any]]:
             for item in items
         ]
     except (ValueError, KeyError, TypeError) as error:
-        raise EngineError("Il revisore ha dato un elenco illeggibile.") from error
+        raise EngineError(_("The reviewer returned an unreadable list.")) from error
 
 
 class Reviews:
@@ -69,10 +70,10 @@ class Reviews:
 
     def start(self, task: Task, provider: Provider, model: str) -> None:
         if task.pk in self.running:
-            raise WorkbenchError("Una revisione è già in corso.")
+            raise WorkbenchError(_("A review is already running."))
         raw = git.raw_diff(task, git.snapshot(task))
         if not raw.strip():
-            raise WorkbenchError("Non ci sono modifiche da rivedere.")
+            raise WorkbenchError(_("There are no changes to review."))
         if len(raw) > MAX_DIFF:
             raw = f"{raw[:MAX_DIFF]}\n... diff cut here: read the files for the rest ..."
         requests = task.messages.filter(role=Message.Role.USER).values_list("text", flat=True)[:10]
@@ -100,8 +101,8 @@ class Reviews:
             report = parse_report(await engine_for(job.kind).run(job, ReviewSink()))
             text = await in_thread(self._store)(job, report)
         except Exception as error:
-            text = f"Revisione non riuscita: {error}"
-        message = {"role": Message.Role.SYSTEM, "author": f"{AUTHOR} ({name})", "text": text}
+            text = _("Review failed: {error}").format(error=error)
+        message = {"role": Message.Role.SYSTEM, "author": f"{_('Reviewer')} ({name})", "text": text}
         try:
             await in_thread(Message.objects.create)(task_id=job.task_id, **message)
         finally:
@@ -124,13 +125,19 @@ class Reviews:
                 line=line,
                 line_text=lines[line - 1] if lines else "",
                 body=item["body"],
-                author=AUTHOR,
+                author=_("Reviewer"),
             )
             saved += 1
         if not saved:
-            return "Nessun problema trovato."
-        noun = "1 osservazione" if saved == 1 else f"{saved} osservazioni"
-        return f"{noun} nel diff. Elimina quelle che non condividi e invia le altre all'agente."
+            return _("No problems found.")
+        if saved == 1:
+            return _(
+                "1 comment in the diff. Delete it if you disagree, otherwise send it to the agent."
+            )
+        return _(
+            "{count} comments in the diff. "
+            "Delete the ones you disagree with and send the others to the agent."
+        ).format(count=saved)
 
 
 reviews = Reviews()

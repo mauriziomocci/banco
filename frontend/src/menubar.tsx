@@ -1,13 +1,14 @@
+import { t } from "./i18n";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { keys as shown } from "./keys";
 
-export type MenuItem = { label: string; keys?: string; run: () => void; off?: boolean; on?: boolean } | "-";
+export type MenuItem = { label: string; keys?: string; run: () => void; off?: boolean; on?: boolean; note?: boolean } | "-";
 export type Menu = { title: string; items: MenuItem[] };
 
 function Items({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
   return items.map((item, row) => item === "-" ? <hr key={row} /> : (
-    <button key={row} role="menuitem" disabled={item.off} onClick={() => { onDone(); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{shown(item.keys)}</kbd>}</button>));
+    <button key={row} role="menuitem" className={item.note ? "note" : undefined} disabled={item.off} onClick={() => { onDone(); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{shown(item.keys)}</kbd>}</button>));
 }
 
 const inside = (menu: Element) => [...menu.querySelectorAll<HTMLElement>("button:not(:disabled)")];
@@ -20,8 +21,8 @@ export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number
   useLayoutEffect(() => {
     const { offsetWidth, offsetHeight } = menu.current!;
     setPlace({ left: Math.max(8, Math.min(at.x, innerWidth - offsetWidth - 8)), top: Math.max(8, Math.min(at.y, innerHeight - offsetHeight - 8)) });
-    inside(menu.current!)[0]?.focus();
-  }, [at]);
+  }, [at, items.length]);
+  useLayoutEffect(() => inside(menu.current!)[0]?.focus(), [at]);
   useEffect(() => {
     const shut = (event: Event) => { if (event.type === "blur" || !menu.current?.contains(event.target as Node)) onClose(); };
     window.addEventListener("pointerdown", shut);
@@ -70,7 +71,7 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
     event.stopPropagation();
   };
   return (
-    <nav className="menubar" ref={bar} aria-label="Menu principale" onKeyDown={keys}>
+    <nav className="menubar" ref={bar} aria-label={t("Main menu")} onKeyDown={keys}>
       {menus.map((menu, index) => (
         <div key={menu.title}>
           <button data-menu={index} aria-haspopup="menu" aria-expanded={open === index} onClick={() => setOpen(open === index ? -1 : index)} onPointerEnter={() => { if (open >= 0) setOpen(index); }}>{menu.title}</button>

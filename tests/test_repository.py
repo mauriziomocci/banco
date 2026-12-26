@@ -81,7 +81,7 @@ def test_create_switch_and_delete_branches(repo, folder, call, detail) -> None:
     add(repo, "a.txt", "a", "feat: a")
     assert call("switch", name="main")["branch"] == "main"
     assert not (repo / "a.txt").exists()
-    assert "commit che non sono" in str(call("delete", 409, name="feature/a"))
+    assert "has commits that are not" in str(call("delete", 409, name="feature/a"))
     call("delete", name="feature/a", force=True)
     call("create", 409, name="bad name")
     call("create", 409, name="-f")
@@ -93,7 +93,7 @@ def test_dirty_files_that_would_be_lost_stop_a_switch(repo, folder, call) -> Non
     add(repo, "pytest.ini", "[pytest]\n", "test: ini")
     run(repo, "git", "switch", "-q", "main")
     (repo / "pytest.ini").write_text("mine")
-    assert "non committate" in str(call("switch", 409, name="other"))
+    assert "uncommitted changes" in str(call("switch", 409, name="other"))
     assert (repo / "pytest.ini").read_text() == "mine"
     call("stash", name="provvisorio")
     call("switch", name="other")
@@ -128,7 +128,7 @@ def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, det
     add(repo, "pytest.ini", "main\n", "test: main")
     state = call("merge", name="other")["repository"]
     assert (state["operation"], state["conflicts"]) == ("merge", ["pytest.ini"])
-    assert "conflitti da risolvere" in str(call("continue", 409))
+    assert "still conflicts to resolve" in str(call("continue", 409))
     body = {"message": "x", "tree": detail()["gate"]["tree"]}
     refused = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
     assert refused.status_code == 409
@@ -141,6 +141,8 @@ def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, det
     assert (state["operation"], state["conflicts"]) == ("", [])
     assert sh(repo, "status", "--porcelain") == "?? private.txt"
     assert len(sh(repo, "log", "-1", "--format=%P").split()) == 2
+    # What git writes for the editor is not part of the message.
+    assert sh(repo, "log", "-1", "--format=%B").strip() == "Merge branch 'other'"
 
 
 def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call) -> None:
@@ -218,6 +220,72 @@ def test_a_merge_can_be_closed_from_the_commit_window(api, repo, folder, call, d
     assert sh(repo, "status", "--porcelain") == "?? private.txt"
 
 
+@pytest.fixture
+def merging(repo, folder, call):
+    """A merge that stopped on pytest.ini and brings theirs.txt, with work of one's own around."""
+    add(repo, "mine.txt", "mine\n", "test: mine")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "theirs.txt", "theirs\n", "test: theirs")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    (repo / "mine.txt").write_text("not ready\n")
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("both\n")
+    (repo / "theirs.txt").write_text("theirs, made to work here\n")
+    return repo
+
+
+def test_a_merge_takes_the_corrections_to_what_it_brings_and_nothing_else(
+    api, merging, folder, detail
+) -> None:
+    commit(api, folder, detail, message="merge: other", paths=["pytest.ini"])
+    assert sh(merging, "show", "HEAD:theirs.txt") == "theirs, made to work here"
+    assert sh(merging, "status", "--porcelain") == "M mine.txt"
+
+
+def test_continue_takes_the_corrections_to_what_the_merge_brings(merging, call) -> None:
+    call("continue")
+    assert sh(merging, "show", "HEAD:theirs.txt") == "theirs, made to work here"
+    assert sh(merging, "status", "--porcelain") == "M mine.txt"
+
+
+def test_no_choice_never_means_every_file(api, merging, folder, detail) -> None:
+    """The conflict and what came with it were settled in the terminal: nothing is left to add."""
+    run(merging, "git", "checkout", "-q", "HEAD", "--", "pytest.ini", "mine.txt")
+    run(merging, "git", "rm", "-qf", "theirs.txt")
+    (merging / "private.txt").write_text("mine")
+    commit(api, folder, detail, message="merge: other", paths=[])
+    assert len(sh(merging, "log", "-1", "--format=%P").split()) == 2
+    assert sh(merging, "status", "--porcelain") == "?? private.txt"
+
+
+def test_a_merge_needs_no_choice_of_files(api, merging, folder, detail) -> None:
+    commit(api, folder, detail, message="merge: other", paths=[])
+    assert len(sh(merging, "log", "-1", "--format=%P").split()) == 2
+    assert sh(merging, "status", "--porcelain") == "M mine.txt"
+
+
+@pytest.mark.parametrize("change", ["delete", "rename"])
+def test_a_merge_that_drops_a_file_is_closed_without_the_private_ones(
+    api, repo, folder, call, detail, change
+) -> None:
+    add(repo, "gone.txt", "same\n" * 20, "test: gone")
+    run(repo, "git", "switch", "-qc", "other")
+    move = ["mv", "gone.txt", "moved.txt"] if change == "rename" else ["rm", "-q", "gone.txt"]
+    run(repo, "git", *move)
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("both\n")
+    (repo / "private.txt").write_text("mine")
+    chosen = ["pytest.ini", "gone.txt", *(["moved.txt"] if change == "rename" else [])]
+    commit(api, folder, detail, message="merge: other", paths=chosen)
+    assert not (repo / "gone.txt").exists()
+    assert sh(repo, "status", "--porcelain") == "?? private.txt"
+
+
 def test_rebase_with_a_conflict(repo, folder, call) -> None:
     run(repo, "git", "switch", "-qc", "other")
     add(repo, "pytest.ini", "other\n", "test: other")
@@ -228,6 +296,23 @@ def test_rebase_with_a_conflict(repo, folder, call) -> None:
     (repo / "pytest.ini").write_text("both\n")
     data = call("continue")
     assert (data["branch"], data["repository"]["operation"]) == ("other", "")
+
+
+def test_a_rebase_goes_on_with_the_corrections_to_what_it_brings(repo, folder, call) -> None:
+    run(repo, "git", "switch", "-qc", "other")
+    (repo / "theirs.txt").write_text("theirs\n")
+    run(repo, "git", "add", "theirs.txt")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("switch", name="other")
+    call("rebase", name="main")
+    (repo / "pytest.ini").write_text("both\n")
+    (repo / "theirs.txt").write_text("made to work here\n")
+    (repo / "private.txt").write_text("mine")
+    call("continue")
+    assert sh(repo, "show", "HEAD:theirs.txt") == "made to work here"
+    assert sh(repo, "status", "--porcelain") == "?? private.txt"
 
 
 def commit(api, folder, detail, expected=200, **data):
@@ -254,6 +339,13 @@ def test_commit_some_files_and_amend(api, repo, remote, folder, detail) -> None:
     api.post(f"/api/tasks/{folder.pk}/push/")
     (repo / "three.txt").write_text("3")
     commit(api, folder, detail, 409, message="x", amend=True)
+
+
+def test_a_commit_of_no_file_is_refused(api, repo, folder, detail) -> None:
+    (repo / "private.txt").write_text("mine")
+    answer = commit(api, folder, detail, 409, message="feat: nothing", paths=[], amend=True)
+    assert answer["detail"] == "Select at least one file."
+    assert sh(repo, "log", "--format=%s") == "chore: start"
 
 
 def test_checks_warn_but_do_not_block_here(api, repo, folder, detail) -> None:

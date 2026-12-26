@@ -1,6 +1,7 @@
 from typing import Any
 from uuid import uuid4
 
+from django.utils.translation import gettext as _
 from rest_framework import serializers
 
 from workbench.errors import WorkbenchError
@@ -14,7 +15,7 @@ from workbench.models import (
     Provider,
     Task,
 )
-from workbench.services import checks, git, gitlab, repository, vault
+from workbench.services import checks, git, gitlab, repository, tree, vault
 from workbench.services.review import reviews
 
 
@@ -45,7 +46,7 @@ class ProviderSerializer(serializers.ModelSerializer):
 
         if value("kind") in {Provider.Kind.OPENAI, Provider.Kind.ANTHROPIC_COMPATIBLE}:
             if not value("base_url"):
-                raise serializers.ValidationError({"base_url": "Serve l'indirizzo dell'API."})
+                raise serializers.ValidationError({"base_url": _("The API address is required.")})
         return data
 
     def save(self, **kwargs: Any) -> Provider:
@@ -95,7 +96,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     def validate_base_branch(self, value: str) -> str:
         if value.startswith("-"):
-            raise serializers.ValidationError("Branch non valido.")
+            raise serializers.ValidationError(_("Invalid branch."))
         if self.instance:
             git.git(self.instance.path, "rev-parse", "--verify", f"{value}^{{commit}}")
         return value
@@ -103,7 +104,9 @@ class ProjectSerializer(serializers.ModelSerializer):
     def create(self, data: dict[str, Any]) -> Project:
         root, branch = git.inspect_repository(data["path"])
         if Project.objects.filter(path=root).exists():
-            raise serializers.ValidationError({"path": "Questo repository è già presente."})
+            raise serializers.ValidationError(
+                {"path": _("This repository has already been added.")}
+            )
         return Project.objects.create(
             name=data.get("name") or root.rstrip("/").rsplit("/", 1)[-1],
             path=root,
@@ -166,7 +169,17 @@ class TaskListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Task
-        fields = ["id", "project", "title", "state", "in_place", "group", "lead"]
+        fields = [
+            "id",
+            "project",
+            "title",
+            "state",
+            "in_place",
+            "group",
+            "lead",
+            "parent",
+            "archived",
+        ]
 
     def get_state(self, task: Task) -> str:
         if task.approvals.filter(status=Approval.Status.PENDING).exists():
@@ -210,11 +223,13 @@ class TaskCreateSerializer(serializers.ModelSerializer):
             "prompt",
             "planning",
             "ticket",
+            "parent",
         ]
 
     def create(self, data: dict[str, Any]) -> Task:
+        tree.check_origin(data.get("parent"), data["project"])
         prompt = data.pop("prompt").strip()
-        first_line = prompt.splitlines()[0] if prompt else "Lavoro manuale"
+        first_line = prompt.splitlines()[0] if prompt else _("Manual work")
         title = first_line if len(first_line) <= 90 else f"{first_line[:87]}..."
         if data.pop("planning") and prompt:
             data["plan_state"] = Task.PlanState.WRITING
@@ -244,6 +259,7 @@ class TaskDetailSerializer(serializers.ModelSerializer):
             "project",
             "provider",
             "model",
+            "effort",
             "title",
             "branch",
             "base_commit",
@@ -264,6 +280,8 @@ class TaskDetailSerializer(serializers.ModelSerializer):
             "group",
             "lead",
             "leader",
+            "parent",
+            "archived",
             "companions",
             "gitlab",
             "messages",
@@ -280,7 +298,16 @@ class TaskDetailSerializer(serializers.ModelSerializer):
             field
             for field in fields
             if field
-            not in {"title", "provider", "model", "permission_mode", "team", "commit_message"}
+            not in {
+                "title",
+                "provider",
+                "model",
+                "effort",
+                "permission_mode",
+                "team",
+                "commit_message",
+                "archived",
+            }
         ]
 
     def get_companions(self, task: Task) -> list[dict[str, Any]]:

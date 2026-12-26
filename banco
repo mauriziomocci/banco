@@ -31,10 +31,10 @@ stop() {
       kill -0 "$pid" 2>/dev/null || break
       sleep 0.5
     done
-    if kill -0 "$pid" 2>/dev/null; then fail "Banco non si è ancora fermato, riprova tra poco."; fi
-    echo "Banco fermato."
-  elif running; then fail "Banco è in esecuzione in un Terminale: premi lì Ctrl+C."
-  else echo "Banco non è in esecuzione."; fi
+    if kill -0 "$pid" 2>/dev/null; then fail "Banco has not stopped yet: try again in a moment."; fi
+    echo "Banco stopped."
+  elif running; then fail "Banco is running in a terminal: press Ctrl+C there."
+  else echo "Banco is not running."; fi
   rm -f "$pid_file"
 }
 
@@ -66,8 +66,8 @@ revert() {
       sleep 0.3
     done
     if ! git diff --quiet "$old"; then
-      echo "banco: non aggiornato, e non riesco a rimettere la versione precedente." >&2
-      echo "Banco è fermo. Sistemato git, questi comandi rimettono codice, pacchetti e dati:" >&2
+      echo "banco: not updated, and the previous version could not be put back." >&2
+      echo "Banco is stopped. Once git is fixed, these commands put back code, packages and data:" >&2
       echo "  cd '$PWD'" >&2
       echo "  git reset --hard $old" >&2
       if [ -d .venv.old ]; then echo "  rm -rf .venv && mv .venv.old .venv" >&2; fi
@@ -80,8 +80,8 @@ revert() {
     if [ -f "$backup" ]; then rm -f "$data-wal" "$data-shm"; mv "$backup" "$data"; fi
   fi
   # The server must not inherit deaf ears.
-  if (trap - HUP INT TERM; exec ./banco serve); then echo "banco: non aggiornato. Resta la versione precedente, già riavviata." >&2
-  else echo "banco: non aggiornato. Resta la versione precedente: avviala con ./banco" >&2; fi
+  if (trap - HUP INT TERM; exec ./banco serve); then echo "banco: not updated. The previous version stays, and is running again." >&2
+  else echo "banco: not updated. The previous version stays: start it with ./banco" >&2; fi
   rm -rf .venv.old "$backup" "$lock"
   exit 1
 }
@@ -91,18 +91,18 @@ update() {
   from=origin
   if [ $# -gt 0 ]; then
     case "$1" in /*) from=$1 ;; *) from=$OLDPWD/$1 ;; esac
-    [ -f "$from" ] || fail "non trovo il file $1."
+    [ -f "$from" ] || fail "file $1 not found."
   fi
-  [ "$(git branch --show-current)" = main ] || fail "per aggiornare torna sul branch main."
-  git diff --quiet HEAD || fail "ci sono modifiche non committate nella cartella di Banco."
-  GIT_TERMINAL_PROMPT=0 git fetch -q "$from" main || fail "non riesco a leggere la nuova versione."
+  [ "$(git branch --show-current)" = main ] || fail "to update, go back to the branch main."
+  git diff --quiet HEAD || fail "there are uncommitted changes in the folder of Banco."
+  GIT_TERMINAL_PROMPT=0 git fetch -q "$from" main || fail "the new version cannot be read."
   old=$(git rev-parse HEAD) new=$(git rev-parse FETCH_HEAD)
-  if git merge-base --is-ancestor "$new" "$old"; then echo "Banco è già aggiornato."; return; fi
-  git merge-base --is-ancestor "$old" "$new" || fail "qui ci sono commit che la nuova versione non ha."
+  if git merge-base --is-ancestor "$new" "$old"; then echo "Banco is already up to date."; return; fi
+  git merge-base --is-ancestor "$old" "$new" || fail "there are commits here that the new version does not have."
 
   data=$home/banco.sqlite3 backup=$home/before-update.sqlite3 saved=
   # The way back of an earlier update was not finished: this is the only copy of the data.
-  [ ! -e "$backup" ] || fail "un aggiornamento precedente si è interrotto e i dati di prima sono in $backup. Se Banco funziona, elimina quel file e riprova. Se no, ferma Banco e rimetti quei dati con: rm -f '$data-wal' '$data-shm' && mv '$backup' '$data'"
+  [ ! -e "$backup" ] || fail "an earlier update was interrupted, and the data from before it is in $backup. If Banco works, delete that file and try again. If not, stop Banco and put that data back with: rm -f '$data-wal' '$data-shm' && mv '$backup' '$data'"
   mkdir -p "$home"
   echo $$ >"$lock"
   BANCO_UPDATING=$$; export BANCO_UPDATING
@@ -127,33 +127,33 @@ PYTHON
   ./banco serve
   trap - EXIT HUP INT TERM
   rm -rf .venv.old "$backup" "$lock"
-  echo "Banco aggiornato: $(git log -1 --format=%h)"
+  echo "Banco updated: $(git log -1 --format=%h)"
   if [ "$(uname)" = Darwin ] && [ -d "$HOME/Applications/Banco.app" ]; then
-    ./banco app || fail "Banco è aggiornato e avviato, ma la sua app no: riprova con ./banco app"
+    ./banco app || fail "Banco is updated and running, but its app is not updated: try again with ./banco app"
   fi
 }
 
 case "${1:-start}" in
   stop | update) ;;
-  *) if updating; then fail "Banco si sta aggiornando: riprova tra poco."; fi ;;
+  *) if updating; then fail "Banco is updating: try again in a moment."; fi ;;
 esac
 case "${1:-start}" in
   stop) stop; exit ;;
-  update) if updating; then fail "Banco si sta già aggiornando."; fi; shift; update "$@"; exit ;;
-  start) if running; then echo "Banco è già avviato: $url  (./banco stop per fermarlo)"; exit; fi ;;
+  update) if updating; then fail "Banco is already updating."; fi; shift; update "$@"; exit ;;
+  start) if running; then echo "Banco is already running: $url  (./banco stop to stop it)"; exit; fi ;;
   open) if running; then show; exit; fi ;;
   serve) if running; then exit; fi ;;
 esac
 
-command -v git >/dev/null 2>&1 || fail "serve git."
+command -v git >/dev/null 2>&1 || fail "git is required."
 if [ ! -x .venv/bin/python ]; then
   python=$(find_python)
   if [ -n "$python" ]; then "$python" -m venv .venv
   elif command -v uv >/dev/null 2>&1; then uv venv --seed --python 3.13 .venv
-  else fail "serve Python 3.12 o successivo (su Mac: brew install python@3.13)."; fi
+  else fail "Python 3.12 or later is required (on a Mac: brew install python@3.13)."; fi
 fi
 if ! cmp -s requirements.txt .venv/installed.txt; then
-  echo "Installo le dipendenze..."
+  echo "Installing the dependencies..."
   .venv/bin/python -m pip install --quiet --disable-pip-version-check -r requirements.txt
   cp requirements.txt .venv/installed.txt
 fi
@@ -178,7 +178,7 @@ PYTHON
 
 # The Mac application: Electron, checked against a known fingerprint, with Banco's window inside.
 make_app() {
-  [ "$(uname)" = Darwin ] || fail "l'app si crea solo su Mac. Altrove usa ./banco open."
+  [ "$(uname)" = Darwin ] || fail "the app can only be created on a Mac. Elsewhere use ./banco open."
   case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=x64 ;; esac
   # An Intel shell on Apple silicon would pick the slower build.
   if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then arch=arm64; fi
@@ -189,12 +189,12 @@ LINE
   zip=$cache/electron-v$version-darwin-$arch.zip
   mkdir -p "$cache" "$HOME/Applications"
   if ! echo "$sum  $zip" | shasum -a 256 -c - >/dev/null 2>&1; then
-    echo "Scarico Electron $version, circa 120 MB..."
+    echo "Downloading Electron $version, about 120 MB..."
     curl -fL --progress-bar -o "$zip" \
       "https://github.com/electron/electron/releases/download/v$version/$(basename "$zip")" \
-      || fail "Electron non si scarica. Controlla la rete e riprova: intanto c'è ./banco open."
+      || fail "Electron could not be downloaded. Check the network and try again: meanwhile there is ./banco open."
     echo "$sum  $zip" | shasum -a 256 -c - >/dev/null 2>&1 \
-      || { rm -f "$zip"; fail "il file di Electron non è quello atteso: l'ho eliminato."; }
+      || { rm -f "$zip"; fail "the Electron file is not the expected one: it was deleted."; }
   fi
   work=$(mktemp -d)
   ditto -x -k "$zip" "$work"
@@ -218,20 +218,20 @@ with open(sys.argv[1], "wb") as file:
     plistlib.dump(info, file)
 PYTHON
   # Changing the bundle breaks its signature, and Apple silicon runs only signed programs.
-  codesign --force --deep --sign - "$new" 2>/dev/null || fail "non riesco a firmare l'app."
+  codesign --force --deep --sign - "$new" 2>/dev/null || fail "the app cannot be signed."
   app=$HOME/Applications/Banco.app
   rm -rf "$app"
   mv "$new" "$app"
   rm -rf "$work"
-  echo "Creata $app"
-  echo "Trascinala nel Dock: da ora basta un clic."
+  echo "Created $app"
+  echo "Drag it to the Dock: from now on one click is enough."
   open -R "$app"
 }
 
 case "${1:-start}" in
   start)
     python manage.py ensure_user
-    echo "Banco: $url  (Ctrl+C per fermarlo)"
+    echo "Banco: $url  (Ctrl+C to stop it)"
     echo $$ > "$pid_file"
     exec daphne -b "$host" -p "$port" config.asgi:application ;;
   open | serve)
@@ -247,10 +247,10 @@ PYTHON
       kill -0 "$(cat "$pid_file")" 2>/dev/null || break
       sleep 0.5
     done
-    fail "non risponde. Il motivo è in $log" ;;
+    fail "it is not responding. The reason is in $log" ;;
   app) python manage.py ensure_user; make_app ;;
-  password) exec python manage.py changepassword "${2:?indica il nome utente}" ;;
+  password) exec python manage.py changepassword "${2:?give the username}" ;;
   login) shift; exec python manage.py claude_login ;;
   manage) shift; exec python manage.py "$@" ;;
-  *) fail "comandi: start, open, stop, update [FILE], app, password UTENTE, login, manage ..." ;;
+  *) fail "commands: start, open, stop, update [FILE], app, password USER, login, manage ..." ;;
 esac

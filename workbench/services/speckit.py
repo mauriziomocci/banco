@@ -9,6 +9,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.git import exclude_locally
@@ -84,7 +86,7 @@ def choose(task: Task, name: str) -> None:
     """Go back to a feature that already has its specification."""
     root = Path(task.worktree).resolve()
     if name not in features(root):
-        raise WorkbenchError("Questa specifica non esiste più.")
+        raise WorkbenchError(_("This specification is gone."))
     install(root)
     (root / ".specify/feature.json").write_text(json.dumps({"feature_directory": name}))
 
@@ -121,16 +123,16 @@ def instructions(root: Path, step: str) -> str:
 def prompt(task: Task, step: str, text: str) -> tuple[str, str]:
     """What the agent receives for a step, and the short line that the user sees."""
     if step not in STEPS:
-        raise WorkbenchError("Passo di Spec Kit sconosciuto.")
+        raise WorkbenchError(_("Unknown step of Spec Kit."))
     needs, kind = STEPS[step]
     text = text.strip()
     if kind == "required" and not text:
-        raise WorkbenchError("Descrivi cosa vuoi ottenere e perché.")
+        raise WorkbenchError(_("Describe what you want to achieve and why."))
     root = Path(task.worktree).resolve()
     install(root)
     folder = feature_folder(root)
     if needs and not (folder and (folder / needs).is_file()):
-        raise WorkbenchError(f"Prima serve {needs}: esegui il passo precedente.")
+        raise WorkbenchError(_("{file} is needed first: run the previous step.").format(file=needs))
     if step == "constitution" and not (root / CONSTITUTION).is_file():
         (root / CONSTITUTION).parent.mkdir(exist_ok=True)
         shutil.copyfile(KIT / "constitution.md", root / CONSTITUTION)

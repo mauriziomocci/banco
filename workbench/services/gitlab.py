@@ -3,6 +3,9 @@
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from django.utils import translation
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Integration, Task
 from workbench.services import evidence, git, integrations
@@ -13,10 +16,12 @@ def connection(task: Task) -> tuple[Integration, str]:
     """The saved connection, only if this repository lives on that very server."""
     item = integrations.shared(Integration.Kind.GITLAB)
     if item is None:
-        raise WorkbenchError("GitLab non è collegato: aggiungilo dalle integrazioni.")
+        raise WorkbenchError(_("GitLab is not connected: add it from the integrations."))
     host, name = git.remote_project(task)
     if not host or host != urlsplit(item.url).hostname:
-        raise WorkbenchError(f"Questo repository non sta su {urlsplit(item.url).hostname}.")
+        raise WorkbenchError(
+            _("This repository is not hosted on {host}.").format(host=urlsplit(item.url).hostname)
+        )
     return item, quote(name, safe="")
 
 
@@ -38,7 +43,9 @@ def draft(task: Task) -> dict[str, Any]:
     parts = [commits[0][2].strip() if single else "\n".join(f"- {line}" for line in subjects)]
     if task.ticket:
         parts.append(f"Ticket: [{task.ticket['key']}]({task.ticket['url']})")
-    if proof := evidence.summary(task, "en"):
+    with translation.override("en"):  # like the commits it comes from
+        proof = evidence.summary(task)
+    if proof:
         parts.append(f"Evidence:\n{proof}")
     title = subjects[0] if single else task.title
     text = "\n\n".join(filter(None, parts))
@@ -48,9 +55,9 @@ def draft(task: Task) -> dict[str, Any]:
 def open_request(task: Task, data: dict[str, Any]) -> str:
     item, name = connection(task)
     if not task.pushed_sha or task.pushed_sha != git.head(task)[0]:
-        raise WorkbenchError("Prima invia il branch con Push.")
+        raise WorkbenchError(_("First push the branch with Push."))
     if not str(data.get("title", "")).strip():
-        raise WorkbenchError("Scrivi il titolo della merge request.")
+        raise WorkbenchError(_("Enter the merge request title."))
     body = {
         "source_branch": task.branch,
         "target_branch": str(data.get("target") or task.project.base_branch),

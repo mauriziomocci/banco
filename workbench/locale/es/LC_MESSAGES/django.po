@@ -1,0 +1,1290 @@
+# Phrases of the server. The key is the English text.
+msgid ""
+msgstr ""
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: workbench/services/containers.py
+msgid "\nExited with code {code}\n"
+msgstr "\nHa salido con el código {code}\n"
+
+#: workbench/services/shell.py
+msgid "\nStopped after {timeout} seconds."
+msgstr "\nInterrumpido tras {timeout} segundos."
+
+#: workbench/services/evidence.py
+msgid " (before the change)"
+msgstr " (antes del cambio)"
+
+#: workbench/services/evidence.py
+msgid " (on an earlier version)"
+msgstr " (en una versión anterior)"
+
+#: workbench/services/review.py
+msgid "1 comment in the diff. Delete it if you disagree, otherwise send it to the agent."
+msgstr "1 observación en el diff. Elimínala si no estás de acuerdo; si no, envíala al agente."
+
+#: workbench/services/debug.py
+msgid "A JDK, version 17 or later, must be installed."
+msgstr "Se necesita un JDK instalado, versión 17 o posterior."
+
+#: workbench/services/engines/claude.py
+msgid "A compatible endpoint requires an address and a model."
+msgstr "Para un endpoint compatible se necesitan una dirección y un modelo."
+
+#: workbench/services/modules.py
+#: workbench/services/refactoring.py
+msgid "A file with that name already exists."
+msgstr "Ya existe un archivo con ese nombre."
+
+#: workbench/services/folders.py
+msgid "A full path is required."
+msgstr "Se necesita una ruta completa."
+
+#: workbench/services/git.py
+msgid "A git repository with at least one commit and an active branch is required."
+msgstr "Se necesita un repositorio git con al menos un commit y un branch activo."
+
+#: workbench/services/databases.py
+msgid "A name and a database are required."
+msgstr "Se necesitan un nombre y una base de datos."
+
+#: workbench/services/review.py
+msgid "A review is already running."
+msgstr "Ya hay una revisión en curso."
+
+#: workbench/services/migrations.py
+msgid "A short change, but it must wait for the queries already running."
+msgstr "Es un cambio breve, pero tiene que esperar a las consultas en curso."
+
+#: workbench/services/tree.py
+msgid "A task and the one it comes from are in the same project."
+msgstr "Una tarea y aquella de la que viene están en el mismo proyecto."
+
+#: workbench/views.py
+msgid "A task's branch belongs to it: open the project folder."
+msgstr "El branch de una tarea es solo suyo: abre la carpeta del proyecto."
+
+#: workbench/services/repository.py
+msgid "Add a model connection first."
+msgstr "Añade primero una conexión de modelo."
+
+#: workbench/services/migrations.py
+msgid "Add a new column, copy the data in batches, then swap the two columns."
+msgstr "Añade una columna nueva, copia los datos por bloques y luego intercambia las dos columnas."
+
+#: workbench/services/migrations.py
+msgid "Add the column empty and fill it in batches."
+msgstr "Añade la columna vacía y rellénala por bloques."
+
+#: workbench/services/integrations.py
+msgid "An https address is required: the token must not travel in clear text."
+msgstr "Se necesita una dirección https: el token no debe viajar en claro."
+
+#: workbench/views.py
+msgid "At most five attempts at once."
+msgstr "Como máximo cinco intentos a la vez."
+
+#: workbench/services/history.py
+msgid "Before: {label}"
+msgstr "Antes de: {label}"
+
+#: workbench/services/history.py
+msgid "Before: {text}"
+msgstr "Antes de: {text}"
+
+#: workbench/services/modules.py
+msgid "Binary file: it cannot be shown."
+msgstr "Archivo binario: no se puede mostrar."
+
+#: workbench/services/migrations.py
+msgid "Blocks reads and writes"
+msgstr "Bloquea lecturas y escrituras"
+
+#: workbench/services/migrations.py
+msgid "Blocks writes"
+msgstr "Bloquea las escrituras"
+
+#: workbench/services/queues.py
+msgid "Broker not found."
+msgstr "Broker no encontrado."
+
+#: workbench/services/migrations.py
+msgid "Building the index stops writes until it is finished."
+msgstr "Construir el índice detiene las escrituras hasta que termina."
+
+#: workbench/services/modules.py
+msgid "Cannot create it: {error}"
+msgstr "No se puede crear: {error}"
+
+#: workbench/services/databases.py
+msgid "Cannot read DATABASES:\n{error}"
+msgstr "No se puede leer DATABASES:\n{error}"
+
+#: workbench/services/engines/claude.py
+#: workbench/services/engines/openai.py
+msgid "Cannot read the models: {error}"
+msgstr "No se pueden leer los modelos: {error}"
+
+#: workbench/views.py
+msgid "Cannot start: {command}"
+msgstr "No se puede arrancar: {command}"
+
+#: workbench/services/refactoring.py
+msgid "Cannot undo: {files} changed afterwards."
+msgstr "No se puede deshacer: después ha cambiado {files}."
+
+#: workbench/services/queues.py
+msgid "Celery is not responding:\n{detail}"
+msgstr "Celery no responde:\n{detail}"
+
+#: workbench/services/refactoring.py
+msgid "Change the name and the folder in two separate steps."
+msgstr "Cambia el nombre y la carpeta en dos pasos."
+
+#: workbench/services/refactoring.py
+msgid "Changing the signature is currently possible only in Python."
+msgstr "Por ahora solo se puede cambiar la firma en Python."
+
+#: workbench/services/migrations.py
+msgid "Changing the type usually rewrites the whole table and its indexes."
+msgstr "Cambiar el tipo suele reescribir toda la tabla y sus índices."
+
+#: workbench/services/migrations.py
+msgid "Check that no service uses it and that there is a backup."
+msgstr "Comprueba que ningún servicio la use y que haya una copia de seguridad."
+
+#: workbench/services/migrations.py
+msgid "Checks all existing rows, blocking writes on the linked table too."
+msgstr "Comprueba todas las filas existentes y bloquea las escrituras también en la tabla relacionada."
+
+#: workbench/services/migrations.py
+msgid "Checks all rows, and for UNIQUE also builds the index, with the table locked."
+msgstr "Comprueba todas las filas y, para UNIQUE, construye además el índice con la tabla detenida."
+
+#: workbench/services/engines/openai.py
+msgid "Choose a model for this provider."
+msgstr "Elige un modelo para este proveedor."
+
+#: workbench/services/refactoring.py
+msgid "Choose an existing file of the project."
+msgstr "Elige un archivo del proyecto que ya exista."
+
+#: workbench/services/interpreters.py
+msgid "Choose the service or image of the interpreter."
+msgstr "Elige el servicio o la imagen del intérprete."
+
+#: workbench/views.py
+msgid "Choose: several attempts, or several repositories."
+msgstr "Elige: varios intentos o varios repositorios."
+
+#: workbench/services/browser.py
+msgid "Chrome, Chromium, Edge or Brave must be installed on this machine."
+msgstr "Se necesita Chrome, Chromium, Edge o Brave instalado en esta máquina."
+
+#: workbench/services/engines/claude.py
+msgid "Claude Code is not connected to your subscription on this machine. In the Banco folder, run: ./banco login"
+msgstr "Claude Code no está conectado a tu suscripción en esta máquina. En la carpeta de Banco, ejecuta: ./banco login"
+
+#: workbench/services/shell.py
+msgid "Command or folder not found: {name}"
+msgstr "Comando o carpeta no encontrados: {name}"
+
+#: workbench/services/databases.py
+msgid "Commit of the transaction failed: {error}"
+msgstr "La confirmación ha fallado: {error}"
+
+#: workbench/services/interpreters.py
+msgid "Compose, service {service}"
+msgstr "Compose, servicio {service}"
+
+#: workbench/services/kubernetes.py
+msgid "Confirm the context to act on."
+msgstr "Confirma el contexto sobre el que actuar."
+
+#: workbench/services/databases.py
+msgid "Connection failed: {error}"
+msgstr "La conexión ha fallado: {error}"
+
+#: workbench/services/engines/openai.py
+msgid "Connection interrupted: {error}"
+msgstr "Conexión interrumpida: {error}"
+
+#: workbench/services/databases.py
+msgid "Connection not found."
+msgstr "Conexión no encontrada."
+
+#: workbench/services/migrations.py
+msgid "Created here: nothing uses it."
+msgstr "Creada aquí: nadie la usa."
+
+#: workbench/views.py
+msgid "Definition not found in the project."
+msgstr "Definición no encontrada en el proyecto."
+
+#: workbench/services/speckit.py
+msgid "Describe what you want to achieve and why."
+msgstr "Describe qué quieres conseguir y por qué."
+
+#: workbench/services/django_tools.py
+#: workbench/services/migrations.py
+msgid "Django is not responding."
+msgstr "Django no responde."
+
+#: workbench/services/checks.py
+msgid "Django server"
+msgstr "Servidor Django"
+
+#: workbench/services/containers.py
+msgid "Docker is installed but not running."
+msgstr "Docker está instalado pero no está en marcha."
+
+#: workbench/services/containers.py
+msgid "Docker is not installed."
+msgstr "Docker no está instalado."
+
+#: workbench/services/migrations.py
+msgid "Does not block"
+msgstr "No bloquea"
+
+#: workbench/services/migrations.py
+msgid "During the release, the old code still looks for the previous name."
+msgstr "Durante la publicación, el código antiguo sigue buscando el nombre anterior."
+
+#: workbench/services/signatures.py
+msgid "Empty"
+msgstr "Vacío"
+
+#: workbench/views.py
+msgid "Enter a message."
+msgstr "Escribe un mensaje."
+
+#: workbench/views.py
+msgid "Enter the commit message."
+msgstr "Escribe el mensaje del commit."
+
+#: workbench/services/modules.py
+msgid "Enter the file name."
+msgstr "Escribe el nombre del archivo."
+
+#: workbench/services/gitlab.py
+msgid "Enter the merge request title."
+msgstr "Escribe el título de la merge request."
+
+#: workbench/services/plans.py
+msgid "Evidence:\n{proof}"
+msgstr "Evidencias:\n{proof}"
+
+#: workbench/services/debug.py
+msgid "Exception: {detail}"
+msgstr "Excepción: {detail}"
+
+#: workbench/services/databases.py
+msgid "Exporting requires a single query."
+msgstr "Para exportar se necesita una sola consulta."
+
+#: workbench/services/modules.py
+msgid "File too large for the editor."
+msgstr "Archivo demasiado grande para el editor."
+
+#: workbench/services/sessions.py
+msgid "Files restored to before an earlier turn."
+msgstr "Archivos devueltos al estado anterior a un turno previo."
+
+#: workbench/services/migrations.py
+msgid "First add a CHECK (column IS NOT NULL) NOT VALID and validate it separately."
+msgstr "Primero añade un CHECK (columna IS NOT NULL) NOT VALID y valídalo aparte."
+
+#: workbench/views.py
+msgid "First choose another default provider."
+msgstr "Primero elige otro proveedor predeterminado."
+
+#: workbench/views.py
+msgid "First delete the project's tasks. Your files are not touched."
+msgstr "Primero elimina las tareas del proyecto. Tus archivos no se tocan."
+
+#: workbench/services/gitlab.py
+msgid "First push the branch with Push."
+msgstr "Primero envía el branch con Push."
+
+#: workbench/services/migrations.py
+msgid "First release the code that no longer uses the column, then drop it in another release."
+msgstr "Primero publica el código que ya no usa la columna y luego quítala en otra publicación."
+
+#: workbench/services/inspections.py
+msgid "Fix"
+msgstr "Corregir"
+
+#: workbench/services/migrations.py
+msgid "For UNIQUE, create the index concurrently first; for CHECK, use NOT VALID and then validate."
+msgstr "Para UNIQUE, crea primero el índice de forma concurrente; para CHECK, usa NOT VALID y luego valida."
+
+#: workbench/services/maps.py
+msgid "For the map, write a single query."
+msgstr "Para el mapa, escribe una sola consulta."
+
+#: workbench/services/gitlab.py
+msgid "GitLab is not connected: add it from the integrations."
+msgstr "GitLab no está conectado: añádelo desde las integraciones."
+
+#: workbench/services/migrations.py
+msgid "Holds the locks until the end of the migration."
+msgstr "Mantiene los bloqueos hasta el final de la migración."
+
+#: workbench/services/migrations.py
+msgid "If the service cannot be stopped, add the new one, copy, then remove the old one."
+msgstr "Si el servicio no se puede detener, añade lo nuevo, copia y luego quita lo antiguo."
+
+#: workbench/services/migrations.py
+msgid "Immediate."
+msgstr "Inmediato."
+
+#: workbench/services/integrations.py
+msgid "Integration not found."
+msgstr "Integración no encontrada."
+
+#: workbench/services/integrations.py
+msgid "Invalid address: enter, for example, https://company.example"
+msgstr "Dirección no válida: escribe, por ejemplo, https://empresa.example"
+
+#: workbench/services/repository.py
+msgid "Invalid branch or commit."
+msgstr "Branch o commit no válido."
+
+#: workbench/serializers.py
+msgid "Invalid branch."
+msgstr "Branch no válido."
+
+#: workbench/services/repository.py
+msgid "Invalid commit."
+msgstr "Commit no válido."
+
+#: workbench/services/debug.py
+msgid "Invalid debugger address: use host:port."
+msgstr "Dirección del debugger no válida: usa host:puerto."
+
+#: workbench/services/maps.py
+msgid "Invalid point in shape {shape}"
+msgstr "Punto no válido en el recorrido {shape}"
+
+#: workbench/services/engines/openai.py
+msgid "Invalid response: {text}"
+msgstr "Respuesta no válida: {text}"
+
+#: workbench/services/containers.py
+msgid "Invalid service."
+msgstr "Servicio no válido."
+
+#: workbench/services/repository.py
+msgid "Invalid stash."
+msgstr "Stash no válido."
+
+#: workbench/services/jira.py
+msgid "Invalid ticket key."
+msgstr "Código del ticket no válido."
+
+#: workbench/services/kubernetes.py
+msgid "Invalid value: {what}."
+msgstr "Valor no válido: {what}."
+
+#: workbench/services/releases.py
+msgid "Invalid version."
+msgstr "Versión no válida."
+
+#: workbench/services/modules.py
+msgid "It already exists."
+msgstr "Ya existe."
+
+#: workbench/services/refactoring.py
+msgid "JavaScript and TypeScript require Node to be installed."
+msgstr "Para JavaScript y TypeScript se necesita Node instalado."
+
+#: workbench/services/jira.py
+msgid "Jira is not connected: add it from the integrations."
+msgstr "Jira no está conectado: añádelo desde las integraciones."
+
+#: workbench/services/migrations.py
+msgid "Locks the affected rows"
+msgstr "Bloquea las filas afectadas"
+
+#: workbench/serializers.py
+msgid "Manual work"
+msgstr "Trabajo manual"
+
+#: workbench/services/migrations.py
+msgid "New table"
+msgstr "Tabla nueva"
+
+#: workbench/services/debug.py
+msgid "No debugger listening on {host}:{port}."
+msgstr "No hay ningún debugger escuchando en {host}:{port}."
+
+#: workbench/services/review.py
+msgid "No problems found."
+msgstr "No se ha encontrado ningún problema."
+
+#: workbench/services/debug.py
+msgid "Node and Java debugging currently runs only on this machine: choose This machine in the configuration, or start the command with host:"
+msgstr "El debug de Node y Java por ahora solo funciona en esta máquina: elige Esta máquina en la configuración, o empieza el comando con host:"
+
+#: workbench/services/debug.py
+msgid "Node must be installed."
+msgstr "Se necesita Node instalado."
+
+#: workbench/services/sessions.py
+msgid "Not run, because the agent stopped before your answer:"
+msgstr "No ejecutado, porque el agente se detuvo antes de tu respuesta:"
+
+#: workbench/services/sessions.py
+msgid "Not run, because you denied it:"
+msgstr "No ejecutado, porque lo denegaste:"
+
+#: workbench/services/migrations.py
+msgid "Nothing uses it."
+msgstr "Nadie la usa."
+
+#: workbench/services/migrations.py
+msgid "On large tables, add the constraint as NOT VALID and validate it in a second migration."
+msgstr "En tablas grandes, añade la restricción NOT VALID y valídala en una segunda migración."
+
+#: workbench/services/refactoring.py
+msgid "Only functions and classes of a module can be moved."
+msgstr "Solo se pueden mover funciones y clases de un módulo."
+
+#: workbench/services/refactoring.py
+msgid "Only rename is available for this file type."
+msgstr "Para este tipo de archivo solo se puede renombrar."
+
+#: workbench/services/modules.py
+msgid "Path outside the worktree."
+msgstr "Ruta fuera del worktree."
+
+#: workbench/services/refactoring.py
+msgid "Place the caret on a name."
+msgstr "Coloca el cursor sobre un nombre."
+
+#: workbench/services/signatures.py
+msgid "Place the caret on the name of a function, where it is defined."
+msgstr "Coloca el cursor sobre el nombre de una función, donde está definida."
+
+#: workbench/views.py
+msgid "Plan approved: go ahead."
+msgstr "Plan aprobado: adelante."
+
+#: workbench/services/sessions.py
+msgid "Plan not approved."
+msgstr "Plan no aprobado."
+
+#: workbench/services/migrations.py
+msgid "Postgres reads the whole table to check that there are no NULLs."
+msgstr "Postgres lee toda la tabla para comprobar que no haya NULL."
+
+#: workbench/views.py
+msgid "Preparing the worktree failed:\n{detail}"
+msgstr "La preparación del worktree ha fallado:\n{detail}"
+
+#: workbench/services/interpreters.py
+msgid "Python not found in the project."
+msgstr "No se ha encontrado Python en el proyecto."
+
+#: workbench/services/databases.py
+msgid "Query stopped.\n{text}"
+msgstr "Consulta interrumpida.\n{text}"
+
+#: workbench/services/migrations.py
+msgid "Reads the table without stopping writes."
+msgstr "Lee la tabla sin detener las escrituras."
+
+#: workbench/services/maps.py
+msgid "Repeated stop: {key}"
+msgstr "Parada repetida: {key}"
+
+#: workbench/services/django_tools.py
+msgid "Request failed: {error}"
+msgstr "La solicitud ha fallado: {error}"
+
+#: workbench/services/sessions.py
+msgid "Resumed automatically after the shutdown."
+msgstr "Reanudación automática tras el apagado."
+
+#: workbench/services/review.py
+msgid "Review failed: {error}"
+msgstr "La revisión ha fallado: {error}"
+
+#: workbench/services/review.py
+msgid "Reviewer"
+msgstr "Revisor"
+
+#: workbench/services/refactoring.py
+msgid "Select at least one change."
+msgstr "Elige al menos un cambio."
+
+#: workbench/services/repository.py
+msgid "Select at least one file."
+msgstr "Elige al menos un archivo."
+
+#: workbench/services/refactoring.py
+msgid "Select the code to extract first."
+msgstr "Selecciona primero el código que quieres extraer."
+
+#: workbench/services/maps.py
+msgid "Shapes"
+msgstr "Trazados"
+
+#: workbench/services/maps.py
+msgid "Shapes mentioned but missing: {names}"
+msgstr "Trazados citados pero ausentes: {names}"
+
+#: workbench/views.py
+msgid "Sign-up is closed: an account already exists, or others can reach Banco. To open it, start Banco with BANCO_SIGNUP=1."
+msgstr "El registro está cerrado: ya hay una cuenta, o Banco es accesible para otros. Para abrirlo, arranca Banco con BANCO_SIGNUP=1."
+
+#: workbench/services/migrations.py
+msgid "Since Postgres 11 it is instant, even with a fixed default value."
+msgstr "Desde Postgres 11 es inmediato, incluso con un valor predeterminado fijo."
+
+#: workbench/views.py
+msgid "Some tasks use this provider: delete or change those first."
+msgstr "Algunas tareas usan este proveedor: elimínalas o cámbialas primero."
+
+#: workbench/services/maps.py
+msgid "Stop at coordinates zero: {key}"
+msgstr "Parada en las coordenadas cero: {key}"
+
+#: workbench/services/maps.py
+msgid "Stop without coordinates: {key}"
+msgstr "Parada sin coordenadas: {key}"
+
+#: workbench/services/maps.py
+msgid "Stops"
+msgstr "Paradas"
+
+#: workbench/services/engines/openai.py
+msgid "The API address is missing: add it in Model connections."
+msgstr "Falta la dirección de la API: añádela en Conexiones de modelos."
+
+#: workbench/serializers.py
+msgid "The API address is required."
+msgstr "Se necesita la dirección de la API."
+
+#: workbench/services/engines/openai.py
+msgid "The API replied {status}: {text}"
+msgstr "La API ha respondido {status}: {text}"
+
+#: workbench/services/engines/claude.py
+msgid "The Anthropic API key is missing: add it in Model connections."
+msgstr "Falta la clave de API de Anthropic: añádela en Conexiones de modelos."
+
+#: workbench/views.py
+msgid "The IDE can be opened only from the machine where Banco runs."
+msgstr "El IDE solo se puede abrir desde la máquina donde se ejecuta Banco."
+
+#: workbench/services/refactoring.py
+msgid "The Python code cannot be parsed: {error}"
+msgstr "No se puede analizar el código Python: {error}"
+
+#: workbench/services/maps.py
+msgid "The XML file cannot be read: {error}"
+msgstr "No se puede leer el archivo XML: {error}"
+
+#: workbench/services/plans.py
+msgid "The agent is writing the plan: wait until it finishes."
+msgstr "El agente está escribiendo el plan: espera a que termine."
+
+#: workbench/services/sessions.py
+msgid "The agent of “{task}” works here: write to that one."
+msgstr "Aquí trabaja el agente de «{task}»: escríbele a él."
+
+#: workbench/services/refactoring.py
+msgid "The analysis failed:\n{error}"
+msgstr "El análisis ha fallado:\n{error}"
+
+#: workbench/services/maps.py
+msgid "The archive is not a GTFS: stops.txt is missing."
+msgstr "El archivo no es un GTFS: falta stops.txt."
+
+#: workbench/services/repository.py
+msgid "The branch has commits that are not in the current one"
+msgstr "El branch tiene commits que no están en el actual"
+
+#: workbench/services/repository.py
+msgid "The branch name is not valid."
+msgstr "El nombre del branch no es válido."
+
+#: workbench/services/browser.py
+msgid "The browser closed as soon as it started."
+msgstr "El navegador se ha cerrado nada más arrancar."
+
+#: workbench/services/browser.py
+msgid "The browser closed."
+msgstr "El navegador se ha cerrado."
+
+#: workbench/services/browser.py
+msgid "The browser is closed."
+msgstr "El navegador está cerrado."
+
+#: workbench/services/browser.py
+msgid "The browser is not responding."
+msgstr "El navegador no responde."
+
+#: workbench/services/tree.py
+msgid "The checks are running: wait for them to end."
+msgstr "Las comprobaciones están en curso: espera a que terminen."
+
+#: workbench/services/signatures.py
+msgid "The code has a syntax error: {error}"
+msgstr "El código tiene un error de sintaxis: {error}"
+
+#: workbench/views.py
+msgid "The code has changed since you read it: review the diff again."
+msgstr "El código ha cambiado desde que lo leíste: vuelve a revisar el diff."
+
+#: workbench/services/migrations.py
+msgid "The column comes with a constraint to another table: it briefly locks both."
+msgstr "La columna nace con una restricción hacia otra tabla: bloquea ambas un momento."
+
+#: workbench/services/git.py
+msgid "The commit has already been pushed to the remote: undo it with a revert."
+msgstr "El commit ya se ha enviado al remoto: deshazlo con un revert."
+
+#: workbench/services/debug.py
+msgid "The configuration has no Python command."
+msgstr "La configuración no tiene un comando de Python."
+
+#: workbench/services/interpreters.py
+msgid "The configuration has no command."
+msgstr "La configuración no tiene un comando."
+
+#: workbench/services/databases.py
+msgid "The connection is read-only: to write, turn on writing.\n{text}"
+msgstr "La conexión es de solo lectura: para escribir, activa la escritura.\n{text}"
+
+#: workbench/services/migrations.py
+msgid "The constraint applies only to new rows: the lock lasts a moment."
+msgstr "La restricción solo afecta a las filas nuevas: el bloqueo dura un instante."
+
+#: workbench/services/migrations.py
+msgid "The data is lost, and pods still running the old code start failing."
+msgstr "Los datos se pierden, y los pods que aún tienen el código antiguo fallan."
+
+#: workbench/services/migrations.py
+msgid "The data is lost."
+msgstr "Los datos se pierden."
+
+#: workbench/services/debug.py
+msgid "The debug session has ended."
+msgstr "El debug ha terminado."
+
+#: workbench/services/debug.py
+msgid "The debugger is not active."
+msgstr "El debug no está activo."
+
+#: workbench/services/debug.py
+msgid "The debugger is not responding."
+msgstr "El debugger no responde."
+
+#: workbench/services/refactoring.py
+msgid "The destination folder is not a package: __init__.py is missing."
+msgstr "La carpeta de destino no es un package: falta __init__.py."
+
+#: workbench/services/inspections.py
+msgid "The file cannot be formatted:\n{detail}"
+msgstr "No se puede formatear el archivo:\n{detail}"
+
+#: workbench/services/maps.py
+msgid "The file contains no SIRI-VM VehicleActivity."
+msgstr "El archivo no contiene ningún VehicleActivity de SIRI-VM."
+
+#: workbench/services/maps.py
+#: workbench/services/modules.py
+msgid "The file does not exist."
+msgstr "El archivo no existe."
+
+#: workbench/services/modules.py
+msgid "The file has changed in the meantime: reopen it before saving."
+msgstr "El archivo ha cambiado entretanto: vuelve a abrirlo antes de guardar."
+
+#: workbench/services/modules.py
+msgid "The file is not UTF-8."
+msgstr "El archivo no está en UTF-8."
+
+#: workbench/services/maps.py
+msgid "The file is not a valid GeoJSON."
+msgstr "El archivo no es un GeoJSON válido."
+
+#: workbench/services/maps.py
+msgid "The file is too large for the map."
+msgstr "El archivo es demasiado grande para el mapa."
+
+#: workbench/services/databases.py
+msgid "The file {path} does not exist yet."
+msgstr "El archivo {path} todavía no existe."
+
+#: workbench/services/git.py
+msgid "The folder does not exist on the machine where Banco runs."
+msgstr "La carpeta no existe en la máquina donde se ejecuta Banco."
+
+#: workbench/services/folders.py
+msgid "The folder {folder} cannot be opened."
+msgstr "La carpeta {folder} no se puede abrir."
+
+#: workbench/services/migrations.py
+msgid "The index is built while the table stays in use."
+msgstr "El índice se construye mientras la tabla sigue en uso."
+
+#: workbench/services/repository.py
+msgid "The last commit is already on the remote: make a new one."
+msgstr "El último commit ya está en el remoto: haz uno nuevo."
+
+#: workbench/services/git.py
+msgid "The last commit of the branch is not the one created by Banco."
+msgstr "El último commit del branch no es el que creó Banco."
+
+#: workbench/services/repository.py
+msgid "The local and remote branches have both moved on"
+msgstr "El branch local y el remoto han avanzado los dos"
+
+#: workbench/services/kubernetes.py
+msgid "The manifest does not exist."
+msgstr "El manifest no existe."
+
+#: workbench/services/releases.py
+msgid "The manifests have changed: refresh the list."
+msgstr "Los manifests han cambiado: actualiza la lista."
+
+#: workbench/services/maps.py
+msgid "The map reads only PostgreSQL databases with PostGIS."
+msgstr "El mapa solo lee bases de datos PostgreSQL con PostGIS."
+
+#: workbench/services/engines/openai.py
+msgid "The model did not finish within {steps} steps."
+msgstr "El modelo no ha terminado en {steps} pasos."
+
+#: workbench/services/tree.py
+#: workbench/views.py
+msgid "The model is working: wait or stop it."
+msgstr "El modelo está trabajando: espera o detenlo."
+
+#: workbench/services/refactoring.py
+msgid "The name has not changed."
+msgstr "El nombre no ha cambiado."
+
+#: workbench/services/refactoring.py
+msgid "The name is not valid."
+msgstr "El nombre no es válido."
+
+#: workbench/services/browser.py
+msgid "The page does not open: {problem}"
+msgstr "La página no se abre: {problem}"
+
+#: workbench/services/signatures.py
+msgid "The parameters no longer match the function."
+msgstr "Los parámetros ya no corresponden a la función."
+
+#: workbench/services/refactoring.py
+msgid "The position no longer exists: the file has changed."
+msgstr "La posición ya no existe: el archivo ha cambiado."
+
+#: workbench/services/debug.py
+msgid "The program exited immediately:\n"
+msgstr "El programa ha terminado enseguida:\n"
+
+#: workbench/services/debug.py
+msgid "The program is not paused."
+msgstr "El programa no está detenido."
+
+#: workbench/services/tree.py
+msgid "The project folder is not a task to put away."
+msgstr "La carpeta del proyecto no es una tarea para archivar."
+
+#: workbench/services/checks.py
+msgid "The project has no checks: add them in the settings."
+msgstr "El proyecto no tiene comprobaciones: añádelas en la configuración."
+
+#: workbench/services/maps.py
+msgid "The query does not return a geometry or geography column."
+msgstr "La consulta no devuelve una columna geometry o geography."
+
+#: workbench/services/repository.py
+msgid "The remote asks for credentials: run a pull from the Terminal once"
+msgstr "El remoto pide las credenciales: haz un pull desde el Terminal una vez"
+
+#: workbench/services/repository.py
+msgid "The remote is not responding or rejects the credentials"
+msgstr "El remoto no responde o rechaza las credenciales"
+
+#: workbench/services/git.py
+msgid "The repository has no remote configured."
+msgstr "El repositorio no tiene un remoto configurado."
+
+#: workbench/services/review.py
+msgid "The reviewer did not reply in the requested format."
+msgstr "El revisor no ha respondido en el formato pedido."
+
+#: workbench/services/review.py
+msgid "The reviewer returned an unreadable list."
+msgstr "El revisor ha devuelto una lista ilegible."
+
+#: workbench/services/queues.py
+msgid "The saved arguments are not simple values: the task cannot be repeated."
+msgstr "Los argumentos guardados no son valores simples: la tarea no se puede repetir."
+
+#: workbench/services/engines/claude.py
+msgid "The saved session is gone: starting a new one."
+msgstr "La sesión guardada ya no existe: abro una nueva."
+
+#: workbench/services/browser.py
+msgid "The script in the page failed."
+msgstr "El script de la página ha fallado."
+
+#: workbench/services/releases.py
+msgid "The selected environments already have this version."
+msgstr "Los entornos elegidos ya tienen esta versión."
+
+#: workbench/services/maps.py
+msgid "The service is not responding: {error}"
+msgstr "El servicio no responde: {error}"
+
+#: workbench/services/signatures.py
+msgid "The signature cannot be read."
+msgstr "No se puede leer la firma."
+
+#: workbench/services/signatures.py
+msgid "The signature has not changed."
+msgstr "La firma no ha cambiado."
+
+#: workbench/services/folders.py
+msgid "The system does not allow reading {folder}. On a Mac, you can allow it in System Settings, Privacy & Security, Files and Folders."
+msgstr "El sistema no permite leer {folder}. En Mac se autoriza en Ajustes del Sistema, Privacidad y seguridad, Archivos y carpetas."
+
+#: workbench/services/databases.py
+msgid "The table no longer exists: refresh the schema."
+msgstr "La tabla ya no existe: actualiza el esquema."
+
+#: workbench/views.py
+msgid "The task cannot be approved: check the checks and comments."
+msgstr "La tarea no se puede aprobar: revisa las comprobaciones y los comentarios."
+
+#: workbench/services/checks.py
+msgid "The task is already running."
+msgstr "La tarea ya está en marcha."
+
+#: workbench/services/databases.py
+msgid "The transaction is no longer open: after 5 minutes it is rolled back automatically."
+msgstr "La transacción ya no está abierta: a los 5 minutos se deshace sola."
+
+#: workbench/services/migrations.py
+msgid "The value differs for every row: Postgres rewrites the whole table."
+msgstr "El valor cambia en cada fila: Postgres reescribe toda la tabla."
+
+#: workbench/services/maps.py
+msgid "The zip archive is damaged."
+msgstr "El archivo zip está dañado."
+
+#: workbench/services/toolbox.py
+msgid "The {tool} file is not the expected one: it will not be used."
+msgstr "El archivo de {tool} no es el esperado: no lo uso."
+
+#: workbench/services/review.py
+msgid "There are no changes to review."
+msgstr "No hay cambios que revisar."
+
+#: workbench/views.py
+msgid "There are no comments to send."
+msgstr "No hay comentarios que enviar."
+
+#: workbench/services/repository.py
+msgid "There are still conflicts to resolve in: "
+msgstr "Todavía hay conflictos por resolver en: "
+
+#: workbench/services/interpreters.py
+msgid "There is no Docker Compose file in the worktree."
+msgstr "No hay ningún archivo Docker Compose en el worktree."
+
+#: workbench/services/debug.py
+msgid "There is no debugger for this command. For Node, start with node, npm, npx, yarn or pnpm; for Java, with java, mvn or gradle. Without && or |."
+msgstr "No hay debugger para este comando. Para Node, empieza con node, npm, npx, yarn o pnpm; para Java, con java, mvn o gradle. Sin && ni |."
+
+#: workbench/services/plans.py
+msgid "There is no plan to approve."
+msgstr "No hay ningún plan que aprobar."
+
+#: workbench/services/refactoring.py
+msgid "There is no refactoring to undo."
+msgstr "No hay ningún refactoring que deshacer."
+
+#: workbench/services/repository.py
+msgid "There is nothing to abort."
+msgstr "No hay nada que anular."
+
+#: workbench/services/repository.py
+msgid "There is nothing to continue."
+msgstr "No hay nada que continuar."
+
+#: workbench/views.py
+msgid "This agent cannot be stopped on its own: stop the task."
+msgstr "Este agente no se puede detener por separado: detén la tarea."
+
+#: workbench/services/repository.py
+msgid "This branch is already open in a task or in another worktree"
+msgstr "Este branch ya está abierto en una tarea o en otro worktree"
+
+#: workbench/services/refactoring.py
+msgid "This cannot be done here: {error}"
+msgstr "No se puede hacer aquí: {error}"
+
+#: workbench/services/sessions.py
+msgid "This connection does not say which levels it accepts."
+msgstr "Esta conexión no indica qué niveles acepta."
+
+#: workbench/services/modules.py
+msgid "This file has no preview."
+msgstr "Este archivo no tiene vista previa."
+
+#: workbench/services/inspections.py
+msgid "This file requires Prettier installed in the project."
+msgstr "Para este archivo se necesita Prettier instalado en el proyecto."
+
+#: workbench/services/databases.py
+msgid "This looks like a production database: to write to it, confirm its name."
+msgstr "Parece una base de datos de producción: para escribir en ella, confirma su nombre."
+
+#: workbench/services/interpreters.py
+msgid "This machine"
+msgstr "Esta máquina"
+
+#: workbench/services/sessions.py
+msgid "This message has no restore point."
+msgstr "Este mensaje no tiene punto de restauración."
+
+#: workbench/services/refactoring.py
+msgid "This operation is not available for Python."
+msgstr "Esta operación no existe para Python."
+
+#: workbench/services/databases.py
+msgid "This query returns no rows."
+msgstr "Esta consulta no devuelve filas."
+
+#: workbench/serializers.py
+msgid "This repository has already been added."
+msgstr "Este repositorio ya está añadido."
+
+#: workbench/services/gitlab.py
+msgid "This repository is not hosted on {host}."
+msgstr "Este repositorio no está en {host}."
+
+#: workbench/services/sessions.py
+msgid "This request is no longer active."
+msgstr "Esta solicitud ya no está activa."
+
+#: workbench/services/kubernetes.py
+msgid "This resource cannot be restarted."
+msgstr "Este recurso no se puede reiniciar."
+
+#: workbench/services/speckit.py
+msgid "This specification is gone."
+msgstr "Esta especificación ya no existe."
+
+#: workbench/services/jira.py
+msgid "This task does not come from a ticket."
+msgstr "Esta tarea no viene de un ticket."
+
+#: workbench/services/plans.py
+msgid "This task has no plan."
+msgstr "Esta tarea no tiene un plan."
+
+#: workbench/services/tree.py
+msgid "This task waits for your answer."
+msgstr "Esta tarea espera tu respuesta."
+
+#: workbench/views.py
+msgid "This username already exists."
+msgstr "Este nombre de usuario ya existe."
+
+#: workbench/services/history.py
+msgid "This version is gone."
+msgstr "Esta versión ya no existe."
+
+#: workbench/services/refactoring.py
+msgid "This way {path} would no longer be valid: {error}, line {line}."
+msgstr "Así {path} dejaría de ser válido: {error}, línea {line}."
+
+#: workbench/services/queues.py
+msgid "To empty the queue, type its name."
+msgstr "Para vaciar la cola, escribe su nombre."
+
+#: workbench/services/terminal.py
+msgid "Too many terminals open: close one."
+msgstr "Demasiados terminales abiertos: cierra uno."
+
+#: workbench/services/evidence.py
+msgid "Too much evidence for this task: delete some of it."
+msgstr "Demasiadas evidencias para esta tarea: elimina algunas."
+
+#: workbench/services/maps.py
+msgid "Trip {trip} with a nonexistent route: {route}"
+msgstr "Viaje {trip} con una línea inexistente: {route}"
+
+#: workbench/services/refactoring.py
+msgid "Two changes overlap: run the preview again."
+msgstr "Dos cambios se solapan: repite la vista previa."
+
+#: workbench/services/signatures.py
+msgid "Two parameters have the same name."
+msgstr "Dos parámetros tienen el mismo nombre."
+
+#: workbench/services/typing_server.py
+msgid "Type checking has shut down."
+msgstr "La comprobación de tipos se ha cerrado."
+
+#: workbench/services/typing_server.py
+msgid "Type checking is not active."
+msgstr "La comprobación de tipos no está activa."
+
+#: workbench/services/containers.py
+msgid "Unknown Docker action."
+msgstr "Acción de Docker desconocida."
+
+#: workbench/services/kubernetes.py
+msgid "Unknown Kubernetes action."
+msgstr "Acción de Kubernetes desconocida."
+
+#: workbench/views.py
+msgid "Unknown action."
+msgstr "Acción desconocida."
+
+#: workbench/services/databases.py
+msgid "Unknown database type."
+msgstr "Tipo de base de datos desconocido."
+
+#: workbench/views.py
+msgid "Unknown debug action."
+msgstr "Acción de debug desconocida."
+
+#: workbench/services/evidence.py
+msgid "Unknown evidence type."
+msgstr "Tipo de evidencia desconocido."
+
+#: workbench/views.py
+msgid "Unknown file action."
+msgstr "Acción de archivos desconocida."
+
+#: workbench/services/repository.py
+msgid "Unknown git operation."
+msgstr "Operación de git desconocida."
+
+#: workbench/services/integrations.py
+msgid "Unknown integration."
+msgstr "Integración desconocida."
+
+#: workbench/services/interpreters.py
+msgid "Unknown interpreter."
+msgstr "Intérprete desconocido."
+
+#: workbench/services/kubernetes.py
+msgid "Unknown resource type."
+msgstr "Tipo de recurso desconocido."
+
+#: workbench/services/speckit.py
+msgid "Unknown step of Spec Kit."
+msgstr "Paso de Spec Kit desconocido."
+
+#: workbench/services/migrations.py
+msgid "Use AddIndexConcurrently from django.contrib.postgres.operations, with atomic = False."
+msgstr "Usa AddIndexConcurrently de django.contrib.postgres.operations, con atomic = False."
+
+#: workbench/services/maps.py
+msgid "Vehicle without a position: {name}"
+msgstr "Vehículo sin posición: {name}"
+
+#: workbench/services/maps.py
+msgid "Vehicles"
+msgstr "Vehículos"
+
+#: workbench/services/sessions.py
+#: workbench/views.py
+msgid "Wait for the running checks to finish."
+msgstr "Espera a que terminen las comprobaciones en curso."
+
+#: workbench/services/migrations.py
+msgid "With many rows, work in batches, in a non-atomic migration."
+msgstr "Con muchas filas, trabaja por bloques en una migración no atómica."
+
+#: workbench/services/databases.py
+msgid "Write a query."
+msgstr "Escribe una consulta."
+
+#: workbench/services/jira.py
+msgid "Write the comment."
+msgstr "Escribe el comentario."
+
+#: workbench/views.py
+msgid "Wrong username or password."
+msgstr "Nombre de usuario o contraseña incorrectos."
+
+#: workbench/services/git.py
+msgid "You are not on a branch: create one before pushing."
+msgstr "No estás en un branch: crea uno antes de hacer push."
+
+#: workbench/services/databases.py
+msgid "You cannot use “{statement}” here: Banco opens the transaction itself, and you commit or roll it back at the end."
+msgstr "«{statement}» no se puede usar aquí: Banco abre la transacción por sí mismo, y tú la confirmas o la deshaces al final."
+
+#: workbench/services/repository.py
+msgid "You have uncommitted changes"
+msgstr "Tienes cambios sin commit"
+
+#: workbench/services/repository.py
+msgid "You have uncommitted changes to files that would change"
+msgstr "Tienes cambios sin commit en archivos que cambiarían"
+
+#: workbench/services/sessions.py
+msgid "You told the agent: “{reason}”"
+msgstr "Escribiste al agente: «{reason}»"
+
+#: workbench/services/refactoring.py
+msgid "another definition with the same name"
+msgstr "otra definición con el mismo nombre"
+
+#: workbench/services/kubernetes.py
+msgid "context"
+msgstr "contexto"
+
+#: workbench/views.py
+msgid "deletion"
+msgstr "eliminación"
+
+#: workbench/views.py
+msgid "edits in the editor"
+msgstr "cambios en el editor"
+
+#: workbench/services/evidence.py
+msgid "failed"
+msgstr "fallida"
+
+#: workbench/services/repository.py
+msgid "git left only one version of these files: {files}. If that is fine, or after fixing it, type “git add -- {names}” in the terminal. If the file is no longer needed, delete it."
+msgstr "De estos archivos git ha dejado una sola versión: {files}. Si está bien, o después de corregirla, escribe en el terminal «git add -- {names}». Si el archivo ya no hace falta, elimínalo."
+
+#: workbench/services/git.py
+msgid "git {command} failed"
+msgstr "git {command} ha fallado"
+
+#: workbench/services/signatures.py
+msgid "it is used without being called"
+msgstr "se usa sin llamarla"
+
+#: workbench/services/kubernetes.py
+msgid "name"
+msgstr "nombre"
+
+#: workbench/services/engines/claude.py
+msgid "no answer in {seconds} seconds"
+msgstr "sin respuesta en {seconds} segundos"
+
+#: workbench/services/refactoring.py
+msgid "not sure it is this function"
+msgstr "no sé si es esta función"
+
+#: workbench/services/evidence.py
+msgid "passed"
+msgstr "superada"
+
+#: workbench/services/evidence.py
+msgid "recorded"
+msgstr "registrada"
+
+#: workbench/services/refactoring.py
+msgid "refactoring"
+msgstr "refactorización"
+
+#: workbench/views.py
+msgid "rename"
+msgstr "cambio de nombre"
+
+#: workbench/services/history.py
+msgid "restoring a version"
+msgstr "restauración de una versión"
+
+#: workbench/services/signatures.py
+msgid "the arguments are passed with * or **, or cannot be recognized"
+msgstr "los argumentos se pasan con * o **, o no se reconocen"
+
+#: workbench/services/repository.py
+msgid "undone changes"
+msgstr "cambios deshechos"
+
+#: workbench/services/engines/openai.py
+msgid "{address} is not responding. With LM Studio, start the local server."
+msgstr "{address} no responde. Con LM Studio, arranca el servidor local."
+
+#: workbench/services/shell.py
+msgid "{command} did not respond within {timeout} seconds."
+msgstr "{command} no ha respondido en {timeout} segundos."
+
+#: workbench/services/debug.py
+msgid "{command} failed"
+msgstr "{command} ha fallado"
+
+#: workbench/services/review.py
+msgid "{count} comments in the diff. Delete the ones you disagree with and send the others to the agent."
+msgstr "{count} observaciones en el diff. Elimina las que no compartas y envía las demás al agente."
+
+#: workbench/services/kubernetes.py
+msgid "{count} succeeded"
+msgstr "{count} completados"
+
+#: workbench/services/speckit.py
+msgid "{file} is needed first: run the previous step."
+msgstr "Primero hace falta {file}: ejecuta el paso anterior."
+
+#: workbench/services/databases.py
+msgid "{host} is a Docker Compose service and is not reachable from here. Start it, and check that it publishes port {port} (ports in the Compose file)."
+msgstr "{host} es un servicio de Docker Compose y no responde desde aquí. Arráncalo y comprueba que publica el puerto {port} (ports en el archivo Compose)."
+
+#: workbench/services/integrations.py
+msgid "{label} did not return data: check the address."
+msgstr "{label} no ha respondido con datos: comprueba la dirección."
+
+#: workbench/services/integrations.py
+msgid "{label} is not responding: {error}"
+msgstr "{label} no responde: {error}"
+
+#: workbench/services/integrations.py
+msgid "{label} rejects the credentials: check the user, token and permissions."
+msgstr "{label} rechaza las credenciales: comprueba el usuario, el token y los permisos."
+
+#: workbench/services/integrations.py
+msgid "{label} replied {status}: {reason}"
+msgstr "{label} ha respondido {status}: {reason}"
+
+#: workbench/services/repository.py
+msgid "{name} does not exist in this repository."
+msgstr "{name} no existe en este repositorio."
+
+#: workbench/services/signatures.py
+msgid "{name} is not a valid name."
+msgstr "{name} no es un nombre válido."
+
+#: workbench/services/maps.py
+msgid "{name} is too large."
+msgstr "{name} es demasiado grande."
+
+#: workbench/services/signatures.py
+msgid "{name} needs a default value or one for the calls."
+msgstr "{name} necesita un valor predeterminado o uno para las llamadas."
+
+#: workbench/services/refactoring.py
+msgid "{path} changed after the preview: run it again."
+msgstr "{path} ha cambiado después de la vista previa: repítela."
+
+#: workbench/services/signatures.py
+msgid "{text} is not a Python expression."
+msgstr "{text} no es una expresión de Python."
+
+#: workbench/services/toolbox.py
+msgid "{tool} is required and is downloaded the first time, but the network is not responding: {error}"
+msgstr "Se necesita {tool}, que se descarga la primera vez, pero la red no responde: {error}"

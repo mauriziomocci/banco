@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
 from workbench.services import git
@@ -184,7 +186,7 @@ def message(environment: str, service: str, version: str) -> str:
 def rewrite(root: str, keys: list[str], version: str) -> dict[str, tuple[str, str]]:
     """New content of the files, touching nothing but the version itself."""
     if not VERSION.match(version):
-        raise WorkbenchError("Versione non valida.")
+        raise WorkbenchError(_("Invalid version."))
     changed: dict[str, tuple[str, str]] = {}
     for place in scan(root):
         if place.key not in keys or place.version == version:
@@ -207,7 +209,7 @@ def steps(root: str, keys: list[str], version: str) -> list[dict[str, Any]]:
     """One commit for each environment, from the safest to production."""
     places = {place.key: place for place in scan(root)}
     if not keys or any(key not in places for key in keys):
-        raise WorkbenchError("I manifest sono cambiati: aggiorna l'elenco.")
+        raise WorkbenchError(_("The manifests have changed: refresh the list."))
     found = []
     for key in sorted(keys, key=lambda key: ORDER.index(places[key].environment)):
         files = rewrite(root, [key], version)
@@ -216,7 +218,7 @@ def steps(root: str, keys: list[str], version: str) -> list[dict[str, Any]]:
             text = message(place.environment, place.service, version)
             found.append({"message": text, "environment": place.environment, "files": files})
     if not found:
-        raise WorkbenchError("Gli ambienti scelti hanno già questa versione.")
+        raise WorkbenchError(_("The selected environments already have this version."))
     return found
 
 
@@ -244,7 +246,7 @@ def prepare(task: Task, keys: list[str], version: str) -> Task:
     """Do the commits on a branch of their own. Nothing leaves this machine."""
     todo = steps(task.worktree, keys, version)
     services = sorted({key.split("|")[1] for key in keys})
-    title = f"Rilascio {', '.join(services)} {version}"
+    title = f"Release {', '.join(services)} {version}"
     location = git.create_worktree(task.project, title, uuid4().hex[:5])
     release = Task.objects.create(
         project=task.project, provider=task.provider, title=title[:200], **location
@@ -252,7 +254,7 @@ def prepare(task: Task, keys: list[str], version: str) -> Task:
     try:
         # The branch starts from the base branch: read the manifests there, not in the open folder.
         for step in steps(release.worktree, keys, version):
-            for path, (_, new) in step["files"].items():
+            for path, (_old, new) in step["files"].items():
                 with safe_path(release.worktree, path).open("w", newline="") as handle:
                     handle.write(new)
             sha = git.commit(release, step["message"])

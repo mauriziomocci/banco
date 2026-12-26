@@ -7,6 +7,8 @@ import tokenize
 from dataclasses import dataclass, field
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -23,7 +25,9 @@ class Source:
         try:
             self.tree = ast.parse(self.text)
         except SyntaxError as error:
-            raise WorkbenchError(f"Il codice ha un errore di sintassi: {error}") from error
+            raise WorkbenchError(
+                _("The code has a syntax error: {error}").format(error=error)
+            ) from error
         self.lines = self.text.split("\n")
         self.starts = [0]
         for line in self.lines:
@@ -71,7 +75,7 @@ class Source:
                 depth -= 1
                 if not depth:
                     return opened, first
-        raise WorkbenchError("La firma non si riesce a leggere.")
+        raise WorkbenchError(_("The signature cannot be read."))
 
 
 @dataclass(frozen=True)
@@ -111,7 +115,7 @@ def find(text: str, position: int) -> Definition:
                 if name <= position <= name + len(node.name):
                     return Definition(node, source, owner)
             stack.append((node, node.name if isinstance(node, ast.ClassDef) else ""))
-    raise WorkbenchError("Metti il cursore sul nome di una funzione, dove è definita.")
+    raise WorkbenchError(_("Place the caret on the name of a function, where it is defined."))
 
 
 @dataclass
@@ -127,23 +131,27 @@ class Plan:
         kept = [item["name"] for item in self.wanted if not item.get("new")]
         fresh = [item["name"] for item in self.wanted if item.get("new")]
         if any(name not in current for name in kept):
-            raise WorkbenchError("I parametri non corrispondono più alla funzione.")
+            raise WorkbenchError(_("The parameters no longer match the function."))
         if len({*kept, *fresh}) != len(self.wanted) or set(fresh) & set(current):
-            raise WorkbenchError("Due parametri hanno lo stesso nome.")
+            raise WorkbenchError(_("Two parameters have the same name."))
         for item in self.wanted:
             if not item.get("new"):
                 continue
             if not item["name"].isidentifier():
-                raise WorkbenchError(f"{item['name'] or 'Vuoto'} non è un nome valido.")
+                raise WorkbenchError(
+                    _("{name} is not a valid name.").format(name=item["name"] or _("Empty"))
+                )
             for key in ("value", "default"):
                 if text := str(item.get(key) or "").strip():
                     expression(text)
             if not str(item.get("value") or item.get("default") or "").strip():
                 raise WorkbenchError(
-                    f"Per {item['name']} serve un valore predefinito o quello per le chiamate."
+                    _("{name} needs a default value or one for the calls.").format(
+                        name=item["name"]
+                    )
                 )
         if kept == current and not fresh:
-            raise WorkbenchError("La firma è rimasta uguale.")
+            raise WorkbenchError(_("The signature has not changed."))
         self.plain = [item for item in self.wanted if item["name"] not in self.only]
         self.keyword = [item for item in self.wanted if item["name"] in self.only]
 
@@ -241,7 +249,7 @@ def expression(text: str) -> None:
     try:
         ast.parse(text, mode="eval")
     except SyntaxError as error:
-        raise WorkbenchError(f"{text} non è un'espressione Python.") from error
+        raise WorkbenchError(_("{text} is not a Python expression.").format(text=text)) from error
 
 
 def rewrite_calls(
@@ -282,11 +290,13 @@ def rewrite_calls(
         if arguments is None:
             done.clear()
             done.update(before)
-            doubts.append((place, "gli argomenti passano con * o **, o non si riconoscono"))
+            doubts.append(
+                (place, _("the arguments are passed with * or **, or cannot be recognized"))
+            )
         elif arguments != text[opened:closed].strip():
             done[opened, closed] = arguments
     for place in names - set(calls):
         before = text[text.rfind("\n", 0, place) + 1 : place]
         if not re.search(r"\b(import|def|from)\b", before):
-            doubts.append((place, "è usata senza chiamarla"))
+            doubts.append((place, _("it is used without being called")))
     return [(start, end, value) for (start, end), value in done.items()], doubts

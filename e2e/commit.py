@@ -1,0 +1,47 @@
+"""The Commit window: private files stay out, choices and message survive, a merge takes only what is its own."""
+import os, shutil, subprocess, sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+R=Path('/tmp/gitdemo'); OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out')); S=R/'shop'
+def g(*a,cwd=S): return subprocess.run(['git',*a],cwd=cwd,text=True,capture_output=True,check=True).stdout.strip()
+def put(name, text): (S/name).write_text(text)
+shutil.rmtree(R,ignore_errors=True); R.mkdir(); g('clone','-q','/tmp/banco-e2e/ticketing-api',str(S),cwd=R); g('checkout','-qB','main'); g('remote','remove','origin'); g('config','user.name','Dev'); g('config','user.email','dev@example.com')
+g('init','-q','--bare','-b','main',str(R/'r.git'),cwd=R); g('remote','add','origin',str(R/'r.git'))
+put('gone.txt','old\n'); put('local.txt','one\n'); put('both.txt','base\n'); g('add','-A'); g('commit','-qm','test: start'); g('push','-qu','origin','main')
+g('switch','-qc','other'); g('rm','-q','gone.txt'); put('theirs.txt','theirs\n'); put('both.txt','other\n'); g('add','-A'); g('commit','-qm','test: other'); g('switch','-q','main'); put('both.txt','mine\n'); g('commit','-qam','test: mine'); g('push','-q','origin','main')
+put('local.txt','two\n'); put('scratch.py','X = 1\n'); put('feature.py','VALUE = 1\n'); put('notes.txt','private\n')
+failed=[]
+def check(name, ok, seen=''):
+    print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
+    if not ok: failed.append(name)
+with sync_playwright() as pw:
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
+    box=lambda name: p.locator(f'[aria-label="Includi {name}"]'); filled=lambda: [x for x in p.locator('.commit .primary').all_inner_texts()]; window=lambda name: p.locator(f'.stripe [title^="{name}"]').click()
+    look=lambda name: [(p.emulate_media(color_scheme=t), p.wait_for_timeout(150), p.screenshot(path=OUT/f'commit-{name}-{t}.png')) for t in ('light','dark')]
+    fresh=lambda: (p.evaluate("window.dispatchEvent(new Event('focus'))"), p.wait_for_timeout(900))
+    p.goto('http://localhost:8799/'); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(S)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.bar .branch').wait_for()
+    p.keyboard.press('ControlOrMeta+k'); expect(p.locator('.changes')).to_contain_text('notes.txt')
+    check('a changed file is ticked, a new one is not', [box(n).is_checked() for n in ('local.txt','feature.py','notes.txt')]==[True,False,False])
+    check('the new files are apart, and one tick takes them all', 'Nuovi: spunta quelli da committare' in p.locator('.changes').inner_text())
+    check('only one button is filled', filled()==['Commit'], filled()); look('new')
+    size=p.evaluate("() => { const e = document.querySelector('.changes label'); const r = e?.getBoundingClientRect(); return r ? [r.width, r.height] : []; }"); check('a tick is easy to hit', len(size)==2 and min(size)>=24, size)
+    box('scratch.py').check(); (S/'scratch.py').unlink(); fresh(); box('feature.py').check(); p.fill('#commit','feat: add a value'); window('Progetto'); window('Commit'); check('ticks and message survive another window', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value', p.input_value('#commit'))
+    p.reload(); p.locator('#commit').wait_for(); expect(p.locator('.changes')).to_contain_text('notes.txt'); check('and a reload', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value')
+    p.get_by_role('button',name='Commit',exact=True).click(); said=p.locator('.notice').first; expect(said).to_be_visible(); check('the private file stays out, and Banco says it', 'Fuori: notes.txt.' in said.inner_text() and g('show','--name-only','--format=','HEAD').split()==['feature.py','local.txt'], said.inner_text().replace('\n',' ')); expect(box('local.txt')).to_have_count(0)
+    check('the message is empty for the next one', p.input_value('#commit')==''); expect(p.locator('.commit >> text="Push"')).to_be_visible(); check('with nothing ticked the filled button is Push', filled()==['Push'], filled()); look('pushed')
+    put('scratch.py','X = 2\n'); fresh(); expect(box('scratch.py')).to_be_visible(); check('a file that comes back is new again', not box('scratch.py').is_checked()); (S/'scratch.py').unlink(); fresh()
+    p.click('.commit >> text=Annulla commit'); expect(box('feature.py')).to_be_visible(); check('undoing the commit finds the same ticks', box('feature.py').is_checked() and not box('notes.txt').is_checked())
+    # A merge in conflict, with one's own work around.
+    p.fill('#commit','feat: add a value'); p.get_by_role('button',name='Commit',exact=True).click(); expect(box('feature.py')).to_have_count(0); put('local.txt','three\n')
+    subprocess.run(['git','merge','-q','other'],cwd=S,capture_output=True); put('both.txt','both\n'); put('theirs.txt','theirs, corrected\n'); fresh(); expect(p.locator('.changes')).to_contain_text('theirs.txt'); box('local.txt').uncheck()
+    check('in a merge the new files say what goes in anyway', 'Quelli del merge entrano comunque' in p.locator('.changes').inner_text()); look('merge')
+    p.fill('#commit','merge: other'); p.get_by_role('button',name='Commit',exact=True).click(); expect(p.locator('.unfinished')).to_have_count(0)
+    check('the merge takes its files and nothing else', g('show','HEAD:theirs.txt')=='theirs, corrected' and len(g('log','-1','--format=%P').split())==2 and sorted(g('status','--porcelain').split('\n'))==['?? notes.txt','M local.txt'], g('status','--porcelain').replace('\n',' '))
+    fresh(); p.locator('.commit >> text="Push"').click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible(); check('a push says what it does not take', 'Non committati: local.txt, notes.txt.' in sent.inner_text(), sent.inner_text().replace('\n',' '))
+    # In a copy everything is committed before the push: nothing stays out.
+    p.evaluate("async () => { const { csrf } = await (await fetch('/api/auth/')).json(); await fetch('/api/projects/1/', { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ checks: [] }) }); }")
+    p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Aggiungi un file'); p.click('text=Apri senza agente'); p.wait_for_timeout(1500); copy=Path(g('worktree','list','--porcelain').split('worktree ')[-1].split('\n')[0]); (copy/'copy.txt').write_text('new\n')
+    fresh(); window('Commit') if not p.locator('#commit').count() else None; expect(p.locator('.changes')).to_contain_text('copy.txt'); p.fill('#commit','feat: add a file'); p.get_by_role('button',name='Commit',exact=True).click(); push=p.locator('.commit >> text="Push"'); push.click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible()
+    check('a push from a copy calls nothing uncommitted', 'Non committati' not in sent.inner_text() and g('ls-tree','--name-only',g('branch','--show-current',cwd=copy),'copy.txt',cwd=R/'r.git')=='copy.txt', sent.inner_text().replace('\n',' ')); b.close()
+print('failed:',failed); sys.exit(1 if failed else 0)

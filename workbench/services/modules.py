@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import jedi
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.services.git import git
@@ -33,7 +34,7 @@ def safe_path(root: str, relative: str) -> Path:
     base = Path(root).resolve()
     target = (base / relative).resolve()
     if not target.is_relative_to(base) or inside_git(target.relative_to(base)):
-        raise WorkbenchError("Percorso fuori dal worktree.")
+        raise WorkbenchError(_("Path outside the worktree."))
     return target
 
 
@@ -45,16 +46,16 @@ def list_files(root: str) -> list[str]:
 def read_file(root: str, relative: str) -> str:
     path = safe_path(root, relative)
     if not path.is_file():
-        raise WorkbenchError("Il file non esiste.")
+        raise WorkbenchError(_("The file does not exist."))
     if path.stat().st_size > MAX_FILE_BYTES:
-        raise WorkbenchError("File troppo grande per l'editor.")
+        raise WorkbenchError(_("File too large for the editor."))
     data = path.read_bytes()
     if b"\0" in data[:8000]:
-        raise WorkbenchError("File binario: non si può mostrare.")
+        raise WorkbenchError(_("Binary file: it cannot be shown."))
     try:
         return data.decode()
     except UnicodeDecodeError as error:
-        raise WorkbenchError("Il file non è in UTF-8.") from error
+        raise WorkbenchError(_("The file is not UTF-8.")) from error
 
 
 MEDIA_TYPES = {
@@ -75,7 +76,7 @@ def media(root: str, relative: str) -> tuple[Path, str]:
     path = safe_path(root, relative)
     kind = MEDIA_TYPES.get(path.suffix.lower())
     if kind is None or not path.is_file():
-        raise WorkbenchError("Questo file non ha un'anteprima.")
+        raise WorkbenchError(_("This file has no preview."))
     return path, kind
 
 
@@ -83,29 +84,29 @@ def write_file(root: str, relative: str, content: str, expected: str) -> None:
     """Save only if nobody, agent included, changed the file since it was opened."""
     path = safe_path(root, relative)
     if read_file(root, relative) != expected:
-        raise WorkbenchError("Il file è cambiato nel frattempo: riaprilo prima di salvare.")
+        raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
     path.write_bytes(content.encode())
 
 
 def create_file(root: str, relative: str) -> None:
     path = safe_path(root, relative)
     if path == Path(root).resolve() or not relative.strip() or relative.endswith("/"):
-        raise WorkbenchError("Scrivi il nome del file.")
+        raise WorkbenchError(_("Enter the file name."))
     if path.exists():
-        raise WorkbenchError("Esiste già.")
+        raise WorkbenchError(_("It already exists."))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     except OSError as error:
-        raise WorkbenchError(f"Non riesco a crearlo: {error.strerror}") from error
+        raise WorkbenchError(_("Cannot create it: {error}").format(error=error.strerror)) from error
 
 
 def rename_file(root: str, relative: str, target: str) -> None:
     source, destination = safe_path(root, relative), safe_path(root, target)
     if not source.is_file():
-        raise WorkbenchError("Il file non esiste.")
+        raise WorkbenchError(_("The file does not exist."))
     if destination.exists():
-        raise WorkbenchError("Esiste già un file con quel nome.")
+        raise WorkbenchError(_("A file with that name already exists."))
     destination.parent.mkdir(parents=True, exist_ok=True)
     source.rename(destination)
 
@@ -113,7 +114,7 @@ def rename_file(root: str, relative: str, target: str) -> None:
 def delete_file(root: str, relative: str) -> None:
     path = safe_path(root, relative)
     if not path.is_file():
-        raise WorkbenchError("Il file non esiste.")
+        raise WorkbenchError(_("The file does not exist."))
     path.unlink()
 
 
@@ -176,7 +177,7 @@ def _python_links(source: str, path: str, files: frozenset[str]) -> list[tuple[i
             bases = roots
             if node.level:
                 base = folder
-                for _ in range(node.level - 1):
+                for _level in range(node.level - 1):
                     base = posixpath.dirname(base)
                 bases = [base]
             prefix = f"{node.module}." if node.module else ""

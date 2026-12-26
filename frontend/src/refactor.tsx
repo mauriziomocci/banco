@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useMemo, useState } from "react";
 import { type DiffFile, type Hit, api } from "./api";
 import { FileIcon } from "./icons";
@@ -10,7 +11,7 @@ type Edit = { path: string; start: number; end: number; text: string; sure: bool
 type Found = { edits: Edit[]; stamps: Record<string, string>; files: DiffFile[]; notes: string[] };
 type Parameter = { name: string; new?: boolean; value?: string; default?: string };
 
-const TITLES: Record<Refactoring, string> = { rename: "Rinomina", extract_variable: "Estrai variabile", extract_function: "Estrai funzione", inline: "Inline", move: "Sposta in un altro modulo", signature: "Cambia firma", imports: "Ottimizza import" };
+const TITLES: Record<Refactoring, string> = { rename: t("Rename"), extract_variable: t("Extract variable"), extract_function: t("Extract function"), inline: t("Inline"), move: t("Move to another module"), signature: t("Change signature"), imports: t("Optimize imports") };
 const NAMED = new Set<Refactoring>(["rename", "extract_variable", "extract_function"]);
 /** What a language can do: the menu offers nothing that would only fail. */
 export const refactorings = (path: string): Refactoring[] => /\.py$/.test(path) ? ["rename", "extract_variable", "extract_function", "inline", "move", "signature", "imports"]
@@ -42,7 +43,7 @@ export function RefactorDialog({ taskId, action, place, files, onDone, onClose }
   }, []);
   const apply = () => attempt(async () => {
     const { count } = await api<{ count: number }>(url, "POST", { action: "apply", edits: found!.edits.filter((_, index) => chosen.has(index)), stamps: found!.stamps });
-    await onDone(`${TITLES[action]}: ${count === 1 ? "1 file modificato" : `${count} file modificati`}.`);
+    await onDone(`${TITLES[action]}: ${count === 1 ? t("1 file changed") : t("{0} files changed", count)}.`);
   });
   const change = (index: number, values: Partial<Parameter>) => setParameters(parameters!.map((item, at) => at === index ? { ...item, ...values } : item));
   const shift = (index: number, by: number) => { const next = [...parameters!]; const [item] = next.splice(index, 1); next.splice(index + by, 0, item); setParameters(next); };
@@ -54,29 +55,29 @@ export function RefactorDialog({ taskId, action, place, files, onDone, onClose }
     return [...result];
   }, [found]);
   const list = (sure: boolean) => groups.filter(([key]) => key.startsWith(sure ? "1" : "0")).map(([key, indexes]) => (
-    <details key={key} open={sure || groups.length < 12} className="hits"><summary><input type="checkbox" aria-label={`Tutte in ${key.slice(1)}`} checked={indexes.every((index) => chosen.has(index))} onChange={(e) => set(indexes, e.target.checked)} onClick={(e) => e.stopPropagation()} /> <FileIcon path={key.slice(1)} /> {key.slice(1)}</summary>
-      {indexes.map((index) => <label key={index}><input type="checkbox" checked={chosen.has(index)} onChange={(e) => set([index], e.target.checked)} /><i>{found!.edits[index].line}</i><code>{found!.edits[index].before.trim()}</code></label>)}</details>));
+    <div key={key} className="place"><input type="checkbox" aria-label={t("All in {0}", key.slice(1))} checked={indexes.every((index) => chosen.has(index))} onChange={(e) => set(indexes, e.target.checked)} /><details open={sure || groups.length < 12} className="hits"><summary><FileIcon path={key.slice(1)} /> {key.slice(1)}</summary>
+      {indexes.map((index) => <label key={index}><input type="checkbox" checked={chosen.has(index)} onChange={(e) => set([index], e.target.checked)} /><i>{found!.edits[index].line}</i><code>{found!.edits[index].before.trim()}</code></label>)}</details></div>));
   const loose = found?.edits.some((edit) => !edit.sure);
   const ready = found && chosen.size > 0;
   return (
     <Dialog title={place.word && action !== "imports" && !action.startsWith("extract") ? `${TITLES[action]}: ${place.word}` : TITLES[action]} onClose={onClose}>
       <form className="refactor" onSubmit={(e) => { e.preventDefault(); if (ready) void apply(); else void look(); }}>
-        {NAMED.has(action) && <Field label={action === "rename" ? "Nuovo nome" : "Nome"}><input id="refactor-name" className="mono" autoFocus required value={name} onFocus={(e) => e.target.select()} onChange={(e) => { setName(e.target.value); setFound(null); }} /></Field>}
-        {action === "move" && <Field label="File di arrivo" hint="Deve esistere già. Gli import si correggono da soli."><input id="refactor-to" className="mono" list="refactor-files" autoFocus required value={to} onChange={(e) => { setTo(e.target.value); setFound(null); }} /><datalist id="refactor-files">{files.filter((file) => ending.test(file) && file !== place.path).map((file) => <option key={file} value={file} />)}</datalist></Field>}
+        {NAMED.has(action) && <Field label={action === "rename" ? t("New name") : t("Name")}><input id="refactor-name" className="mono" autoFocus required value={name} onFocus={(e) => e.target.select()} onChange={(e) => { setName(e.target.value); setFound(null); }} /></Field>}
+        {action === "move" && <Field label={t("Target file")} hint={t("It must already exist. Imports are updated automatically.")}><input id="refactor-to" className="mono" list="refactor-files" autoFocus required value={to} onChange={(e) => { setTo(e.target.value); setFound(null); }} /><datalist id="refactor-files">{files.filter((file) => ending.test(file) && file !== place.path).map((file) => <option key={file} value={file} />)}</datalist></Field>}
         {parameters && <div className="stack">{parameters.map((item, index) => (
-          <div className="row" key={index}><input className="mono" aria-label={`Parametro ${index + 1}`} required readOnly={!item.new} value={item.name} onChange={(e) => { change(index, { name: e.target.value }); setFound(null); }} />
-            {item.new && <><input className="mono" aria-label="Valore nelle chiamate" placeholder="valore nelle chiamate" value={item.value ?? ""} onChange={(e) => { change(index, { value: e.target.value }); setFound(null); }} /><input className="mono" aria-label="Predefinito" placeholder="predefinito" value={item.default ?? ""} onChange={(e) => { change(index, { default: e.target.value }); setFound(null); }} /></>}
-            <button type="button" disabled={!index} aria-label="Sposta su" onClick={() => { shift(index, -1); setFound(null); }}>↑</button><button type="button" disabled={index === parameters.length - 1} aria-label="Sposta giù" onClick={() => { shift(index, 1); setFound(null); }}>↓</button>
-            <button type="button" onClick={() => { setParameters(parameters.filter((_, at) => at !== index)); setFound(null); }}>Togli</button></div>))}
-          <div className="row"><button type="button" onClick={() => { setParameters([...parameters, { name: "", new: true }]); setFound(null); }}>Aggiungi parametro</button></div></div>}
+          <div className="row" key={index}><input className="mono" aria-label={t("Parameter {0}", index + 1)} required readOnly={!item.new} value={item.name} onChange={(e) => { change(index, { name: e.target.value }); setFound(null); }} />
+            {item.new && <><input className="mono" aria-label={t("Value in calls")} placeholder={t("value in calls")} value={item.value ?? ""} onChange={(e) => { change(index, { value: e.target.value }); setFound(null); }} /><input className="mono" aria-label={t("Default")} placeholder={t("default")} value={item.default ?? ""} onChange={(e) => { change(index, { default: e.target.value }); setFound(null); }} /></>}
+            <button type="button" disabled={!index} aria-label={t("Move up")} onClick={() => { shift(index, -1); setFound(null); }}>↑</button><button type="button" disabled={index === parameters.length - 1} aria-label={t("Move down")} onClick={() => { shift(index, 1); setFound(null); }}>↓</button>
+            <button type="button" onClick={() => { setParameters(parameters.filter((_, at) => at !== index)); setFound(null); }}>{t("Remove")}</button></div>))}
+          <div className="row"><button type="button" onClick={() => { setParameters([...parameters, { name: "", new: true }]); setFound(null); }}>{t("Add parameter")}</button></div></div>}
         {problem && <pre className="bad" role="alert">{problem}</pre>}
         {found && <div className="found">
-          {action === "rename" ? <>{list(true)}{loose && <><h3>Solo testo uguale, da controllare</h3><p className="muted">Stringhe, commenti, template, o codice di cui non si conosce il tipo. Seleziona quelle da cambiare.</p>{list(false)}</>}</>
+          {action === "rename" ? <>{list(true)}{loose && <><h3>{t("Text matches only, to be checked")}</h3><p className="muted">{t("Strings, comments, templates, or code of unknown type. Select the ones to change.")}</p>{list(false)}</>}</>
             : found.files.map((file) => <div key={file.path}><p><FileIcon path={file.path} /> {file.path}</p><DiffText file={file} /></div>)}
-          {found.notes.length > 0 && <div className="warn"><h3>Da controllare a mano</h3><ul className="notes">{found.notes.map((note) => <li key={note}>{note}</li>)}</ul></div>}
-          {!found.edits.length && <p className="empty">Non c'è niente da cambiare</p>}</div>}
-        {found && action === "rename" && /models(\.py|\/)/.test(place.path) && <p className="muted">Se è un campo o un modello Django, dopo esegui makemigrations.</p>}
-        <div className="row"><button className="primary" disabled={busy || (!!found && !ready)}>{busy ? "Un momento…" : found ? action === "rename" ? `Cambia ${chosen.size} ${chosen.size === 1 ? "occorrenza" : "occorrenze"}` : "Applica" : "Anteprima"}</button></div>
+          {found.notes.length > 0 && <div className="warn"><h3>{t("To check by hand")}</h3><ul className="notes">{found.notes.map((note) => <li key={note}>{note}</li>)}</ul></div>}
+          {!found.edits.length && <p className="empty">{t("There is nothing to change")}</p>}</div>}
+        {found && action === "rename" && /models(\.py|\/)/.test(place.path) && <p className="muted">{t("If it is a Django field or model, run makemigrations afterwards.")}</p>}
+        <div className="row"><button className="primary" disabled={busy || (!!found && !ready)}>{busy ? t("One moment…") : found ? action === "rename" ? chosen.size === 1 ? t("Change 1 occurrence") : t("Change {0} occurrences", chosen.size) : t("Apply") : t("Preview")}</button></div>
       </form>
     </Dialog>
   );
@@ -84,11 +85,11 @@ export function RefactorDialog({ taskId, action, place, files, onDone, onClose }
 
 export type Usages = { word: string; exact: boolean; hits: Hit[] };
 export function UsageList({ found, onOpen }: { found: Usages | null; onOpen: (path: string, line: number) => void }) {
-  if (!found) return <p className="empty">Cerco…</p>;
+  if (!found) return <p className="empty">{t("Searching…")}</p>;
   const groups = new Map<string, Hit[]>();
   found.hits.forEach((hit) => groups.set(hit.path, [...(groups.get(hit.path) ?? []), hit]));
   return (
-    <div className="window-body"><p className="muted">{found.hits.length === 1 ? "1 utilizzo" : `${found.hits.length} utilizzi`} di <code>{found.word}</code>{!found.exact && ". Per questo linguaggio è una ricerca di testo"}</p>
+    <div className="window-body"><p className="muted"><code>{found.word}</code> · {found.hits.length === 1 ? t("1 usage") : t("{0} usages", found.hits.length)}{!found.exact && <> · {t("For this language it is a text search.")}</>}</p>
       {[...groups].map(([path, hits]) => <details key={path} open className="hits"><summary><FileIcon path={path} /> {path}</summary>{hits.map((hit) => <button key={hit.line} onClick={() => onOpen(hit.path, hit.line)}><i>{hit.line}</i>{hit.text.trim()}</button>)}</details>)}</div>
   );
 }

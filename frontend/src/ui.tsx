@@ -1,4 +1,6 @@
-import { type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { type Language, LANGUAGES, choose, language, t } from "./i18n";
+import { Icon } from "./icons";
+import { useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 
 export const Notice = createContext<(text: string, bad?: boolean) => void>(() => {});
 
@@ -23,6 +25,11 @@ export function useAction() {
   return { busy, run };
 }
 
+export function LanguageField() {
+  return <label className="language">{t("Language")}<select id="language" value={language} onChange={(e) => choose(e.target.value as Language)}>
+    {Object.entries(LANGUAGES).map(([key, name]) => <option key={key} value={key} lang={key}>{name}</option>)}</select></label>;
+}
+
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -35,7 +42,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   }, []);
   return (
     <dialog ref={ref} onClose={onClose} aria-label={title}>
-      <header><h2>{title}</h2><button onClick={onClose}>Chiudi</button></header>
+      <header><h2>{title}</h2><button onClick={onClose}>{t("Close")}</button></header>
       {children}
     </dialog>
   );
@@ -52,8 +59,26 @@ export function Confirm({ title, text, action, onYes, onClose }: {
   );
 }
 
+/** A strip of open things: a click shows one, its cross or the middle button closes it. */
+export function Tabs({ label, className, items, active, title, closing, onPick, onClose, children }: {
+  label: string; className: string; items: string[]; active: string; title?: (item: string) => string; closing?: string;
+  onPick: (item: string) => void; onClose: (item: string) => void; children: (item: string) => ReactNode;
+}) {
+  // Not a tablist: a tab may not hold the button that closes it.
+  return (
+    <div className={className} role="group" aria-label={label}>
+      {items.map((item) => (
+        <div key={item} className={`tab ${item === active ? "on" : ""}`} title={title?.(item)} onAuxClick={(e) => { if (e.button === 1) onClose(item); }}>
+          <button className="name" aria-current={item === active || undefined} onClick={() => onPick(item)}>{children(item)}</button>
+          <button className="icon" title={closing} aria-label={t("Close {0}", item)} onClick={() => onClose(item)}><Icon name="close" /></button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** A day and an hour, as the reader writes them. */
-export const moment = (value: string | number) => new Date(value).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+export const moment = (value: string | number) => new Date(value).toLocaleString(language, { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return <label className="field"><b>{label}</b>{children}{hint && <small>{hint}</small>}</label>;
@@ -95,4 +120,31 @@ export function Rich({ text }: { text: string }) {
     }
   }
   return <div className="rich">{blocks}</div>;
+}
+
+/** State that comes back at the next visit. */
+/** Only what somebody chose is stored, and at once: a choice survives the window it was made in. */
+export function useStored<T>(key: string, initial: T) {
+  const [value, setValue] = useState<T>(() => {
+    try { return JSON.parse(localStorage.getItem(key) ?? "") as T; } catch { return initial; }
+  });
+  const latest = useRef(value);
+  const store = useCallback((next: T | ((old: T) => T)) => {
+    latest.current = next instanceof Function ? next(latest.current) : next;
+    try { localStorage.setItem(key, JSON.stringify(latest.current)); } catch { /* storage may be full or off */ }
+    setValue(latest.current);
+  }, [key]);
+  return [value, store] as const;
+}
+
+/** The arrows and Enter in a tree, given the rows in sight. */
+export function moveInTree<R extends { depth: number; open?: boolean }>(event: KeyboardEvent, rows: R[], row: R | undefined, act: { select: (row: R) => void; toggle: (row: R) => void; activate: (row: R) => void }) {
+  const index = row ? rows.indexOf(row) : -1;
+  const above = row && rows.slice(0, index).findLast((item) => item.depth < row.depth);
+  const next: Record<string, R | undefined> = { ArrowDown: rows[Math.min(index + 1, rows.length - 1)], ArrowUp: rows[Math.max(index - 1, 0)], Home: rows[0], End: rows[rows.length - 1], ArrowLeft: row?.open ? undefined : above };
+  if (event.key === "Enter" || event.key === "F4") { if (row) act.activate(row); }
+  else if (row && (event.key === "ArrowRight" ? row.open === false : event.key === "ArrowLeft" && row.open)) act.toggle(row);
+  else if (event.key in next) { const target = next[event.key]; if (target) act.select(target); }
+  else if (event.key !== "ArrowRight") return;
+  event.preventDefault();
 }

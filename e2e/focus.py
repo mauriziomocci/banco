@@ -8,6 +8,7 @@ def check(name, ok):
     if not ok: failed.append(name)
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1600,'height':1000})
+    p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}])
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','tester'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click()
     # The folder may hold anything: nothing is added before a yes.
@@ -39,17 +40,17 @@ with sync_playwright() as pw:
     quick(); p.locator('#quick').fill('desk.py'); p.locator('.quick button',has_text='desk.py').wait_for(); p.keyboard.press('Enter'); p.wait_for_timeout(2500); asked.clear()
     Path(SAMPLE,'desk.py').write_text('def sell() -> int:\n    return 1\n'); back(); p.wait_for_timeout(2500)
     check('only the file on screen asks for its problems', set(asked)=={'desk.py'})
-    p.locator('.file-tabs [role=tab]',has_text='caller.py').click()
+    p.locator('.file-tabs .tab > .name',has_text='caller.py').click()
     try: expect(p.locator('.cm-content:visible .cm-lintRange-error')).to_have_count(1,timeout=12000); check('a file that comes back looks again', True)
     except AssertionError: check('a file that comes back looks again', False)
     # The same key on the tab of a file and on the one of a terminal.
-    tabs=p.locator('.file-tabs [role=tab][aria-selected=false]'); tabs.first.focus(); p.keyboard.press('Enter'); p.wait_for_timeout(1500)
+    tabs=p.locator('.file-tabs .tab:not(.on) .name'); tabs.first.focus(); p.keyboard.press('Enter'); p.wait_for_timeout(1500)
     for n in names: check(f'{n} is as it was', Path(SAMPLE,n).read_text()==before[n])
     p.locator('.cm-content:visible').click(); quick(); p.keyboard.press('Escape'); p.wait_for_timeout(200)
     check('closing a dialog gives the keyboard back', 'cm-content' in p.evaluate("document.activeElement.className"))
     quick(); p.locator('dialog header button').click(); p.wait_for_timeout(200)
     check('its button too', 'cm-content' in p.evaluate("document.activeElement.className"))
-    p.click('.menubar >> text=Vista'); p.click('.menubar .menu >> text=Terminale'); shells=p.locator('.shell-tabs [role=tab]'); shells.first.wait_for(); p.wait_for_timeout(1000)
+    p.click('.menubar >> text=Vista'); p.click('.menubar .menu >> text=Terminale'); shells=p.locator('.shell-tabs .tab > .name'); shells.first.wait_for(); p.wait_for_timeout(1000)
     p.click('[aria-label="Nuovo terminale"]'); expect(shells).to_have_count(2); p.wait_for_timeout(1500); shells.nth(0).click(); p.wait_for_timeout(1000)
     screen=lambda: p.locator('.xterm-rows').first.inner_text().strip()
     start=screen(); shells.nth(1).click(); p.wait_for_timeout(1000); shells.nth(0).focus(); p.keyboard.press('Enter'); p.wait_for_timeout(1000)

@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.models import Message, Task
 from workbench.services import evidence, git
@@ -45,9 +47,9 @@ def settle(job: Job, final: str) -> None:
 
 def save(task: Task, text: str) -> None:
     if not task.plan_state:
-        raise WorkbenchError("Questo task non ha un piano.")
+        raise WorkbenchError(_("This task has no plan."))
     if task.is_busy:
-        raise WorkbenchError("L'agente sta scrivendo il piano: aspetta che finisca.")
+        raise WorkbenchError(_("The agent is writing the plan: wait until it finishes."))
     Task.objects.filter(pk=task.pk).update(plan=text)
     hub.task_changed(task.pk)
 
@@ -55,9 +57,9 @@ def save(task: Task, text: str) -> None:
 def approve(task: Task) -> str:
     """Close the plan and return the message that starts the work."""
     if task.plan_state != Task.PlanState.DRAFT or not task.plan.strip():
-        raise WorkbenchError("Non c'è un piano da approvare.")
+        raise WorkbenchError(_("There is no plan to approve."))
     if task.is_busy:
-        raise WorkbenchError("L'agente sta scrivendo il piano: aspetta che finisca.")
+        raise WorkbenchError(_("The agent is writing the plan: wait until it finishes."))
     task.plan_state = Task.PlanState.APPROVED
     task.save(update_fields=["plan_state", "updated_at"])
     return APPROVED.format(plan=task.plan)
@@ -76,6 +78,6 @@ def report(task: Task) -> str:
     if task.pushed_sha and (url := task.request_url or git.merge_request_url(task)):
         lines.append(f"- Merge request: {url}")
     parts.append("\n".join(lines))
-    if proof := evidence.summary(task, "it"):
-        parts.append(f"Prove:\n{proof}")
+    if proof := evidence.summary(task):
+        parts.append(_("Evidence:\n{proof}").format(proof=proof))
     return "\n\n".join(filter(None, parts))

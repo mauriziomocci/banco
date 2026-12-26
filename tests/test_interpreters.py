@@ -1,6 +1,7 @@
 """Local and container interpreters, run configurations and debugging inside a container."""
 
 import os
+import shlex
 import shutil
 import subprocess
 
@@ -12,6 +13,8 @@ from workbench.errors import WorkbenchError
 from workbench.models import Project
 from workbench.services.checks import detect_run_configs
 from workbench.services.interpreters import Interpreter, Options, run_line
+from workbench.services.runtime import runtime
+from workbench.services.shell import stream
 
 pytestmark = pytest.mark.django_db(transaction=True)
 IMAGE = os.environ.get("BANCO_TEST_IMAGE", "python:3.13-slim")
@@ -60,7 +63,7 @@ def test_invalid_interpreters_are_refused(task, choice) -> None:
 def test_run_configs_are_detected_and_saved(api, task, tmp_path) -> None:
     write(tmp_path, {"manage.py": "", "package.json": '{"scripts": {"dev": "vite"}}'})
     names = [item["name"] for item in detect_run_configs(str(tmp_path))]
-    assert names == ["Server Django", "Test", "npm dev"]
+    assert names == ["Django server", "Test", "npm dev"]
     url = f"/api/projects/{task.project_id}/"
     config = {"name": "Coda", "type": "shell", "command": "celery -A config worker"}
     assert api.patch(url, {"run_configs": [config]}, format="json").status_code == 200
@@ -110,3 +113,15 @@ def test_checks_run_in_the_container(api, task) -> None:
     first, second = wait_for(done, 60)
     assert (first["status"], first["exit_code"], first["output"].strip()) == ("failed", 3, "/app")
     assert second["status"] == "passed"
+
+
+@needs_image
+def test_a_stopped_command_leaves_no_container(task) -> None:
+    """Written by Banco or by an agent, that gets the same line as text."""
+    command = Interpreter(task, f"image:{IMAGE}").shell("echo up; sleep 300")
+    for line in (command, shlex.join(command)):
+        code, output = runtime.run(stream(line, task.worktree, dict(os.environ), timeout=3))
+        assert (code, output.split()[0]) == (124, "up")
+    label = command[command.index("--label") + 1]
+    found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
+    assert subprocess.run(found, capture_output=True, text=True, check=True).stdout == ""

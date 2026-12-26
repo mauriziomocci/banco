@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from "@codemirror/autocomplete";
 import { copyLineDown, defaultKeymap, deleteLine, history, historyKeymap, indentWithTab, redo, selectAll, toggleComment, undo } from "@codemirror/commands";
 import { css } from "@codemirror/lang-css";
@@ -11,7 +12,7 @@ import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentO
 import { unifiedMergeView } from "@codemirror/merge";
 import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror/lint";
 import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
 import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -51,8 +52,8 @@ const press = (action: (line: number, view: EditorView, event: MouseEvent) => vo
   },
 });
 const dot = new Mark("dot");
-const run = new Mark("run-test", "▶", "Esegui il test. Con Alt: debug");
-const plus = new Mark("add-note", "+", "Commenta questa riga");
+const run = new Mark("run-test", "▶", t("Run the test. With Alt: debug"));
+const plus = new Mark("add-note", "+", t("Comment on this line"));
 
 const setPoints = StateEffect.define<number[]>();
 const points = StateField.define<RangeSet<GutterMarker>>({
@@ -75,7 +76,7 @@ class Author extends GutterMarker {
     node.className = "author";
     const date = this.line.time ? moment(Number(this.line.time) * 1000) : "";
     node.textContent = this.line.sha ? `${date} ${this.line.author.split(" ").at(-1)}` : "";
-    node.title = this.line.sha ? `${this.line.summary}\n${this.line.author}, ${date}\n${this.line.sha.slice(0, 10)}` : "Non ancora committata";
+    node.title = this.line.sha ? `${this.line.summary}\n${this.line.author}, ${date}\n${this.line.sha.slice(0, 10)}` : t("Not committed yet");
     return node;
   }
 }
@@ -133,8 +134,8 @@ const diffView = (original: string) => unifiedMergeView({
   original, gutter: true, highlightChanges: true, collapseUnchanged: { margin: 4, minSize: 8 },
   mergeControls: (type, action) => {
     const button = document.createElement("button");
-    button.textContent = "Ripristina";
-    button.title = "Riporta queste righe a com'erano";
+    button.textContent = t("Restore");
+    button.title = t("Put these lines back as they were");
     button.className = type === "reject" ? "revert" : "revert hidden";
     button.onmousedown = action;
     return button;
@@ -148,21 +149,26 @@ type Problem = Spot & { message: string; code: string | number; severity: "error
 const filesChanged = StateEffect.define<null>();
 
 /** Problems found by the project's own tools, on the text as it is now. */
-const problems = (taskId: number, path: string) => linter(async (v): Promise<Diagnostic[]> => {
-  const { doc } = v.state;
-  const found = await api<Problem[]>(`tasks/${taskId}/inspect/`, "POST", { path, content: doc.toString() }).catch(() => []);
-  const at = (line: number, column: number) => { const row = doc.line(Math.min(Math.max(line, 1), doc.lines)); return Math.min(row.from + column - 1, row.to); };
-  return found.map((item) => {
-    const from = at(item.line, item.column), to = Math.max(from, at(item.end_line, item.end_column));
-    return { from, to, severity: item.severity, message: `${item.message}${item.code ? ` (${item.code})` : ""}`, actions: item.fix ? [{ name: item.fix.title, apply: (target: EditorView) => {
-      const { doc: now } = target.state;
-      if (now !== doc) return;
-      const place = (line: number, column: number) => line > now.lines ? now.length : Math.min(now.line(line).from + column - 1, now.line(line).to);
-      target.dispatch({ changes: item.fix!.edits.map((edit) => ({ from: place(edit.line, edit.column), to: place(edit.end_line, edit.end_column), insert: edit.text })) });
-    } }] : [] };
-  }).sort((a, b) => a.from - b.from);
-  // A new look at the same text must not close what the reader is reading.
-}, { hideOn: (change) => change.docChanged ? null : false, delay: path.endsWith(".py") ? 600 : 2200, needsRefresh: (update) => update.transactions.some((item) => item.effects.some((effect) => effect.is(filesChanged))) });
+const problems = (taskId: number, path: string) => {
+  const inspect = (doc: Text) => api<Problem[]>(`tasks/${taskId}/inspect/`, "POST", { path, content: doc.toString() }).catch(() => []);
+  const at = (doc: Text, line: number, column: number) => { const row = doc.line(Math.min(Math.max(line, 1), doc.lines)); return Math.min(row.from + column - 1, row.to); };
+  // The text may be newer than the look that found the problem: look again, and fix the same problem where it is now.
+  const fix = async (view: EditorView, item: Problem, seen: Text, from: number) => {
+    const { doc } = view.state;
+    const now = doc.eq(seen) ? item : (await inspect(doc)).find((other) => other.message === item.message && at(doc, other.line, other.column) === from);
+    if (!now?.fix || !view.state.doc.eq(doc)) return;
+    const place = (line: number, column: number) => line > doc.lines ? doc.length : at(doc, line, column);
+    view.dispatch({ changes: now.fix.edits.map((edit) => ({ from: place(edit.line, edit.column), to: place(edit.end_line, edit.end_column), insert: edit.text })) });
+  };
+  return linter(async ({ state: { doc } }): Promise<Diagnostic[]> => (await inspect(doc)).map((item) => {
+    const from = at(doc, item.line, item.column), to = Math.max(from, at(doc, item.end_line, item.end_column));
+    return { from, to, severity: item.severity, message: `${item.message}${item.code ? ` (${item.code})` : ""}`,
+      actions: item.fix ? [{ name: item.fix.title, apply: (view: EditorView, now: number) => void fix(view, item, doc, now) }] : [] };
+  }).sort((a, b) => a.from - b.from), {
+    // A new look at the same text must not close what the reader is reading.
+    hideOn: (change) => change.docChanged ? null : false,
+    delay: path.endsWith(".py") ? 600 : 2200, needsRefresh: (update) => update.transactions.some((item) => item.effects.some((effect) => effect.is(filesChanged))) });
+};
 
 const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic };
 export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
@@ -294,7 +300,7 @@ export function Editor(props: Props) {
               latest.current.onCursor(line.number, update.state.selection.main.head - line.from + 1);
             }
           }),
-          EditorView.contentAttributes.of({ "aria-label": `Codice di ${path}` }),
+          EditorView.contentAttributes.of({ "aria-label": t("Code of {0}", path), tabindex: "0" }),
         ],
       }),
     });

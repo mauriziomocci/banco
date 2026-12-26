@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Provider = {
@@ -13,7 +14,14 @@ export type Project = {
   debug_attach: string; debug_remote_root: string;
 };
 export type AgentSpec = { name: string; description: string; source: "banco" | "user" | "project" };
-export type TaskItem = { id: number; project: number; title: string; state: string; in_place: boolean };
+export type TaskItem = { id: number; project: number; title: string; state: string; in_place: boolean; lead: number | null; parent: number | null; archived: boolean };
+/** The connection every Banco starts with, under the name of its first version too: nobody typed it. */
+const FIRST = /^(Claude subscription|Abbonamento Claude)$/;
+/** Its version is in the name. When nothing is chosen `id` and `name` are empty: the settings of Claude Code decide. */
+export type Model = { id: string; name: string; efforts: string[] };
+export const nameOf = (item: Pick<Provider, "name">) => FIRST.test(item.name) ? t("Claude subscription") : item.name;
+/** The folder of the project is not a task somebody named: its title follows the language. */
+export const titleOf = (item: Pick<TaskItem, "title" | "in_place">) => item.in_place ? t("Project folder") : item.title;
 export type Message = { id: number; role: "user" | "assistant" | "tool" | "system"; author: string; text: string; checkpoint: string };
 export type AgentRun = {
   id: number; name: string; description: string; activity: string; status: string; can_stop: boolean;
@@ -37,7 +45,7 @@ export type Gate = {
   ready: boolean;
 };
 export type Task = {
-  id: number; project: number; provider: number; model: string; title: string; branch: string;
+  id: number; project: number; provider: number; model: string; effort: string; title: string; branch: string;
   base_commit: string; in_place: boolean; repository: { operation: string; conflicts: string[]; remote: boolean; upstream: boolean; ahead: number; behind: number } | null;
   worktree: string; status: "idle" | "queued" | "working" | "failed"; error: string;
   permission_mode: string; team: string[]; commit_message: string; commit_sha: string;
@@ -89,7 +97,7 @@ function readable(data: unknown): string {
     if ("detail" in data) return String(data.detail);
     return Object.values(data).flat().map(String).join(" ");
   }
-  return "Il server ha risposto con un errore.";
+  return t("The server returned an error.");
 }
 
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -101,7 +109,7 @@ export async function api<T>(path: string, method = "GET", body?: unknown): Prom
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError("Il server non risponde.", 0);
+    throw new ApiError(t("The server is not responding."), 0);
   }
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => null);

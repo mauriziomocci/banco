@@ -25,9 +25,9 @@ class Command(BaseCommand):
                 raise CommandError(" ".join(error.messages)) from error
             users.create_superuser(username, password=password)
         elif settings.BANCO_SIGNUP:
-            self.stdout.write("Primo avvio: crea il tuo account nella pagina di Banco.")
+            self.stdout.write("First run: create your account on the page of Banco.")
         elif sys.stdin.isatty():
-            self.stdout.write("Primo avvio: crea il tuo utente di Banco.")
+            self.stdout.write("First run: create your user of Banco.")
             call_command("createsuperuser", email="")
         else:
-            raise CommandError("Primo avvio: imposta BANCO_USER e BANCO_PASSWORD.")
+            raise CommandError("First run: set BANCO_USER and BANCO_PASSWORD.")

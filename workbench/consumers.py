@@ -15,9 +15,11 @@ from django.conf import settings
 from django.contrib.auth import get_user
 from django.http import HttpRequest
 from django.http.request import split_domain_port, validate_host
+from django.utils import translation
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
+from workbench.services import language
 from workbench.services.runtime import hub, runtime
 from workbench.services.terminal import terminals
 
@@ -53,6 +55,9 @@ def own_pages_only(application: Any) -> Any:
 
 class WorkbenchConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self) -> None:
+        # No middleware speaks for a WebSocket: what this connection says follows its own cookie.
+        chosen = self.scope.get("cookies", {}).get(settings.LANGUAGE_COOKIE_NAME, "")
+        translation.activate(language.supported(chosen))
         self._allowed = await self._still_signed_in()
         if not self._allowed:
             await self.close(code=4401)

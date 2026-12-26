@@ -10,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.services import agent_tools
@@ -22,6 +23,7 @@ from workbench.services.engines.base import (
     describe_tool,
 )
 from workbench.services.modules import inside_git
+from workbench.services.runtime import in_thread
 from workbench.services.shell import capture, project_env, stream
 
 MAX_STEPS = 80
@@ -205,7 +207,7 @@ class Toolbox:
         files = []
         for root in self.roots:
             command = ["git", "ls-files", "-co", "--exclude-standard"]
-            result = await asyncio.to_thread(capture, command, root)
+            result = await in_thread(capture)(command, root)
             names = [
                 item for item in result.stdout.splitlines() if contains.lower() in item.lower()
             ]
@@ -218,7 +220,7 @@ class Toolbox:
         root = self.owner(place)
         target = str(place.relative_to(root))
         command = ["git", "grep", "-nIE", "--untracked", "-e", pattern, "--", target]
-        result = await asyncio.to_thread(capture, command, root)
+        result = await in_thread(capture)(command, root)
         if result.returncode > 1:
             raise ToolError(result.stderr.strip())
         return result.stdout or "No matches."
@@ -311,9 +313,9 @@ class OpenAIEngine(Engine):
 
     async def run(self, job: Job, sink: Sink) -> str:
         if not job.base_url:
-            raise EngineError("Manca l'indirizzo dell'API: aggiungilo in Modelli.")
+            raise EngineError(_("The API address is missing: add it in Model connections."))
         if not job.model:
-            raise EngineError("Scegli un modello per questo provider.")
+            raise EngineError(_("Choose a model for this provider."))
         headers = {"Authorization": f"Bearer {job.api_key or 'local'}"}
         timeout = httpx.Timeout(1800, connect=10)
         async with httpx.AsyncClient(headers=headers, timeout=timeout) as client:
@@ -338,7 +340,7 @@ class OpenAIEngine(Engine):
         main = not agent
         toolbox = Toolbox(job, sink, self._always)
         tools = TOOLS + ([self._delegate_tool(job.team)] if main and job.team else [])
-        for _ in range(steps):
+        for _step in range(steps):
             if main:
                 await sink.history(history)
             messages = fit([{"role": "system", "content": system}, *history], job.context_tokens)
@@ -363,7 +365,7 @@ class OpenAIEngine(Engine):
             if main:
                 await sink.history(history)
             history.extend(await self._execute(client, job, sink, toolbox, calls, agent, call_id))
-        raise EngineError(f"Il modello non ha concluso entro {steps} passaggi.")
+        raise EngineError(_("The model did not finish within {steps} steps.").format(steps=steps))
 
     async def _execute(
         self,
@@ -480,28 +482,40 @@ class OpenAIEngine(Engine):
                 response = await client.post(url, json=body)
             except httpx.ConnectError as error:
                 raise EngineError(
-                    f"{job.base_url} non risponde. Con LM Studio avvia il server locale."
+                    _(
+                        "{address} is not responding. With LM Studio, start the local server."
+                    ).format(address=job.base_url)
                 ) from error
             except httpx.HTTPError as error:
-                raise EngineError(f"Connessione interrotta: {type(error).__name__}") from error
+                raise EngineError(
+                    _("Connection interrupted: {error}").format(error=type(error).__name__)
+                ) from error
             if response.status_code in {429, 500, 502, 503, 529} and attempt < 3:
                 await asyncio.sleep(float(os.environ.get("BANCO_RETRY_SECONDS", "2")) * 2**attempt)
                 continue
             break
         if response.is_error:
-            raise EngineError(f"L'API ha risposto {response.status_code}: {response.text[:800]}")
+            raise EngineError(
+                _("The API replied {status}: {text}").format(
+                    status=response.status_code, text=response.text[:800]
+                )
+            )
         try:
             return response.json()["choices"][0]["message"]
         except (ValueError, KeyError, IndexError) as error:
-            raise EngineError(f"Risposta non valida: {response.text[:400]}") from error
+            raise EngineError(
+                _("Invalid response: {text}").format(text=response.text[:400])
+            ) from error
 
 
-async def list_models(base_url: str, api_key: str) -> list[str]:
+async def list_models(base_url: str, api_key: str) -> list[dict[str, Any]]:
+    """The names a server gives. It does not say which levels of effort each one accepts."""
     headers = {"Authorization": f"Bearer {api_key or 'local'}"}
     try:
         async with httpx.AsyncClient(headers=headers, timeout=10) as client:
             response = await client.get(f"{base_url.rstrip('/')}/models")
             response.raise_for_status()
-            return sorted(item["id"] for item in response.json()["data"])
+            names = sorted(item["id"] for item in response.json()["data"])
+            return [{"id": name, "name": name, "efforts": []} for name in names]
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
-        raise EngineError(f"Non riesco a leggere i modelli: {error}") from error
+        raise EngineError(_("Cannot read the models: {error}").format(error=error)) from error

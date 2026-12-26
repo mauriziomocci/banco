@@ -20,6 +20,7 @@ from typing import Any
 
 import psycopg
 import sqlparse
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Database, Task
@@ -84,7 +85,9 @@ def django_settings(task: Task) -> dict[str, dict[str, str]]:
     result = capture(command, task.worktree, env=env, timeout=120)
     line = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
     if not line:
-        raise WorkbenchError(f"Non riesco a leggere DATABASES:\n{result.stderr.strip()[-1200:]}")
+        raise WorkbenchError(
+            _("Cannot read DATABASES:\n{error}").format(error=result.stderr.strip()[-1200:])
+        )
     found = json.loads(line.removeprefix(MARK))
     _django[task.pk] = (time.monotonic(), found)
     return found
@@ -104,8 +107,10 @@ def published(task: Task, host: str, port: int) -> tuple[str, int]:
             if match := re.fullmatch(r"(\S+):(\d+)", output.splitlines()[0] if output else ""):
                 return "127.0.0.1", int(match[2])
     raise WorkbenchError(
-        f"{host} è un servizio di Docker Compose e non risponde da qui. Avvialo, e controlla che "
-        f"pubblichi la porta {port} (ports nel file Compose)."
+        _(
+            "{host} is a Docker Compose service and is not reachable from here. Start "
+            "it, and check that it publishes port {port} (ports in the Compose file)."
+        ).format(host=host, port=port)
     )
 
 
@@ -160,7 +165,7 @@ def targets(task: Task) -> tuple[list[Target], str]:
 def target(task: Task, key: str) -> Target:
     found = next((item for item in targets(task)[0] if item.key == key), None)
     if not found:
-        raise WorkbenchError("Connessione non trovata.")
+        raise WorkbenchError(_("Connection not found."))
     return found
 
 
@@ -168,14 +173,16 @@ def set_writable(task: Task, key: str, writable: bool, confirm: str) -> None:
     """Valid until Banco restarts: a connection always comes back read-only."""
     item = target(task, key)
     if writable and item.production and confirm != item.name:
-        raise WorkbenchError("Sembra un database di produzione: per scriverci conferma il nome.")
+        raise WorkbenchError(
+            _("This looks like a production database: to write to it, confirm its name.")
+        )
     (_writable.add if writable else _writable.discard)((task.pk, key))
 
 
 def save(task: Task, data: dict[str, Any]) -> None:
     engine = str(data.get("engine", ""))
     if engine not in {"postgres", "sqlite"}:
-        raise WorkbenchError("Tipo di database sconosciuto.")
+        raise WorkbenchError(_("Unknown database type."))
     values = {
         "name": str(data.get("name", "")).strip()[:80],
         "engine": engine,
@@ -185,7 +192,7 @@ def save(task: Task, data: dict[str, Any]) -> None:
         "user": str(data.get("user", "")).strip(),
     }
     if not values["name"] or not values["database"]:
-        raise WorkbenchError("Servono un nome e un database.")
+        raise WorkbenchError(_("A name and a database are required."))
     password = str(data.get("password", ""))
     if key := str(data.get("connection", "")):
         item = task.project.databases.get(pk=int(key))
@@ -216,7 +223,7 @@ def connect(task: Task, item: Target) -> Any:
         path = Path(item.database)
         path = path if path.is_absolute() else safe_path(task.worktree, item.database)
         if not path.is_file():
-            raise WorkbenchError(f"Il file {path} non esiste ancora.")
+            raise WorkbenchError(_("The file {path} does not exist yet.").format(path=path))
         mode = "rw" if item.writable else "ro"
         uri = f"{path.resolve().as_uri()}?mode={mode}"
         connection = sqlite3.connect(uri, uri=True, check_same_thread=False, isolation_level=None)
@@ -241,7 +248,9 @@ def connect(task: Task, item: Target) -> Any:
         connection.execute("select 1")
         return connection
     except psycopg.Error as error:
-        raise WorkbenchError(f"Connessione non riuscita: {str(error).strip()}") from error
+        raise WorkbenchError(
+            _("Connection failed: {error}").format(error=str(error).strip())
+        ) from error
 
 
 # --- structure -----------------------------------------------------------------------------------
@@ -384,8 +393,10 @@ def refuse_escapes(todo: list[str]) -> None:
         first = re.match(r"\w+|\(", statement)
         if not first or first[0].upper() in ESCAPING:
             raise WorkbenchError(
-                f"«{statement[:40]}» non si può usare qui: Banco apre da solo la transazione, e "
-                "sei tu a confermarla o annullarla alla fine."
+                _(
+                    "You cannot use “{statement}” here: Banco opens the transaction itself, "
+                    "and you commit or roll it back at the end."
+                ).format(statement=statement[:40])
             )
 
 
@@ -410,7 +421,7 @@ def execute(
     item = target(task, key)
     todo = statements(text)
     if not todo:
-        raise WorkbenchError("Scrivi una query.")
+        raise WorkbenchError(_("Write a query."))
     refuse_escapes(todo)
     connection = connect(task, item)
     token = token or uuid.uuid4().hex
@@ -481,9 +492,11 @@ def _has_written(running: Running, wrote: bool) -> bool:
 def _explain(error: Exception, item: Target) -> str:
     text = str(error).strip()
     if "read-only" in text or "readonly" in text:
-        return f"La connessione è in sola lettura: per scrivere, attiva la scrittura.\n{text}"
+        return _("The connection is read-only: to write, turn on writing.\n{text}").format(
+            text=text
+        )
     if isinstance(error, psycopg.errors.QueryCanceled):
-        return f"Query interrotta.\n{text}"
+        return _("Query stopped.\n{text}").format(text=text)
     return text
 
 
@@ -515,7 +528,9 @@ def _finish(token: str, commit: bool) -> bool:
 def _own(task: Task, token: str) -> Running:
     running = _running.get(token)
     if running is None or running.task_id != task.pk:
-        raise WorkbenchError("La transazione non è più aperta: dopo 5 minuti si annulla da sola.")
+        raise WorkbenchError(
+            _("The transaction is no longer open: after 5 minutes it is rolled back automatically.")
+        )
     return running
 
 
@@ -524,7 +539,9 @@ def close(task: Task, token: str, commit: bool) -> None:
     try:
         _finish(token, commit)
     except (psycopg.Error, sqlite3.Error) as error:
-        raise WorkbenchError(f"Conferma non riuscita: {str(error).strip()}") from error
+        raise WorkbenchError(
+            _("Commit of the transaction failed: {error}").format(error=str(error).strip())
+        ) from error
 
 
 def cancel(task: Task, token: str) -> None:
@@ -540,7 +557,7 @@ def table_query(task: Task, key: str, data: dict[str, Any]) -> str:
     space, name = str(data.get("schema", "")), str(data.get("table", ""))
     known = next((t for t in schema(task, key) if t["schema"] == space and t["name"] == name), None)
     if known is None:
-        raise WorkbenchError("La tabella non esiste più: aggiorna lo schema.")
+        raise WorkbenchError(_("The table no longer exists: refresh the schema."))
 
     def quote(text: str) -> str:
         return '"' + text.replace('"', '""') + '"'
@@ -567,7 +584,7 @@ def export(task: Task, key: str, text: str) -> str:
     """The rows of one query as CSV."""
     todo = statements(text)
     if len(todo) != 1:
-        raise WorkbenchError("Per esportare serve una sola query.")
+        raise WorkbenchError(_("Exporting requires a single query."))
     refuse_escapes(todo)
     item = target(task, key)
     item.writable = False
@@ -575,7 +592,7 @@ def export(task: Task, key: str, text: str) -> str:
     try:
         cursor = _run(connection, item, todo[0])
         if not cursor.description:
-            raise WorkbenchError("Questa query non restituisce righe.")
+            raise WorkbenchError(_("This query returns no rows."))
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerow([column[0] for column in cursor.description])

@@ -6,6 +6,7 @@ AXE is the path of axe.min.js (npm pack axe-core). Pictures and measures.json go
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from playwright.sync_api import Page, expect, sync_playwright
@@ -27,9 +28,13 @@ MEASURE = """async () => {
     sizes: [...new Set([...document.querySelectorAll('body *')].filter((e) => e.checkVisibility() && e.innerText).map((e) => getComputedStyle(e).fontSize))],
     // The page itself never scrolls: what does not fit is cut, unless its own box scrolls.
     cut: seen.filter((e) => box(e).right > innerWidth + 1 && !inScroller(e)).map(name),
-    axe: result.violations.map((v) => ({ rule: v.id, impact: v.impact, count: v.nodes.length, nodes: v.nodes.slice(0, 8).map((n) => ({ target: n.target.join(' '), why: n.any[0]?.message })) })),
+    axe: result.violations.map((v) => ({ rule: v.id, impact: v.impact, count: v.nodes.length, nodes: v.nodes.slice(0, 8).map((n) => ({ target: n.target.join(' '), why: n.any[0]?.message, about: n.any[0]?.data?.messageKey })) })),
   };
 }"""
+
+
+# The size of a button that something else covers.
+COVERED = {("target-size", "obscured"), ("target-size", "partiallyObscured")}
 
 
 class Album:
@@ -49,6 +54,16 @@ class Album:
             self.page.evaluate(self.axe)
             self.measures[f"{name}-{theme}"] = self.page.evaluate(MEASURE)
         print("·", name, flush=True)
+
+    def violations(self) -> list[str]:
+        """What axe found. A button behind an open menu is not small: it is covered."""
+        return [
+            f"FAIL {picture}: {rule['rule']} {node['target']} ({node['why']})"
+            for picture, measure in self.measures.items()
+            for rule in measure["axe"]
+            for node in rule["nodes"]
+            if (rule["rule"], node["about"]) not in COVERED
+        ]
 
     def attempt(self, name: str, *steps) -> None:
         """One window that does not open must not lose the pictures of the others."""
@@ -146,7 +161,7 @@ def windows(page: Page, album: Album) -> None:
     album.attempt("client-http", lambda: menu(page, "Strumenti", "Client HTTP"))
     album.attempt("database-vuoto", show("Database"))
     album.attempt("database-connessione", lambda: page.click('[aria-label="Aggiungi connessione"]'), lambda: connection(page))
-    album.attempt("database", lambda: page.click("dialog >> text=Salva"), lambda: page.select_option("#db-connection", label="Biglietti locale"), lambda: page.locator(".db-tables summary", has_text="line").hover(), lambda: page.locator(".db-tables summary", has_text="line").locator(".link").click(), lambda: expect(page.locator(".grid")).to_contain_text("PF"))
+    album.attempt("database", lambda: page.click("dialog >> text=Salva"), lambda: page.select_option("#db-connection", label="Biglietti locale"), lambda: page.locator(".db-tables summary", has_text="line").hover(), lambda: page.locator('.db-table:has(summary:has-text("line")) > .link').click(), lambda: expect(page.locator(".grid")).to_contain_text("PF"))
     menu(page, "Vista", "Nascondi tutte")
     album.attempt("debug-fermo", lambda: stopped(page), lambda: page.wait_for_timeout(500))
     menu(page, "Esegui", "Ferma")
@@ -205,6 +220,7 @@ def main() -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="it-IT")
+        page.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}])
         page.set_default_timeout(12000)
         expect.set_options(timeout=20000)
         album = Album(page)
@@ -213,7 +229,9 @@ def main() -> None:
                 part(page, album)
         finally:
             Path("measures.json").write_text(json.dumps(album.measures, ensure_ascii=False, indent=1))
-        print("ok" if not album.failed else f"FAIL {album.failed}")
+        wrong = album.violations()
+        print("\n".join(["ok" if not album.failed else f"FAIL {album.failed}", *wrong]))
+        sys.exit(1 if album.failed or wrong else 0)
 
 
 main()

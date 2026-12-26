@@ -1,6 +1,7 @@
 """One background event loop for everything that outlives an HTTP request."""
 
 import asyncio
+import atexit
 import logging
 import threading
 from collections.abc import Callable, Coroutine
@@ -10,9 +11,17 @@ from functools import partial
 from typing import Any
 
 from channels.db import database_sync_to_async
+from django.utils import translation
 
 logger = logging.getLogger(__name__)
 in_thread = partial(database_sync_to_async, thread_sensitive=False)
+
+
+async def _speaking(language: str | None, coroutine: Coroutine[Any, Any, Any]) -> Any:
+    """The language is a value of the thread that set it: here it is set again, on the loop."""
+    if language:
+        translation.activate(language)
+    return await coroutine
 
 
 class Runtime:
@@ -27,11 +36,19 @@ class Runtime:
                 self._loop = asyncio.new_event_loop()
                 thread = threading.Thread(target=self._loop.run_forever, name="banco", daemon=True)
                 thread.start()
+                atexit.register(self._stand_still, self._loop, thread)
             return self._loop
+
+    @staticmethod
+    def _stand_still(loop: asyncio.AbstractEventLoop, thread: threading.Thread) -> None:
+        """Before the programs end: a session that saw its own die would not be resumed."""
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(2)
 
     def submit(self, coroutine: Coroutine[Any, Any, Any]) -> Future[Any]:
         # An empty context: work must not inherit the thread or lifetime of the calling request.
-        return Context().run(asyncio.run_coroutine_threadsafe, coroutine, self.loop)
+        work = _speaking(translation.get_language(), coroutine)
+        return Context().run(asyncio.run_coroutine_threadsafe, work, self.loop)
 
     def spawn(self, coroutine: Coroutine[Any, Any, Any]) -> None:
         """Fire and forget, but never lose an error."""

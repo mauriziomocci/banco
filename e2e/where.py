@@ -1,0 +1,45 @@
+"""Where the agent works and where one is writing: the project folder or the copy of the task. Marks of the margin too."""
+import os, sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+SAMPLE=Path('/tmp/banco-e2e/ticketing-api'); OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out'))
+(SAMPLE/'broken.py').write_text('import os\n\n\ndef broken():\n    return missing\n'); (SAMPLE/'halved.py').write_text('def halved(:\n    return 1\n')
+failed=[]
+def check(name, ok, seen=''):
+    print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
+    if not ok: failed.append(name)
+with sync_playwright() as pw:
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(15000); expect.set_options(timeout=15000)
+    title=lambda: p.locator('.side > .window > header h2').first.inner_text(); words=lambda s: p.locator(s).first.inner_text() if p.locator(s).count() else ''
+    p.goto('http://localhost:8799/'); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(SAMPLE)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
+    p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); p.fill('#provider-name','Claude Code locale'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1298'); p.fill('#provider-model','qwen3-coder-30b'); p.locator('form .primary').click(); p.locator('dialog header button').click()
+    p.locator('.bar .branch').wait_for(); p.locator('#message').wait_for()
+    check('folder: the tree has the name of the project', title()=='ticketing-api', title())
+    check('folder: the agent says where it works, before sending', words('.composer .place')=='Lavora nella cartella del progetto, su main', words('.composer .place'))
+    for name in ('halved.py','broken.py'):
+        p.locator('.tree [role=treeitem]',has_text=name).first.dblclick(); mark=p.locator('.editor:not([hidden]) .cm-lint-marker:visible').first; mark.wait_for()
+        shape=mark.evaluate("(e) => [e.className.replace('cm-lint-marker ', ''), getComputedStyle(e).clipPath.slice(0, 8), getComputedStyle(e).forcedColorAdjust, getComputedStyle(e).backgroundColor]"); check(f'{name}: the mark has a shape of its own', shape[1]=='polygon(' and shape[2]=='none', shape)
+        for theme in ('light','dark'):
+            p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-{name[:-3]}-{theme}.png',clip={'x':320,'y':60,'width':500,'height':240})
+    # A fix asked while a newer text waits for its look: from the underlined word and from the mark in the margin.
+    line=p.locator('.editor:not([hidden]) .cm-line',has_text='import os'); hint=p.locator('.cm-tooltip-lint')
+    for name, spot in (('the word','.cm-lintRange-warning'),('the margin','.cm-lint-marker-warning')):
+        held=[]; p.route('**/inspect/', lambda route: held.append(route)); line.click(); p.keyboard.press('End'); p.keyboard.type('  # x'); p.wait_for_timeout(1500)
+        p.locator(f'.editor:not([hidden]) {spot}').first.hover(); expect(hint.first).to_contain_text('F401'); action=hint.locator('.cm-diagnosticAction').first; there=action.count()==1; check(f'{name}: an old problem still offers its fix', there)
+        if there: action.click()
+        p.wait_for_timeout(300); [route.continue_() for route in held]; p.unroute('**/inspect/'); p.wait_for_timeout(1500); check(f'{name}: and the fix is made on the text as it is now', line.count()==0, line.count())
+        if not line.count(): p.locator('.editor:not([hidden]) .cm-content').focus(); p.keyboard.press('ControlOrMeta+z')
+        p.mouse.move(700,700,steps=5); p.wait_for_timeout(1800)
+    check('folder: the path over the editor is short', words('.crumbs .grow')=='broken.py', words('.crumbs .grow'))
+    p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\nRispondi 409.'); p.select_option('#provider',label='Claude Code locale'); p.click("text=Avvia l'agente"); request=p.locator('.request'); expect(request).to_contain_text('make deploy-staging')
+    check('task: the tree says it is a copy', title()=='Copia del task', title())
+    check('task: the place stays in sight while the agent asks', words('.composer .place')=='Lavora nella copia del task', words('.composer .place'))
+    check('task: why the agent wants the command', 'L\'agente scrive: «Deploy the branch to staging»' in request.inner_text(), request.inner_text()[:160].replace('\n',' | '))
+    p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.crumbs').wait_for(); check('task: the path over the editor starts from the copy', words('.crumbs .grow')=='Copia del task › manage.py', words('.crumbs .grow'))
+    for theme in ('light','dark'):
+        p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-task-{theme}.png')
+    for width in (320,375,768,1024,1280): p.set_viewport_size({'width':width,'height':812}); p.wait_for_timeout(150); over=p.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"); check(f'nothing sticks out at {width}', over<=0, over)
+    p.screenshot(path=OUT/'where-1280.png'); p.set_viewport_size({'width':1440,'height':900}); p.fill('.request input','Niente deploy.'); p.click('.request >> text=Nega'); note=p.locator('.talk',has_text='Non eseguito, perché'); expect(note).to_be_visible()
+    talk=p.locator('.talk').inner_text(); check('the denied command is written, with the reason', 'Bash: make deploy-staging' in talk and "Hai scritto all'agente: «Niente deploy.»" in talk); p.screenshot(path=OUT/'where-denied.png'); b.close()
+print('failed:',failed); sys.exit(1 if failed else 0)

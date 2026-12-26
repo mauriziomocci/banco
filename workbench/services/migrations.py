@@ -5,6 +5,9 @@ import re
 from pathlib import Path
 from typing import Any
 
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy as lazy
+
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.interpreters import Interpreter
@@ -41,123 +44,147 @@ for migration, backwards in plan:
 print("@@banco@@" + json.dumps({"vendor": connection.vendor, "rows": rows, "items": found}))
 """
 NAME = r'(?:"?[\w$]+"?\.)?"?([\w$]+)"?'
-BLOCKS_ALL = "Blocca letture e scritture"
-BLOCKS_WRITES = "Blocca le scritture"
+BLOCKS_ALL = lazy("Blocks reads and writes")
+BLOCKS_WRITES = lazy("Blocks writes")
+NEW_TABLE = lazy("New table")
 # pattern, lock, risk, why, what to do. The first that matches decides.
 RULES: list[tuple[str, str, str, str, str]] = [
     (
         rf"CREATE (?:UNIQUE )?INDEX CONCURRENTLY .*? ON {NAME}",
-        "Non blocca",
+        lazy("Does not block"),
         "ok",
-        "L'indice si costruisce mentre la tabella resta in uso.",
+        lazy("The index is built while the table stays in use."),
         "",
     ),
     (
         rf"CREATE (?:UNIQUE )?INDEX .*? ON {NAME}",
         BLOCKS_WRITES,
         "high",
-        "Costruire l'indice ferma le scritture finché non è finito.",
-        "Usa AddIndexConcurrently da django.contrib.postgres.operations, con atomic = False.",
+        lazy("Building the index stops writes until it is finished."),
+        lazy(
+            "Use AddIndexConcurrently from django.contrib.postgres.operations, with atomic = False."
+        ),
     ),
     (
         rf"ALTER TABLE {NAME} ALTER COLUMN .* TYPE ",
         BLOCKS_ALL,
         "high",
-        "Cambiare tipo di solito riscrive tutta la tabella e i suoi indici.",
-        "Aggiungi una colonna nuova, copia i dati a blocchi, poi scambia le due colonne.",
+        lazy("Changing the type usually rewrites the whole table and its indexes."),
+        lazy("Add a new column, copy the data in batches, then swap the two columns."),
     ),
     (
         rf"ALTER TABLE {NAME} ALTER COLUMN .* SET NOT NULL",
         BLOCKS_ALL,
         "high",
-        "Postgres legge tutta la tabella per controllare che non ci siano NULL.",
-        "Prima aggiungi un CHECK (colonna IS NOT NULL) NOT VALID e validalo a parte.",
+        lazy("Postgres reads the whole table to check that there are no NULLs."),
+        lazy("First add a CHECK (column IS NOT NULL) NOT VALID and validate it separately."),
     ),
     (
         rf"ALTER TABLE {NAME} ADD CONSTRAINT .* NOT VALID",
         BLOCKS_ALL,
         "ok",
-        "Il vincolo vale solo per le righe nuove: il blocco dura un attimo.",
+        lazy("The constraint applies only to new rows: the lock lasts a moment."),
         "",
     ),
     (
         rf"ALTER TABLE {NAME} VALIDATE CONSTRAINT",
-        "Non blocca",
+        lazy("Does not block"),
         "ok",
-        "Legge la tabella senza fermare le scritture.",
+        lazy("Reads the table without stopping writes."),
         "",
     ),
     (
         rf"ALTER TABLE {NAME} ADD CONSTRAINT .* (?:FOREIGN KEY|REFERENCES)",
         BLOCKS_WRITES,
         "medium",
-        "Controlla tutte le righe esistenti, bloccando le scritture anche sulla tabella collegata.",
-        "Su tabelle grandi aggiungi il vincolo NOT VALID e validalo in una seconda migrazione.",
+        lazy("Checks all existing rows, blocking writes on the linked table too."),
+        lazy(
+            "On large tables, add the constraint as NOT VALID and validate it in a "
+            "second migration."
+        ),
     ),
     (
         rf"ALTER TABLE {NAME} ADD CONSTRAINT .* (?:UNIQUE|PRIMARY KEY|CHECK|EXCLUDE)",
         BLOCKS_ALL,
         "high",
-        "Controlla tutte le righe, e per UNIQUE costruisce anche l'indice, a tabella ferma.",
-        "Per UNIQUE crea prima l'indice in modo concorrente; per CHECK usa NOT VALID e poi valida.",
+        lazy("Checks all rows, and for UNIQUE also builds the index, with the table locked."),
+        lazy(
+            "For UNIQUE, create the index concurrently first; for CHECK, use NOT VALID "
+            "and then validate."
+        ),
     ),
     (
         rf"ALTER TABLE {NAME} ADD COLUMN .*"
         r"(?:gen_random_uuid|uuid_generate|clock_timestamp|random\(|nextval|SERIAL|IDENTITY|STORED)",
         BLOCKS_ALL,
         "high",
-        "Il valore cambia per ogni riga: Postgres riscrive tutta la tabella.",
-        "Aggiungi la colonna vuota e riempila a blocchi.",
+        lazy("The value differs for every row: Postgres rewrites the whole table."),
+        lazy("Add the column empty and fill it in batches."),
     ),
     (
         rf"ALTER TABLE {NAME} ADD COLUMN .* REFERENCES",
         BLOCKS_ALL,
         "medium",
-        "La colonna nasce con un vincolo verso un'altra tabella: blocca per poco tutte e due.",
+        lazy("The column comes with a constraint to another table: it briefly locks both."),
         "",
     ),
     (
         rf"ALTER TABLE {NAME} ADD COLUMN ",
         BLOCKS_ALL,
         "ok",
-        "Da Postgres 11 è immediato, anche con un valore predefinito fisso.",
+        lazy("Since Postgres 11 it is instant, even with a fixed default value."),
         "",
     ),
     (
         rf"ALTER TABLE {NAME} DROP COLUMN",
         BLOCKS_ALL,
         "high",
-        "I dati si perdono, e i pod ancora con il codice vecchio vanno in errore.",
-        "Prima rilascia il codice che non usa più la colonna, poi toglila con un altro rilascio.",
+        lazy("The data is lost, and pods still running the old code start failing."),
+        lazy(
+            "First release the code that no longer uses the column, then drop it in "
+            "another release."
+        ),
     ),
     (
         rf"ALTER TABLE {NAME} RENAME",
         BLOCKS_ALL,
         "high",
-        "Durante il rilascio il codice vecchio cerca ancora il nome di prima.",
-        "Se il servizio non si può fermare, aggiungi il nuovo, copia, poi togli il vecchio.",
+        lazy("During the release, the old code still looks for the previous name."),
+        lazy("If the service cannot be stopped, add the new one, copy, then remove the old one."),
     ),
     (
         rf"DROP TABLE (?:IF EXISTS )?{NAME}",
         BLOCKS_ALL,
         "high",
-        "I dati si perdono.",
-        "Controlla che nessun servizio la usi e che ci sia un backup.",
+        lazy("The data is lost."),
+        lazy("Check that no service uses it and that there is a backup."),
     ),
-    (rf"DROP INDEX (?:CONCURRENTLY )?(?:IF EXISTS )?{NAME}", BLOCKS_ALL, "ok", "Immediato.", ""),
-    (rf"CREATE TABLE (?:IF NOT EXISTS )?{NAME}", "Tabella nuova", "ok", "Nessuno la usa.", ""),
+    (
+        rf"DROP INDEX (?:CONCURRENTLY )?(?:IF EXISTS )?{NAME}",
+        BLOCKS_ALL,
+        "ok",
+        lazy("Immediate."),
+        "",
+    ),
+    (
+        rf"CREATE TABLE (?:IF NOT EXISTS )?{NAME}",
+        NEW_TABLE,
+        "ok",
+        lazy("Nothing uses it."),
+        "",
+    ),
     (
         rf"(?:UPDATE|DELETE FROM) {NAME}",
-        "Blocca le righe toccate",
+        lazy("Locks the affected rows"),
         "medium",
-        "Tiene i blocchi fino alla fine della migrazione.",
-        "Con molte righe lavora a blocchi, in una migrazione non atomica.",
+        lazy("Holds the locks until the end of the migration."),
+        lazy("With many rows, work in batches, in a non-atomic migration."),
     ),
     (
         rf"ALTER TABLE {NAME} ",
         BLOCKS_ALL,
         "ok",
-        "Modifica breve, ma deve aspettare le query già in corso.",
+        lazy("A short change, but it must wait for the queries already running."),
         "",
     ),
 ]
@@ -181,10 +208,15 @@ def judge(sql: str, vendor: str, rows: dict[str, list[int]]) -> list[dict[str, A
                     continue
                 table = match[1]
                 count, size = rows.get(table, [-1, 0])
-                if lock == "Tabella nuova":
+                if lock is NEW_TABLE:
                     created.add(table)
                 elif table in created:
-                    risk, lock, why, fix = "ok", "Tabella nuova", "Creata qui: nessuno la usa.", ""
+                    risk, lock, why, fix = (
+                        "ok",
+                        NEW_TABLE,
+                        _("Created here: nothing uses it."),
+                        "",
+                    )
                 row |= {"lock": lock, "risk": risk, "why": why, "fix": fix, "table": table}
                 row |= {"rows": count, "size": size}
                 break
@@ -202,7 +234,7 @@ def pending(task: Task) -> dict[str, Any]:
     line = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
     if not line:
         detail = (result.stderr or result.stdout).strip()[-2000:]
-        raise WorkbenchError(detail or "Django non risponde.")
+        raise WorkbenchError(detail or _("Django is not responding."))
     data = json.loads(line.removeprefix(MARK))
     ranks = {"ok": 0, "medium": 1, "high": 2}
     for item in data["items"]:

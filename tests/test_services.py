@@ -105,7 +105,7 @@ def test_a_ticket_becomes_a_task_and_gets_an_answer(api, project, subscription, 
     sent = [row[2] for row in service.seen if row[0] == "POST"]
     assert sent[0]["body"] == "h2. Fatto\n* *uno* {{b}}\n[mr|https://g.it/1]"
     assert sent[1] == {"transition": {"id": "5"}}
-    with pytest.raises(WorkbenchError, match="non valido"):
+    with pytest.raises(WorkbenchError, match="Invalid"):
         jira.issue("../x")
 
 
@@ -175,7 +175,7 @@ def test_a_release_is_one_commit_for_each_environment(project, repo, make_task) 
     ]
     text = Path(release.worktree, "prod/app.yaml").read_text()
     assert text == DEPLOY.format(env="prod").replace("v0.57.0", "v0.57.1")
-    with pytest.raises(WorkbenchError, match="non valida"):
+    with pytest.raises(WorkbenchError, match="Invalid version"):
         releases.preview(task, keys, "v1 ; rm")
 
 
@@ -204,7 +204,7 @@ def test_broker(project, service) -> None:
     item = integrations.save(project, data)
     assert [row["name"] for row in queues.queues(project, item.pk)] == ["celery"]
     assert queues.peek(project, item.pk, "/", "celery")[0]["task"] == "a.b"
-    with pytest.raises(WorkbenchError, match="nome"):
+    with pytest.raises(WorkbenchError, match="type its name"):
         queues.purge(project, item.pk, "/", "celery", "x")
     queues.purge(project, item.pk, "/", "celery", "celery")
     assert service.seen[-1][1] == "/api/queues/%2F/celery/contents"
@@ -253,7 +253,7 @@ def test_siri_positions(task) -> None:
     assert bus["properties"] == {"name": "B12", "LineRef": "7"}
     bomb = '<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>'
     Path(task.worktree, "vm.xml").write_text(bomb)
-    with pytest.raises(WorkbenchError, match="non si legge"):
+    with pytest.raises(WorkbenchError, match="cannot be read"):
         maps.read_file(task, "vm.xml")
 
 

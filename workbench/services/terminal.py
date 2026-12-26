@@ -10,6 +10,8 @@ import struct
 import subprocess
 import termios
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
 from workbench.services.runtime import hub, runtime
 from workbench.services.shell import project_env
@@ -94,7 +96,7 @@ class Terminals:
         shells = self._open.setdefault(task_id, {})
         if name not in shells:
             if len(shells) >= MAX_SHELLS:
-                raise WorkbenchError("Troppi terminali aperti: chiudine uno.")
+                raise WorkbenchError(_("Too many terminals open: close one."))
             shells[name] = Terminal(task_id, name, cwd, project_path)
             shells[name].listen(runtime.loop)
             self._announce(task_id)

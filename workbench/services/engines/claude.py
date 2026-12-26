@@ -3,6 +3,8 @@
 import asyncio
 import base64
 import contextlib
+import re
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -31,16 +33,30 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import TERMINAL_TASK_STATUSES, TaskUpdatedMessage
 from django.conf import settings
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Provider
 from workbench.services import agent_tools
-from workbench.services.engines.base import Engine, EngineError, Job, Sink, describe_tool
+from workbench.services.engines.base import (
+    Engine,
+    EngineError,
+    Job,
+    Sink,
+    describe_tool,
+)
 from workbench.services.runtime import in_thread
 from workbench.services.shell import project_env
 
 DELEGATION_TOOLS = {"Agent", "Task"}
 FINAL_STATUS = {"completed": "completed", "failed": "failed"}
+
+
+def _console_key(api_key: str) -> dict[str, str]:
+    """Without a key Claude Code would answer with the login of this machine."""
+    if not api_key:
+        raise EngineError(_("The Anthropic API key is missing: add it in Model connections."))
+    return {"ANTHROPIC_API_KEY": api_key}
 
 
 def provider_env(job: Job) -> dict[str, str]:
@@ -50,12 +66,10 @@ def provider_env(job: Job) -> dict[str, str]:
     saved claude.ai login to that server.
     """
     if job.kind == Provider.Kind.ANTHROPIC:
-        if not job.api_key:
-            raise EngineError("Manca la chiave API di Anthropic: aggiungila in Modelli.")
-        return {"ANTHROPIC_API_KEY": job.api_key}
+        return _console_key(job.api_key)
     if job.kind == Provider.Kind.ANTHROPIC_COMPATIBLE:
         if not (job.base_url and job.model):
-            raise EngineError("Per un endpoint compatibile servono indirizzo e modello.")
+            raise EngineError(_("A compatible endpoint requires an address and a model."))
         aliases = (
             "ANTHROPIC_DEFAULT_HAIKU_MODEL",
             "ANTHROPIC_DEFAULT_SONNET_MODEL",
@@ -77,6 +91,60 @@ def claude_cli() -> str:
         return settings.BANCO_CLAUDE_CLI
     bundled = Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude"
     return str(bundled) if bundled.is_file() else "claude"
+
+
+# The CLI takes a second to start, and its list changes with its release or with the account.
+MODELS_LAST = 600
+MODELS_WAIT = 20
+_models: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
+
+
+def forget_models() -> None:
+    _models.clear()
+
+
+def _model(entry: dict[str, Any]) -> dict[str, Any]:
+    known = re.fullmatch(
+        r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?", entry.get("resolvedModel") or ""
+    )
+    name = entry.get("displayName") or entry["value"]
+    if known:
+        name = f"{known[1].title()} {'.'.join(filter(None, known.group(2, 3)))}"
+    default = entry["value"] == "default"
+    return {
+        "id": "" if default else entry["value"],
+        # When nobody chooses, a turn follows the settings of Claude Code: this list ignores them.
+        "name": "" if default else name,
+        "efforts": entry.get("supportedEffortLevels") or [],
+    }
+
+
+async def list_models(kind: str, api_key: str) -> list[dict[str, Any]]:
+    """The models of the CLI in use, with version and levels: it says them without a turn."""
+    at, found = _models.get((kind, api_key), (0.0, []))
+    if found and time.monotonic() - at < MODELS_LAST:
+        return found
+    client = ClaudeSDKClient(
+        ClaudeAgentOptions(
+            cwd=settings.BANCO_HOME,
+            env=_console_key(api_key) if kind == Provider.Kind.ANTHROPIC else {},
+            cli_path=settings.BANCO_CLAUDE_CLI,
+            setting_sources=[],
+        )
+    )
+    try:
+        await asyncio.wait_for(client.connect(), MODELS_WAIT)
+        found = [_model(entry) for entry in (await client.get_server_info() or {})["models"]]
+    except TimeoutError as error:
+        reason = _("no answer in {seconds} seconds").format(seconds=MODELS_WAIT)
+        raise EngineError(_("Cannot read the models: {error}").format(error=reason)) from error
+    except Exception as error:  # the SDK raises a bare one when the CLI refuses to start
+        raise EngineError(_("Cannot read the models: {error}").format(error=error)) from error
+    finally:
+        with contextlib.suppress(Exception):
+            await asyncio.shield(client.disconnect())
+    _models[kind, api_key] = time.monotonic(), found
+    return found
 
 
 def banco_server(job: Job) -> Any:
@@ -116,7 +184,7 @@ class ClaudeEngine(Engine):
         except ClaudeSDKError as error:
             detail = "\n".join(errors) or str(error)
             if job.session_id and "No conversation found" in detail:
-                await sink.say("La sessione salvata non c'è più: ne apro una nuova.", "Banco")
+                await sink.say(_("The saved session is gone: starting a new one."), "Banco")
                 return await self._turn(job, sink, "", errors)
             raise EngineError(detail[-2000:]) from error
 
@@ -154,6 +222,7 @@ class ClaudeEngine(Engine):
             cwd=job.worktree,
             resume=resume or None,
             model=job.model or None,
+            effort=job.effort or None,  # type: ignore[arg-type]
             permission_mode=job.permission_mode,  # type: ignore[arg-type]
             can_use_tool=can_use_tool,
             system_prompt={
@@ -196,9 +265,9 @@ class ClaudeEngine(Engine):
     def _explain(message: ResultMessage, errors: deque[str]) -> str:
         text = message.result or "\n".join(errors) or message.subtype
         if "login" in text.lower():
-            return (
-                "Claude Code non è collegato al tuo abbonamento su questa macchina. "
-                "Nella cartella di Banco esegui: ./banco login"
+            return _(
+                "Claude Code is not connected to your subscription on this machine. In the "
+                "Banco folder, run: ./banco login"
             )
         return text[-2000:]
 

@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 from defusedxml import ElementTree
+from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
@@ -57,9 +58,9 @@ def read_file(task: Task, path: str) -> list[dict[str, Any]]:
 
         return gtfs(from_folder)
     if not target.is_file():
-        raise WorkbenchError("Il file non esiste.")
+        raise WorkbenchError(_("The file does not exist."))
     if target.stat().st_size > MAX_BYTES:
-        raise WorkbenchError("Il file è troppo grande per la mappa.")
+        raise WorkbenchError(_("The file is too large for the map."))
     if target.suffix.lower() == ".zip":
         return zipped(target)
     if target.suffix.lower() == ".geojson":
@@ -72,7 +73,7 @@ def geojson(text: str, name: str) -> list[dict[str, Any]]:
         data = json.loads(text)
         kind = data["type"]
     except (ValueError, KeyError, TypeError) as error:
-        raise WorkbenchError("Il file non è un GeoJSON valido.") from error
+        raise WorkbenchError(_("The file is not a valid GeoJSON.")) from error
     if kind == "FeatureCollection":
         return [layer(name, data.get("features", []))]
     return [layer(name, [data if kind == "Feature" else feature(data)])]
@@ -84,18 +85,18 @@ def zipped(path: Path) -> list[dict[str, Any]]:
         with zipfile.ZipFile(path) as archive:
             names = {Path(name).name: name for name in archive.namelist()}
             if "stops.txt" not in names:
-                raise WorkbenchError("L'archivio non è un GTFS: manca stops.txt.")
+                raise WorkbenchError(_("The archive is not a GTFS: stops.txt is missing."))
 
             def opened(name: str) -> io.TextIOBase | None:
                 if name not in names:
                     return None
                 if archive.getinfo(names[name]).file_size > 1_000_000_000:
-                    raise WorkbenchError(f"{name} è troppo grande.")
+                    raise WorkbenchError(_("{name} is too large.").format(name=name))
                 return io.TextIOWrapper(archive.open(names[name]), "utf-8-sig", newline="")
 
             return gtfs(opened)
     except zipfile.BadZipFile as error:
-        raise WorkbenchError("L'archivio zip è danneggiato.") from error
+        raise WorkbenchError(_("The zip archive is damaged.")) from error
 
 
 def gtfs(opened: Callable[[str], io.TextIOBase | None]) -> list[dict[str, Any]]:
@@ -112,16 +113,16 @@ def gtfs(opened: Callable[[str], io.TextIOBase | None]) -> list[dict[str, Any]]:
     for row in rows("stops.txt"):
         key = row.get("stop_id", "")
         if key in seen:
-            problems.append(f"Fermata ripetuta: {key}")
+            problems.append(_("Repeated stop: {key}").format(key=key))
         seen.add(key)
         try:
             place = point(row["stop_lon"], row["stop_lat"])
         except (KeyError, ValueError):
             if row.get("location_type", "") not in {"3", "4"}:
-                problems.append(f"Fermata senza coordinate: {key}")
+                problems.append(_("Stop without coordinates: {key}").format(key=key))
             continue
         if place["coordinates"] == [0.0, 0.0]:
-            problems.append(f"Fermata a coordinate zero: {key}")
+            problems.append(_("Stop at coordinates zero: {key}").format(key=key))
             continue
         stops.append(feature(place, id=key, name=row.get("stop_name", "")))
     routes = {row.get("route_id", ""): row for row in rows("routes.txt")}
@@ -129,7 +130,11 @@ def gtfs(opened: Callable[[str], io.TextIOBase | None]) -> list[dict[str, Any]]:
     for row in rows("trips.txt"):
         route = row.get("route_id", "")
         if route not in routes:
-            problems.append(f"Corsa {row.get('trip_id', '')} con linea inesistente: {route}")
+            problems.append(
+                _("Trip {trip} with a nonexistent route: {route}").format(
+                    trip=row.get("trip_id", ""), route=route
+                )
+            )
         lines[row.get("shape_id", "")].add(route)
     points: dict[str, list[tuple[float, float, float]]] = defaultdict(list)
     for row in rows("shapes.txt"):
@@ -137,7 +142,9 @@ def gtfs(opened: Callable[[str], io.TextIOBase | None]) -> list[dict[str, Any]]:
             order = float(row["shape_pt_sequence"])
             place = float(row["shape_pt_lon"]), float(row["shape_pt_lat"])
         except (KeyError, ValueError):
-            problems.append(f"Punto non valido nel percorso {row.get('shape_id', '')}")
+            problems.append(
+                _("Invalid point in shape {shape}").format(shape=row.get("shape_id", ""))
+            )
             continue
         points[row["shape_id"]].append((order, *place))
     shapes = []
@@ -149,11 +156,13 @@ def gtfs(opened: Callable[[str], io.TextIOBase | None]) -> list[dict[str, Any]]:
         valid = f"#{color}" if re.fullmatch(r"[0-9A-Fa-f]{6}", color) else ""
         shapes.append(feature(line, id=key, name=", ".join(names), color=valid))
     if missing := sorted(key for key in lines if key and key not in points):
-        problems.append(f"Percorsi citati ma assenti: {', '.join(missing[:20])}")
+        problems.append(
+            _("Shapes mentioned but missing: {names}").format(names=", ".join(missing[:20]))
+        )
     unique = list(dict.fromkeys(problems))
     return [
-        layer("Percorsi", shapes),
-        layer("Fermate", stops, problems=unique[:200], problem_count=len(unique)),
+        layer(_("Shapes"), shapes),
+        layer(_("Stops"), stops, problems=unique[:200], problem_count=len(unique)),
     ]
 
 
@@ -167,7 +176,9 @@ def siri(data: bytes) -> list[dict[str, Any]]:
     try:
         root = ElementTree.fromstring(data)
     except Exception as error:
-        raise WorkbenchError(f"Il file XML non si legge: {error}") from error
+        raise WorkbenchError(
+            _("The XML file cannot be read: {error}").format(error=error)
+        ) from error
     vehicles = []
     problems = []
     for activity in (node for node in root.iter() if local(node.tag) == "VehicleActivity"):
@@ -176,7 +187,7 @@ def siri(data: bytes) -> list[dict[str, Any]]:
         try:
             place = point(values["Longitude"], values["Latitude"])
         except (KeyError, ValueError):
-            problems.append(f"Mezzo senza posizione: {name}")
+            problems.append(_("Vehicle without a position: {name}").format(name=name))
             continue
         fields = {
             key: values[key]
@@ -196,8 +207,8 @@ def siri(data: bytes) -> list[dict[str, Any]]:
         }
         vehicles.append(feature(place, name=name, **fields))
     if not vehicles and not problems:
-        raise WorkbenchError("Nel file non ci sono VehicleActivity di SIRI-VM.")
-    return [layer("Mezzi", vehicles, problems=problems[:200], problem_count=len(problems))]
+        raise WorkbenchError(_("The file contains no SIRI-VM VehicleActivity."))
+    return [layer(_("Vehicles"), vehicles, problems=problems[:200], problem_count=len(problems))]
 
 
 def download(url: str) -> list[dict[str, Any]]:
@@ -205,7 +216,9 @@ def download(url: str) -> list[dict[str, Any]]:
         with httpx.Client(timeout=30, follow_redirects=True) as client:
             answer = client.get(url).raise_for_status()
     except (httpx.HTTPError, httpx.InvalidURL) as error:
-        raise WorkbenchError(f"Il servizio non risponde: {error}") from error
+        raise WorkbenchError(
+            _("The service is not responding: {error}").format(error=error)
+        ) from error
     if answer.content.lstrip()[:1] in {b"{", b"["}:
         return geojson(answer.text, "GeoJSON")
     return siri(answer.content)
@@ -215,10 +228,10 @@ def download(url: str) -> list[dict[str, Any]]:
 def query(task: Task, key: str, text: str) -> list[dict[str, Any]]:
     """Show any query that returns a geometry, through the read-only connection."""
     if databases.target(task, key).engine != "postgres":
-        raise WorkbenchError("La mappa legge solo database PostgreSQL con PostGIS.")
+        raise WorkbenchError(_("The map reads only PostgreSQL databases with PostGIS."))
     parts = databases.statements(text)
     if len(parts) != 1:
-        raise WorkbenchError("Per la mappa scrivi una sola query.")
+        raise WorkbenchError(_("For the map, write a single query."))
     inner = parts[0].rstrip().rstrip(";")
     probe = databases.execute(
         task, key, f"SELECT * FROM (\n{inner}\n) banco_probe LIMIT 0", types=True
@@ -226,7 +239,7 @@ def query(task: Task, key: str, text: str) -> list[dict[str, Any]]:
     columns = probe["results"][0]["types"]
     found = next((name for name, kind in columns if GEOMETRY.match(kind)), None)
     if found is None:
-        raise WorkbenchError("La query non restituisce una colonna geometry o geography.")
+        raise WorkbenchError(_("The query does not return a geometry or geography column."))
     name = '"' + found.replace('"', '""') + '"'
     shape = f"banco_rows.{name}::geometry"
     flat = f"ST_Force2D({shape})"
