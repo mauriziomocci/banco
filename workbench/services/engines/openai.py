@@ -1,0 +1,441 @@
+"""A small coding agent for any OpenAI-compatible endpoint: LM Studio, Ollama, cloud APIs."""
+
+import asyncio
+import json
+import os
+import re
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import httpx
+
+from workbench.services.engines.base import (
+    AgentSpec,
+    Engine,
+    EngineError,
+    Job,
+    Sink,
+    describe_tool,
+)
+from workbench.services.shell import capture, project_env, stream
+
+MAX_STEPS = 80
+MAX_AGENT_STEPS = 40
+TOOL_OUTPUT_LIMIT = 16_000
+CHARS_PER_TOKEN = 3.5
+OMITTED = "[Old output removed to save context. Read it again if you need it.]"
+
+RULES = """\
+You are a senior software engineer working with tools. Look at the code before you change it, make \
+focused changes, and verify them. Paths are relative to the working directory. Use edit_file for \
+existing files and write_file for new ones. Call tools instead of describing what you would do. \
+When the work is done, answer without calling tools."""
+
+
+def tool(name: str, description: str, required: list[str], **properties: str) -> dict[str, Any]:
+    kinds = {"start": "integer", "limit": "integer", "replace_all": "boolean"}
+    schema = {
+        key: {"type": kinds.get(key, "string"), "description": text}
+        for key, text in properties.items()
+    }
+    parameters = {"type": "object", "properties": schema, "required": required}
+    return {
+        "type": "function",
+        "function": {"name": name, "description": description, "parameters": parameters},
+    }
+
+
+TOOLS = [
+    tool(
+        "list_files",
+        "List project files, optionally only those containing a text in the path.",
+        [],
+        contains="Text the path must contain",
+    ),
+    tool(
+        "search",
+        "Search a regular expression in the project files.",
+        ["pattern"],
+        pattern="Extended regular expression",
+        path="Limit to this file or folder",
+    ),
+    tool(
+        "read_file",
+        "Read a text file with line numbers.",
+        ["path"],
+        path="File path",
+        start="First line, from 1",
+        limit="How many lines",
+    ),
+    tool(
+        "write_file",
+        "Create a file or replace it entirely.",
+        ["path", "content"],
+        path="File path",
+        content="Full content",
+    ),
+    tool(
+        "edit_file",
+        "Replace an exact text in a file. It must be unique unless replace_all.",
+        ["path", "old_text", "new_text"],
+        path="File path",
+        old_text="Exact current text",
+        new_text="New text",
+        replace_all="Replace every occurrence",
+    ),
+    tool(
+        "run_command",
+        "Run a shell command in the working directory.",
+        ["command"],
+        command="Shell command",
+    ),
+]
+
+
+class ToolError(Exception):
+    """Returned to the model as the result of the call."""
+
+
+class Toolbox:
+    """Executes tool calls, confined to the worktree and subject to the user's approval."""
+
+    def __init__(self, job: Job, sink: Sink, always: set[str]) -> None:
+        self.job, self.sink, self.always = job, sink, always
+        self.root = Path(job.worktree).resolve()
+
+    def path(self, value: str) -> Path:
+        target = (self.root / value).resolve()
+        if not target.is_relative_to(self.root) or ".git" in target.relative_to(self.root).parts:
+            raise ToolError("Path outside the working directory.")
+        return target
+
+    async def allow(self, name: str, payload: dict[str, Any], *, edits: bool) -> None:
+        mode = self.job.permission_mode
+        if mode == "plan":
+            raise ToolError("Plan mode: do not change anything, describe the plan instead.")
+        if (edits and mode == "acceptEdits") or name in self.always:
+            return
+        decision = await self.sink.ask(name, payload)
+        if not decision.allowed:
+            raise ToolError(decision.message or "The user did not allow this action.")
+        if decision.always:
+            self.always.add(name)
+
+    async def execute(self, name: str, arguments: dict[str, Any]) -> str:
+        handlers: dict[str, Callable[..., Awaitable[str]]] = {
+            "list_files": self.list_files,
+            "search": self.search,
+            "read_file": self.read_file,
+            "write_file": self.write_file,
+            "edit_file": self.edit_file,
+            "run_command": self.run_command,
+        }
+        if name not in handlers:
+            raise ToolError(f"Unknown tool: {name}")
+        try:
+            return await handlers[name](**arguments)
+        except TypeError as error:
+            raise ToolError(f"Wrong arguments: {error}") from error
+        except OSError as error:
+            raise ToolError(f"{type(error).__name__}: {error.strerror}") from error
+
+    async def list_files(self, contains: str = "") -> str:
+        result = await asyncio.to_thread(
+            capture, ["git", "ls-files", "-co", "--exclude-standard"], self.root
+        )
+        files = [path for path in result.stdout.splitlines() if contains.lower() in path.lower()]
+        rest = f"\n... {len(files) - 400} more" if len(files) > 400 else ""
+        return "\n".join(files[:400]) + rest or "No files."
+
+    async def search(self, pattern: str, path: str = ".") -> str:
+        target = str(self.path(path).relative_to(self.root))
+        command = ["git", "grep", "-nIE", "--untracked", "-e", pattern, "--", target]
+        result = await asyncio.to_thread(capture, command, self.root)
+        if result.returncode > 1:
+            raise ToolError(result.stderr.strip())
+        return result.stdout or "No matches."
+
+    async def read_file(self, path: str, start: int = 1, limit: int = 400) -> str:
+        lines = self.path(path).read_text(errors="replace").splitlines()
+        first = max(int(start), 1)
+        chosen = lines[first - 1 : first - 1 + int(limit)]
+        body = "\n".join(f"{number}\t{line}" for number, line in enumerate(chosen, first))
+        return f"{body}\n({len(lines)} lines in total)"
+
+    async def write_file(self, path: str, content: str) -> str:
+        target = self.path(path)
+        await self.allow("write_file", {"path": path, "content": content}, edits=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+        return "Written."
+
+    async def edit_file(
+        self, path: str, old_text: str, new_text: str, replace_all: bool = False
+    ) -> str:
+        target = self.path(path)
+        content = target.read_text()
+        found = content.count(old_text) if old_text else 0
+        if found == 0:
+            raise ToolError("old_text not found. Read the file and copy the exact text.")
+        if found > 1 and not replace_all:
+            raise ToolError(f"old_text appears {found} times: add context or use replace_all.")
+        payload = {"path": path, "old_text": old_text, "new_text": new_text}
+        await self.allow("edit_file", payload, edits=True)
+        target.write_text(content.replace(old_text, new_text))
+        return "Edited."
+
+    async def run_command(self, command: str) -> str:
+        await self.allow("run_command", {"command": command}, edits=False)
+        env = project_env(self.job.project_path)
+        code, output = await stream(command, self.root, env, timeout=600)
+        return f"Exit code {code}\n{output}"
+
+
+def clip(text: str) -> str:
+    if len(text) <= TOOL_OUTPUT_LIMIT:
+        return text
+    half = TOOL_OUTPUT_LIMIT // 2
+    return f"{text[:half]}\n... {len(text) - 2 * half} characters omitted ...\n{text[-half:]}"
+
+
+def repair(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Close tool calls left open by an interruption: endpoints reject dangling ones."""
+    answered = {item.get("tool_call_id") for item in history if item["role"] == "tool"}
+    fixed: list[dict[str, Any]] = []
+    for item in history:
+        fixed.append(item)
+        for call in item.get("tool_calls") or []:
+            if call["id"] not in answered:
+                fixed.append(
+                    {"role": "tool", "tool_call_id": call["id"], "content": "Interrupted."}
+                )
+    return fixed
+
+
+def fit(messages: list[dict[str, Any]], context_tokens: int) -> list[dict[str, Any]]:
+    """Drop the oldest tool outputs, then the oldest turns, until the context has room."""
+    budget = int(context_tokens * CHARS_PER_TOKEN * 0.75)
+    fitted = [dict(item) for item in messages]
+
+    def size() -> int:
+        return sum(len(json.dumps(item, ensure_ascii=False)) for item in fitted)
+
+    for item in fitted[1:-6]:
+        if size() <= budget:
+            return fitted
+        if item["role"] == "tool":
+            item["content"] = OMITTED
+    while size() > budget and len(fitted) > 8:
+        del fitted[2]
+        while len(fitted) > 8 and fitted[2]["role"] == "tool":
+            del fitted[2]
+    return fitted
+
+
+def strip_reasoning(text: str) -> str:
+    return re.sub(r"<think>.*?(</think>|\Z)", "", text, flags=re.DOTALL).strip()
+
+
+class OpenAIEngine(Engine):
+    def __init__(self) -> None:
+        self._agents: dict[str, asyncio.Task[str]] = {}
+        self._always: set[str] = set()
+
+    async def run(self, job: Job, sink: Sink) -> str:
+        if not job.base_url:
+            raise EngineError("Manca l'indirizzo dell'API: aggiungilo in Modelli.")
+        if not job.model:
+            raise EngineError("Scegli un modello per questo provider.")
+        headers = {"Authorization": f"Bearer {job.api_key or 'local'}"}
+        timeout = httpx.Timeout(1800, connect=10)
+        async with httpx.AsyncClient(headers=headers, timeout=timeout) as client:
+            history = [*repair(job.history), {"role": "user", "content": job.prompt}]
+            system = f"{RULES}\n\n{job.system_prompt}"
+            guide = Path(job.worktree) / "CLAUDE.md"
+            if guide.is_file():
+                system += f"\n\nCLAUDE.md:\n{guide.read_text(errors='replace')[:12_000]}"
+            return await self._loop(client, job, sink, system, history, MAX_STEPS)
+
+    async def _loop(
+        self,
+        client: httpx.AsyncClient,
+        job: Job,
+        sink: Sink,
+        system: str,
+        history: list[dict[str, Any]],
+        steps: int,
+        agent: str = "",
+        call_id: str = "",
+    ) -> str:
+        main = not agent
+        toolbox = Toolbox(job, sink, self._always)
+        tools = TOOLS + ([self._delegate_tool(job.team)] if main and job.team else [])
+        for _ in range(steps):
+            if main:
+                await sink.history(history)
+            messages = fit([{"role": "system", "content": system}, *history], job.context_tokens)
+            reply = await self._complete(client, job, messages, tools)
+            calls = reply.get("tool_calls") or []
+            text = strip_reasoning(reply.get("content") or "")
+            entry: dict[str, Any] = {"role": "assistant", "content": text}
+            if calls:
+                for call in calls:
+                    call["id"] = call.get("id") or f"call_{uuid4().hex[:12]}"
+                entry["tool_calls"] = [
+                    {"id": call["id"], "type": "function", "function": call["function"]}
+                    for call in calls
+                ]
+            history.append(entry)
+            if text:
+                await sink.say(text, agent)
+            if not calls:
+                if main:
+                    await sink.history(history)
+                return text
+            if main:
+                await sink.history(history)
+            history.extend(await self._execute(client, job, sink, toolbox, calls, agent, call_id))
+        raise EngineError(f"Il modello non ha concluso entro {steps} passaggi.")
+
+    async def _execute(
+        self,
+        client: httpx.AsyncClient,
+        job: Job,
+        sink: Sink,
+        toolbox: Toolbox,
+        calls: list[dict[str, Any]],
+        agent: str,
+        call_id: str,
+    ) -> list[dict[str, Any]]:
+        """Subagents run in parallel, everything else in order."""
+
+        async def one(call: dict[str, Any]) -> str:
+            name = call["function"]["name"]
+            try:
+                arguments = json.loads(call["function"].get("arguments") or "{}")
+                if not isinstance(arguments, dict):
+                    raise ToolError("Arguments must be a JSON object.")
+                if name == "delegate" and not agent:
+                    return await self._delegate(client, job, sink, call["id"], arguments)
+                await sink.activity(describe_tool(name, arguments), agent, call_id)
+                return clip(await toolbox.execute(name, arguments))
+            except json.JSONDecodeError as error:
+                return f"Error: invalid JSON arguments ({error})."
+            except (ToolError, UnicodeDecodeError) as error:
+                return f"Error: {error}"
+
+        delegated = {
+            call["id"]: asyncio.create_task(one(call))
+            for call in calls
+            if call["function"]["name"] == "delegate"
+        }
+        results: dict[str, str] = {}
+        try:
+            for call in calls:
+                if call["id"] not in delegated:
+                    results[call["id"]] = await one(call)
+            for key, pending in delegated.items():
+                results[key] = await pending
+        finally:
+            for pending in delegated.values():
+                pending.cancel()
+        return [
+            {"role": "tool", "tool_call_id": call["id"], "content": results[call["id"]]}
+            for call in calls
+        ]
+
+    @staticmethod
+    def _delegate_tool(team: list[AgentSpec]) -> dict[str, Any]:
+        roles = "; ".join(f"{agent.name}: {agent.description}" for agent in team)
+        return tool(
+            "delegate",
+            "Give a self-contained job to a subagent and get its report. Several calls in the "
+            f"same reply run in parallel. Agents: {roles}",
+            ["agent", "job"],
+            agent="Agent name",
+            job="Complete instructions for the agent",
+        )
+
+    async def _delegate(
+        self,
+        client: httpx.AsyncClient,
+        job: Job,
+        sink: Sink,
+        call_id: str,
+        arguments: dict[str, Any],
+    ) -> str:
+        spec = next((item for item in job.team if item.name == arguments.get("agent")), None)
+        assignment = str(arguments.get("job", ""))
+        if spec is None or not assignment:
+            raise ToolError("Unknown agent or empty job.")
+        await sink.agent_started(call_id, spec.name, assignment[:300])
+        await sink.agent_linked(call_id, call_id)
+        system = f"{RULES}\n\n{spec.prompt}\n\nReport your result to the coordinator."
+        history = [{"role": "user", "content": assignment}]
+        run = asyncio.create_task(
+            self._loop(client, job, sink, system, history, MAX_AGENT_STEPS, spec.name, call_id)
+        )
+        self._agents[call_id] = run
+        try:
+            report = await run
+        except asyncio.CancelledError:
+            if not run.cancelled():
+                run.cancel()
+            await sink.agent_finished(call_id, "stopped")
+            current = asyncio.current_task()
+            if current and current.cancelling():
+                raise
+            return "The user stopped this agent."
+        except EngineError as error:
+            await sink.agent_finished(call_id, "failed")
+            return f"Error: {error}"
+        finally:
+            self._agents.pop(call_id, None)
+        await sink.agent_finished(call_id, "completed")
+        return clip(report)
+
+    async def stop_agent(self, sdk_task_id: str) -> bool:
+        run = self._agents.get(sdk_task_id)
+        return bool(run and run.cancel())
+
+    async def _complete(
+        self,
+        client: httpx.AsyncClient,
+        job: Job,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        url = f"{job.base_url.rstrip('/')}/chat/completions"
+        body = {"model": job.model, "messages": messages, "tools": tools}
+        for attempt in range(4):
+            try:
+                response = await client.post(url, json=body)
+            except httpx.ConnectError as error:
+                raise EngineError(
+                    f"{job.base_url} non risponde. Con LM Studio avvia il server locale."
+                ) from error
+            except httpx.HTTPError as error:
+                raise EngineError(f"Connessione interrotta: {type(error).__name__}") from error
+            if response.status_code in {429, 500, 502, 503, 529} and attempt < 3:
+                await asyncio.sleep(float(os.environ.get("BANCO_RETRY_SECONDS", "2")) * 2**attempt)
+                continue
+            break
+        if response.is_error:
+            raise EngineError(f"L'API ha risposto {response.status_code}: {response.text[:800]}")
+        try:
+            return response.json()["choices"][0]["message"]
+        except (ValueError, KeyError, IndexError) as error:
+            raise EngineError(f"Risposta non valida: {response.text[:400]}") from error
+
+
+async def list_models(base_url: str, api_key: str) -> list[str]:
+    headers = {"Authorization": f"Bearer {api_key or 'local'}"}
+    try:
+        async with httpx.AsyncClient(headers=headers, timeout=10) as client:
+            response = await client.get(f"{base_url.rstrip('/')}/models")
+            response.raise_for_status()
+            return sorted(item["id"] for item in response.json()["data"])
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        raise EngineError(f"Non riesco a leggere i modelli: {error}") from error

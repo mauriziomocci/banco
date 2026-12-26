@@ -1,0 +1,207 @@
+"""Persistent state. Anything needed to resume after a shutdown lives here."""
+
+from django.db import models
+
+
+class TimeStampedModel(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        abstract = True
+
+
+class Provider(TimeStampedModel):
+    """Where the model runs and how it is reached. Keys are kept outside the database."""
+
+    class Kind(models.TextChoices):
+        SUBSCRIPTION = "subscription", "Abbonamento Claude"
+        ANTHROPIC = "anthropic", "API Anthropic"
+        OPENAI = "openai", "API compatibile OpenAI o LM Studio"
+        ANTHROPIC_COMPATIBLE = "anthropic_compatible", "Endpoint compatibile Anthropic"
+
+    name = models.CharField(max_length=80, unique=True)
+    kind = models.CharField(max_length=24, choices=Kind.choices)
+    base_url = models.URLField(blank=True)
+    model = models.CharField(max_length=160, blank=True)
+    context_tokens = models.PositiveIntegerField(default=32_000)
+    is_default = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Project(TimeStampedModel):
+    name = models.CharField(max_length=120)
+    path = models.CharField(max_length=1024, unique=True)
+    base_branch = models.CharField(max_length=255)
+    checks = models.JSONField(default=list, blank=True)
+    auto_checks = models.BooleanField(default=True)
+    instructions = models.TextField(blank=True)
+    setup_command = models.TextField(blank=True)
+    debug_command = models.CharField(max_length=512, blank=True)
+    debug_attach = models.CharField(max_length=255, blank=True)
+    debug_remote_root = models.CharField(max_length=512, default="/app", blank=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Task(TimeStampedModel):
+    class Status(models.TextChoices):
+        IDLE = "idle", "Fermo"
+        QUEUED = "queued", "In coda"
+        WORKING = "working", "Al lavoro"
+        FAILED = "failed", "Errore"
+
+    class PermissionMode(models.TextChoices):
+        ACCEPT_EDITS = "acceptEdits", "Modifica i file, chiede per i comandi"
+        DEFAULT = "default", "Chiede sempre"
+        PLAN = "plan", "Solo piano, nessuna modifica"
+
+    project = models.ForeignKey(Project, models.CASCADE, related_name="tasks")
+    provider = models.ForeignKey(Provider, models.PROTECT, related_name="tasks")
+    model = models.CharField(max_length=160, blank=True)
+    title = models.CharField(max_length=200)
+    branch = models.CharField(max_length=255)
+    worktree = models.CharField(max_length=1024)
+    base_commit = models.CharField(max_length=64)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.IDLE)
+    error = models.TextField(blank=True)
+    permission_mode = models.CharField(
+        max_length=16, choices=PermissionMode.choices, default=PermissionMode.ACCEPT_EDITS
+    )
+    team = models.JSONField(default=list, blank=True)
+    session_id = models.CharField(max_length=64, blank=True)
+    history = models.JSONField(default=list, blank=True)
+    queue = models.JSONField(default=list, blank=True)
+    active_prompt = models.TextField(blank=True)
+    commit_message = models.TextField(blank=True)
+    commit_sha = models.CharField(max_length=64, blank=True)
+    pushed_sha = models.CharField(max_length=64, blank=True)
+    breakpoints = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return self.title
+
+    @property
+    def is_busy(self) -> bool:
+        return self.status in {self.Status.QUEUED, self.Status.WORKING}
+
+
+class Message(models.Model):
+    class Role(models.TextChoices):
+        USER = "user"
+        ASSISTANT = "assistant"
+        TOOL = "tool"
+        SYSTEM = "system"
+
+    task = models.ForeignKey(Task, models.CASCADE, related_name="messages")
+    role = models.CharField(max_length=16, choices=Role.choices)
+    author = models.CharField(max_length=120, blank=True)
+    text = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"{self.role}: {self.text[:40]}"
+
+
+class AgentRun(TimeStampedModel):
+    class Status(models.TextChoices):
+        RUNNING = "running", "Attivo"
+        COMPLETED = "completed", "Finito"
+        FAILED = "failed", "Errore"
+        STOPPED = "stopped", "Fermato"
+
+    task = models.ForeignKey(Task, models.CASCADE, related_name="agent_runs")
+    call_id = models.CharField(max_length=120)
+    sdk_task_id = models.CharField(max_length=120, blank=True)
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True)
+    activity = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.RUNNING)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(fields=["task", "call_id"], name="unique_agent_call_per_task")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.status})"
+
+
+class Approval(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        ALLOWED = "allowed"
+        DENIED = "denied"
+        EXPIRED = "expired"
+
+    task = models.ForeignKey(Task, models.CASCADE, related_name="approvals")
+    tool = models.CharField(max_length=120)
+    payload = models.JSONField(default=dict)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"{self.tool} ({self.status})"
+
+
+class Comment(models.Model):
+    class State(models.TextChoices):
+        DRAFT = "draft", "Da inviare"
+        SENT = "sent", "Inviato"
+        RESOLVED = "resolved", "Risolto"
+
+    task = models.ForeignKey(Task, models.CASCADE, related_name="comments")
+    path = models.CharField(max_length=1024)
+    line = models.PositiveIntegerField()
+    side = models.CharField(max_length=3, choices=[("new", "new"), ("old", "old")], default="new")
+    line_text = models.TextField(blank=True)
+    body = models.TextField()
+    state = models.CharField(max_length=16, choices=State.choices, default=State.DRAFT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"{self.path}:{self.line}"
+
+
+class CheckRun(models.Model):
+    class Status(models.TextChoices):
+        RUNNING = "running", "In corso"
+        PASSED = "passed", "Superata"
+        FAILED = "failed", "Fallita"
+
+    task = models.ForeignKey(Task, models.CASCADE, related_name="check_runs")
+    position = models.PositiveSmallIntegerField(default=0)
+    command = models.TextField()
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.RUNNING)
+    output = models.TextField(blank=True)
+    exit_code = models.IntegerField(null=True)
+    seconds = models.FloatField(default=0)
+    tree = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        ordering = ["position"]
+
+    def __str__(self) -> str:
+        return f"{self.command} ({self.status})"

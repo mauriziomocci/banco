@@ -1,0 +1,115 @@
+"""Contract between the session manager and the engines."""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+INSTRUCTIONS = """\
+You are working inside Banco, a review workbench. Your working directory is a dedicated git \
+worktree on branch {branch}. Rules:
+- Work only inside this directory. Do not commit, push, switch branch or touch other worktrees: \
+the user reviews the diff and commits from Banco.
+- Tests, linters and type checks also run automatically when you finish. Run the relevant ones \
+yourself before finishing when you can.
+- Answer in the language the user writes in. Keep code, identifiers and commit messages in English.
+- If you changed files, end your final answer with a conventional commit message in a fenced block \
+whose language is `commit`: a `type(scope): summary` line, then a line starting with `CHANGE:` \
+that explains the change. Never mention AI tools or co-authors in it.
+"""
+
+
+@dataclass(frozen=True)
+class AgentSpec:
+    name: str
+    description: str
+    prompt: str
+    source: str = "banco"
+
+
+@dataclass(frozen=True)
+class Job:
+    """Everything an engine needs for one turn, detached from the database."""
+
+    task_id: int
+    prompt: str
+    worktree: str
+    project_path: str
+    branch: str
+    kind: str
+    base_url: str
+    api_key: str
+    model: str
+    context_tokens: int
+    permission_mode: str
+    session_id: str
+    instructions: str
+    team: list[AgentSpec] = field(default_factory=list)
+    history: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def system_prompt(self) -> str:
+        parts = [INSTRUCTIONS.format(branch=self.branch)]
+        if self.instructions:
+            parts.append(f"Project instructions:\n{self.instructions}")
+        if self.team:
+            names = ", ".join(agent.name for agent in self.team)
+            parts.append(
+                f"The user assembled this team of subagents: {names}. Coordinate them: delegate "
+                "each part to the best suited one, in parallel when the parts are independent, "
+                "and check their results before you finish."
+            )
+        return "\n\n".join(parts)
+
+
+@dataclass(frozen=True)
+class Decision:
+    allowed: bool
+    always: bool = False
+    message: str = ""
+    answers: dict[str, str] | None = None
+
+
+class Sink(Protocol):
+    """Where an engine reports progress. Implemented by the session manager."""
+
+    async def session(self, session_id: str) -> None: ...
+    async def history(self, history: list[dict[str, Any]]) -> None: ...
+    async def say(self, text: str, author: str = "") -> None: ...
+    async def activity(self, text: str, author: str = "", call_id: str = "") -> None: ...
+    async def agent_started(self, call_id: str, name: str, description: str) -> None: ...
+    async def agent_linked(self, call_id: str, sdk_task_id: str) -> None: ...
+    async def agent_finished(self, call_id: str, status: str) -> None: ...
+    async def ask(self, tool: str, payload: dict[str, Any]) -> Decision: ...
+
+
+class EngineError(Exception):
+    """The turn failed. The message is shown to the user."""
+
+
+class Engine(ABC):
+    @abstractmethod
+    async def run(self, job: Job, sink: Sink) -> str:
+        """Run one turn and return the final answer. Cancellation must stop all work."""
+
+    async def stop_agent(self, sdk_task_id: str) -> bool:
+        """Stop a single subagent, if this engine can."""
+        return False
+
+
+def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
+    """One readable line for a tool call."""
+    for key in (
+        "file_path",
+        "path",
+        "notebook_path",
+        "command",
+        "pattern",
+        "description",
+        "query",
+        "url",
+        "skill",
+    ):
+        if value := payload.get(key):
+            text = str(value).replace(f"{root}/", "") if root else str(value)
+            return f"{name}: {text.splitlines()[0][:240]}"
+    return name

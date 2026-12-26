@@ -1,0 +1,200 @@
+"""Files of a worktree, the links between modules, and go to definition."""
+
+import ast
+import posixpath
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import jedi
+
+from workbench.errors import WorkbenchError
+from workbench.services.git import git
+
+MAX_FILE_BYTES = 1_500_000
+SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
+SCRIPT_IMPORT = re.compile(
+    r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bimport\s+)["']([^"'\n]+)["']"""
+)
+JAVA_IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)\s*;", re.MULTILINE)
+
+
+def safe_path(root: str, relative: str) -> Path:
+    base = Path(root).resolve()
+    target = (base / relative).resolve()
+    if not target.is_relative_to(base) or ".git" in target.relative_to(base).parts:
+        raise WorkbenchError("Percorso fuori dal worktree.")
+    return target
+
+
+def list_files(root: str) -> list[str]:
+    raw = git(root, "ls-files", "-z", "-co", "--exclude-standard", "--deduplicate")
+    return sorted(path for path in raw.split("\0") if path and (Path(root) / path).is_file())
+
+
+def read_file(root: str, relative: str) -> str:
+    path = safe_path(root, relative)
+    if not path.is_file():
+        raise WorkbenchError("Il file non esiste.")
+    if path.stat().st_size > MAX_FILE_BYTES:
+        raise WorkbenchError("File troppo grande per l'editor.")
+    data = path.read_bytes()
+    if b"\0" in data[:8000]:
+        raise WorkbenchError("File binario: non si può mostrare.")
+    try:
+        return data.decode()
+    except UnicodeDecodeError as error:
+        raise WorkbenchError("Il file non è in UTF-8.") from error
+
+
+def write_file(root: str, relative: str, content: str, expected: str) -> None:
+    """Save only if nobody, agent included, changed the file since it was opened."""
+    path = safe_path(root, relative)
+    if read_file(root, relative) != expected:
+        raise WorkbenchError("Il file è cambiato nel frattempo: riaprilo prima di salvare.")
+    path.write_bytes(content.encode())
+
+
+# --- links -------------------------------------------------------------------
+def _python_links(source: str, path: str, files: frozenset[str]) -> list[tuple[int, str]]:
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return []
+    folder = posixpath.dirname(path)
+    parents = [""]
+    for part in folder.split("/") if folder else []:
+        parents.append(posixpath.join(parents[-1], part))
+    roots = [*parents, "src"]
+
+    def resolve(module: str, bases: list[str]) -> str | None:
+        stem = module.replace(".", "/")
+        for base in bases:
+            for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
+                full = posixpath.normpath(posixpath.join(base, candidate))
+                if full in files and full != path:
+                    return full
+        return None
+
+    links: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            links += [
+                (node.lineno, target)
+                for alias in node.names
+                if (target := resolve(alias.name, roots))
+            ]
+        elif isinstance(node, ast.ImportFrom):
+            bases = roots
+            if node.level:
+                base = folder
+                for _ in range(node.level - 1):
+                    base = posixpath.dirname(base)
+                bases = [base]
+            prefix = f"{node.module}." if node.module else ""
+            submodules = [resolve(prefix + alias.name, bases) for alias in node.names]
+            package = resolve(node.module, bases) if node.module else None
+            links += [(node.lineno, target) for target in submodules if target]
+            if package and not all(submodules):
+                links.append((node.lineno, package))
+    return links
+
+
+def _script_links(source: str, path: str, files: frozenset[str]) -> list[tuple[int, str]]:
+    links = []
+    for match in SCRIPT_IMPORT.finditer(source):
+        name = match[1]
+        if name.startswith("."):
+            bases = [posixpath.join(posixpath.dirname(path), name)]
+        elif name.startswith("@/"):
+            before = path.split("src/")[0] if "src/" in path else ""
+            bases = [f"{before}src/{name[2:]}"]
+        else:
+            continue
+        for base in map(posixpath.normpath, bases):
+            stem = re.sub(r"\.(js|jsx|mjs)$", "", base)
+            options = [base, *(f"{stem}{end}" for end in SCRIPT_SUFFIXES)]
+            options += [f"{base}/index{end}" for end in SCRIPT_SUFFIXES]
+            if target := next((item for item in options if item in files and item != path), None):
+                links.append((source.count("\n", 0, match.start(1)) + 1, target))
+    return links
+
+
+def _java_links(source: str, path: str, files: frozenset[str]) -> list[tuple[int, str]]:
+    links = []
+    for match in JAVA_IMPORT.finditer(source):
+        parts = match[1].split(".")
+        for size in (len(parts), len(parts) - 1):
+            tail = "/".join(parts[:size]) + ".java"
+            if target := next((f for f in files if f == tail or f.endswith(f"/{tail}")), None):
+                links.append((source.count("\n", 0, match.start(1)) + 1, target))
+                break
+    return links
+
+
+@lru_cache(maxsize=20_000)
+def _links(root: str, path: str, _stamp: int, files: frozenset[str]) -> tuple[tuple[int, str], ...]:
+    source = (Path(root) / path).read_text(errors="replace")
+    if path.endswith(".py"):
+        found = _python_links(source, path, files)
+    elif path.endswith(SCRIPT_SUFFIXES):
+        found = _script_links(source, path, files)
+    else:
+        found = _java_links(source, path, files)
+    return tuple(sorted(set(found)))
+
+
+def links(root: str, path: str) -> dict[str, Any]:
+    """What this module imports, line by line, and which modules import it."""
+    names = [name for name in list_files(root) if name.endswith((".py", ".java", *SCRIPT_SUFFIXES))]
+    files = frozenset(names)
+
+    def of(name: str) -> tuple[tuple[int, str], ...]:
+        target = Path(root) / name
+        size = target.stat().st_size
+        return _links(root, name, target.stat().st_mtime_ns, files) if size < 500_000 else ()
+
+    uses = [{"line": line, "path": target} for line, target in of(path)] if path in files else []
+    family = (
+        (".py",)
+        if path.endswith(".py")
+        else (".java",)
+        if path.endswith(".java")
+        else (SCRIPT_SUFFIXES)
+    )
+    used_by = [
+        name
+        for name in names
+        if name != path and name.endswith(family) and any(target == path for _, target in of(name))
+    ]
+    return {"uses": uses, "used_by": used_by if path in files else []}
+
+
+def definition(root: str, path: str, line: int, column: int) -> dict[str, Any] | None:
+    """Where the symbol under the cursor is defined, inside the worktree."""
+    base = Path(root).resolve()
+    source = read_file(root, path)
+    if path.endswith(".py"):
+        script = jedi.Script(source, path=base / path, project=jedi.Project(base))
+        try:
+            names = script.goto(line, column, follow_imports=True, follow_builtin_imports=False)
+        except (ValueError, RecursionError):
+            return None
+        for name in names:
+            if name.module_path and Path(name.module_path).is_relative_to(base):
+                target = str(Path(name.module_path).relative_to(base))
+                return {"path": target, "line": name.line or 1}
+        return None
+    text = source.splitlines()[line - 1] if 0 < line <= source.count("\n") + 1 else ""
+    word = next((m[0] for m in re.finditer(r"[\w$]+", text) if m.start() <= column <= m.end()), "")
+    if not word:
+        return None
+    keyword = r"\b(?:class|interface|enum|record|type|function\*?|const|let|var)\s+"
+    pattern = re.compile(keyword + re.escape(word) + r"(?![\w$])")
+    linked = [item["path"] for item in links(root, path)["uses"]]
+    for candidate in dict.fromkeys([path, *linked]):
+        for number, content in enumerate(read_file(root, candidate).splitlines(), 1):
+            if pattern.search(content):
+                return {"path": candidate, "line": number}
+    return None

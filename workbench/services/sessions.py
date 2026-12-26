@@ -1,0 +1,298 @@
+"""Agent sessions: queueing, approvals, persistence and recovery after a shutdown."""
+
+import asyncio
+import contextlib
+import logging
+import re
+from typing import Any
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+
+from workbench.errors import WorkbenchError
+from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Task
+from workbench.services import agents, vault
+from workbench.services.engines import engine_for
+from workbench.services.engines.base import Decision, Engine, EngineError, Job
+from workbench.services.runtime import hub, in_thread, runtime
+
+logger = logging.getLogger(__name__)
+COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
+ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
+RESUME = (
+    "The previous turn was interrupted because the machine or the server stopped. Check the "
+    "current state of the files, then finish this request:\n\n{prompt}"
+)
+
+
+def extract_commit(text: str) -> tuple[str, str]:
+    """Split an answer into what the user reads and the proposed commit message."""
+    match = COMMIT_BLOCK.search(text)
+    if not match:
+        return text, ""
+    message = re.sub(r"\n{3,}", "\n\n", ATTRIBUTION.sub("", match[1])).strip()
+    return COMMIT_BLOCK.sub("", text).strip(), message
+
+
+class TaskSink:
+    """Writes the progress of one task to the database and tells the browsers."""
+
+    def __init__(self, task_id: int, waiting: dict[int, asyncio.Future[Decision]]) -> None:
+        self.task_id = task_id
+        self._waiting = waiting
+
+    async def _write(self, operation: Any, *args: Any, **kwargs: Any) -> Any:
+        result = await in_thread(operation)(*args, **kwargs)
+        hub.task_changed(self.task_id)
+        return result
+
+    async def session(self, session_id: str) -> None:
+        await self._write(Task.objects.filter(pk=self.task_id).update, session_id=session_id)
+
+    async def history(self, history: list[dict[str, Any]]) -> None:
+        await self._write(Task.objects.filter(pk=self.task_id).update, history=history)
+
+    async def say(self, text: str, author: str = "") -> None:
+        visible, commit_message = extract_commit(text)
+        if commit_message and not author:
+            await self._write(
+                Task.objects.filter(pk=self.task_id).update, commit_message=commit_message
+            )
+        if visible:
+            role = Message.Role.SYSTEM if author == "Banco" else Message.Role.ASSISTANT
+            await self._write(
+                Message.objects.create,
+                task_id=self.task_id,
+                role=role,
+                author=author,
+                text=visible,
+            )
+
+    async def activity(self, text: str, author: str = "", call_id: str = "") -> None:
+        if call_id:
+            runs = AgentRun.objects.filter(task_id=self.task_id, call_id=call_id)
+            await self._write(runs.update, activity=text[:300])
+        else:
+            await self._write(
+                Message.objects.create,
+                task_id=self.task_id,
+                role=Message.Role.TOOL,
+                author=author,
+                text=text,
+            )
+
+    async def agent_started(self, call_id: str, name: str, description: str) -> None:
+        await self._write(
+            AgentRun.objects.update_or_create,
+            task_id=self.task_id,
+            call_id=call_id,
+            defaults={"name": name, "description": description, "status": "running"},
+        )
+
+    async def agent_linked(self, call_id: str, sdk_task_id: str) -> None:
+        runs = AgentRun.objects.filter(task_id=self.task_id, call_id=call_id)
+        await self._write(runs.update, sdk_task_id=sdk_task_id)
+
+    async def agent_finished(self, call_id: str, status: str) -> None:
+        runs = AgentRun.objects.filter(task_id=self.task_id, call_id=call_id, status="running")
+        await self._write(runs.update, status=status)
+
+    async def ask(self, tool: str, payload: dict[str, Any]) -> Decision:
+        approval = await self._write(
+            Approval.objects.create, task_id=self.task_id, tool=tool, payload=payload
+        )
+        future: asyncio.Future[Decision] = asyncio.get_running_loop().create_future()
+        self._waiting[approval.pk] = future
+        hub.publish({"type": "attention", "task": self.task_id})
+        try:
+            return await future
+        finally:
+            self._waiting.pop(approval.pk, None)
+
+
+class SessionManager:
+    def __init__(self) -> None:
+        self._runs: dict[int, asyncio.Task[None]] = {}
+        self._engines: dict[int, Engine] = {}
+        self._waiting: dict[int, asyncio.Future[Decision]] = {}
+        self._slots: asyncio.Semaphore | None = None
+
+    # --- called from request threads ---------------------------------------
+    def send(self, task: Task, text: str) -> None:
+        """Start a turn, or queue the message behind the one that is running."""
+        with transaction.atomic():
+            locked = Task.objects.select_for_update().get(pk=task.pk)
+            if locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
+                raise WorkbenchError("Aspetta la fine delle verifiche in corso.")
+            Message.objects.create(task=locked, role=Message.Role.USER, text=text)
+            locked.queue = [*locked.queue, text]
+            start = not locked.is_busy
+            if start:
+                locked.status, locked.error = Task.Status.QUEUED, ""
+            locked.save(update_fields=["queue", "status", "error", "updated_at"])
+        if start:
+            runtime.run(self._launch(task.pk))
+        hub.task_changed(task.pk)
+
+    def stop(self, task_id: int) -> None:
+        runtime.run(self._cancel(task_id))
+
+    def stop_agent(self, run: AgentRun) -> bool:
+        engine = self._engines.get(run.task_id)
+        return bool(engine and runtime.run(engine.stop_agent(run.sdk_task_id)))
+
+    def decide(self, approval: Approval, decision: Decision) -> None:
+        async def resolve() -> bool:
+            future = self._waiting.get(approval.pk)
+            if future is None or future.done():
+                return False
+            future.set_result(decision)
+            return True
+
+        if not runtime.run(resolve()):
+            Approval.objects.filter(pk=approval.pk).update(status=Approval.Status.EXPIRED)
+            hub.task_changed(approval.task_id)
+            raise WorkbenchError("Questa richiesta non è più attiva.")
+        status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
+        Approval.objects.filter(pk=approval.pk).update(status=status)
+        hub.task_changed(approval.task_id)
+
+    def recover(self) -> None:
+        """At startup: resume the turns that a shutdown interrupted."""
+        runtime.spawn(self._recover())
+
+    # --- background loop ----------------------------------------------------
+    async def _launch(self, task_id: int) -> None:
+        self._runs[task_id] = asyncio.create_task(self._run(task_id))
+
+    async def _cancel(self, task_id: int) -> None:
+        run = self._runs.get(task_id)
+        if run and not run.done():
+            run.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait_for(asyncio.shield(run), 20)
+        else:
+            await in_thread(self._close)(task_id, Task.Status.IDLE, "", True)
+
+    async def _recover(self) -> None:
+        def interrupted() -> list[int]:
+            Approval.objects.filter(status=Approval.Status.PENDING).update(
+                status=Approval.Status.EXPIRED
+            )
+            AgentRun.objects.filter(status=AgentRun.Status.RUNNING).update(
+                status=AgentRun.Status.STOPPED
+            )
+            CheckRun.objects.filter(Q(status=CheckRun.Status.RUNNING) | Q(tree="")).delete()
+            busy = Task.objects.filter(status__in=[Task.Status.WORKING, Task.Status.QUEUED])
+            if not settings.BANCO_AUTO_RESUME:
+                busy.update(status=Task.Status.IDLE, active_prompt="", queue=[])
+                return []
+            for task in busy.exclude(active_prompt=""):
+                task.queue = [RESUME.format(prompt=task.active_prompt), *task.queue]
+                task.active_prompt = ""
+                task.save(update_fields=["queue", "active_prompt"])
+                Message.objects.create(
+                    task=task,
+                    role=Message.Role.SYSTEM,
+                    author="Banco",
+                    text="Ripresa automatica dopo lo spegnimento.",
+                )
+            return list(busy.values_list("pk", flat=True))
+
+        try:
+            if task_ids := await in_thread(interrupted)():
+                await asyncio.sleep(settings.BANCO_RESUME_DELAY)
+            for task_id in task_ids:
+                await self._launch(task_id)
+        except Exception:
+            logger.exception("Recovery failed: run the migrations and restart")
+
+    def _next_job(self, task_id: int) -> Job | None:
+        """Take the next queued message and mark the task as working on it."""
+        with transaction.atomic():
+            task = Task.objects.select_related("project", "provider").get(pk=task_id)
+            if not task.queue:
+                task.status, task.active_prompt = Task.Status.IDLE, ""
+                task.save(update_fields=["status", "active_prompt", "updated_at"])
+                return None
+            prompt, *rest = task.queue
+            # A resumed turn may be interrupted again: keep the original request, not the wrapper.
+            original = prompt.removeprefix(RESUME.split("{prompt}", 1)[0])
+            task.status, task.active_prompt, task.queue = Task.Status.WORKING, original, rest
+            task.save(update_fields=["status", "active_prompt", "queue", "updated_at"])
+        chosen = set(task.team)
+        provider = task.provider
+        return Job(
+            task_id=task.pk,
+            prompt=prompt,
+            worktree=task.worktree,
+            project_path=task.project.path,
+            branch=task.branch,
+            kind=provider.kind,
+            base_url=provider.base_url,
+            api_key=vault.get(provider.pk),
+            model=task.model or provider.model,
+            context_tokens=provider.context_tokens,
+            permission_mode=task.permission_mode,
+            session_id=task.session_id,
+            instructions=task.project.instructions,
+            history=task.history,
+            team=[item for item in agents.available(task.project.path) if item.name in chosen],
+        )
+
+    @staticmethod
+    def _close(task_id: int, status: str, error: str, stopped: bool) -> None:
+        Approval.objects.filter(task_id=task_id, status=Approval.Status.PENDING).update(
+            status=Approval.Status.EXPIRED
+        )
+        AgentRun.objects.filter(task_id=task_id, status=AgentRun.Status.RUNNING).update(
+            status=AgentRun.Status.STOPPED if stopped else AgentRun.Status.COMPLETED
+        )
+        fields: dict[str, Any] = {"status": status, "error": error}
+        if status != Task.Status.WORKING:
+            fields["active_prompt"] = ""
+        if stopped:
+            fields["queue"] = []
+        Task.objects.filter(pk=task_id).update(**fields)
+        hub.task_changed(task_id)
+
+    async def _run(self, task_id: int) -> None:
+        from workbench.services import checks
+
+        close = in_thread(self._close)
+        if self._slots is None:
+            self._slots = asyncio.Semaphore(settings.BANCO_MAX_SESSIONS)
+        try:
+            async with self._slots:
+                while job := await in_thread(self._next_job)(task_id):
+                    hub.task_changed(task_id)
+                    engine = self._engines[task_id] = engine_for(job.kind)
+                    await engine.run(job, TaskSink(task_id, self._waiting))
+                    await close(task_id, Task.Status.WORKING, "", False)
+            hub.task_changed(task_id)
+            await checks.run_after_turn(task_id)
+        except asyncio.CancelledError:
+            await close(task_id, Task.Status.IDLE, "", True)
+        except EngineError as error:
+            await close(task_id, Task.Status.FAILED, str(error), True)
+        except Exception as error:
+            logger.exception("Task %s failed", task_id)
+            await close(task_id, Task.Status.FAILED, f"{type(error).__name__}: {error}", True)
+        finally:
+            self._engines.pop(task_id, None)
+            if self._runs.get(task_id) is asyncio.current_task():
+                self._runs.pop(task_id, None)
+
+
+def comments_prompt(comments: list[Comment]) -> str:
+    lines = ["Address these review comments on your changes:"]
+    for comment in comments:
+        where = f"{comment.path}:{comment.line}"
+        if comment.side == "old":
+            where += " (removed line)"
+        lines.append(f"\n- {where}\n  Code: `{comment.line_text.strip()}`\n  {comment.body}")
+    return "\n".join(lines)
+
+
+manager = SessionManager()

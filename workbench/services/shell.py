@@ -1,0 +1,110 @@
+"""Subprocess helpers shared by the services."""
+
+import asyncio
+import contextlib
+import os
+import signal
+import subprocess
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from workbench.errors import WorkbenchError
+
+PRIVATE_VARIABLES = {"BANCO_SECRET_KEY", "DJANGO_SETTINGS_MODULE", "VIRTUAL_ENV", "PYTHONHOME"}
+
+
+def project_env(project_path: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for project commands: the project's virtualenv first, Banco's secrets out."""
+    env = {key: value for key, value in os.environ.items() if key not in PRIVATE_VARIABLES}
+    own = os.environ.get("VIRTUAL_ENV")
+    paths = env.get("PATH", os.defpath).split(os.pathsep)
+    if own:
+        paths = [path for path in paths if path != f"{own}/bin"]
+    for name in (".venv", "venv"):
+        virtualenv = Path(project_path) / name
+        if (virtualenv / "bin").is_dir():
+            env["VIRTUAL_ENV"] = str(virtualenv)
+            paths.insert(0, str(virtualenv / "bin"))
+            break
+    env["PATH"] = os.pathsep.join(paths)
+    env["BANCO_PROJECT"] = project_path
+    return env | (extra or {})
+
+
+def capture(
+    args: Sequence[str],
+    cwd: str | Path,
+    *,
+    env: dict[str, str] | None = None,
+    timeout: float = 60,
+    stdin: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            args,
+            cwd=cwd,
+            env=env,
+            timeout=timeout,
+            input=stdin,
+            stdin=subprocess.DEVNULL if stdin is None else None,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except FileNotFoundError as error:
+        raise WorkbenchError(f"Comando o cartella non trovati: {error.filename}") from error
+    except subprocess.TimeoutExpired as error:
+        raise WorkbenchError(f"{args[0]} non ha risposto entro {timeout:.0f} secondi.") from error
+
+
+def kill_group(process: asyncio.subprocess.Process) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+async def stream(
+    command: str | Sequence[str],
+    cwd: str | Path,
+    env: dict[str, str],
+    on_output: Callable[[str], None] | None = None,
+    *,
+    timeout: float | None = None,
+    limit: int = 200_000,
+) -> tuple[int, str]:
+    """Run a command in its own process group. Returns exit code and the last output."""
+    options = {
+        "cwd": cwd,
+        "env": env,
+        "stdin": asyncio.subprocess.DEVNULL,
+        "stdout": asyncio.subprocess.PIPE,
+        "stderr": asyncio.subprocess.STDOUT,
+        "start_new_session": True,
+    }
+    if isinstance(command, str):
+        process = await asyncio.create_subprocess_shell(command, **options)
+    else:
+        process = await asyncio.create_subprocess_exec(*command, **options)
+    chunks = ""
+
+    async def pump() -> None:
+        nonlocal chunks
+        assert process.stdout is not None
+        while data := await process.stdout.read(8192):
+            text = data.decode(errors="replace")
+            chunks = (chunks + text)[-limit:]
+            if on_output:
+                on_output(text)
+        await process.wait()
+
+    try:
+        await asyncio.wait_for(pump(), timeout)
+    except TimeoutError:
+        kill_group(process)
+        await process.wait()
+        return 124, chunks + f"\nInterrotto dopo {timeout:.0f} secondi."
+    except asyncio.CancelledError:
+        kill_group(process)
+        await process.wait()
+        raise
+    return process.returncode or 0, chunks

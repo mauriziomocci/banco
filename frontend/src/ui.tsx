@@ -1,0 +1,88 @@
+import { type ReactNode, createContext, useContext, useEffect, useRef, useState } from "react";
+
+export const Notice = createContext<(text: string, bad?: boolean) => void>(() => {});
+
+/** Run an action once at a time and report its failure in the notice bar. */
+export function useAction() {
+  const notify = useContext(Notice);
+  const [busy, setBusy] = useState(false);
+  const run = async (action: () => Promise<unknown>, done?: string) => {
+    if (busy) return false;
+    setBusy(true);
+    try {
+      await action();
+      notify(done ?? "");
+      return true;
+    } catch (error) {
+      notify((error as Error).message, true);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, run };
+}
+
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return (
+    <dialog ref={ref} onClose={onClose} aria-label={title}>
+      <header><h2>{title}</h2><button onClick={onClose}>Chiudi</button></header>
+      {children}
+    </dialog>
+  );
+}
+
+export function Confirm({ title, text, action, onYes, onClose }: {
+  title: string; text: string; action: string; onYes: () => void; onClose: () => void;
+}) {
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <p>{text}</p>
+      <div className="row"><button className="danger" onClick={onYes}>{action}</button></div>
+    </Dialog>
+  );
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return <label className="field"><b>{label}</b>{children}{hint && <small>{hint}</small>}</label>;
+}
+
+function inline(text: string): ReactNode[] {
+  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part, index) => {
+    if (part.startsWith("`") && part.length > 2) return <code key={index}>{part.slice(1, -1)}</code>;
+    if (part.startsWith("**") && part.length > 4) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    return part;
+  });
+}
+
+/** The small part of Markdown that answers use. Everything stays text: no HTML is injected. */
+export function Rich({ text }: { text: string }) {
+  const blocks: ReactNode[] = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) {
+      const start = ++i;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) i++;
+      blocks.push(<pre key={start}>{lines.slice(start, i).join("\n")}</pre>);
+    } else if (/^\s*([-*]|\d+\.)\s/.test(line)) {
+      const start = i;
+      while (i + 1 < lines.length && /^\s*([-*]|\d+\.)\s/.test(lines[i + 1])) i++;
+      const items = lines.slice(start, i + 1);
+      const List = /^\s*\d/.test(line) ? "ol" : "ul";
+      blocks.push(
+        <List key={start}>
+          {items.map((item, n) => <li key={n}>{inline(item.replace(/^\s*([-*]|\d+\.)\s/, ""))}</li>)}
+        </List>);
+    } else if (/^#{1,6}\s/.test(line)) {
+      blocks.push(<p key={i}><strong>{inline(line.replace(/^#+\s/, ""))}</strong></p>);
+    } else if (line.trim()) {
+      const start = i;
+      while (i + 1 < lines.length && lines[i + 1].trim() && !/^\s*(```|[-*]\s|\d+\.\s|#{1,6}\s)/.test(lines[i + 1])) i++;
+      blocks.push(<p key={start}>{inline(lines.slice(start, i + 1).join("\n"))}</p>);
+    }
+  }
+  return <div className="rich">{blocks}</div>;
+}

@@ -1,0 +1,161 @@
+"""Turns through the real Agent SDK, with a scripted CLI on the other side."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import wait_for
+from workbench.models import Approval, Message, Provider, Task
+from workbench.services import vault
+from workbench.services.sessions import RESUME, extract_commit, manager
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def settled(task: Task, status: str = "idle") -> Task:
+    def check() -> bool:
+        task.refresh_from_db()
+        running = task.check_runs.filter(tree="").exists()
+        return task.status == status and not running and task.pk not in manager._runs
+
+    try:
+        wait_for(check)
+    except AssertionError:
+        runs = list(task.check_runs.values())
+        raise AssertionError(f"{task.status} {task.error} {runs}") from None
+    return task
+
+
+def test_turn_edits_files_runs_checks_and_proposes_a_commit(api, task, fake_claude) -> None:
+    manager.send(task, "Fix the bug")
+    settled(task)
+    assert task.session_id == "11111111-2222-4333-8444-555555555555"
+    assert task.commit_message == (
+        "fix(shop): reject used tickets\nCHANGE: Return False when the ticket was already used."
+    )
+    assert task.messages.last().text == "Fixed."
+    run = task.agent_runs.get()
+    assert (run.name, run.status, run.activity) == ("tester", "completed", "Bash")
+    assert task.messages.filter(role="tool", text="Edit: shop/services.py").exists()
+    gate = api.get(f"/api/tasks/{task.pk}/").json()["gate"]
+    assert gate["checks"] == {"state": "passed", "failed": 0, "total": 1}
+    assert gate["ready"]
+
+
+def test_second_turn_resumes_the_same_session(task, fake_claude: Path) -> None:
+    manager.send(task, "Fix the bug")
+    settled(task)
+    manager.send(task, "Again")
+    settled(task)
+    first, second = map(json.loads, fake_claude.read_text().splitlines())
+    assert not any(item.startswith("--resume") for item in first["args"])
+    assert f"--resume={task.session_id}" in second["args"]
+    assert first["cwd"] == task.worktree
+
+
+def test_message_sent_during_a_turn_waits_its_turn(api, task, fake_claude) -> None:
+    manager.send(task, "run a command")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    manager.send(task, "Fix the bug")
+    task.refresh_from_db()
+    assert task.queue == ["Fix the bug"]
+    api.post(f"/api/approvals/{approval.pk}/", {"allow": True}, format="json")
+    settled(task)
+    assert task.commit_message
+
+
+@pytest.mark.parametrize(("allow", "expected"), [(True, "allowed"), (False, "denied")])
+def test_commands_wait_for_the_user(api, task, fake_claude, allow, expected) -> None:
+    manager.send(task, "run a command")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    assert approval.payload == {"command": "make deploy"}
+    url = f"/api/approvals/{approval.pk}/"
+    assert api.post(url, {"allow": allow}, format="json").status_code == 204
+    settled(task)
+    approval.refresh_from_db()
+    assert approval.status == expected
+    assert api.post(url, {"allow": True}, format="json").status_code == 404
+
+
+def test_questions_return_the_chosen_answers(api, task, fake_claude) -> None:
+    manager.send(task, "ask a question")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    body = {"allow": True, "answers": {"Which code?": "409"}}
+    api.post(f"/api/approvals/{approval.pk}/", body, format="json")
+    settled(task)
+    assert Message.objects.filter(text='{"Which code?": "409"}').exists()
+
+
+def test_stop_interrupts_and_leaves_the_task_usable(task, fake_claude) -> None:
+    manager.send(task, "slow job")
+    wait_for(lambda: task.messages.filter(text="Working").exists())
+    manager.stop(task.pk)
+    settled(task)
+    manager.send(task, "Fix the bug")
+    settled(task)
+    assert task.commit_message
+
+
+def test_missing_login_explains_what_to_do(task, fake_claude) -> None:
+    manager.send(task, "not-logged-in")
+    settled(task, "failed")
+    assert "./banco login" in task.error
+
+
+def test_lost_session_starts_a_new_one(make_task, fake_claude) -> None:
+    task = make_task(session_id="gone")
+    manager.send(task, "Fix the bug")
+    settled(task)
+    assert task.session_id != "gone"
+
+
+def test_recovery_resumes_an_interrupted_turn(make_task, fake_claude: Path) -> None:
+    task = make_task(status="working", active_prompt="Fix the bug", session_id="old-session")
+    Approval.objects.create(task=task, tool="Bash", payload={})
+    manager.recover()
+    settled(task)
+    assert Approval.objects.get().status == "expired"
+    assert "--resume=old-session" in json.loads(fake_claude.read_text())["args"]
+    assert task.messages.filter(text__contains="Ripresa automatica").exists()
+    assert task.commit_message
+
+
+def test_resumed_prompt_is_not_wrapped_twice(make_task) -> None:
+    task = make_task(status="queued", queue=[RESUME.format(prompt="Fix it")])
+    job = manager._next_job(task.pk)
+    task.refresh_from_db()
+    assert job and job.prompt.startswith("The previous turn")
+    assert task.active_prompt == "Fix it"
+
+
+def test_custom_endpoint_never_receives_the_subscription_login(make_task, fake_claude) -> None:
+    local = Provider.objects.create(
+        name="Local", kind="anthropic_compatible", base_url="http://localhost:1234/v1", model="qwen"
+    )
+    task = make_task(provider=local)
+    manager.send(task, "Fix the bug")
+    settled(task)
+    assert json.loads(fake_claude.read_text())["env"] == {
+        "ANTHROPIC_BASE_URL": "http://localhost:1234",
+        "ANTHROPIC_AUTH_TOKEN": "local",
+    }
+
+
+def test_api_key_goes_only_to_the_api_provider(make_task, subscription, fake_claude) -> None:
+    cloud = Provider.objects.create(name="API", kind="anthropic")
+    vault.put(cloud.pk, "sk-test")
+    task = make_task(provider=cloud)
+    manager.send(task, "Fix the bug")
+    settled(task)
+    task.provider = subscription
+    task.save()
+    manager.send(task, "Again")
+    settled(task)
+    first, second = map(json.loads, fake_claude.read_text().splitlines())
+    assert first["env"] == {"ANTHROPIC_API_KEY": "sk-test"}
+    assert second["env"] == {}
+
+
+def test_extract_commit_without_block() -> None:
+    assert extract_commit("Just text") == ("Just text", "")

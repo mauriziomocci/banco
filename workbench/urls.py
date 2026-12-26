@@ -1,0 +1,16 @@
+from django.urls import include, path
+from rest_framework.routers import SimpleRouter
+
+from workbench import views
+
+router = SimpleRouter()
+router.register("providers", views.ProviderViewSet)
+router.register("projects", views.ProjectViewSet)
+router.register("tasks", views.TaskViewSet)
+
+urlpatterns = [
+    path("auth/", views.AuthView.as_view(), name="auth"),
+    path("system/", views.SystemView.as_view(), name="system"),
+    path("approvals/<int:pk>/", views.ApprovalView.as_view(), name="approval"),
+    path("", include(router.urls)),
+]

@@ -1,0 +1,30 @@
+# Banco on a server: sessions keep running when your computer is off.
+services:
+  banco:
+    build: .
+    restart: unless-stopped
+    init: false
+    ports:
+      # Local only. Reach it through an SSH tunnel, a VPN or an HTTPS proxy, never directly.
+      - "127.0.0.1:8765:8765"
+    environment:
+      BANCO_USER: ${BANCO_USER:?set BANCO_USER in .env}
+      BANCO_PASSWORD: ${BANCO_PASSWORD:?set BANCO_PASSWORD in .env}
+      BANCO_ALLOWED_HOSTS: ${BANCO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      BANCO_TRUSTED_ORIGINS: ${BANCO_TRUSTED_ORIGINS:-}
+      BANCO_HTTPS: ${BANCO_HTTPS:-false}
+      BANCO_MAX_SESSIONS: ${BANCO_MAX_SESSIONS:-4}
+      # From `claude setup-token`, to use your own Claude plan on this server.
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      GIT_AUTHOR_NAME: ${GIT_NAME:-}
+      GIT_AUTHOR_EMAIL: ${GIT_EMAIL:-}
+      GIT_COMMITTER_NAME: ${GIT_NAME:-}
+      GIT_COMMITTER_EMAIL: ${GIT_EMAIL:-}
+    volumes:
+      - data:/data
+      - ${PROJECTS_DIR:-./projects}:/projects
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  data:

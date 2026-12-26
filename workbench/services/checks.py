@@ -1,0 +1,151 @@
+"""Project checks: detection, execution, and whether a result still matches the code."""
+
+import json
+import re
+import time
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from django.conf import settings
+from django.db import transaction
+
+from workbench.errors import WorkbenchError
+from workbench.models import CheckRun, Project, Task
+from workbench.services import git
+from workbench.services.runtime import hub, in_thread, runtime
+from workbench.services.shell import project_env, stream
+
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def detect(root: str) -> list[str]:
+    """Commands that match the tools this project already uses."""
+    folder = Path(root)
+    found: list[str] = []
+
+    def text(*names: str) -> str:
+        return "\n".join(
+            (folder / name).read_text(errors="replace")
+            for name in names
+            if (folder / name).is_file()
+        )
+
+    try:
+        tools = tomllib.loads(text("pyproject.toml")).get("tool", {})
+    except tomllib.TOMLDecodeError:
+        tools = {}
+    requirements = [path.name for path in folder.glob("requirements*.txt")]
+    declared = text("pyproject.toml", "setup.cfg", *requirements).lower()
+    if "ruff" in tools or (folder / "ruff.toml").exists():
+        found.append("ruff check .")
+    if "mypy" in tools or (folder / "mypy.ini").exists():
+        found.append("mypy .")
+    if (folder / "manage.py").exists():
+        found.append("python manage.py makemigrations --check --dry-run")
+    if "pytest" in tools or (folder / "pytest.ini").exists() or "pytest" in declared:
+        found.append("python -m pytest -q")
+    elif (folder / "manage.py").exists():
+        found.append("python manage.py test")
+    if (folder / "package.json").exists():
+        try:
+            scripts = json.loads(text("package.json")).get("scripts", {})
+        except json.JSONDecodeError:
+            scripts = {}
+        for name in ("lint", "typecheck", "test", "build"):
+            if name in scripts and "no test specified" not in scripts[name]:
+                found.append(f"CI=1 npm run --silent {name}")
+    if (folder / "pom.xml").exists():
+        found.append("./mvnw -q test" if (folder / "mvnw").exists() else "mvn -q test")
+    elif (folder / "gradlew").exists():
+        found.append("./gradlew test")
+    return found
+
+
+def detect_debug_command(root: str) -> str:
+    if (Path(root) / "manage.py").exists():
+        return "manage.py runserver --noreload 127.0.0.1:8001"
+    return "-m pytest -q"
+
+
+def start(task: Task) -> None:
+    commands = task.project.checks
+    if not commands:
+        raise WorkbenchError("Il progetto non ha verifiche: aggiungile nelle impostazioni.")
+    with transaction.atomic():
+        locked = Task.objects.select_for_update().get(pk=task.pk)
+        if locked.is_busy or locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
+            raise WorkbenchError("Il task è già al lavoro.")
+        locked.check_runs.all().delete()
+        runs = [
+            CheckRun.objects.create(task=locked, position=position, command=command)
+            for position, command in enumerate(commands)
+        ]
+    hub.task_changed(task.pk)
+    runtime.spawn(_execute(task, task.project, [run.pk for run in runs]))
+
+
+async def run_after_turn(task_id: int) -> None:
+    """Run the checks when the agent changed something and the project wants it."""
+
+    def begin() -> None:
+        task = Task.objects.select_related("project").get(pk=task_id)
+        tree = git.snapshot(task)
+        if not (task.project.auto_checks and task.project.checks) or tree == git.head(task)[1]:
+            return
+        if summary(task, tree)["state"] != "passed":
+            start(task)
+
+    await in_thread(begin)()
+
+
+async def _execute(task: Task, project: Project, run_ids: list[int]) -> None:
+    env = project_env(project.path, {"PYTHONUNBUFFERED": "1", "NO_COLOR": "1"})
+    save = in_thread(lambda pk, **values: CheckRun.objects.filter(pk=pk).update(**values))
+    commands = await in_thread(
+        lambda: dict(CheckRun.objects.filter(pk__in=run_ids).values_list("pk", "command"))
+    )()
+    for pk in run_ids:
+        started = time.monotonic()
+        try:
+            code, output = await stream(
+                commands[pk], task.worktree, env, timeout=settings.BANCO_CHECK_TIMEOUT
+            )
+        except OSError as error:
+            code, output = 126, str(error)
+        await save(
+            pk,
+            exit_code=code,
+            output=ANSI.sub("", output)[-60_000:],
+            status=CheckRun.Status.PASSED if code == 0 else CheckRun.Status.FAILED,
+            seconds=round(time.monotonic() - started, 2),
+        )
+        hub.task_changed(task.pk)
+    # The snapshot comes last, so files that the checks themselves write do not void the result.
+    tree = await in_thread(git.snapshot)(task)
+    await in_thread(CheckRun.objects.filter(pk__in=run_ids).update)(tree=tree)
+    hub.task_changed(task.pk)
+
+
+def summary(task: Task, tree: str) -> dict[str, Any]:
+    runs = list(task.check_runs.all())
+    failed = sum(run.status == CheckRun.Status.FAILED for run in runs)
+    if not task.project.checks:
+        state = "none"
+    elif not runs:
+        state = "missing"
+    elif any(run.status == CheckRun.Status.RUNNING or not run.tree for run in runs):
+        state = "running"
+    elif any(run.tree != tree for run in runs):
+        state = "stale"
+    else:
+        state = "failed" if failed else "passed"
+    return {"state": state, "failed": failed, "total": len(runs)}
+
+
+def failure_prompt(run: CheckRun) -> str:
+    return (
+        f"This check fails:\n\n$ {run.command}\n(exit code {run.exit_code})\n\n"
+        f"{run.output[-8000:]}\n\nFind the root cause and fix it in the code. Do not weaken, skip "
+        "or delete the check to make it pass."
+    )

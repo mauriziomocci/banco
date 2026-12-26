@@ -1,0 +1,271 @@
+from typing import Any
+from uuid import uuid4
+
+from rest_framework import serializers
+
+from workbench.errors import WorkbenchError
+from workbench.models import (
+    AgentRun,
+    Approval,
+    CheckRun,
+    Comment,
+    Message,
+    Project,
+    Provider,
+    Task,
+)
+from workbench.services import checks, git, vault
+
+
+class ProviderSerializer(serializers.ModelSerializer):
+    api_key = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    has_key = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Provider
+        fields = [
+            "id",
+            "name",
+            "kind",
+            "base_url",
+            "model",
+            "context_tokens",
+            "is_default",
+            "api_key",
+            "has_key",
+        ]
+
+    def get_has_key(self, provider: Provider) -> bool:
+        return bool(vault.get(provider.pk))
+
+    def validate(self, data: dict[str, Any]) -> dict[str, Any]:
+        def value(name: str) -> Any:
+            return data.get(name, getattr(self.instance, name, ""))
+
+        if value("kind") in {Provider.Kind.OPENAI, Provider.Kind.ANTHROPIC_COMPATIBLE}:
+            if not value("base_url"):
+                raise serializers.ValidationError({"base_url": "Serve l'indirizzo dell'API."})
+        return data
+
+    def save(self, **kwargs: Any) -> Provider:
+        key = self.validated_data.pop("api_key", None)
+        moved = self.instance and self.instance.base_url != self.validated_data.get(
+            "base_url", self.instance.base_url
+        )
+        provider = super().save(**kwargs)
+        if key or moved:
+            # A stored key must never follow the provider to a different server.
+            vault.put(provider.pk, key or "")
+        if provider.is_default:
+            Provider.objects.exclude(pk=provider.pk).update(is_default=False)
+        return provider
+
+
+class ProjectSerializer(serializers.ModelSerializer):
+    name = serializers.CharField(max_length=120, required=False, allow_blank=True)
+    checks = serializers.ListField(child=serializers.CharField(max_length=2000), required=False)
+
+    class Meta:
+        model = Project
+        fields = [
+            "id",
+            "name",
+            "path",
+            "base_branch",
+            "checks",
+            "auto_checks",
+            "instructions",
+            "setup_command",
+            "debug_command",
+            "debug_attach",
+            "debug_remote_root",
+        ]
+        extra_kwargs = {"base_branch": {"required": False}, "path": {"validators": []}}
+
+    def validate_base_branch(self, value: str) -> str:
+        if value.startswith("-"):
+            raise serializers.ValidationError("Branch non valido.")
+        if self.instance:
+            git.git(self.instance.path, "rev-parse", "--verify", f"{value}^{{commit}}")
+        return value
+
+    def create(self, data: dict[str, Any]) -> Project:
+        root, branch = git.inspect_repository(data["path"])
+        if Project.objects.filter(path=root).exists():
+            raise serializers.ValidationError({"path": "Questo repository è già presente."})
+        return Project.objects.create(
+            name=data.get("name") or root.rstrip("/").rsplit("/", 1)[-1],
+            path=root,
+            base_branch=branch,
+            checks=checks.detect(root),
+            debug_command=checks.detect_debug_command(root),
+        )
+
+    def update(self, project: Project, data: dict[str, Any]) -> Project:
+        data.pop("path", None)
+        if "checks" in data:
+            data["checks"] = [item.strip() for item in data["checks"] if item.strip()]
+        return super().update(project, data)
+
+
+class MessageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Message
+        fields = ["id", "role", "author", "text", "created_at"]
+
+
+class AgentRunSerializer(serializers.ModelSerializer):
+    can_stop = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AgentRun
+        fields = ["id", "name", "description", "activity", "status", "can_stop"]
+
+    def get_can_stop(self, run: AgentRun) -> bool:
+        return run.status == AgentRun.Status.RUNNING and bool(run.sdk_task_id)
+
+
+class ApprovalSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Approval
+        fields = ["id", "tool", "payload", "status"]
+
+
+class CommentSerializer(serializers.ModelSerializer):
+    # Indentation matters: the page finds the commented line by its exact text.
+    line_text = serializers.CharField(trim_whitespace=False, allow_blank=True, default="")
+
+    class Meta:
+        model = Comment
+        fields = ["id", "path", "line", "side", "line_text", "body", "state"]
+        read_only_fields = ["state"]
+
+
+class CheckRunSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CheckRun
+        fields = ["id", "command", "status", "output", "exit_code", "seconds"]
+
+
+class TaskListSerializer(serializers.ModelSerializer):
+    state = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Task
+        fields = ["id", "project", "title", "state"]
+
+    def get_state(self, task: Task) -> str:
+        if task.approvals.filter(status=Approval.Status.PENDING).exists():
+            return "approval"
+        if task.status != Task.Status.IDLE:
+            return task.status
+        runs = list(task.check_runs.values_list("status", flat=True))
+        if CheckRun.Status.RUNNING in runs:
+            return "checking"
+        try:
+            dirty = bool(git.git(task.worktree, "status", "--porcelain").strip())
+        except WorkbenchError:
+            return "missing"
+        if not dirty:
+            return "committed" if task.commit_sha else "empty"
+        if CheckRun.Status.FAILED in runs:
+            return "checks_failed"
+        if task.comments.exclude(state=Comment.State.RESOLVED).exists():
+            return "comments"
+        return "review"
+
+
+class TaskCreateSerializer(serializers.ModelSerializer):
+    prompt = serializers.CharField(max_length=100_000)
+
+    class Meta:
+        model = Task
+        fields = ["project", "provider", "model", "permission_mode", "team", "prompt"]
+
+    def create(self, data: dict[str, Any]) -> Task:
+        prompt = data.pop("prompt").strip()
+        first_line = prompt.splitlines()[0]
+        title = first_line if len(first_line) <= 90 else f"{first_line[:87]}..."
+        location = git.create_worktree(data["project"], title, uuid4().hex[:5])
+        return Task.objects.create(title=title, **data, **location)
+
+
+class TaskDetailSerializer(serializers.ModelSerializer):
+    messages = serializers.SerializerMethodField()
+    agents = AgentRunSerializer(source="agent_runs", many=True)
+    approvals = serializers.SerializerMethodField()
+    comments = CommentSerializer(many=True)
+    checks = CheckRunSerializer(source="check_runs", many=True)
+    gate = serializers.SerializerMethodField()
+    queued = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Task
+        fields = [
+            "id",
+            "project",
+            "provider",
+            "model",
+            "title",
+            "branch",
+            "worktree",
+            "status",
+            "error",
+            "permission_mode",
+            "team",
+            "commit_message",
+            "commit_sha",
+            "pushed_sha",
+            "breakpoints",
+            "messages",
+            "agents",
+            "approvals",
+            "comments",
+            "checks",
+            "gate",
+            "queued",
+        ]
+        read_only_fields = [
+            field
+            for field in fields
+            if field
+            not in {"title", "provider", "model", "permission_mode", "team", "commit_message"}
+        ]
+
+    def get_queued(self, task: Task) -> int:
+        return len(task.queue)
+
+    def get_messages(self, task: Task) -> list[dict[str, Any]]:
+        recent = list(task.messages.order_by("-id")[:500])[::-1]
+        return MessageSerializer(recent, many=True).data
+
+    def get_approvals(self, task: Task) -> list[dict[str, Any]]:
+        pending = task.approvals.filter(status=Approval.Status.PENDING)
+        return ApprovalSerializer(pending, many=True).data
+
+    def get_gate(self, task: Task) -> dict[str, Any]:
+        return gate(task)
+
+
+def gate(task: Task) -> dict[str, Any]:
+    """The conditions for a commit. The server enforces them; the page only shows them."""
+    tree = git.snapshot(task)
+    commit, committed_tree = git.head(task)
+    result = checks.summary(task, tree)
+    open_comments = task.comments.exclude(state=Comment.State.RESOLVED).count()
+    changed = tree != committed_tree
+    return {
+        "checks": result,
+        "open_comments": open_comments,
+        "changed": changed,
+        "tree": tree,
+        "committed": not changed and commit != task.base_commit,
+        "can_undo": not changed and commit == task.commit_sha and commit != task.pushed_sha,
+        "can_push": not changed and commit != task.base_commit and commit != task.pushed_sha,
+        "ready": (
+            changed
+            and not task.is_busy
+            and not open_comments
+            and result["state"] in {"passed", "none"}
+        ),
+    }

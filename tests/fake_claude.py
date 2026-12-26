@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Speaks the Agent SDK's stdio protocol like the Claude Code CLI, following a script.
+
+The prompt picks the behaviour, so tests exercise the real SDK without a model.
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+SESSION = "11111111-2222-4333-8444-555555555555"
+FIXED = """\
+from shop.models import Ticket
+
+
+def validate(ticket: Ticket) -> bool:
+    if ticket.used:
+        return False
+    ticket.used = True
+    return True
+"""
+
+
+def emit(**message):
+    print(json.dumps({"session_id": SESSION, "uuid": "u", **message}), flush=True)
+
+
+def assistant(*content, parent=None):
+    emit(
+        type="assistant",
+        parent_tool_use_id=parent,
+        message={"role": "assistant", "model": "fake", "content": list(content)},
+    )
+
+
+def result(text, error=False):
+    emit(
+        type="result",
+        subtype="success",
+        is_error=error,
+        result=text,
+        duration_ms=1,
+        duration_api_ms=1,
+        num_turns=1,
+        total_cost_usd=0,
+        usage={},
+    )
+
+
+def ask(tool, payload):
+    print(
+        json.dumps(
+            {
+                "type": "control_request",
+                "request_id": "p1",
+                "request": {
+                    "subtype": "can_use_tool",
+                    "tool_name": tool,
+                    "input": payload,
+                    "permission_suggestions": [],
+                    "tool_use_id": "t9",
+                },
+            }
+        ),
+        flush=True,
+    )
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message.get("type") == "control_response":
+            return message["response"]["response"]
+    raise SystemExit
+
+
+def system(subtype, **fields):
+    emit(type="system", subtype=subtype, **fields)
+
+
+def turn(prompt):
+    system("init", cwd=os.getcwd(), tools=[], model="fake", agents=[], claude_code_version="9.9.9")
+    if "not-logged-in" in prompt:
+        result("Not logged in · Please run /login", error=True)
+    elif "slow" in prompt:
+        assistant({"type": "text", "text": "Working"})
+        time.sleep(60)
+    elif "command" in prompt:
+        answer = ask("Bash", {"command": "make deploy"})
+        result(f"Decision: {answer['behavior']}")
+    elif "question" in prompt:
+        question = {
+            "question": "Which code?",
+            "header": "Code",
+            "multiSelect": False,
+            "options": [{"label": "409"}, {"label": "422"}],
+        }
+        answer = ask("AskUserQuestion", {"questions": [question]})
+        assistant({"type": "text", "text": json.dumps(answer["updatedInput"]["answers"])})
+        result("ok")
+    else:
+        assistant(
+            {
+                "type": "tool_use",
+                "id": "a1",
+                "name": "Agent",
+                "input": {
+                    "subagent_type": "tester",
+                    "description": "Reproduce the bug",
+                    "prompt": "x",
+                },
+            }
+        )
+        system(
+            "task_started",
+            task_id="k1",
+            tool_use_id="a1",
+            description="Reproduce",
+            task_type="local_agent",
+        )
+        system(
+            "task_progress",
+            task_id="k1",
+            tool_use_id="a1",
+            description="Reproduce",
+            last_tool_name="Bash",
+            usage={"total_tokens": 1, "tool_uses": 1, "duration_ms": 1},
+        )
+        system(
+            "task_notification",
+            task_id="k1",
+            tool_use_id="a1",
+            status="completed",
+            output_file="",
+            summary="done",
+        )
+        path = Path("shop/services.py").resolve()
+        assistant(
+            {"type": "tool_use", "id": "e1", "name": "Edit", "input": {"file_path": str(path)}}
+        )
+        path.write_text(FIXED)
+        final = (
+            "Fixed.\n\n```commit\nfix(shop): reject used tickets\n"
+            "CHANGE: Return False when the ticket was already used.\n\n"
+            "Co-Authored-By: Claude <x@example.com>\n```"
+        )
+        assistant({"type": "text", "text": final})
+        result(final)
+
+
+def main():
+    arguments = sys.argv[1:]
+    if arguments[:1] == ["-v"] or "--version" in arguments:
+        print("9.9.9 (Claude Code)")
+        return
+    if arguments[:2] == ["auth", "status"]:
+        print(json.dumps({"loggedIn": True, "subscriptionType": "max"}))
+        return
+    keys = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
+    if log := os.environ.get("FAKE_CLAUDE_LOG"):
+        entry = {
+            "args": arguments,
+            "cwd": os.getcwd(),
+            "env": {key: os.environ[key] for key in keys if key in os.environ},
+        }
+        with open(log, "a") as handle:
+            handle.write(json.dumps(entry) + "\n")
+    if "--resume=gone" in arguments:
+        print("No conversation found with session ID: gone", file=sys.stderr)
+        raise SystemExit(1)
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message.get("type") == "control_request":
+            print(
+                json.dumps(
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "subtype": "success",
+                            "request_id": message["request_id"],
+                            "response": {},
+                        },
+                    }
+                ),
+                flush=True,
+            )
+        elif message.get("type") == "user":
+            content = message["message"]["content"]
+            turn(content if isinstance(content, str) else json.dumps(content))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,213 @@
+"""Module links, the real debugger, the terminal and the socket."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from asgiref.sync import sync_to_async
+from channels.testing import WebsocketCommunicator
+
+from tests.conftest import wait_for
+from workbench.consumers import WorkbenchConsumer
+from workbench.models import Project
+from workbench.services import modules
+from workbench.services.debug import debugger
+from workbench.services.shell import project_env
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def write(root: str, files: dict[str, str]) -> None:
+    for name, content in files.items():
+        path = Path(root, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+
+def test_python_links_both_ways(task) -> None:
+    write(
+        task.worktree,
+        {
+            "shop/api/__init__.py": "",
+            "shop/api/views.py": "from ..services import validate\nfrom .. import models\n",
+        },
+    )
+    assert modules.links(task.worktree, "shop/api/views.py")["uses"] == [
+        {"line": 1, "path": "shop/services.py"},
+        {"line": 2, "path": "shop/models.py"},
+    ]
+    assert modules.links(task.worktree, "shop/services.py")["used_by"] == [
+        "shop/api/views.py",
+        "tests/test_services.py",
+    ]
+
+
+def test_script_and_java_links(task) -> None:
+    write(
+        task.worktree,
+        {
+            "web/src/App.tsx": 'import { Button } from "./ui";\nimport api from "@/api.js";\n'
+            'import React from "react";\n<Button />\n',
+            "web/src/ui/index.ts": "export function Button() {}\n",
+            "web/src/api.ts": "export default {}\n",
+            "src/main/java/it/shop/App.java": "package it.shop;\nimport it.shop.model.Ticket;\n"
+            "import java.util.List;\n",
+            "src/main/java/it/shop/model/Ticket.java": "package it.shop.model;\n",
+        },
+    )
+    assert modules.links(task.worktree, "web/src/App.tsx")["uses"] == [
+        {"line": 1, "path": "web/src/ui/index.ts"},
+        {"line": 2, "path": "web/src/api.ts"},
+    ]
+    java = "src/main/java/it/shop/"
+    assert modules.links(task.worktree, f"{java}App.java")["uses"] == [
+        {"line": 2, "path": f"{java}model/Ticket.java"}
+    ]
+    found = modules.definition(task.worktree, "web/src/App.tsx", 4, 3)
+    assert found == {"path": "web/src/ui/index.ts", "line": 1}
+
+
+def test_python_definition(task) -> None:
+    found = modules.definition(task.worktree, "tests/test_services.py", 7, 12)
+    assert found == {"path": "shop/services.py", "line": 4}
+
+
+@pytest.mark.parametrize("path", ["../../etc/passwd", "/etc/passwd", ".git"])
+def test_files_outside_the_worktree_are_refused(api, task, path) -> None:
+    assert api.get(f"/api/tasks/{task.pk}/file/", {"path": path}).status_code == 409
+
+
+def test_debugger_stops_steps_and_evaluates(api, task) -> None:
+    Project.objects.update(debug_command="-m pytest -q -p no:cacheprovider")
+    url = f"/api/tasks/{task.pk}"
+    api.put(f"{url}/breakpoints/", {"path": "shop/services.py", "lines": [5]}, format="json")
+
+    def act(**body):
+        return api.post(f"{url}/debug/", body, format="json")
+
+    def stopped(line: int):
+        def ready():
+            view = api.get(f"{url}/debug/").json()
+            return view["state"] == "stopped" and view["frames"][0]["line"] == line and view
+
+        return wait_for(ready)
+
+    response = act(action="launch")
+    assert response.status_code == 200, response.json()
+    view = stopped(5)
+    assert view["frames"][0]["path"] == "shop/services.py"
+    assert view["frames"][1]["path"] == "tests/test_services.py"
+    [ticket] = [item for item in view["variables"] if item["name"] == "ticket"]
+    children = act(action="expand", ref=ticket["ref"]).json()
+    assert any(item["name"] == "used" and item["value"] == "False" for item in children)
+    frame = view["frames"][0]["id"]
+    assert act(action="evaluate", expression="1 + 1", frame=frame).json() == {"result": "2"}
+    act(action="next")
+    stopped(6)
+    api.put(f"{url}/breakpoints/", {"path": "shop/services.py", "lines": []}, format="json")
+    act(action="continue")
+    view = wait_for(
+        lambda: (data := api.get(f"{url}/debug/").json())["state"] in {"ended", "stopped"} and data
+    )
+    act(action="stop")
+    assert act(action="next").status_code == 409
+
+
+def test_debugger_shows_why_a_program_did_not_start(task) -> None:
+    Project.objects.update(debug_command="missing.py")
+    task.refresh_from_db()
+    debugger.start(task, attach=False)
+    view = wait_for(lambda: (v := debugger.view(task.pk))["state"] == "ended" and v)
+    assert "missing.py" in view["output"]
+
+
+def test_project_virtualenv_comes_first(tmp_path) -> None:
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    env = project_env(str(tmp_path))
+    assert env["PATH"].split(":")[0] == str(tmp_path / ".venv" / "bin")
+    assert "BANCO_SECRET_KEY" not in env and "DJANGO_SETTINGS_MODULE" not in env
+
+
+async def test_terminal_survives_a_closed_tab(task, django_user_model) -> None:
+    user = await sync_to_async(django_user_model.objects.create_user)("t", password="x")
+
+    async def connect():
+        socket = WebsocketCommunicator(WorkbenchConsumer.as_asgi(), "/ws/")
+        socket.scope["user"] = user
+        assert (await socket.connect())[0]
+        await socket.send_json_to({"type": "terminal.open", "task": task.pk})
+        return socket
+
+    async def read_until(socket, text: str) -> str:
+        seen = ""
+        while text not in seen:
+            seen += (await socket.receive_json_from(timeout=10)).get("data", "")
+        return seen
+
+    first = await connect()
+    command = {"type": "terminal.input", "task": task.pk, "data": "echo $((40+2))-$PWD\n"}
+    await first.send_json_to(command)
+    await read_until(first, f"42-{task.worktree}")
+    await first.disconnect()
+    second = await connect()
+    assert f"42-{task.worktree}" in await read_until(second, "42-")
+    await second.disconnect()
+
+
+async def test_socket_needs_a_login() -> None:
+    from django.contrib.auth.models import AnonymousUser
+
+    socket = WebsocketCommunicator(WorkbenchConsumer.as_asgi(), "/ws/")
+    socket.scope["user"] = AnonymousUser()
+    assert not (await socket.connect())[0]
+
+
+docker_ready = (
+    shutil.which("docker")
+    and not subprocess.run(["docker", "info"], capture_output=True, check=False).returncode
+)
+
+
+@pytest.mark.skipif(not docker_ready, reason="Docker is not running")
+def test_compose_and_dockerfile_run_for_real(api, task, tmp_path) -> None:
+    source = tmp_path / "main.c"
+    source.write_text(
+        "#include <stdio.h>\n#include <unistd.h>\n"
+        'int main(){puts("ready");fflush(stdout);sleep(600);}\n'
+    )
+    binary = Path(task.worktree, "app")
+    subprocess.run(["gcc", "-static", "-o", binary, source], check=True)
+    write(
+        task.worktree,
+        {
+            "Dockerfile": 'FROM scratch\nCOPY app /app\nEXPOSE 8000\nCMD ["/app"]\n',
+            "compose.yaml": "services:\n  web:\n    build: .\n    ports: ['127.0.0.1::8000']\n",
+        },
+    )
+    url = f"/api/tasks/{task.pk}/docker/"
+
+    def act(action: str, **body: str) -> None:
+        assert api.post(url, {"action": action, **body}, format="json").status_code == 200
+
+    def view(condition):
+        return wait_for(lambda: (data := api.get(url).json()) and condition(data) and data, 60)
+
+    assert api.get(url).json()["services"][0]["state"] == "absent"
+    try:
+        act("up")
+        data = view(lambda item: item["services"][0]["state"] == "running" and not item["running"])
+        assert len(data["services"][0]["ports"]) == 1, json.dumps(data)
+        act("logs", service="web")
+        view(lambda item: "ready" in item["log"])
+        act("stop", service="web")
+        view(lambda item: item["services"][0]["state"] == "exited")
+        act("run")
+        data = view(lambda item: item["container"] and not item["running"])
+        assert data["container"]["state"] == "running" and data["container"]["ports"]
+        act("stop_container")
+        view(lambda item: item["container"] is None)
+    finally:
+        act("down")
+        view(lambda item: item["services"][0]["state"] == "absent")

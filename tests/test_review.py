@@ -1,0 +1,219 @@
+"""From repository to commit, through the HTTP API."""
+
+import stat
+from pathlib import Path
+
+import pytest
+from django.test import Client
+
+from tests.conftest import run, wait_for
+from tests.test_sessions import settled
+from workbench.models import Project, Provider, Task
+from workbench.services import checks, git
+
+pytestmark = pytest.mark.django_db(transaction=True)
+FIX = "    if ticket.used:\n        return False\n    ticket.used = True\n"
+
+
+def fix(task: Task) -> None:
+    path = Path(task.worktree, "shop/services.py")
+    path.write_text(path.read_text().replace("    ticket.used = True\n", FIX))
+
+
+def detail(api, task: Task) -> dict:
+    return api.get(f"/api/tasks/{task.pk}/").json()
+
+
+def check(api, task: Task) -> dict:
+    assert api.post(f"/api/tasks/{task.pk}/checks/run/").status_code == 200
+    return wait_for(
+        lambda: (data := detail(api, task))["gate"]["checks"]["state"] != "running" and data
+    )
+
+
+def test_project_is_detected_from_the_repository(api, repo) -> None:
+    body = {"path": str(repo / "shop")}
+    created = api.post("/api/projects/", body, format="json").json()
+    assert created["path"] == str(repo) and created["base_branch"] == "main"
+    assert created["checks"] == ["python -m pytest -q"]
+    assert api.post("/api/projects/", body, format="json").status_code == 400
+    assert api.post("/api/projects/", {"path": "/nope"}, format="json").status_code == 409
+
+
+def test_worktree_is_isolated_and_gets_the_ignored_env_file(task, repo) -> None:
+    fix(task)
+    assert Path(task.worktree, ".env").read_text() == "TOKEN=local\n"
+    assert run(repo, "git", "status", "--porcelain") == ""
+    assert "return False" not in (repo / "shop/services.py").read_text()
+
+
+def test_diff_includes_new_files_and_leaves_the_index_alone(api, task) -> None:
+    fix(task)
+    Path(task.worktree, "shop/città nuova.py").write_text("X = 1\n")
+    before = run(Path(task.worktree), "git", "status", "--porcelain")
+    files = {item["path"]: item for item in api.get(f"/api/tasks/{task.pk}/diff/").json()}
+    assert files["shop/città nuova.py"]["status"] == "added"
+    changed = [line for line in files["shop/services.py"]["lines"] if line["kind"] == "add"]
+    assert [line["new"] for line in changed] == [5, 6]
+    assert run(Path(task.worktree), "git", "status", "--porcelain") == before
+
+
+def test_failed_check_blocks_the_commit(api, task) -> None:
+    Path(task.worktree, "note.txt").write_text("x\n")
+    data = check(api, task)
+    assert data["gate"]["checks"]["state"] == "failed" and not data["gate"]["ready"]
+    assert "assert not validate(ticket)" in data["checks"][0]["output"]
+    body = {"message": "feat: x", "tree": data["gate"]["tree"]}
+    assert api.post(f"/api/tasks/{task.pk}/commit/", body, format="json").status_code == 409
+
+
+def test_commit_undo_and_push(api, task, repo, tmp_path) -> None:
+    fix(task)
+    data = check(api, task)
+    assert data["gate"]["ready"]
+    url = f"/api/tasks/{task.pk}"
+    stale = api.post(f"{url}/commit/", {"message": "fix: x", "tree": "old"}, format="json")
+    assert stale.status_code == 409
+    body = {"message": "fix(shop): reject\n\nCHANGE: Used.", "tree": data["gate"]["tree"]}
+    data = api.post(f"{url}/commit/", body, format="json").json()
+    assert data["gate"]["committed"] and data["gate"]["can_undo"]
+    assert run(Path(task.worktree), "git", "log", "-1", "--format=%B").strip() == body["message"]
+    data = api.post(f"{url}/uncommit/").json()
+    assert data["gate"]["changed"] and data["gate"]["checks"]["state"] == "passed"
+    api.post(f"{url}/commit/", body, format="json")
+    assert "remoto" in api.post(f"{url}/push/").json()["detail"]
+    run(tmp_path, "git", "init", "-q", "--bare", "remote.git")
+    run(repo, "git", "remote", "add", "origin", str(tmp_path / "remote.git"))
+    data = api.post(f"{url}/push/").json()
+    assert not data["gate"]["can_push"] and not data["gate"]["can_undo"]
+    assert task.branch in run(tmp_path / "remote.git", "git", "branch")
+
+
+def test_code_edited_after_the_checks_makes_them_stale(api, task) -> None:
+    fix(task)
+    check(api, task)
+    url = f"/api/tasks/{task.pk}/file/"
+    opened = api.get(url, {"path": "shop/models.py"}).json()["content"]
+    body = {"path": "shop/models.py", "content": opened + "# note\n", "expected": opened}
+    assert api.put(url, body, format="json").status_code == 200
+    assert detail(api, task)["gate"]["checks"]["state"] == "stale"
+    assert api.put(url, body, format="json").status_code == 409
+
+
+def test_comments_block_until_resolved(api, task, fake_claude) -> None:
+    fix(task)
+    check(api, task)
+    url = f"/api/tasks/{task.pk}"
+    comment = {"path": "shop/services.py", "line": 5, "line_text": "    if x", "body": "Why?"}
+    created = api.post(f"{url}/comments/", comment, format="json").json()
+    pk = created["id"]
+    assert created["line_text"] == "    if x"
+    assert not detail(api, task)["gate"]["ready"]
+    api.post(f"{url}/comments/send/")
+    settled(task)
+    prompt = task.messages.filter(role="user").last().text
+    assert "shop/services.py:5" in prompt and "Why?" in prompt
+    data = detail(api, task)
+    assert data["comments"][0]["state"] == "sent" and not data["gate"]["ready"]
+    api.patch(f"{url}/comments/{pk}/")
+    assert detail(api, task)["gate"]["ready"]
+
+
+def test_failure_can_be_passed_to_the_agent(api, task, fake_claude) -> None:
+    Path(task.worktree, "note.txt").write_text("x\n")
+    failed = check(api, task)["checks"][0]["id"]
+    api.post(f"/api/tasks/{task.pk}/checks/{failed}/fix/")
+    settled(task)
+    assert detail(api, task)["gate"]["ready"]
+
+
+def test_create_and_delete_a_task(api, project, subscription, repo, fake_claude) -> None:
+    body = {"project": project.pk, "provider": subscription.pk, "prompt": "Fix the bug\nplease"}
+    pk = api.post("/api/tasks/", body, format="json").json()["id"]
+    task = settled(Task.objects.get(pk=pk))
+    assert task.title == "Fix the bug"
+    assert api.get("/api/tasks/").json()[0]["state"] == "review"
+    assert api.delete(f"/api/tasks/{pk}/").status_code == 204
+    assert not Path(task.worktree).exists()
+    assert "task/" not in run(repo, "git", "branch")
+
+
+def test_setup_failure_leaves_nothing_behind(api, project, subscription, repo) -> None:
+    Project.objects.update(setup_command="echo broken >&2; exit 3")
+    body = {"project": project.pk, "provider": subscription.pk, "prompt": "x"}
+    response = api.post("/api/tasks/", body, format="json")
+    assert response.status_code == 409 and "broken" in response.json()["detail"]
+    assert not Task.objects.exists() and "task/" not in run(repo, "git", "branch")
+
+
+def test_changing_provider_starts_a_clean_session(api, make_task) -> None:
+    other = Provider.objects.create(name="Other", kind="anthropic")
+    task = make_task(session_id="s", history=[{"role": "user", "content": "x"}], model="opus")
+    api.patch(f"/api/tasks/{task.pk}/", {"provider": other.pk}, format="json")
+    task.refresh_from_db()
+    assert (task.session_id, task.history, task.model) == ("", [], "")
+
+
+def test_api_keys_are_private_and_do_not_follow_a_new_address(api, home) -> None:
+    body = {"name": "X", "kind": "openai", "base_url": "https://a.example/v1", "api_key": "sk-1"}
+    created = api.post("/api/providers/", body, format="json").json()
+    assert created["has_key"] and "sk-1" not in str(created)
+    assert stat.S_IMODE((home / "keys.json").stat().st_mode) == 0o600
+    url = f"/api/providers/{created['id']}/"
+    assert api.patch(url, {"name": "Y"}, format="json").json()["has_key"]
+    moved = api.patch(url, {"base_url": "https://b.example/v1"}, format="json").json()
+    assert not moved["has_key"]
+
+
+def test_everything_needs_a_login(transactional_db, django_user_model) -> None:
+    django_user_model.objects.create_user("dev", password="correct-horse")
+    client = Client(enforce_csrf_checks=True)
+    for path in ("tasks", "projects", "providers", "system"):
+        assert client.get(f"/api/{path}/").status_code == 403
+    credentials = {"username": "dev", "password": "correct-horse"}
+    json = "application/json"
+    assert client.post("/api/auth/", credentials, json).status_code == 403
+    token = client.get("/api/auth/").json()["csrf"]
+    headers = {"X-CSRFToken": token}
+    assert client.post("/api/auth/", credentials, json, headers=headers).status_code == 200
+    assert client.get("/api/tasks/").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        (
+            {"pyproject.toml": "[tool.ruff]\n[tool.mypy]\n", "manage.py": ""},
+            [
+                "ruff check .",
+                "mypy .",
+                "python manage.py makemigrations --check --dry-run",
+                "python manage.py test",
+            ],
+        ),
+        (
+            {"package.json": '{"scripts": {"test": "vitest", "build": "vite build"}}'},
+            ["CI=1 npm run --silent test", "CI=1 npm run --silent build"],
+        ),
+        ({"pom.xml": "", "mvnw": ""}, ["./mvnw -q test"]),
+        ({"package.json": "{broken", "pyproject.toml": "= broken"}, []),
+    ],
+)
+def test_checks_follow_the_stack(tmp_path, files, expected) -> None:
+    for name, content in files.items():
+        (tmp_path / name).write_text(content)
+    assert checks.detect(str(tmp_path)) == expected
+
+
+def test_diff_parser_keeps_lines_that_look_like_headers() -> None:
+    raw = (
+        "diff --git a/a.sql b/a.sql\n--- a/a.sql\n+++ b/a.sql\n@@ -1,2 +1,2 @@\n"
+        "--- old comment\n+++ new comment\n ctx\n\\ No newline at end of file\n"
+    )
+    [file] = git.parse_diff(raw)
+    assert file["path"] == "a.sql"
+    assert [line["text"] for line in file["lines"][1:]] == [
+        "-- old comment",
+        "++ new comment",
+        "ctx",
+    ]
