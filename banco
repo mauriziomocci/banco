@@ -101,9 +101,13 @@ case "${1:-start}" in
     echo $$ > "$pid_file"
     exec daphne -b "$host" -p "$port" config.asgi:application ;;
   open)
-    # In the background: it stays on after this window is closed.
-    nohup daphne -b "$host" -p "$port" config.asgi:application >"$log" 2>&1 </dev/null &
-    echo $! > "$pid_file"
+    # In a session of its own: macOS ends whatever an application leaves in its process group.
+    python - "$log" daphne -b "$host" -p "$port" config.asgi:application >"$pid_file" <<'PYTHON'
+import subprocess, sys
+with open(sys.argv[1], "wb") as log:
+    print(subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                           start_new_session=True).pid)
+PYTHON
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
       if running; then show; exit; fi
       sleep 0.5

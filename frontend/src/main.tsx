@@ -86,7 +86,7 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
           <li key={item.path}><button className="name" onClick={() => void open(item.path)}><Icon name="files" /><span>{item.name}</span>{item.repository && <em>git</em>}</button>
             {item.added ? <span className="muted">Già presente</span> : item.repository && <button className="primary" aria-label={`Aggiungi ${item.name}`} disabled={busy} onClick={() => add(item.path)}>Aggiungi</button>}</li>))}
           {!found.length && <li className="empty">Nessuna cartella</li>}</ul></>}
-      {error && <p className="warn" role="alert">{error}</p>}
+      {error && <div className="row"><p className="warn grow" role="alert">{error}</p><button onClick={() => void open(listing?.path ?? last, true)}>Riprova</button></div>}
       <details><summary>Scrivi il percorso</summary>
         <form className="row" onSubmit={(e) => { e.preventDefault(); add(typed); }}><input id="path" className="mono grow" required aria-label="Percorso del repository" placeholder="~/Projects/ticketing-api" value={typed} onChange={(e) => setTyped(e.target.value)} /><button disabled={busy}>Aggiungi</button></form></details>
     </Dialog>
