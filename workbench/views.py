@@ -676,14 +676,14 @@ class TaskViewSet(
             repository.refuse_markers(task)
             unfinished = bool(repository.operation(task))
             amend = amend and not unfinished
+            if paths == [] and not unfinished:
+                raise WorkbenchError(_("Select at least one file."))
             if unfinished and paths is not None:
                 paths = sorted({*paths, *repository.brought(task)})
             if amend and git.is_pushed(task):
                 raise WorkbenchError(_("The last commit is already on the remote: make a new one."))
         else:
             amend, paths, unfinished = False, None, False
-        if paths is not None and not paths:
-            raise WorkbenchError(_("Select at least one file."))
         # An in-place task keeps no draft: the next commit starts from an empty message.
         task.commit_message = "" if task.in_place else message
         task.commit_sha = git.commit(task, message, paths, amend=amend, unfinished=unfinished)

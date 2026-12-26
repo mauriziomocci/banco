@@ -250,6 +250,16 @@ def test_continue_takes_the_corrections_to_what_the_merge_brings(merging, call) 
     assert sh(merging, "status", "--porcelain") == "M mine.txt"
 
 
+def test_no_choice_never_means_every_file(api, merging, folder, detail) -> None:
+    """The conflict and what came with it were settled in the terminal: nothing is left to add."""
+    run(merging, "git", "checkout", "-q", "HEAD", "--", "pytest.ini", "mine.txt")
+    run(merging, "git", "rm", "-qf", "theirs.txt")
+    (merging / "private.txt").write_text("mine")
+    commit(api, folder, detail, message="merge: other", paths=[])
+    assert len(sh(merging, "log", "-1", "--format=%P").split()) == 2
+    assert sh(merging, "status", "--porcelain") == "?? private.txt"
+
+
 def test_a_merge_needs_no_choice_of_files(api, merging, folder, detail) -> None:
     commit(api, folder, detail, message="merge: other", paths=[])
     assert len(sh(merging, "log", "-1", "--format=%P").split()) == 2

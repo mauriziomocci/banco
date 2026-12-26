@@ -119,21 +119,32 @@ class TaskSink:
             decision = await future
         finally:
             self._waiting.pop(approval.pk, None)
-        if not decision.allowed:
+        if not decision.allowed and "questions" not in payload:
             # Written before the agent goes on, so that its answer comes after.
-            why = _("Not run, because you denied it:")
-            await self._write(_note_not_run, approval, why, decision.message)
+            await self._write(_note_denied, approval, decision.message)
         return decision
 
 
-def _note_not_run(approval: Approval, why: str, reason: str = "") -> None:
+def _note_denied(approval: Approval, reason: str) -> None:
     """Among the operations of the turn, a command that was refused looks like one that ran."""
-    if "questions" in approval.payload:
-        return
-    line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
-    parts = [_("Plan not approved.")] if "plan" in approval.payload else [why, f"```\n{line}\n```"]
+    parts = [_("Plan not approved.")]
+    if "plan" not in approval.payload:
+        parts = [_("Not run, because you denied it:"), _quoted(approval)]
     if reason.strip():
         parts.append(_("You told the agent: “{reason}”").format(reason=reason.strip()))
+    _note(approval, parts)
+
+
+def _quoted(approval: Approval) -> str:
+    """The whole command, or what the tool was going to touch, as a block of code."""
+    line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
+    if command := approval.payload.get("command"):
+        line = f"{approval.tool}: {command}"
+    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", line)), default=0))
+    return f"{fence}\n{line}\n{fence}"
+
+
+def _note(approval: Approval, parts: list[str]) -> None:
     Message.objects.create(
         task_id=approval.task_id,
         role=Message.Role.SYSTEM,
@@ -146,7 +157,9 @@ def _expire(approvals: QuerySet[Approval]) -> None:
     """A stop, an error or a restart: nobody can answer these questions any more."""
     waiting = approvals.filter(status=Approval.Status.PENDING)
     for approval in waiting.select_related("task"):
-        _note_not_run(approval, _("Not run, because the agent stopped before your answer:"))
+        if not approval.payload.keys() & {"plan", "questions"}:
+            why = _("Not run, because the agent stopped before your answer:")
+            _note(approval, [why, _quoted(approval)])
     waiting.update(status=Approval.Status.EXPIRED)
 
 

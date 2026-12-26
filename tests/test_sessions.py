@@ -130,12 +130,28 @@ def test_a_command_nobody_answered_is_not_left_as_if_it_ran(api, task, fake_clau
     )
 
 
-def test_a_plan_that_was_refused_is_written_without_the_plan(task) -> None:
-    class Refused(dict[int, asyncio.Future[Decision]]):
-        def __setitem__(self, key: int, value: asyncio.Future[Decision]) -> None:
-            value.set_result(Decision(False, message="Too long."))
-            super().__setitem__(key, value)
+class Refused(dict[int, asyncio.Future[Decision]]):
+    """Whoever answers says no at once."""
 
+    def __setitem__(self, key: int, value: asyncio.Future[Decision]) -> None:
+        value.set_result(Decision(False, message="Too long."))
+        super().__setitem__(key, value)
+
+
+def test_a_denied_command_is_written_whole(task) -> None:
+    command = "make build\nmake deploy  # ```"
+    runtime.run(TaskSink(task.pk, Refused()).ask("Bash", {"command": command}))
+    assert f"\n````\nBash: {command}\n````\n" in task.messages.get().text
+
+
+def test_a_plan_nobody_answered_was_not_refused(task) -> None:
+    Approval.objects.create(task=task, tool="ExitPlanMode", payload={"plan": "# Plan"})
+    manager.stop(task.pk)
+    assert Approval.objects.get().status == "expired"
+    assert not task.messages.exists()
+
+
+def test_a_plan_that_was_refused_is_written_without_the_plan(task) -> None:
     runtime.run(TaskSink(task.pk, Refused()).ask("ExitPlanMode", {"plan": "# Long plan"}))
     assert task.messages.get().text == "Plan not approved.\n\nYou told the agent: “Too long.”"
 
