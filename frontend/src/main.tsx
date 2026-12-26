@@ -5,11 +5,11 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Icon } from "./icons";
-import { type Commands, Ide, MODES, TaskList, useStored } from "./ide";
+import { type Commands, Ide, MODES, TaskList } from "./ide";
 import { submitKey } from "./review";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
-import { Confirm, Dialog, Field, LanguageField, Notice, useAction } from "./ui";
+import { Confirm, Dialog, Field, LanguageField, Notice, useAction, useStored } from "./ui";
 
 const never = () => false;
 

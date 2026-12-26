@@ -17,18 +17,9 @@ import { Deleted, LocalHistory } from "./history";
 import { Branches, type GitAction, History, Unfinished } from "./git";
 import { EvidenceList, Plan, SpecKit } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
-import { Confirm, Dialog, Field, Tabs, useAction } from "./ui";
+import { Confirm, Dialog, Field, Tabs, useAction, useStored } from "./ui";
 
 export const MODES: Record<string, string> = { acceptEdits: t("Asks before commands"), default: t("Always asks"), plan: t("Prepares only the plan") };
-
-/** State that comes back at the next visit. */
-export function useStored<T>(key: string, initial: T) {
-  const [value, setValue] = useState<T>(() => {
-    try { return JSON.parse(localStorage.getItem(key) ?? "") as T; } catch { return initial; }
-  });
-  useEffect(() => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage may be full or off */ } }, [key, value]);
-  return [value, setValue] as const;
-}
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {

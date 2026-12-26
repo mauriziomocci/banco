@@ -65,7 +65,7 @@ The project opens on your own folder, like in any IDE: you see and edit the real
 
 The **branch** name at the top opens the list of local and remote branches. From there you switch, create, fetch, pull, push, merge, rebase and stash. If a merge finds conflicts, a bar lists the files: fix them in the editor, or ask the agent, and press **Continue**.
 
-- **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it is not on the remote yet.
+- **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it is not on the remote yet. New files start without a tick, also those the agent creates in the project folder: a private file stays out until you say so. During a merge its own files go in anyway, and Banco cannot tell you which of the new ones they are.
 - **Git** (Cmd/Ctrl + 9): history, what each commit changed, cherry-pick and revert. For a single file: right click, **History**.
 - **Authors**, above the editor or with a right click on the left margin, shows who wrote each line, with day and time. The same menu opens the commit of the line, the history of the file and the breakpoint, and wraps long lines.
 

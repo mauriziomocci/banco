@@ -1,6 +1,6 @@
 import { type Language, LANGUAGES, choose, language, t } from "./i18n";
 import { Icon } from "./icons";
-import { type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 
 export const Notice = createContext<(text: string, bad?: boolean) => void>(() => {});
 
@@ -120,4 +120,13 @@ export function Rich({ text }: { text: string }) {
     }
   }
   return <div className="rich">{blocks}</div>;
+}
+
+/** State that comes back at the next visit. */
+export function useStored<T>(key: string, initial: T) {
+  const [value, setValue] = useState<T>(() => {
+    try { return JSON.parse(localStorage.getItem(key) ?? "") as T; } catch { return initial; }
+  });
+  useEffect(() => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage may be full or off */ } }, [key, value]);
+  return [value, setValue] as const;
 }
