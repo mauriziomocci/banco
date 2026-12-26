@@ -160,6 +160,21 @@ def test_debugger_stops_steps_and_evaluates(api, task) -> None:
     assert act(action="next").status_code == 409
 
 
+def test_the_debugger_hides_what_pytest_writes_for_itself(api, task) -> None:
+    """An assertion that pytest rewrote leaves names such as @py_assert2 among the variables."""
+    source = "def test_sum():\n    total = 1 + 1\n    assert total == 2\n    assert total\n"
+    write(task.worktree, {"tests/test_sum.py": source})
+    url = f"/api/tasks/{task.pk}"
+    api.put(f"{url}/breakpoints/", {"path": "tests/test_sum.py", "lines": [4]}, format="json")
+    task.refresh_from_db()
+    debugger.start(task, attach=False, command="-m pytest -q -p no:cacheprovider tests/test_sum.py")
+    view = wait_for(lambda: (v := debugger.view(task.pk))["state"] in {"stopped", "ended"} and v)
+    assert view["state"] == "stopped", view["output"]
+    names = [item["name"] for item in view["variables"]]
+    debugger.stop(task.pk)
+    assert "total" in names and not [name for name in names if name.startswith("@py_")]
+
+
 def test_debugger_shows_why_a_program_did_not_start(task) -> None:
     debugger.start(task, attach=False, command="missing.py")
     view = wait_for(lambda: (v := debugger.view(task.pk))["state"] == "ended" and v)

@@ -349,6 +349,7 @@ class DebugSession:
                 "ref": item.get("variablesReference", 0),
             }
             for item in body["variables"][:300]
+            if not item["name"].startswith("@py_")  # written by pytest inside an assertion
         ]
 
     async def evaluate(self, expression: str, frame_id: int) -> str:
