@@ -1,6 +1,7 @@
 """Subprocess helpers shared by the services."""
 
 import asyncio
+import atexit
 import contextlib
 import os
 import signal
@@ -80,6 +81,23 @@ def kill_group(process: asyncio.subprocess.Process) -> None:
         os.killpg(process.pid, signal.SIGKILL)
 
 
+_started: set[asyncio.subprocess.Process] = set()
+
+
+def ends_with_banco(process: asyncio.subprocess.Process) -> asyncio.subprocess.Process:
+    """A program has a group of its own: left running, it keeps its port and nobody can stop it."""
+    _started.difference_update([old for old in _started if old.returncode is not None])
+    _started.add(process)
+    return process
+
+
+@atexit.register
+def _end_started() -> None:
+    for process in _started:
+        if process.returncode is None:
+            kill_group(process)
+
+
 async def stream(
     command: str | Sequence[str],
     cwd: str | Path,
@@ -102,6 +120,7 @@ async def stream(
         process = await asyncio.create_subprocess_shell(command, **options)
     else:
         process = await asyncio.create_subprocess_exec(*command, **options)
+    ends_with_banco(process)
     chunks = ""
 
     async def pump() -> None:

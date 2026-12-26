@@ -20,7 +20,7 @@ from workbench.models import Task
 from workbench.services import toolbox
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options
 from workbench.services.runtime import hub, in_thread, runtime
-from workbench.services.shell import capture, kill_group, project_env, stream
+from workbench.services.shell import capture, ends_with_banco, kill_group, project_env, stream
 
 CONTAINER_PORT = 5678
 CONTAINER_DEBUGPY = "/opt/banco-debugpy"
@@ -177,6 +177,7 @@ class DebugSession:
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=True,
         )
+        ends_with_banco(self._process)
         self._spawn(self._pump_output(self._process))
 
     async def launch(
@@ -463,6 +464,8 @@ class NodeSession(DebugSession):
     def _terminated(self, channel: Channel) -> None:
         if channel is self.channels[0]:
             self._end()
+            if self._process:
+                kill_group(self._process)  # the adapter would wait for another client
         elif channel is self.current:
             self.current = self.channels[0]
             self._running()
@@ -501,6 +504,7 @@ class JavaSession(DebugSession):
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=True,
         )
+        ends_with_banco(self._adapter)
         self._spawn(self._pump_output(self._adapter))
         self._process = self._adapter
         channel = await self._connect("127.0.0.1", port, 40)

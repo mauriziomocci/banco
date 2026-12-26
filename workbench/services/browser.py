@@ -18,7 +18,7 @@ from websockets.exceptions import ConnectionClosed
 
 from workbench.errors import WorkbenchError
 from workbench.services.integrations import LOCAL_HOSTS
-from workbench.services.shell import kill_group
+from workbench.services.shell import ends_with_banco, kill_group
 
 MAC_BROWSERS = (
     "Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -116,6 +116,7 @@ class Page:
             stderr=asyncio.subprocess.DEVNULL,
             start_new_session=True,
         )
+        ends_with_banco(self._process)
         try:
             await self._open(await self._endpoint())
         except BaseException:
