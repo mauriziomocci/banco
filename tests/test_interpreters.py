@@ -1,6 +1,7 @@
 """Local and container interpreters, run configurations and debugging inside a container."""
 
 import os
+import shlex
 import shutil
 import subprocess
 
@@ -116,9 +117,11 @@ def test_checks_run_in_the_container(api, task) -> None:
 
 @needs_image
 def test_a_stopped_command_leaves_no_container(task) -> None:
+    """Written by Banco or by an agent, that gets the same line as text."""
     command = Interpreter(task, f"image:{IMAGE}").shell("echo up; sleep 300")
+    for line in (command, shlex.join(command)):
+        code, output = runtime.run(stream(line, task.worktree, dict(os.environ), timeout=3))
+        assert (code, output.split()[0]) == (124, "up")
     label = command[command.index("--label") + 1]
-    code, output = runtime.run(stream(command, task.worktree, dict(os.environ), timeout=4))
-    assert (code, output.split()[0]) == (124, "up")
     found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
     assert subprocess.run(found, capture_output=True, text=True, check=True).stdout == ""

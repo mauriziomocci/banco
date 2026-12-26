@@ -1,9 +1,12 @@
 """What Banco started ends with it: each program has its own group, so nobody else would end it."""
 
 import os
+import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,7 +14,7 @@ from tests.conftest import wait_for
 from workbench.services import shell
 from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import runtime
-from workbench.services.shell import stream
+from workbench.services.shell import container_flags, stream
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -20,13 +23,16 @@ import os, signal, sys, threading, time
 import django
 django.setup()
 from workbench.services.runtime import runtime
-from workbench.services.shell import stream
+from workbench.services.shell import container_flags, stream
 said = threading.Event()
 def on_output(text):
     print(text, end="", flush=True)
     said.set()
 command = eval(sys.argv[1])
-runtime.submit(stream(command, "/", dict(os.environ), on_output))
+async def work():
+    await stream(command, "/", dict(os.environ), on_output)
+    print("reacted", flush=True)
+runtime.submit(work())
 said.wait(10)
 time.sleep(0.5)
 if sys.argv[2:]:
@@ -38,11 +44,11 @@ if sys.argv[2:]:
 # A stand-in for Docker: it says which containers exist and writes down what it is asked.
 DOCKER = """#!/bin/sh
 echo "$*" >> "$DOCKER_LOG"
-case "$1" in ps) echo c0ffee ;; run) echo started; exec sleep 300 ;; esac
+case "$1" in ps) sleep 0.4; echo c0ffee ;; run) echo started; exec sleep 300 ;; esac
 """
 
 
-def serve(tmp_path: Path, command: object, *how: str) -> str:
+def serve(tmp_path: Path, command: str, *how: str) -> str:
     """Run a server that starts a command and ends. Returns what the command said."""
     docker = tmp_path / "docker"
     docker.write_text(DOCKER)
@@ -53,7 +59,7 @@ def serve(tmp_path: Path, command: object, *how: str) -> str:
         "PATH": f"{tmp_path}:{os.environ['PATH']}",
         "DOCKER_LOG": str(tmp_path / "docker.log"),
     }
-    line = [sys.executable, "-c", SERVER, repr(command), *how]
+    line = [sys.executable, "-c", SERVER, command, *how]
     return subprocess.run(line, env=env, capture_output=True, text=True, timeout=30).stdout
 
 
@@ -75,41 +81,66 @@ def ended(pid: int) -> None:
 
 @pytest.mark.parametrize("how", [[], ["hangup"]], ids=["stopped", "terminal closed"])
 def test_a_running_program_ends_with_banco(tmp_path, how) -> None:
-    ended(int(serve(tmp_path, "echo $$; exec sleep 300", *how).split()[0]))
+    ended(int(serve(tmp_path, "'echo $$; exec sleep 300'", *how).split()[0]))
 
 
-def test_what_a_command_left_behind_ends_with_banco(tmp_path) -> None:
-    """The shell is over, the server it started with "&" still writes to us."""
-    ended(int(serve(tmp_path, "sleep 300 & echo $!").split()[0]))
+@pytest.mark.parametrize("output", ["", ">/dev/null 2>&1"], ids=["heard", "silent"])
+def test_what_a_command_left_behind_ends_with_banco(tmp_path, output) -> None:
+    ended(int(serve(tmp_path, f"'sleep 300 {output} & echo $!'").split()[0]))
 
 
-def test_a_container_ends_with_banco(tmp_path) -> None:
+def test_nobody_reacts_to_the_end_of_its_program(tmp_path) -> None:
+    """A session that saw its program die would be marked as failed, and not resumed."""
+    assert "reacted" not in serve(tmp_path, "'echo $$; exec sleep 300'")
+
+
+def test_a_number_taken_by_somebody_else_is_left_alone() -> None:
+    """The system gives the number of a finished program to another one, sooner or later."""
+    stranger = subprocess.Popen(["sleep", "300"], start_new_session=True)
+    try:
+        finished = SimpleNamespace(pid=stranger.pid, returncode=0)
+        assert not shell._goes_on(finished)
+        assert shell._goes_on(SimpleNamespace(pid=stranger.pid, returncode=None))
+    finally:
+        stranger.kill()
+        stranger.wait()
+
+
+def test_the_containers_end_with_banco(tmp_path) -> None:
     """Ending the client of Docker leaves the container alive, with its port."""
-    serve(tmp_path, ["docker", "run", "--label", "banco.run=x1", "image"])
-    calls = (tmp_path / "docker.log").read_text().splitlines()
-    assert calls[1:] == ["ps -aq --filter label=banco.run=x1", "rm -f c0ffee"]
+    serve(tmp_path, "['docker', 'run', *container_flags(), 'image']")
+    ran, looked, removed = (tmp_path / "docker.log").read_text().splitlines()
+    label = ran.split()[2]
+    assert label.startswith("banco.server=")
+    assert (looked, removed) == (f"ps -aq --filter label={label}", "rm -f c0ffee")
 
 
-def test_a_stopped_command_takes_its_container_away(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("by_hand", [False, True], ids=["words", "text of an agent"])
+def test_a_stopped_command_takes_only_its_container_away(tmp_path, monkeypatch, by_hand) -> None:
     docker = tmp_path / "docker"
     docker.write_text(DOCKER)
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("DOCKER_LOG", str(tmp_path / "docker.log"))
-    command = ["docker", "run", "--label", "banco.run=x2", "image"]
+    words = ["docker", "run", *container_flags(), "image"]
+    command = f"cd / && {shlex.join(words)}" if by_hand else words
     runtime.run(stream(command, tmp_path, dict(os.environ), timeout=0.5))
-    assert "rm -f c0ffee" in (tmp_path / "docker.log").read_text()
+    ran, looked, removed = (tmp_path / "docker.log").read_text().splitlines()
+    own = next(word for word in ran.split() if word.startswith("banco.run="))
+    assert (looked, removed) == (f"ps -aq --filter label={own}", "rm -f c0ffee")
 
 
-def test_every_run_in_a_container_can_be_found(task) -> None:
+def test_every_container_of_a_project_is_marked(task) -> None:
+    """The line the agents are told is the same at every turn, or the prompt would change."""
     place = Interpreter(task, "image:python")
-    first, second = (place.wrap(["python"]) for _ in range(2))
-    labels = [w for line in (first, second) for w in line if w.startswith("banco.run=")]
-    assert len(set(labels)) == 2
+    assert shlex.join(container_flags()) in shlex.join(place.wrap(["python"]))
+    assert shlex.join(container_flags()) in place.advice()
+    assert place.advice() == place.advice()
 
 
 def test_programs_start_from_one_place() -> None:
-    """Started elsewhere, a program would not end with Banco."""
+    """Started elsewhere, a program would not end with Banco. A terminal ends by losing its own."""
     services = Path(shell.__file__).parent
-    found = {p.name for p in services.rglob("*.py") if "create_subprocess_" in p.read_text()}
-    assert found == {"shell.py"}
+    starts = re.compile(r"create_subprocess_|Popen\(")
+    found = {p.name for p in services.rglob("*.py") if starts.search(p.read_text())}
+    assert found == {"shell.py", "terminal.py"}

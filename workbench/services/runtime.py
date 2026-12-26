@@ -1,6 +1,7 @@
 """One background event loop for everything that outlives an HTTP request."""
 
 import asyncio
+import atexit
 import logging
 import threading
 from collections.abc import Callable, Coroutine
@@ -35,7 +36,14 @@ class Runtime:
                 self._loop = asyncio.new_event_loop()
                 thread = threading.Thread(target=self._loop.run_forever, name="banco", daemon=True)
                 thread.start()
+                atexit.register(self._stand_still, self._loop, thread)
             return self._loop
+
+    @staticmethod
+    def _stand_still(loop: asyncio.AbstractEventLoop, thread: threading.Thread) -> None:
+        """Before the programs end: a session that saw its own die would not be resumed."""
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(2)
 
     def submit(self, coroutine: Coroutine[Any, Any, Any]) -> Future[Any]:
         # An empty context: work must not inherit the thread or lifetime of the calling request.

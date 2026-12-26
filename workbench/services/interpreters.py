@@ -11,13 +11,12 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
-from workbench.services.shell import RUN_LABEL, capture, project_env
+from workbench.services.shell import capture, container_flags, project_env
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
 LOCAL = "local"
@@ -103,7 +102,7 @@ class Interpreter:
             return command
         root = self.remote_root
         flags = ["--rm", "-w", root, "-v", f"{self.task.worktree}:{root}"]
-        flags += ["--label", f"{RUN_LABEL}={uuid4().hex}"]
+        flags += container_flags()
         if options.name:
             flags += ["--name", options.name]
         environment = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"} | options.env

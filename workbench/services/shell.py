@@ -3,13 +3,16 @@
 import asyncio
 import atexit
 import contextlib
+import hashlib
 import os
 import signal
 import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
+from django.conf import settings
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
@@ -82,10 +85,51 @@ def kill_group(process: asyncio.subprocess.Process) -> None:
         os.killpg(process.pid, signal.SIGKILL)
 
 
-# Every run in a container carries this label, with a value of its own: see Interpreter.wrap.
-RUN_LABEL = "banco.run"
-_started: dict[asyncio.subprocess.Process, Sequence[str]] = {}
-_streaming: set[asyncio.subprocess.Process] = set()
+_started: dict[asyncio.subprocess.Process, str] = {}
+
+
+def container_flags() -> list[str]:
+    """What every `docker run` of Banco carries, so that its container can be found again."""
+    home = hashlib.sha256(str(settings.BANCO_HOME).encode()).hexdigest()[:12]
+    return ["--label", f"banco.server={home}"]
+
+
+def _remove_containers(label: str) -> None:
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
+        names = subprocess.run(found, capture_output=True, text=True, timeout=3).stdout.split()
+        if names:
+            subprocess.run(["docker", "rm", "-f", *names], capture_output=True, timeout=5)
+
+
+def _goes_on(process: asyncio.subprocess.Process) -> bool:
+    """Whether it runs, or is over but left something behind in its group."""
+    if process.returncode is None:
+        return True
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.kill(process.pid, 0)
+        return False  # ours is over: the number belongs to a program of somebody else
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, 0)
+        return True
+    return False
+
+
+def _with_own_label(command: Sequence[str]) -> tuple[list[str], str]:
+    """Tell apart the containers of this command, also inside a line written by an agent."""
+    mark = container_flags()[1]
+    if not any(mark in word for word in command):
+        return list(command), ""
+    own = f"banco.run={uuid4().hex}"
+    words: list[str] = []
+    for word in command:
+        apart = (
+            [mark, "--label", own]
+            if word == mark
+            else [word.replace(mark, f"{mark} --label {own}")]
+        )
+        words += apart
+    return words, own
 
 
 async def start(command: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
@@ -93,32 +137,27 @@ async def start(command: Sequence[str], **options: Any) -> asyncio.subprocess.Pr
 
     Left running it would keep its port, and nothing in the interface could stop it.
     """
-    process = await asyncio.create_subprocess_exec(*command, start_new_session=True, **options)
-    for old in [old for old in _started if old.returncode is not None and old not in _streaming]:
+    words, own = _with_own_label(command)
+    process = await asyncio.create_subprocess_exec(*words, start_new_session=True, **options)
+    for old in [old for old in _started if not _goes_on(old)]:
         del _started[old]
-    _started[process] = command
+    _started[process] = own
     return process
 
 
-def end(process: asyncio.subprocess.Process, command: Sequence[str]) -> None:
+def end(process: asyncio.subprocess.Process) -> None:
     """Kill a program and its container: without its client, that one would go on."""
     kill_group(process)
-    label = next((word for word in command if word.startswith(f"{RUN_LABEL}=")), "")
-    if not label:
-        return
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
-        names = subprocess.run(found, capture_output=True, text=True, timeout=10).stdout.split()
-        if names:
-            subprocess.run(["docker", "rm", "-f", *names], capture_output=True, timeout=30)
+    if own := _started.get(process):
+        _remove_containers(own)
 
 
 @atexit.register
 def _end_started() -> None:
-    for process, command in list(_started.items()):
-        # A finished shell may have left a program behind, that still writes to us.
-        if process.returncode is None or process in _streaming:
-            end(process, command)
+    for process in list(_started):
+        if _goes_on(process):
+            kill_group(process)
+    _remove_containers(container_flags()[1])
 
 
 async def stream(
@@ -140,7 +179,6 @@ async def stream(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    _streaming.add(process)
     chunks = ""
 
     async def pump() -> None:
@@ -156,13 +194,11 @@ async def stream(
     try:
         await asyncio.wait_for(pump(), timeout)
     except TimeoutError:
-        await asyncio.to_thread(end, process, words)
+        await asyncio.to_thread(end, process)
         await process.wait()
         return 124, chunks + _("\nStopped after {timeout} seconds.").format(timeout=round(timeout))
     except asyncio.CancelledError:
-        await asyncio.to_thread(end, process, words)
+        await asyncio.to_thread(end, process)
         await process.wait()
         raise
-    finally:
-        _streaming.discard(process)
     return process.returncode or 0, chunks
