@@ -209,7 +209,8 @@ def _resume(task: Task) -> None:
     if paths := conflicts(task):
         core.git(task.worktree, "--literal-pathspecs", "add", "-A", "--", *paths)
     if current == "merge":
-        run(task, "commit", "--no-edit", timeout=300)
+        # Without an editor git would keep its own notes on the conflicts in the message.
+        run(task, "commit", "--no-edit", "--cleanup=strip", timeout=300)
     else:
         _interruptible(task, current, "--continue")
 

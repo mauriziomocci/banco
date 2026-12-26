@@ -141,6 +141,8 @@ def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, det
     assert (state["operation"], state["conflicts"]) == ("", [])
     assert sh(repo, "status", "--porcelain") == "?? private.txt"
     assert len(sh(repo, "log", "-1", "--format=%P").split()) == 2
+    # What git writes for the editor is not part of the message.
+    assert sh(repo, "log", "-1", "--format=%B").strip() == "Merge branch 'other'"
 
 
 def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call) -> None:
