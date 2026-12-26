@@ -37,7 +37,7 @@ with sync_playwright() as pw:
         p.locator('.menubar [data-menu]').nth(1).click(); first=p.locator('.menubar .menu button').first.inner_text(); check(f'{name}: ⌘Z undoes, it does not cancel', first.startswith(say(code,'Undo')) and (code!='en' or 'Undo' in first), first.replace('\n',' ')); p.keyboard.press('Escape')
         answer=p.evaluate("async () => (await (await fetch('/api/projects/folders/?path=/missing/x')).json()).detail"); check(f'{name}: the server', ('cannot be opened' in answer)==(code=='en'), answer)
         folder=p.locator('#task option').first.inner_text(); check(f'{name}: the folder of the project', folder==say(code,'Project folder'), folder)
-        who=p.locator('select option',has_text='Claude').first.inner_text(); check(f'{name}: the first model connection', who==say(code,'Claude subscription'), who)
+        who=p.locator('#task-model').get_attribute('title'); check(f'{name}: the first model connection', who.endswith(say(code,'Claude subscription')), who)
         for scheme in ('light','dark'):
             p.emulate_media(color_scheme=scheme)
             for width in (1440,375):

@@ -95,7 +95,7 @@ function useFollow(task: Task) {
   const atEnd = useRef(true);
   const seen = useRef(0);
   const [fresh, setFresh] = useState(false);
-  const goDown = () => { const box = talk.current!.parentElement!; box.scrollTop = box.scrollHeight; setFresh(false); };
+  const goDown = () => { const box = talk.current?.parentElement; if (!box) return; box.scrollTop = box.scrollHeight; setFresh(false); };
   useEffect(() => {
     const box = talk.current!.parentElement!;
     const look = () => { atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40; if (atEnd.current) setFresh(false); };

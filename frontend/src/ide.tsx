@@ -175,8 +175,9 @@ function Splitter({ axis, label, min, max, before = false, onSize, onReset }: {
   const pane = () => edge.current![before ? "nextElementSibling" : "previousElementSibling"] as HTMLElement;
   const measure = () => axis === "x" ? pane().offsetWidth : pane().offsetHeight;
   useEffect(() => {
-    const watch = new ResizeObserver(() => setSize(measure()));
-    watch.observe(pane());
+    // It may be told once more when the window has just closed: only the window itself is there to ask.
+    const shown = pane(), watch = new ResizeObserver(() => setSize(axis === "x" ? shown.offsetWidth : shown.offsetHeight));
+    watch.observe(shown);
     return () => watch.disconnect();
   }, []);
   const move = (from: number, by: number) => onSize(clamp(from + side * by, min, max));

@@ -10,7 +10,7 @@ g('switch','-q','feature/pagamenti'); (R/'shop/appunti.txt').write_text('mio\n')
 errs=[]
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_context(viewport={'width':1440,'height':900},color_scheme='dark',locale='it-IT').new_page(); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=15000)
-    p.on('pageerror',lambda e:errs.append(str(e))); p.on('console',lambda m:m.type=='error' and errs.append(m.text))
+    broken=[]; p.on('pageerror',lambda e:broken.append(str(e))); p.on('console',lambda m:m.type=='error' and errs.append(m.text))
     shot=lambda n:p.screenshot(path=f'/tmp/banco-e2e/g-{n}.png'); step=lambda n:print('·',n,flush=True)
     try:
         p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('text=Entra')
@@ -44,3 +44,4 @@ with sync_playwright() as pw:
         p.click('.gear summary'); p.click('text=Chiudi la cartella'); p.locator('dialog .danger').click(); expect(p.locator('.welcome')).to_contain_text('Apri la cartella'); assert (R/'shop/appunti.txt').exists(); step('closing keeps the files')
     except Exception as e: shot('ERR'); print('FAIL',str(e)[:900])
     print(errs)
+if broken: print('FAIL errors in the page',broken)

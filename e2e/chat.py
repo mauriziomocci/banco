@@ -7,7 +7,7 @@ def check(name, ok, seen=''):
     print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''),flush=True)
     if not ok: failed.append(name)
 with sync_playwright() as pw:
-    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(15000); expect.set_options(timeout=15000)
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); broken=[]; p.on('pageerror',lambda e: broken.append(str(e))); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(15000); expect.set_options(timeout=15000)
     width=lambda s: p.locator(s).last.bounding_box()['width']
     p.goto('http://localhost:8799/'); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
@@ -56,5 +56,5 @@ with sync_playwright() as pw:
     p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.cm-content:visible').first.wait_for(); p.wait_for_timeout(400); check('narrower, it is still at its end', place()[1]<4, place()); check('the same text at the side', look('.talk .assistant .rich','fontSize')=='15px', look('.talk .assistant .rich','fontSize'))
     for theme in ('light','dark'): p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'chat-side-{theme}.png')
     p.locator('.file-tabs button.icon, .file-tabs [aria-label^=Chiudi]').first.click(); p.wait_for_timeout(300); check('without files again, all the room and the same draft', room()[0]==0 and draft()=='Una bozza', (room(),draft()))
-    b.close()
+    check('no error in the page', not broken, broken[:2]); b.close()
 print('failed:',failed); sys.exit(1 if failed else 0)

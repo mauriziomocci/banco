@@ -81,7 +81,9 @@ Press **+** and write what has to be done, or choose **Open without agent** to w
 
 With **Plan first** the agent changes nothing until you approve. The plan opens on the right: edit it by hand, or select a passage and comment on it.
 
-The conversation is on the right. **Expand** puts it in the place of the editor, and opening a file moves it back to the side. A new task starts that way. Permissions and model are chosen under the text. When the agent wants to run a command you can allow it, allow it for the whole turn, or deny it and say what to do instead. The **+** next to them prepares common requests: tests, documentation, diagrams, Docker, Kubernetes. Files are read-only while the agent works.
+The conversation is on the right, and its edge can be dragged: a double click gives it back its own width. Without open files it takes the place of the editor. **Expand** does the same with files open, and opening a file moves it back to the side. Permissions and model are chosen under the text: the button of the model lists the ones of its connection and the other connections. A model of another connection does not remember the conversation.
+
+**Task** (⌘2) is the tree of the conversations of every project. A task made with **New task from here…** stays under the one it came from. A coloured dot and a word say who works, who waits for you and what is to be reviewed, and **Answer** replies to a request without leaving the open task. The menu of a row renames, archives and brings back. An archived task keeps its files, its branch and its conversation. When the agent wants to run a command you can allow it, allow it for the whole turn, or deny it and say what to do instead. The **+** next to them prepares common requests: tests, documentation, diagrams, Docker, Kubernetes. Files are read-only while the agent works.
 
 ### Spec Kit
 
