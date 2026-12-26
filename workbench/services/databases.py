@@ -424,19 +424,9 @@ def execute(
         for statement in todo:
             started = time.monotonic()
             cursor = _run(connection, item, statement)
-            result: dict[str, Any] = {"statement": statement[:300], "columns": [], "rows": []}
-            if cursor.description:
-                rows = cursor.fetchmany(limit + 1)
-                result["columns"] = [column[0] for column in cursor.description]
-                result["rows"] = [
-                    [value if whole else show(value) for value in row] for row in rows[:limit]
-                ]
-                result["more"] = len(rows) > limit
-                if types:
-                    result["types"] = _type_names(connection, cursor)
-                result["total"] = cursor.rowcount if item.engine == "postgres" else -1
-            else:
-                result["count"] = cursor.rowcount
+            result = {"statement": statement[:300]} | _read(cursor, item, limit, whole)
+            if types and cursor.description:
+                result["types"] = _type_names(connection, cursor)
             first = re.match(r"\w+", statement)
             wrote = wrote or not first or first[0].upper() not in READING or not cursor.description
             result["ms"] = round((time.monotonic() - started) * 1000)
@@ -453,6 +443,19 @@ def execute(
     except BaseException:
         _finish(token, commit=False)
         raise
+
+
+def _read(cursor: Any, item: Target, limit: int, whole: bool) -> dict[str, Any]:
+    """What a statement gives back: its first rows, or how many it touched."""
+    if not cursor.description:
+        return {"columns": [], "rows": [], "count": cursor.rowcount}
+    rows = cursor.fetchmany(limit + 1)
+    return {
+        "columns": [column[0] for column in cursor.description],
+        "rows": [[value if whole else show(value) for value in row] for row in rows[:limit]],
+        "more": len(rows) > limit,
+        "total": cursor.rowcount if item.engine == "postgres" else -1,
+    }
 
 
 def _type_names(connection: Any, cursor: Any) -> list[tuple[str, str]]:
