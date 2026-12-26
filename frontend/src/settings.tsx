@@ -10,7 +10,7 @@ const KINDS: Record<Provider["kind"], [string, string]> = {
   anthropic_compatible: ["Claude Code su altro endpoint", "Claude Code verso un endpoint compatibile Anthropic. Anthropic non dà supporto per i modelli non Claude."],
 };
 
-export function ModelInput({ provider, value, onChange, id }: { provider?: Provider; value: string; onChange: (value: string) => void; id: string }) {
+export function ModelInput({ provider, value, onChange, id, label }: { provider?: Provider; value: string; onChange: (value: string) => void; id: string; label?: string }) {
   const [models, setModels] = useState<string[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -22,7 +22,7 @@ export function ModelInput({ provider, value, onChange, id }: { provider?: Provi
   }, [provider?.id, provider?.base_url, provider?.has_key]);
   return (
     <>
-      <input id={id} aria-label="Modello" list={`${id}-list`} value={value} onChange={(e) => onChange(e.target.value)}
+      <input id={id} aria-label={label} list={`${id}-list`} value={value} onChange={(e) => onChange(e.target.value)}
         placeholder={provider?.model || (provider?.kind === "openai" ? "Scegli o scrivi un modello" : "Modello predefinito")} />
       <datalist id={`${id}-list`}>{models.map((model) => <option key={model} value={model} />)}</datalist>
       {error && <small className="warn">{error}</small>}

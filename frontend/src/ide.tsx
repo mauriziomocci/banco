@@ -258,7 +258,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   useEffect(() => { if (task.approvals.length) setRight("agent"); }, [task.approvals.length]);
   useEffect(() => { if (task.plan_state === "draft" && task.plan) setRight("plan"); }, [task.plan_state, task.plan]);
 
-  const go = (path: string, line?: number, asDiff?: boolean) => { open.open(path, asDiff); setWide(false); setTarget(line ? { path, line } : null); if (matchMedia("(max-width: 900px)").matches) { setLeft(null); setBottom(null); setRight(null); } };
+  const show = (path: string, line?: number, asDiff?: boolean) => { open.open(path, asDiff); setWide(false); setTarget(line ? { path, line } : null); };
+  const go = (path: string, line?: number, asDiff?: boolean) => { show(path, line, asDiff); if (matchMedia("(max-width: 900px)").matches) { setLeft(null); setBottom(null); setRight(null); } };
   const toggle = <T,>(value: T | null, set: (next: T | null) => void, next: T) => set(value === next ? null : next);
   const shell = (name: string, text: string) => { setCommand({ name, text }); setBottom("terminal"); };
 
@@ -310,10 +311,10 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   useEffect(() => {
     setFrame(top?.id ?? 0);
     const own = view?.frames.find((item) => item.path);
-    if (own) { setBottom("debug"); open.open(own.path); setTarget(null); setFrame(own.id); }
+    if (own) { setBottom("debug"); show(own.path); setFrame(own.id); }
   }, [top?.id, top?.line]);
   const current = view?.state === "stopped" ? view.frames.find((item) => item.id === frame) : undefined;
-  const pickFrame = (id: number) => { setFrame(id); const item = view?.frames.find((f) => f.id === id); if (item?.path) { open.open(item.path); setTarget(null); } };
+  const pickFrame = (id: number) => { setFrame(id); const item = view?.frames.find((f) => f.id === id); if (item?.path) show(item.path); };
   // On its own: a breakpoint just clicked must not make the next command get lost, and a start waits for it.
   const marking = useRef<Promise<unknown>>(Promise.resolve());
   const togglePoint = (path: string, line: number) => {
@@ -352,7 +353,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const name = `${mod ? "Mod-" : ""}${event.altKey ? "Alt-" : ""}${event.shiftKey ? "Shift-" : ""}${event.altKey && /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : event.key.length === 1 ? event.key.toLowerCase() : event.key}`;
     const halted = view?.state === "stopped";
     const actions: Record<string, (() => void) | false> = {
-      "Mod-1": () => toggle(left, setLeft, "files"), "Mod-2": () => toggle(left, setLeft, "tasks"), "Mod-3": () => toggle(right, setRight, "agent"), "Mod-4": () => toggle(right, setRight, "spec"), "Mod-5": () => toggle(bottom, setBottom, "debug"), "Mod-w": () => { if (open.active) open.close(open.active); }, "Mod-9": () => toggle(bottom, setBottom, "git"), "Mod-Shift-k": task.in_place && (() => setDialog("branches")),
+      "Mod-1": () => toggle(left, setLeft, "files"), "Mod-2": () => toggle(left, setLeft, "tasks"), "Mod-3": () => toggle(right, setRight, "agent"), "Mod-4": () => toggle(right, setRight, "spec"), "Mod-5": () => toggle(bottom, setBottom, "debug"), "Mod-w": () => { if (open.active && !wide) open.close(open.active); }, "Mod-9": () => toggle(bottom, setBottom, "git"), "Mod-Shift-k": task.in_place && (() => setDialog("branches")),
       "Mod-k": () => setLeft("commit"), "Mod-Shift-f": () => setLeft("search"), "Mod-Shift-o": () => setDialog("quick"), "Mod-Shift-n": () => setDialog("quick"), "Alt-F12": () => toggle(bottom, setBottom, "terminal"), "Mod-Shift-F12": () => { setLeft(null); setRight(null); setBottom(null); }, "Mod-Alt-r": () => setDialog("manage"),
       "Shift-F10": () => start(), "Shift-F9": () => { if (debuggable(config)) act("launch"); }, F9: halted && (() => act("continue")), F8: halted && (() => act("next")), F7: halted && (() => act("step_in")), "Shift-F8": halted && (() => act("step_out")), "Mod-F2": debugging && (() => act("stop")),
     };
@@ -455,7 +456,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const orphans = buffer?.diff ? task.comments.filter((c) => c.path === open.active && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
 
   // --- the menus: everything that the windows and the shortcuts can do, in one place
-  const text = !!buffer && !buffer.error && kind !== "media";
+  const text = !wide && !!buffer && !buffer.error && kind !== "media"; // what works on a file needs to see it
   const writable = text && !working && !buffer?.deleted;
   const edit = (action: EditAction) => () => void run(async () => { await handles.current.get(open.active)?.edit(action); });
   const pane = (key: Bottom, label: string, keys?: string) => ({ label, keys, on: bottom === key, run: () => toggle(bottom, setBottom, key) });
@@ -464,7 +465,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const menus: Menu[] = [
     { title: "File", items: [
       { label: "Aggiungi progetto…", run: general.project }, { label: "Nuovo file…", off: working, run: () => fileAction("create", open.active.split("/").slice(0, -1).concat("").join("/")) }, { label: "Nuovo task…", run: onNew }, "-",
-      { label: "Storia locale del file", off: !text, run: () => fileAction("local", open.active) }, { label: "File eliminati di recente", run: () => setDialog("deleted") }, { label: "Chiudi la scheda", keys: "⌘W", off: !open.active, run: () => open.close(open.active) }, { label: "Chiudi tutte le schede", off: !open.tabs.length, run: () => open.tabs.forEach((path) => open.close(path)) }, "-",
+      { label: "Storia locale del file", off: !text, run: () => fileAction("local", open.active) }, { label: "File eliminati di recente", run: () => setDialog("deleted") }, { label: "Chiudi la scheda", keys: "⌘W", off: !open.active || wide, run: () => open.close(open.active) }, { label: "Chiudi tutte le schede", off: !open.tabs.length, run: () => open.tabs.forEach((path) => open.close(path)) }, "-",
       { label: "Impostazioni del progetto…", run: general.settings }, { label: "Modelli…", run: general.models }, ...(system?.ide ? [{ label: "Apri nell'IDE esterno", run: () => void run(() => api(`tasks/${task.id}/open-ide/`, "POST")) }] : []), "-",
       { label: task.in_place ? "Chiudi la cartella…" : "Elimina il task…", run: () => setDialog("delete") }, { label: "Esci dall'account", run: general.logout }] },
     { title: "Modifica", items: [
@@ -522,7 +523,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       <div className="work">
         <nav className="stripe" aria-label="Finestre">{stripe(LEFT, left, setLeft, (key) => key === "commit" ? changes.length : key === "tasks" ? tasks.filter((t) => t.state === "approval").length : 0)}<span className="grow" />{stripe(BOTTOM, bottom, setBottom, (key) => key === "checks" ? task.gate.checks.failed : 0)}</nav>
         <div className="center">
-          <div className={`upper ${wide ? "wide" : ""}`}>
+          <div className={`upper ${wide ? "talking" : ""}`}>
             {left && <><div className="side" style={{ width: size.left }}><Window title={left === "files" ? project.name : TITLES[left]} onHide={() => setLeft(null)}>
               {left === "files" && <Files name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} />}
               {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
@@ -605,5 +606,5 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
 
 function TaskModel({ task, provider, onSave }: { task: Task; provider?: Provider; onSave: (model: string) => void }) {
   const [model, setModel] = useState(task.model);
-  return <span className="model" onBlur={() => { if (model !== task.model) onSave(model); }}><ModelInput id="task-model" provider={provider} value={model} onChange={setModel} /></span>;
+  return <span className="model" onBlur={() => { if (model !== task.model) onSave(model); }}><ModelInput id="task-model" label="Modello" provider={provider} value={model} onChange={setModel} /></span>;
 }

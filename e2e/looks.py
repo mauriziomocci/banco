@@ -23,7 +23,7 @@ with sync_playwright() as pw:
     p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.cm-content').wait_for()
     message=p.locator('#message'); grow=p.locator('[aria-label="Allarga la conversazione"]'); editors=p.locator('.editors')
     for theme in ['light','dark']:
-        p.evaluate("(t) => localStorage.setItem('banco-theme', t)",theme); p.reload(); message.wait_for(); p.locator('.cm-content').wait_for()
+        p.evaluate("(t) => localStorage.setItem('banco-theme', t)",theme); p.reload(); message.wait_for(); p.locator('.cm-content').first.wait_for(state='attached')
         # The keyboard shows where it is, on the page and on a button of its own colour.
         p.keyboard.press('Shift'); p.locator('.right .icon[title="Nascondi"]').focus(); ring=contrast('.right .icon[title="Nascondi"]:focus-visible','outlineColor'); check(f'{theme}: the ring of the keyboard is seen', ring>=3, ring)
         p.click('.menubar >> text=File'); p.locator('.menubar .menu button',has_text='Chiudi la cartella').click(); red=p.locator('dialog .danger'); still=contrast('dialog .danger','color'); red.hover(); p.wait_for_timeout(200); over=contrast('dialog .danger','color')
@@ -40,5 +40,11 @@ with sync_playwright() as pw:
     grow.click(); p.locator('[aria-label="Nascondi Agente"]').click(); expect(editors).to_be_visible(); p.keyboard.press('ControlOrMeta+3'); message.wait_for(); check('it comes back on the side', editors.is_visible())
     p.keyboard.press('Alt+F12'); p.locator('.shell-tabs .tab').wait_for(); inside=p.evaluate("[...document.querySelectorAll('[role=tablist] > :not([role=tab]), [role=tab] button')].length"); check('no tab holds another control', inside==0, inside)
     p.set_viewport_size({'width':375,'height':800}); p.wait_for_timeout(400); check('on a phone there is nothing to widen', not grow.is_visible())
+    # A new task starts wide, and the room of the phone is one window at a time.
+    p.set_viewport_size({'width':1440,'height':900}); p.keyboard.press('Escape'); p.click('.bar [aria-label="Nuovo task"]');
+    p.click('dialog >> text=Apri senza agente'); p.locator('dialog').wait_for(state='detached',timeout=30000); message.wait_for(); p.wait_for_timeout(500); check('a new task starts from the conversation', not editors.is_visible())
+    p.click('.menubar >> text=Modifica'); check('what works on a file waits for the file', p.locator('.menubar .menu button',has_text='Trova e sostituisci').is_disabled()); p.keyboard.press('Escape')
+    p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Allarga').click(); expect(editors).to_be_visible(); p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Allarga').click(); expect(editors).to_be_hidden(); check('the menu widens it too', True)
+    p.set_viewport_size({'width':375,'height':800}); p.wait_for_timeout(400); check('on a phone the work is still there', message.is_visible(), 'the field' if message.is_visible() else 'nothing'); p.screenshot(path=f'{OUT}/looks-phone.png')
     b.close()
 print('failed:', failed); raise SystemExit(bool(failed))
