@@ -26,7 +26,7 @@ def script(b):
     S=cwd+'/validations/services.py';V=cwd+'/validations/views.py'
     steps=[
      [{'type':'text','text':'Parto riproducendo il problema, poi correggo.'},U(agent,description='Riproduce la doppia validazione',prompt='SUBTASK riproduci',subagent_type='tester',run_in_background=False)],
-     [U('Bash',command='make deploy-staging',description='Deploy')],
+     [U('Bash',command='make deploy-staging',description='Deploy the branch to staging')],
      [U('Read',file_path=S),U('Read',file_path=V)],
      [U('Edit',file_path=S,old_string='def validate_ticket',new_string='class TicketAlreadyValidated(Exception):\n    """Raised when a ticket has already been validated."""\n\n\ndef validate_ticket'),
       U('Edit',file_path=S,old_string='    ticket.validations.append',new_string='    if ticket.validations:\n        raise TicketAlreadyValidated(ticket.code)\n    ticket.validations.append'),

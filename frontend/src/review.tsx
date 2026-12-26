@@ -58,10 +58,12 @@ function Request({ approval }: { approval: Approval }) {
   }
   const plan = typeof payload.plan === "string" ? payload.plan : "";
   const command = typeof payload.command === "string" ? payload.command : "";
+  const why = command && typeof payload.description === "string" ? payload.description : "";
   return (
     <section className="request">
       <h3>{plan ? t("The plan is ready") : command ? t("May I run this command?") : t("May I use {0}?", tool)}</h3>
       {plan ? <Rich text={plan} /> : <pre>{command || JSON.stringify(payload, null, 2)}</pre>}
+      {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If you deny: what to do instead (optional)")}
         value={reason} onChange={(e) => setReason(e.target.value)} />
       <div className="row">
@@ -117,6 +119,7 @@ export function Conversation({ task, text, setText, controls }: { task: Task; te
       )}
       <div className="composer">
         {!working && task.queued > 0 && <p className="warn">{task.queued === 1 ? t("One message is still waiting: it goes before the next one you send.") : t("{0} messages are still waiting: they go before the next one you send.", task.queued)}</p>}
+        <p className="place">{task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in the task copy")}</p>
         <textarea id="message" aria-label={t("New instruction")} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
           placeholder={working ? t("It will be read at the end of the current turn") : t("New instruction")} />
         <div className="row controls">{controls}<span className="grow" />

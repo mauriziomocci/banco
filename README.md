@@ -2,7 +2,7 @@
 
 [Leggi in italiano](README.it.md)
 
-A classic IDE with agents inside. The file tree, editor, debugger, terminal, Docker, Kubernetes and commit window are where a PyCharm user looks for them, with the same shortcuts. On top of that, each task has an agent working on an isolated copy of the repository.
+A classic IDE with agents inside. The file tree, editor, debugger, terminal, Docker, Kubernetes and commit window are where a PyCharm user looks for them, with the shortcuts used most (they are listed below). On top of that, each task has an agent working on an isolated copy of the repository.
 
 It runs in the browser, on your computer or on your own server, with a Claude subscription, the Anthropic API, LM Studio or any OpenAI-compatible API. The interface is in English, Italian, French, Spanish and German.
 

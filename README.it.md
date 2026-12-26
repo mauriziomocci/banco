@@ -2,7 +2,7 @@
 
 [Read in English](README.md)
 
-Un IDE classico con gli agenti dentro. Albero dei file, editor, debugger, terminale, Docker, Kubernetes e commit stanno dove li cerca chi usa PyCharm, con le stesse scorciatoie. In più, ogni task ha un agente che lavora su una copia isolata del repository.
+Un IDE classico con gli agenti dentro. Albero dei file, editor, debugger, terminale, Docker, Kubernetes e commit stanno dove li cerca chi usa PyCharm, con le scorciatoie più usate (sono elencate più sotto). In più, ogni task ha un agente che lavora su una copia isolata del repository.
 
 Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude, l'API Anthropic, LM Studio o qualsiasi API compatibile OpenAI. L'interfaccia è in inglese, italiano, francese, spagnolo e tedesco.
 

@@ -525,7 +525,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         <nav className="stripe" aria-label={t("Windows")}>{stripe(LEFT, left, setLeft, (key) => key === "commit" ? changes.length : key === "tasks" ? tasks.filter((t) => t.state === "approval").length : 0)}<span className="grow" />{stripe(BOTTOM, bottom, setBottom, (key) => key === "checks" ? task.gate.checks.failed : 0)}</nav>
         <div className="center">
           <div className={`upper ${wide ? "talking" : ""}`}>
-            {left && <><div className="side" style={{ width: size.left }}><Window title={left === "files" ? project.name : TITLES[left]} onHide={() => setLeft(null)}>
+            {left && <><div className="side" style={{ width: size.left }}><Window title={left !== "files" ? TITLES[left] : task.in_place ? project.name : t("Task copy")} onHide={() => setLeft(null)}>
               {left === "files" && <Files name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} />}
               {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
               {left === "tasks" && <TaskList tasks={tasks} current={task.id} onPick={onPick} onNew={onNew} />}
@@ -535,7 +535,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             <main className="editors">
               <Tabs label={t("Open files")} className="file-tabs" items={open.tabs} active={open.active} title={(path) => path} onPick={(path) => { open.setActive(path); setTarget(null); }} onClose={(path) => open.close(path)}>{(path) => { const b = open.buffers.get(path); return <>
                 <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title={t("Saving")} />}</>; }}</Tabs>
-              {buffer && !buffer.error && <div className="crumbs"><span className="grow">{open.active.split("/").join(" › ")}</span>
+              {buffer && !buffer.error && <div className="crumbs"><span className="grow">{[...(task.in_place ? [] : [t("Task copy")]), ...open.active.split("/")].join(" › ")}</span>
                 {(buffer.uses.length > 0 || buffer.usedBy.length > 0) && <details className="related"><summary>{t("Linked modules")}</summary><div className="menu">
                   {buffer.uses.length > 0 && <b>{t("Uses")}</b>}{buffer.uses.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}{buffer.usedBy.length > 0 && <b>{t("Used by")}</b>}{buffer.usedBy.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}</div></details>}
                 {kind === "text" && (["code", "split", "preview"] as const).map((item) => <button key={item} className="text" aria-pressed={look === item} onClick={() => setViews({ ...views, [open.active]: item })}>{{ code: t("Code"), split: t("Split"), preview: t("Preview") }[item]}</button>)}
