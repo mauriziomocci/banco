@@ -11,6 +11,8 @@ from uuid import uuid4
 
 import httpx
 
+from workbench.errors import WorkbenchError
+from workbench.services import agent_tools
 from workbench.services.engines.base import (
     AgentSpec,
     Engine,
@@ -92,6 +94,34 @@ TOOLS = [
         command="Shell command",
     ),
 ]
+TOOLS += [
+    {
+        "type": "function",
+        "function": {
+            "name": item.name,
+            "description": item.description,
+            "parameters": item.schema,
+        },
+    }
+    for item in agent_tools.TOOLS.values()
+]
+TOOLS.append(
+    {
+        "type": "function",
+        "function": {
+            "name": "ask_user",
+            "description": "Ask the user to choose when the job is ambiguous and it matters.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string"},
+                    "options": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["question", "options"],
+            },
+        },
+    }
+)
 
 
 class ToolError(Exception):
@@ -104,11 +134,18 @@ class Toolbox:
     def __init__(self, job: Job, sink: Sink, always: set[str]) -> None:
         self.job, self.sink, self.always = job, sink, always
         self.root = Path(job.worktree).resolve()
+        self.roots = [self.root, *(Path(path).resolve() for path in job.companions)]
+
+    def owner(self, target: Path) -> Path:
+        """The worktree that holds a path."""
+        for root in self.roots:
+            if target.is_relative_to(root) and ".git" not in target.relative_to(root).parts:
+                return root
+        raise ToolError("Path outside the working directory.")
 
     def path(self, value: str) -> Path:
         target = (self.root / value).resolve()
-        if not target.is_relative_to(self.root) or ".git" in target.relative_to(self.root).parts:
-            raise ToolError("Path outside the working directory.")
+        self.owner(target)
         return target
 
     async def allow(self, name: str, payload: dict[str, Any], *, edits: bool) -> None:
@@ -131,7 +168,10 @@ class Toolbox:
             "write_file": self.write_file,
             "edit_file": self.edit_file,
             "run_command": self.run_command,
+            "ask_user": self.ask_user,
         }
+        if name in agent_tools.TOOLS:
+            return await self.banco_tool(name, arguments)
         if name not in handlers:
             raise ToolError(f"Unknown tool: {name}")
         try:
@@ -141,18 +181,43 @@ class Toolbox:
         except OSError as error:
             raise ToolError(f"{type(error).__name__}: {error.strerror}") from error
 
+    async def banco_tool(self, name: str, arguments: dict[str, Any]) -> str:
+        if agent_tools.needs_approval(name, arguments):
+            await self.allow(name, arguments, edits=False)
+        try:
+            answer = await agent_tools.call(
+                self.job.task_id, self.job.permission_mode, name, arguments
+            )
+        except WorkbenchError as error:
+            raise ToolError(str(error)) from error
+        return answer.text
+
+    async def ask_user(self, question: str, options: list[str]) -> str:
+        choices = [{"label": str(option)} for option in options]
+        payload = {"questions": [{"question": question, "options": choices}]}
+        decision = await self.sink.ask("AskUserQuestion", payload)
+        if not decision.allowed:
+            raise ToolError("The user did not answer.")
+        return "\n".join((decision.answers or {}).values()) or "No preference."
+
     async def list_files(self, contains: str = "") -> str:
-        result = await asyncio.to_thread(
-            capture, ["git", "ls-files", "-co", "--exclude-standard"], self.root
-        )
-        files = [path for path in result.stdout.splitlines() if contains.lower() in path.lower()]
+        files = []
+        for root in self.roots:
+            command = ["git", "ls-files", "-co", "--exclude-standard"]
+            result = await asyncio.to_thread(capture, command, root)
+            names = [
+                item for item in result.stdout.splitlines() if contains.lower() in item.lower()
+            ]
+            files += names if root == self.root else [str(root / item) for item in names]
         rest = f"\n... {len(files) - 400} more" if len(files) > 400 else ""
         return "\n".join(files[:400]) + rest or "No files."
 
     async def search(self, pattern: str, path: str = ".") -> str:
-        target = str(self.path(path).relative_to(self.root))
+        place = self.path(path)
+        root = self.owner(place)
+        target = str(place.relative_to(root))
         command = ["git", "grep", "-nIE", "--untracked", "-e", pattern, "--", target]
-        result = await asyncio.to_thread(capture, command, self.root)
+        result = await asyncio.to_thread(capture, command, root)
         if result.returncode > 1:
             raise ToolError(result.stderr.strip())
         return result.stdout or "No matches."

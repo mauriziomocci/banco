@@ -2,6 +2,7 @@ import os
 import sys
 from typing import Any
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
@@ -23,6 +24,8 @@ class Command(BaseCommand):
             except ValidationError as error:
                 raise CommandError(" ".join(error.messages)) from error
             users.create_superuser(username, password=password)
+        elif settings.BANCO_SIGNUP:
+            self.stdout.write("Primo avvio: crea il tuo account nella pagina di Banco.")
         elif sys.stdin.isatty():
             self.stdout.write("Primo avvio: crea il tuo utente di Banco.")
             call_command("createsuperuser", email="")

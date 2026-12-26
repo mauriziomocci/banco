@@ -24,6 +24,9 @@ BANCO_AUTO_RESUME = env_bool("BANCO_AUTO_RESUME", True)
 BANCO_RESUME_DELAY = float(os.environ.get("BANCO_RESUME_DELAY", "6"))
 BANCO_CLAUDE_CLI = os.environ.get("BANCO_CLAUDE_CLI") or None
 BANCO_IDE_COMMAND = os.environ.get("BANCO_IDE_COMMAND", "")
+# A Chromium-based browser for the agents. Empty means: look for an installed one.
+BANCO_BROWSER = os.environ.get("BANCO_BROWSER", "")
+BANCO_BROWSER_FLAGS = os.environ.get("BANCO_BROWSER_FLAGS", "").split()
 BANCO_CHECK_TIMEOUT = int(os.environ.get("BANCO_CHECK_TIMEOUT", "900"))
 
 
@@ -120,6 +123,12 @@ REST_FRAMEWORK = {
 
 # The app gives shell access: keep cookies strict, and secure behind HTTPS.
 HTTPS = env_bool("BANCO_HTTPS", False)
+# Whoever has an account can run commands here: sign-up is open only while Banco serves this
+# machine alone. The view also refuses requests that come from elsewhere or through a proxy.
+BANCO_SIGNUP = env_bool(
+    "BANCO_SIGNUP",
+    not HTTPS and os.environ.get("BANCO_HOST", "127.0.0.1") in {"127.0.0.1", "localhost", "::1"},
+)
 SESSION_COOKIE_NAME = "banco_session"
 SESSION_COOKIE_SAMESITE = "Strict"
 SESSION_COOKIE_HTTPONLY = True

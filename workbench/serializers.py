@@ -14,7 +14,7 @@ from workbench.models import (
     Provider,
     Task,
 )
-from workbench.services import checks, git, repository, vault
+from workbench.services import checks, git, gitlab, repository, vault
 from workbench.services.review import reviews
 
 
@@ -166,13 +166,17 @@ class TaskListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Task
-        fields = ["id", "project", "title", "state", "in_place"]
+        fields = ["id", "project", "title", "state", "in_place", "group", "lead"]
 
     def get_state(self, task: Task) -> str:
         if task.approvals.filter(status=Approval.Status.PENDING).exists():
             return "approval"
         if task.status != Task.Status.IDLE:
             return task.status
+        if task.is_busy:
+            return Task.Status.WORKING
+        if task.plan_state == Task.PlanState.DRAFT:
+            return "plan"
         runs = list(task.check_runs.values_list("status", flat=True))
         if CheckRun.Status.RUNNING in runs:
             return "checking"
@@ -192,15 +196,28 @@ class TaskListSerializer(serializers.ModelSerializer):
 class TaskCreateSerializer(serializers.ModelSerializer):
     # Without a prompt the task is a plain worktree, for working by hand.
     prompt = serializers.CharField(max_length=100_000, allow_blank=True)
+    # Ask for a plan before any change.
+    planning = serializers.BooleanField(default=False)
 
     class Meta:
         model = Task
-        fields = ["project", "provider", "model", "permission_mode", "team", "prompt"]
+        fields = [
+            "project",
+            "provider",
+            "model",
+            "permission_mode",
+            "team",
+            "prompt",
+            "planning",
+            "ticket",
+        ]
 
     def create(self, data: dict[str, Any]) -> Task:
         prompt = data.pop("prompt").strip()
         first_line = prompt.splitlines()[0] if prompt else "Lavoro manuale"
         title = first_line if len(first_line) <= 90 else f"{first_line[:87]}..."
+        if data.pop("planning") and prompt:
+            data["plan_state"] = Task.PlanState.WRITING
         location = git.create_worktree(data["project"], title, uuid4().hex[:5])
         return Task.objects.create(title=title, **data, **location)
 
@@ -216,6 +233,9 @@ class TaskDetailSerializer(serializers.ModelSerializer):
     reviewing = serializers.SerializerMethodField()
     request_url = serializers.SerializerMethodField()
     repository = serializers.SerializerMethodField()
+    leader = serializers.CharField(source="lead.title", default="")
+    companions = serializers.SerializerMethodField()
+    gitlab = serializers.SerializerMethodField()
 
     class Meta:
         model = Task
@@ -238,6 +258,14 @@ class TaskDetailSerializer(serializers.ModelSerializer):
             "commit_sha",
             "pushed_sha",
             "breakpoints",
+            "ticket",
+            "plan",
+            "plan_state",
+            "group",
+            "lead",
+            "leader",
+            "companions",
+            "gitlab",
             "messages",
             "agents",
             "approvals",
@@ -255,6 +283,14 @@ class TaskDetailSerializer(serializers.ModelSerializer):
             not in {"title", "provider", "model", "permission_mode", "team", "commit_message"}
         ]
 
+    def get_companions(self, task: Task) -> list[dict[str, Any]]:
+        rows = task.companions.select_related("project")
+        return [{"id": row.pk, "project": row.project.name} for row in rows]
+
+    def get_gitlab(self, task: Task) -> bool:
+        """Whether the merge request can be opened from here."""
+        return bool(task.pushed_sha and not task.request_url and gitlab.available(task))
+
     def get_queued(self, task: Task) -> int:
         return len(task.queue)
 
@@ -262,6 +298,8 @@ class TaskDetailSerializer(serializers.ModelSerializer):
         return task.pk in reviews.running
 
     def get_request_url(self, task: Task) -> str:
+        if task.request_url:
+            return task.request_url
         own_base = task.branch == task.project.base_branch
         return git.merge_request_url(task) if task.pushed_sha and not own_base else ""
 

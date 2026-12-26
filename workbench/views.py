@@ -6,11 +6,14 @@ import socket
 import subprocess
 import sys
 from typing import Any
+from uuid import uuid4
 
 from django.conf import settings
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.http import FileResponse
+from django.http import FileResponse, HttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
@@ -25,7 +28,17 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from workbench.errors import WorkbenchError
-from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Project, Provider, Task
+from workbench.models import (
+    AgentRun,
+    Approval,
+    CheckRun,
+    Comment,
+    Evidence,
+    Message,
+    Project,
+    Provider,
+    Task,
+)
 from workbench.serializers import (
     CommentSerializer,
     ProjectSerializer,
@@ -40,14 +53,24 @@ from workbench.services import (
     checks,
     databases,
     django_tools,
+    documents,
+    evidence,
     folders,
     git,
+    gitlab,
     history,
     inspections,
+    integrations,
     interpreters,
+    jira,
     kubernetes,
+    maps,
+    migrations,
     modules,
+    plans,
+    queues,
     refactoring,
+    releases,
     repository,
     vault,
 )
@@ -61,6 +84,7 @@ from workbench.services.runtime import hub, runtime
 from workbench.services.sessions import comments_prompt, manager, restore
 from workbench.services.shell import capture, project_env
 from workbench.services.terminal import terminals
+from workbench.services.typing_server import type_servers
 
 
 @method_decorator(ensure_csrf_cookie, name="dispatch")
@@ -72,6 +96,36 @@ class LoginThrottle(AnonRateThrottle):
     scope = "login"
 
 
+def can_sign_up(request: Request) -> bool:
+    here = request.META.get("REMOTE_ADDR") in {"127.0.0.1", "::1"}
+    return settings.BANCO_SIGNUP and here and "HTTP_X_FORWARDED_FOR" not in request.META
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class SignUpView(APIView):
+    permission_classes = [AllowAny]
+    throttle_classes = [LoginThrottle]
+
+    def post(self, request: Request) -> Response:
+        if not can_sign_up(request):
+            raise WorkbenchError("La registrazione è chiusa: Banco è raggiungibile da altri.")
+        users = get_user_model()
+        name, password = (str(request.data.get(key, "")) for key in ("username", "password"))
+        user = users(username=users.normalize_username(name.strip()))
+        try:
+            user.clean_fields(exclude=["password"])
+            validate_password(password, user)
+        except ValidationError as error:
+            raise WorkbenchError(" ".join(error.messages)) from error
+        if users.objects.filter(username__iexact=user.username).exists():
+            raise WorkbenchError("Questo nome utente esiste già.")
+        user.set_password(password)
+        user.is_staff = user.is_superuser = not users.objects.exists()
+        user.save()
+        login(request, user, "django.contrib.auth.backends.ModelBackend")
+        return Response({"authenticated": True, "csrf": get_token(request)})
+
+
 @method_decorator(csrf_protect, name="dispatch")
 class AuthView(APIView):
     permission_classes = [AllowAny]
@@ -81,7 +135,12 @@ class AuthView(APIView):
 
     def get(self, request: Request) -> Response:
         return Response(
-            {"authenticated": request.user.is_authenticated, "csrf": get_token(request)}
+            {
+                "authenticated": request.user.is_authenticated,
+                "csrf": get_token(request),
+                "signup": can_sign_up(request),
+                "first": not get_user_model().objects.exists(),
+            }
         )
 
     def post(self, request: Request) -> Response:
@@ -158,6 +217,7 @@ def discard(task: Task) -> None:
     manager.stop(task.pk)
     debugger.stop(task.pk)
     terminals.close(task.pk)
+    type_servers.forget(task)
     containers.forget(task)
     git.remove_worktree(task)
     task.delete()
@@ -186,6 +246,24 @@ class ProjectViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"])
     def folders(self, request: Request) -> Response:
         return Response(folders.browse(request.query_params.get("path", "")))
+
+    @action(detail=True, methods=["get", "post"])
+    def integrations(self, request: Request, pk: str) -> Response:
+        project = self.get_object()
+        if request.method == "POST":
+            data = dict(request.data.items())
+            if data.get("action") == "remove":
+                integrations.remove(project, int(data["id"]))
+            else:
+                integrations.save(project, data)
+        return Response(integrations.listing(project))
+
+    @action(detail=False, methods=["get"])
+    def tickets(self, request: Request) -> Response:
+        """Issues of Jira: a search, or everything about one of them."""
+        if key := request.query_params.get("key"):
+            return Response(jira.issue(key))
+        return Response(jira.search(request.query_params.get("text", "")))
 
     @action(detail=True, methods=["get"])
     def interpreters(self, request: Request, pk: str) -> Response:
@@ -235,7 +313,45 @@ class TaskViewSet(
 
     # --- lifecycle -------------------------------------------------------------
     def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        serializer = self.get_serializer(data=request.data)
+        """One task, several attempts at it, or one job over several repositories."""
+        data = dict(request.data.items())
+        others = [int(pk) for pk in data.pop("projects", [])]
+        attempts = data.pop("attempts", [])
+        if key := (data.pop("ticket", None) or ""):
+            issue = jira.issue(str(key))
+            data["ticket"] = {name: issue[name] for name in ("key", "url", "summary")}
+            data["prompt"] = plans.ticket_prompt(issue, str(data.get("prompt", "")))
+        if attempts and others:
+            raise WorkbenchError("Scegli: più tentativi, oppure più repository.")
+        if len(attempts) > 4:
+            raise WorkbenchError("Al massimo cinque tentativi insieme.")
+        made: list[Task] = []
+        group = uuid4().hex if attempts else ""
+        try:
+            for change in [{}, *attempts]:
+                task, prompt = self._new({**data, **change})
+                task.group = group
+                task.save(update_fields=["group"])
+                made.append(task)
+            for project in others:
+                body = {**data, "project": project, "prompt": prompt, "planning": False}
+                task, _ = self._new(body)
+                made.append(task)
+                task.lead = made[0]
+                task.save(update_fields=["lead"])
+        except BaseException:
+            for task in made:
+                discard(task)
+            raise
+        if prompt:
+            for task in made:
+                if not task.lead_id:
+                    manager.send(task, prompt)
+        hub.publish({"type": "tasks"})
+        return Response({"id": made[0].pk}, status=status.HTTP_201_CREATED)
+
+    def _new(self, data: dict[str, Any]) -> tuple[Task, str]:
+        serializer = self.get_serializer(data=data)
         serializer.is_valid(raise_exception=True)
         prompt = serializer.validated_data["prompt"]
         task = serializer.save()
@@ -251,10 +367,7 @@ class TaskViewSet(
                 git.remove_worktree(task)
                 task.delete()
                 raise WorkbenchError(f"La preparazione del worktree è fallita:\n{detail}")
-        if prompt:
-            manager.send(task, prompt)
-        hub.publish({"type": "tasks"})
-        return Response({"id": task.pk}, status=status.HTTP_201_CREATED)
+        return task, prompt
 
     def perform_update(self, serializer: Any) -> None:
         old = serializer.instance
@@ -274,6 +387,143 @@ class TaskViewSet(
     def perform_destroy(self, task: Task) -> None:
         discard(task)
         hub.publish({"type": "tasks"})
+
+    # --- plan, evidence, attempts ----------------------------------------------------
+    @action(detail=True, methods=["get", "put", "post"])
+    def plan(self, request: Request, pk: str) -> Response:
+        """Read it with its ticket report, save the edits, or approve it and start the work."""
+        task = self.get_object()
+        if request.method == "GET":
+            return Response({"report": plans.report(task)})
+        if request.method == "PUT":
+            plans.save(task, str(request.data.get("plan", "")))
+        else:
+            manager.send(task, plans.approve(task))
+        return self._detail(task)
+
+    @action(detail=True, methods=["post"])
+    def ticket(self, request: Request, pk: str) -> Response:
+        text, move = str(request.data.get("text", "")), str(request.data.get("transition", ""))
+        jira.answer(self.get_object(), text, move)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["get", "post"])
+    def evidence(self, request: Request, pk: str) -> Response:
+        task = self.get_object()
+        if request.method == "POST":
+            data = request.data
+            kind, title, text = (str(data.get(name, "")) for name in ("kind", "title", "text"))
+            evidence.record(task, kind, title, text, author="user")
+        return Response(evidence.listing(task))
+
+    @action(detail=True, methods=["get", "delete"], url_path=r"evidence/(?P<item_id>\d+)")
+    def evidence_item(self, request: Request, pk: str, item_id: str) -> HttpResponse:
+        item = get_object_or_404(Evidence, pk=item_id, task_id=pk)
+        if request.method == "DELETE":
+            item.delete()
+            hub.publish({"type": "evidence", "task": int(pk)})
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return HttpResponse(bytes(item.image or b""), content_type="image/png")
+
+    @action(detail=True, methods=["get", "post"])
+    def attempts(self, request: Request, pk: str) -> Response:
+        """Compare the attempts at the same job, or keep this one and close the others."""
+        task = self.get_object()
+        found = list(Task.objects.filter(group=task.group).select_related("project", "provider"))
+        if not task.group:
+            found = [task]
+        if request.method == "POST":
+            for other in found:
+                if other.pk != task.pk:
+                    discard(other)
+            Task.objects.filter(pk=task.pk).update(group="")
+            hub.publish({"type": "tasks"})
+            return Response([])
+        rows = []
+        for item in found:
+            files = git.diff(item, git.snapshot(item))
+            last = item.messages.filter(role=Message.Role.ASSISTANT, author="").last()
+            rows.append(
+                {
+                    "id": item.pk,
+                    "provider": item.provider.name,
+                    "model": item.model or item.provider.model,
+                    "state": TaskListSerializer(item).data["state"],
+                    "checks": checks.summary(item, git.snapshot(item)),
+                    "evidence": item.evidence.count(),
+                    "answer": last.text if last else "",
+                    "files": files,
+                }
+            )
+        return Response(rows)
+
+    # --- release -------------------------------------------------------------------------
+    @action(detail=True, methods=["get", "post"])
+    def releases(self, request: Request, pk: str) -> Response:
+        task = self.get_object()
+        if request.method == "GET":
+            return Response(releases.overview(task))
+        keys = [str(key) for key in request.data.get("keys", [])]
+        version = str(request.data.get("version", "")).strip()
+        if request.data.get("action") == "prepare":
+            release = releases.prepare(task, keys, version)
+            hub.publish({"type": "tasks"})
+            return Response({"id": release.pk})
+        return Response(releases.preview(task, keys, version))
+
+    @action(detail=True, methods=["get", "post"], url_path="merge-request")
+    def merge_request(self, request: Request, pk: str) -> Response:
+        task = self.get_object()
+        if request.method == "GET":
+            return Response(gitlab.draft(task))
+        gitlab.open_request(task, dict(request.data.items()))
+        return self._detail(task)
+
+    # --- services ------------------------------------------------------------------------
+    @action(detail=True, methods=["get"])
+    def migrations(self, request: Request, pk: str) -> Response:
+        return Response(migrations.pending(self.get_object()))
+
+    @action(detail=True, methods=["get", "post"])
+    def celery(self, request: Request, pk: str) -> Response:
+        task = self.get_object()
+        if request.method == "POST":
+            name, key = str(request.data.get("action", "")), str(request.data.get("id", ""))
+            if name not in {"retry", "revoke"} or not key:
+                raise WorkbenchError("Azione sconosciuta.")
+            queues.celery(task, name, id=key, terminate=request.data.get("terminate") is True)
+        return Response(queues.celery(task, "view"))
+
+    @action(detail=True, methods=["post"])
+    def broker(self, request: Request, pk: str) -> Response:
+        project, data = self.get_object().project, dict(request.data.items())
+        key, vhost, name = int(data["id"]), str(data.get("vhost", "")), str(data.get("queue", ""))
+        match data.get("action"):
+            case "peek":
+                return Response(queues.peek(project, key, vhost, name))
+            case "purge":
+                queues.purge(project, key, vhost, name, str(data.get("confirm", "")))
+        return Response(queues.queues(project, key))
+
+    @action(detail=True, methods=["get", "post"], url_path="map")
+    def map(self, request: Request, pk: str) -> Response:
+        task = self.get_object()
+        if request.method == "GET":
+            return Response(maps.sources(task))
+        data = {key: str(value) for key, value in request.data.items()}
+        if data.get("url"):
+            return Response(maps.download(data["url"]))
+        if data.get("path"):
+            return Response(maps.read_file(task, data["path"]))
+        return Response(maps.query(task, data.get("connection", ""), data.get("sql", "")))
+
+    @action(detail=True, methods=["post"])
+    def word(self, request: Request, pk: str) -> HttpResponse:
+        data = request.data
+        diagrams = [str(item) for item in data.get("diagrams", [])]
+        content = documents.word(self.get_object(), str(data["path"]), str(data["text"]), diagrams)
+        kind = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        return HttpResponse(content, content_type=kind)
 
     # --- conversation ------------------------------------------------------------
     @action(detail=True, methods=["post"])
@@ -548,6 +798,15 @@ class TaskViewSet(
     def inspect(self, request: Request, pk: str) -> Response:
         path, text = str(request.data["path"]), str(request.data["content"])
         return Response(inspections.inspect(self.get_object(), path, text))
+
+    @action(detail=True, methods=["post"])
+    def hover(self, request: Request, pk: str) -> Response:
+        data = request.data
+        place = int(data["line"]), int(data["column"])
+        text = type_servers.hover(
+            self.get_object(), str(data["path"]), str(data["content"]), *place
+        )
+        return Response({"text": text})
 
     @action(detail=True, methods=["post"], url_path="format")
     def reformat(self, request: Request, pk: str) -> Response:

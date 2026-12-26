@@ -12,7 +12,7 @@ from django.db.models import Q
 
 from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Task
-from workbench.services import agents, git, vault
+from workbench.services import agent_tools, agents, git, plans, vault
 from workbench.services.engines import engine_for
 from workbench.services.engines.base import Decision, Engine, EngineError, Job
 from workbench.services.interpreters import Interpreter
@@ -127,6 +127,8 @@ class SessionManager:
             locked = Task.objects.select_for_update().get(pk=task.pk)
             if locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
                 raise WorkbenchError("Aspetta la fine delle verifiche in corso.")
+            if locked.lead_id:
+                raise WorkbenchError(f"Qui lavora l'agente di «{locked.lead}»: scrivi a lui.")
             last = locked.messages.last()
             if last and last.text == RESTORED:
                 note = "Note: I restored the files to an earlier state. Read them again.\n\n"
@@ -232,6 +234,7 @@ class SessionManager:
             task.save(update_fields=["status", "active_prompt", "queue", "updated_at"])
         chosen = set(task.team)
         provider = task.provider
+        planning = task.plan_state in {Task.PlanState.WRITING, Task.PlanState.DRAFT}
         return Job(
             task_id=task.pk,
             prompt=prompt,
@@ -244,7 +247,9 @@ class SessionManager:
             api_key=vault.get(provider.pk),
             model=task.model or provider.model,
             context_tokens=provider.context_tokens,
-            permission_mode=task.permission_mode,
+            permission_mode="plan" if planning else task.permission_mode,
+            planning=planning,
+            companions=list(task.companions.values_list("worktree", flat=True)),
             session_id=task.session_id,
             instructions="\n\n".join(
                 filter(None, [task.project.instructions, Interpreter(task).advice()])
@@ -268,6 +273,8 @@ class SessionManager:
             fields["queue"] = []
         Task.objects.filter(pk=task_id).update(**fields)
         hub.task_changed(task_id)
+        for pk in Task.objects.filter(lead=task_id).values_list("pk", flat=True):
+            hub.task_changed(pk)
 
     async def _run(self, task_id: int) -> None:
         from workbench.services import checks
@@ -280,7 +287,11 @@ class SessionManager:
                 while job := await in_thread(self._next_job)(task_id):
                     hub.task_changed(task_id)
                     engine = self._engines[task_id] = engine_for(job.kind)
-                    await engine.run(job, TaskSink(task_id, self._waiting))
+                    try:
+                        final = await engine.run(job, TaskSink(task_id, self._waiting))
+                        await in_thread(plans.settle)(job, final)
+                    finally:
+                        await agent_tools.release(task_id)
                     await close(task_id, Task.Status.WORKING, "", False)
             hub.task_changed(task_id)
             await checks.run_after_turn(task_id)

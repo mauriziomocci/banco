@@ -115,15 +115,17 @@ def start(task: Task) -> None:
 async def run_after_turn(task_id: int) -> None:
     """Run the checks when the agent changed something and the project wants it."""
 
-    def begin() -> None:
-        task = Task.objects.select_related("project").get(pk=task_id)
+    def begin(pk: int) -> None:
+        task = Task.objects.select_related("project", "lead").get(pk=pk)
         tree = git.snapshot(task)
         if not (task.project.auto_checks and task.project.checks) or tree == git.head(task)[1]:
             return
         if summary(task, tree)["state"] != "passed":
             start(task)
 
-    await in_thread(begin)()
+    companions = in_thread(lambda: list(Task.objects.filter(lead=task_id).values_list("pk")))
+    for pk in [task_id, *(row[0] for row in await companions())]:
+        await in_thread(begin)(pk)
 
 
 async def _execute(task: Task, project: Project, run_ids: list[int]) -> None:

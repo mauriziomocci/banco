@@ -154,16 +154,21 @@ def forget_checkpoints(task: Task) -> None:
         capture(["git", "update-ref", "--stdin"], task.project.path, stdin=listed)
 
 
-def merge_request_url(task: Task) -> str:
-    """The page that opens a pull or merge request for the pushed branch."""
+def remote_project(task: Task) -> tuple[str, str]:
+    """Host and path of the repository on its server, or two empty strings."""
     result = capture(["git", "remote", "get-url", "origin"], task.worktree)
     match = re.match(
         r"(?:https?://(?:[^@/]+@)?|(?:ssh://)?git@)([^:/]+)(?::\d+)?[:/](.+?)(?:\.git)?/?$",
         result.stdout.strip(),
     )
-    if result.returncode or not match:
+    return ("", "") if result.returncode or not match else (match[1], match[2])
+
+
+def merge_request_url(task: Task) -> str:
+    """The page that opens a pull or merge request for the pushed branch."""
+    host, name = remote_project(task)
+    if not host:
         return ""
-    host, name = match[1], match[2]
     base, branch = quote(task.project.base_branch, safe=""), quote(task.branch, safe="")
     if "github" in host:
         return f"https://{host}/{name}/compare/{base}...{branch}?expand=1"

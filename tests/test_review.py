@@ -185,6 +185,26 @@ def test_everything_needs_a_login(transactional_db, django_user_model) -> None:
     assert client.get("/api/tasks/").status_code == 200
 
 
+@pytest.mark.django_db
+def test_sign_up_is_only_for_this_machine(settings, django_user_model) -> None:
+    client, url, users = Client(), "/api/auth/signup/", django_user_model.objects
+    users.all().delete()
+    settings.BANCO_SIGNUP = True
+    assert client.get("/api/auth/").json()["first"] is True
+    body = {"username": "maurizio", "password": "correct-horse-9"}
+    for extra in ({"REMOTE_ADDR": "192.168.1.9"}, {"HTTP_X_FORWARDED_FOR": "1.2.3.4"}):
+        assert client.post(url, body, "application/json", **extra).status_code == 409
+        assert client.get("/api/auth/", **extra).json()["signup"] is False
+    weak = client.post(url, body | {"password": "123"}, "application/json")
+    assert weak.status_code == 409 and not users.exists()
+    assert client.post(url, body, "application/json").status_code == 200
+    assert client.get("/api/tasks/").status_code == 200
+    again = Client().post(url, body | {"username": "Maurizio"}, "application/json")
+    assert again.status_code == 409 and users.count() == 1
+    settings.BANCO_SIGNUP = False
+    assert Client().post(url, body | {"username": "other"}, "application/json").status_code == 409
+
+
 @pytest.mark.parametrize(
     ("files", "expected"),
     [

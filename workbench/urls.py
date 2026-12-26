@@ -10,6 +10,7 @@ router.register("tasks", views.TaskViewSet)
 
 urlpatterns = [
     path("auth/", views.AuthView.as_view(), name="auth"),
+    path("auth/signup/", views.SignUpView.as_view(), name="signup"),
     path("system/", views.SystemView.as_view(), name="system"),
     path("approvals/<int:pk>/", views.ApprovalView.as_view(), name="approval"),
     path("", include(router.urls)),

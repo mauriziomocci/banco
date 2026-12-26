@@ -372,7 +372,16 @@ def statements(text: str) -> list[str]:
     return [item.rstrip(";").strip() for item in found if item.rstrip(";").strip()]
 
 
-def execute(task: Task, key: str, text: str, token: str = "") -> dict[str, Any]:
+def execute(
+    task: Task,
+    key: str,
+    text: str,
+    token: str = "",
+    *,
+    limit: int = ROWS,
+    types: bool = False,
+    whole: bool = False,
+) -> dict[str, Any]:
     """Run the statements in one transaction and return what each gives back."""
     item = target(task, key)
     todo = statements(text)
@@ -392,10 +401,14 @@ def execute(task: Task, key: str, text: str, token: str = "") -> dict[str, Any]:
             cursor = connection.execute(statement)
             result: dict[str, Any] = {"statement": statement[:300], "columns": [], "rows": []}
             if cursor.description:
-                rows = cursor.fetchmany(ROWS + 1)
+                rows = cursor.fetchmany(limit + 1)
                 result["columns"] = [column[0] for column in cursor.description]
-                result["rows"] = [[show(value) for value in row] for row in rows[:ROWS]]
-                result["more"] = len(rows) > ROWS
+                result["rows"] = [
+                    [value if whole else show(value) for value in row] for row in rows[:limit]
+                ]
+                result["more"] = len(rows) > limit
+                if types:
+                    result["types"] = _type_names(connection, cursor)
                 result["total"] = cursor.rowcount if item.engine == "postgres" else -1
             else:
                 result["count"] = cursor.rowcount
@@ -415,6 +428,16 @@ def execute(task: Task, key: str, text: str, token: str = "") -> dict[str, Any]:
     except BaseException:
         _finish(token, commit=False)
         raise
+
+
+def _type_names(connection: Any, cursor: Any) -> list[tuple[str, str]]:
+    """Column names with the names Postgres gives to their types, extensions included."""
+    found = []
+    for column in cursor.description:
+        query = "select format_type(%s, null)"
+        kind = connection.execute(query, [column.type_code]).fetchone()[0]
+        found.append((column.name, kind))
+    return found
 
 
 def _has_written(running: Running, wrote: bool) -> bool:

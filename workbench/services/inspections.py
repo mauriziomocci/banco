@@ -11,6 +11,7 @@ from workbench.models import Task
 from workbench.services import refactoring
 from workbench.services.modules import safe_path
 from workbench.services.shell import capture, project_env
+from workbench.services.typing_server import type_servers
 
 # Without the project's packages these only say that a library is missing.
 UNRESOLVED = {2307, 2792, 7016, 2688}
@@ -25,7 +26,10 @@ def _ruff(task: Task) -> list[str]:
 def inspect(task: Task, path: str, text: str) -> list[dict[str, Any]]:
     safe_path(task.worktree, path)
     if path.endswith((".py", ".pyi")):
-        return _python(task, path, text)
+        found = _python(task, path, text)
+        # A broken file has one real problem: the syntax. Types would only add noise.
+        broken = any(item["code"] in {"", "invalid-syntax"} for item in found)
+        return found if broken else found + type_servers.problems(task, path, text)
     if path.endswith(refactoring.SCRIPTS):
         found = refactoring.scripts(task, "diagnostics", path, 0, 0, {})["diagnostics"]
         return [item for item in found if item["code"] not in UNRESOLVED]

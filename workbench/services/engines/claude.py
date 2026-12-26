@@ -1,6 +1,7 @@
 """Claude Code through the Agent SDK: subscription, API key, or a compatible endpoint."""
 
 import asyncio
+import base64
 import contextlib
 from collections import deque
 from pathlib import Path
@@ -16,6 +17,7 @@ from claude_agent_sdk import (
     PermissionResultAllow,
     PermissionResultDeny,
     ResultMessage,
+    SdkMcpTool,
     SystemMessage,
     TaskNotificationMessage,
     TaskProgressMessage,
@@ -25,12 +27,16 @@ from claude_agent_sdk import (
     ToolResultBlock,
     ToolUseBlock,
     UserMessage,
+    create_sdk_mcp_server,
 )
 from claude_agent_sdk.types import TERMINAL_TASK_STATUSES, TaskUpdatedMessage
 from django.conf import settings
 
+from workbench.errors import WorkbenchError
 from workbench.models import Provider
+from workbench.services import agent_tools
 from workbench.services.engines.base import Engine, EngineError, Job, Sink, describe_tool
+from workbench.services.runtime import in_thread
 from workbench.services.shell import project_env
 
 DELEGATION_TOOLS = {"Agent", "Task"}
@@ -73,6 +79,30 @@ def claude_cli() -> str:
     return str(bundled) if bundled.is_file() else "claude"
 
 
+def banco_server(job: Job) -> Any:
+    """Banco's own tools, served to the CLI from this process."""
+
+    def handler(name: str) -> Any:
+        async def handle(arguments: dict[str, Any]) -> dict[str, Any]:
+            try:
+                answer = await agent_tools.call(job.task_id, job.permission_mode, name, arguments)
+            except WorkbenchError as error:
+                return {"content": [{"type": "text", "text": str(error)}], "is_error": True}
+            content: list[dict[str, Any]] = [{"type": "text", "text": answer.text}]
+            if answer.image:
+                data = base64.b64encode(answer.image).decode()
+                content.append({"type": "image", "data": data, "mimeType": "image/png"})
+            return {"content": content}
+
+        return handle
+
+    tools = [
+        SdkMcpTool(item.name, item.description, item.schema, handler(item.name))
+        for item in agent_tools.TOOLS.values()
+    ]
+    return create_sdk_mcp_server("banco", tools=tools)
+
+
 class ClaudeEngine(Engine):
     def __init__(self) -> None:
         self._client: ClaudeSDKClient | None = None
@@ -94,6 +124,17 @@ class ClaudeEngine(Engine):
         async def can_use_tool(
             tool: str, payload: dict[str, Any], context: ToolPermissionContext
         ) -> PermissionResultAllow | PermissionResultDeny:
+            own = tool.removeprefix(agent_tools.PREFIX)
+            if own != tool and not agent_tools.needs_approval(own, payload):
+                return PermissionResultAllow(updated_input=payload)
+            if tool == "ExitPlanMode" and job.planning:
+                # The plan is read and edited in Banco, not in a permission prompt.
+                plan = str(payload.get("plan", ""))
+                if plan.strip():
+                    await in_thread(agent_tools.store_plan)(job.task_id, plan)
+                return PermissionResultDeny(
+                    message="The user has the plan and will answer later.", interrupt=True
+                )
             decision = await sink.ask(tool, payload)
             if not decision.allowed:
                 return PermissionResultDeny(message=decision.message or "The user said no.")
@@ -122,6 +163,8 @@ class ClaudeEngine(Engine):
             },
             setting_sources=["user", "project", "local"],
             agents=own_agents or None,
+            mcp_servers={"banco": banco_server(job)},
+            add_dirs=list(job.companions),
             env={"PATH": environment["PATH"]} | provider_env(job),
             cli_path=settings.BANCO_CLAUDE_CLI,
             stderr=errors.append,

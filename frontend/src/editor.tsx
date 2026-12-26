@@ -1,5 +1,5 @@
 import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from "@codemirror/autocomplete";
-import { copyLineDown, defaultKeymap, deleteLine, history, historyKeymap, indentWithTab, toggleComment } from "@codemirror/commands";
+import { copyLineDown, defaultKeymap, deleteLine, history, historyKeymap, indentWithTab, redo, selectAll, toggleComment, undo } from "@codemirror/commands";
 import { css } from "@codemirror/lang-css";
 import { html } from "@codemirror/lang-html";
 import { java } from "@codemirror/lang-java";
@@ -10,7 +10,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { unifiedMergeView } from "@codemirror/merge";
 import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror/lint";
-import { gotoLine, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
+import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range } from "@codemirror/state";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
@@ -149,7 +149,9 @@ const problems = (taskId: number, path: string) => linter(async (v): Promise<Dia
   }).sort((a, b) => a.from - b.from);
 }, { delay: path.endsWith(".py") ? 600 : 2200 });
 
-export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: "cut" | "copy" | "paste") => Promise<void> };
+const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic };
+export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
+export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
 type Props = {
   taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean;
   target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null;
@@ -316,6 +318,8 @@ export function Editor(props: Props) {
         editor.dispatch({ changes: { from, to, insert: end && start < b.length - end ? `${middle}\n` : middle } });
       },
       edit: async (action) => {
+        editor.focus();
+        if (action in COMMANDS) { COMMANDS[action as keyof typeof COMMANDS](editor); return; }
         const { from, to } = editor.state.selection.main;
         if (action === "paste") editor.dispatch(editor.state.replaceSelection(await navigator.clipboard.readText()));
         else if (from !== to) {

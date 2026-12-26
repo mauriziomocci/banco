@@ -98,6 +98,37 @@ class FileVersion(models.Model):
         return self.path
 
 
+class Integration(models.Model):
+    """A service outside the machine. Its token is in the vault."""
+
+    class Kind(models.TextChoices):
+        JIRA = "jira", "Jira"
+        GITLAB = "gitlab", "GitLab"
+        RABBITMQ = "rabbitmq", "RabbitMQ"
+
+    # Jira and GitLab serve every project, a RabbitMQ broker belongs to one.
+    project = models.ForeignKey(
+        Project, models.CASCADE, null=True, blank=True, related_name="integrations"
+    )
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    name = models.CharField(max_length=80, blank=True)
+    url = models.CharField(max_length=500)
+    user = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["kind", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["kind"],
+                condition=models.Q(project__isnull=True),
+                name="one_shared_integration_per_kind",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return self.name or self.kind
+
+
 class Task(TimeStampedModel):
     class Status(models.TextChoices):
         IDLE = "idle", "Fermo"
@@ -109,6 +140,11 @@ class Task(TimeStampedModel):
         ACCEPT_EDITS = "acceptEdits", "Modifica i file, chiede per i comandi"
         DEFAULT = "default", "Chiede sempre"
         PLAN = "plan", "Solo piano, nessuna modifica"
+
+    class PlanState(models.TextChoices):
+        WRITING = "writing", "In preparazione"
+        DRAFT = "draft", "Da approvare"
+        APPROVED = "approved", "Approvato"
 
     project = models.ForeignKey(Project, models.CASCADE, related_name="tasks")
     provider = models.ForeignKey(Provider, models.PROTECT, related_name="tasks")
@@ -132,7 +168,19 @@ class Task(TimeStampedModel):
     commit_message = models.TextField(blank=True)
     commit_sha = models.CharField(max_length=64, blank=True)
     pushed_sha = models.CharField(max_length=64, blank=True)
+    # The merge request, once Banco has opened it.
+    request_url = models.CharField(max_length=500, blank=True)
     breakpoints = models.JSONField(default=dict, blank=True)
+    # The Jira issue it comes from: key, url and summary.
+    ticket = models.JSONField(default=dict, blank=True)
+    plan = models.TextField(blank=True)
+    plan_state = models.CharField(max_length=16, choices=PlanState.choices, blank=True)
+    # Tasks with the same group are attempts at the same job.
+    group = models.CharField(max_length=32, blank=True, db_index=True)
+    # The task whose agent also works here: one change over several repositories.
+    lead = models.ForeignKey(
+        "self", models.SET_NULL, null=True, blank=True, related_name="companions"
+    )
 
     class Meta:
         ordering = ["-in_place", "-created_at"]
@@ -149,7 +197,8 @@ class Task(TimeStampedModel):
 
     @property
     def is_busy(self) -> bool:
-        return self.status in {self.Status.QUEUED, self.Status.WORKING}
+        busy = {self.Status.QUEUED, self.Status.WORKING}
+        return self.status in busy or bool(self.lead and self.lead.status in busy)
 
 
 class Message(models.Model):
@@ -261,3 +310,32 @@ class CheckRun(models.Model):
 
     def __str__(self) -> str:
         return f"{self.command} ({self.status})"
+
+
+class Evidence(models.Model):
+    """Something that really happened while working on a task, recorded by Banco."""
+
+    class Kind(models.TextChoices):
+        COMMAND = "command", "Comando"
+        HTTP = "http", "Richiesta HTTP"
+        PAGE = "page", "Pagina"
+        DEBUG = "debug", "Debug"
+        QUERY = "query", "Query"
+
+    task = models.ForeignKey(Task, models.CASCADE, related_name="evidence")
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    title = models.CharField(max_length=200)
+    passed = models.BooleanField(null=True)
+    text = models.TextField(blank=True)
+    image = models.BinaryField(null=True)
+    author = models.CharField(max_length=20, default="agent")
+    # The state of the code when it was recorded.
+    tree = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name_plural = "evidence"
+
+    def __str__(self) -> str:
+        return self.title

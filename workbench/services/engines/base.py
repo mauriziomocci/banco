@@ -16,7 +16,22 @@ whose language is `commit`: a `type(scope): summary` line, then a line starting 
 that explains the change. Never mention AI tools or co-authors in it.
 """
 
-
+GUIDE = """\
+Banco gives you extra tools, named debug_*, browser_*, http_request and record_command. Use them \
+to prove things instead of guessing:
+- To understand a bug, prefer debug_start with breakpoints, debug_step and debug_evaluate over \
+adding prints or logs to the code.
+- record_command, http_request, debug_evidence and browser_open with a title save evidence that \
+the user reads next to the diff. For a bug, record the failure before you change the code and the \
+same check after it. Keep titles short, in the language of the user.
+"""
+PLANNING = """\
+The user wants a plan, not a change. Read the code first. If something that matters is ambiguous, \
+ask the user before you write. Then call the banco tool save_plan with the whole plan in Markdown, \
+in the language of the user: goal, what you found in the code with file paths, the steps in order, \
+data and API changes, tests, risks and what stays out. Add a Mermaid diagram only where it helps. \
+After save_plan end your turn with one sentence. Do not change any file.
+"""
 WORKTREE = "a dedicated git worktree on branch {branch}"
 OWN_FOLDER = (
     "the user's own project folder, on branch {branch}. It may hold uncommitted work of theirs: "
@@ -52,11 +67,23 @@ class Job:
     team: list[AgentSpec] = field(default_factory=list)
     history: list[dict[str, Any]] = field(default_factory=list)
     in_place: bool = False
+    # Worktrees of other repositories that belong to the same job.
+    companions: list[str] = field(default_factory=list)
+    planning: bool = False
 
     @property
     def system_prompt(self) -> str:
         place = OWN_FOLDER if self.in_place else WORKTREE
-        parts = [INSTRUCTIONS.format(place=place.format(branch=self.branch))]
+        parts = [INSTRUCTIONS.format(place=place.format(branch=self.branch)), GUIDE]
+        if self.companions:
+            folders = "\n".join(f"- {path}" for path in self.companions)
+            parts.append(
+                "This job spans several repositories. You may also read and change these "
+                "worktrees, with absolute paths; each one is reviewed and committed on its own. "
+                f"Keep their contracts consistent:\n{folders}"
+            )
+        if self.planning:
+            parts.append(PLANNING)
         if self.instructions:
             parts.append(f"Project instructions:\n{self.instructions}")
         if self.team:
@@ -106,6 +133,7 @@ class Engine(ABC):
 
 def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
     """One readable line for a tool call."""
+    name = name.removeprefix("mcp__banco__")
     for key in (
         "file_path",
         "path",
@@ -115,6 +143,11 @@ def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
         "description",
         "query",
         "url",
+        "program",
+        "expression",
+        "target",
+        "action",
+        "title",
         "skill",
     ):
         if value := payload.get(key):

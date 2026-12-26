@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource } from "./api";
 import { Icon } from "./icons";
-import { Ide, MODES, TaskList, useStored } from "./ide";
+import { type Commands, Ide, MODES, TaskList, useStored } from "./ide";
 import { submitKey } from "./review";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
@@ -27,12 +27,18 @@ function useDark() {
   return { dark, toggle };
 }
 
-function Login({ onDone }: { onDone: () => void }) {
+type Session = { authenticated: boolean; csrf: string; signup: boolean; first: boolean };
+
+function Login({ session, onDone }: { session: Session; onDone: () => void }) {
+  useDark();
+  const [creating, setCreating] = useState(session.first && session.signup);
+  const [again, setAgain] = useState("");
   const [error, setError] = useState("");
   const [data, setData] = useState({ username: "", password: "" });
   const submit = async () => {
+    if (creating && data.password !== again) { setError("Le due password sono diverse."); return; }
     try {
-      const { csrf } = await api<{ csrf: string }>("auth/", "POST", data);
+      const { csrf } = await api<{ csrf: string }>(creating ? "auth/signup/" : "auth/", "POST", data);
       setToken(csrf);
       onDone();
     } catch (reason) { setError((reason as Error).message); }
@@ -41,9 +47,12 @@ function Login({ onDone }: { onDone: () => void }) {
     <main className="login"><form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <h1>Banco</h1>
       <Field label="Nome utente"><input id="username" autoFocus autoComplete="username" required value={data.username} onChange={(e) => setData({ ...data, username: e.target.value })} /></Field>
-      <Field label="Password"><input id="password" type="password" autoComplete="current-password" required value={data.password} onChange={(e) => setData({ ...data, password: e.target.value })} /></Field>
+      <Field label="Password"><input id="password" type="password" autoComplete={creating ? "new-password" : "current-password"} required value={data.password} onChange={(e) => setData({ ...data, password: e.target.value })} /></Field>
+      {creating && <Field label="Ripeti la password"><input id="password-again" type="password" autoComplete="new-password" required value={again} onChange={(e) => setAgain(e.target.value)} /></Field>}
       {error && <p className="warn" role="alert">{error}</p>}
-      <button className="primary">Entra</button>
+      <button className="primary">{creating ? "Crea account" : "Entra"}</button>
+      {session.signup && !session.first && <button type="button" className="link" onClick={() => { setCreating(!creating); setError(""); }}>{creating ? "Ho già un account" : "Crea un account"}</button>}
+      {creating && <p className="muted">{session.first ? "È il primo avvio: scegli con cosa entrare." : "Chi ha un account vede gli stessi progetti e può eseguire comandi su questo computer."}</p>}
     </form></main>
   );
 }
@@ -183,13 +192,14 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       {extra}{project && <button onClick={() => setDialog("settings")}>Impostazioni progetto</button>}<button onClick={() => setDialog("providers")}>Modelli</button>
       {"Notification" in window && Notification.permission === "default" && <button onClick={() => void Notification.requestPermission()}>Attiva le notifiche</button>}
       <button onClick={toggle}>{dark ? "Vista chiara" : "Vista scura"}</button><button onClick={onLogout}>Esci</button></div></details>);
+  const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), models: () => setDialog("providers"), theme: toggle, logout: onLogout };
   const banner = notice.text ? <div className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label="Chiudi avviso" onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
 
   return (
     <Notice.Provider value={notify}>
       {selected && project && providers.data
         ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine}
-          onPick={pick} onNew={() => setDialog("task")} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} notice={banner} />
+          onPick={pick} onNew={() => setDialog("task")} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu(null)}</header>{banner}
           <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
             ? <><h1>Scegli il primo repository</h1><p>Si apre sul branch in cui si trova, come in ogni IDE. Per far lavorare un agente a parte, poi, crei un task.</p><button className="primary" onClick={() => setDialog("project")}>Aggiungi progetto</button></>
@@ -203,11 +213,11 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
 }
 
 function App() {
-  const [entered, setEntered] = useState<boolean | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
   const check = useCallback(async () => {
-    const session = await api<{ authenticated: boolean; csrf: string }>("auth/");
-    setToken(session.csrf);
-    setEntered(session.authenticated);
+    const found = await api<Session>("auth/");
+    setToken(found.csrf);
+    setSession(found);
   }, []);
   useEffect(() => {
     void check();
@@ -215,8 +225,8 @@ function App() {
     window.addEventListener("banco:logout", leave);
     return () => window.removeEventListener("banco:logout", leave);
   }, [check]);
-  if (entered === null) return null;
-  return entered ? <Workbench onLogout={() => void api("auth/", "DELETE").then(check)} /> : <Login onDone={() => setEntered(true)} />;
+  if (!session) return null;
+  return session.authenticated ? <Workbench onLogout={() => void api("auth/", "DELETE").then(check)} /> : <Login session={session} onDone={() => void check()} />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);
