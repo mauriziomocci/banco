@@ -12,7 +12,9 @@ It runs in the browser, on your computer or on your own server, with a Claude su
 
 - **Editor.** Type straight into the file and it saves itself. Completion, go to definition, search, and diffs you can edit in place.
 - **Local or container interpreter.** Run, debug, tests, checks and `manage.py` use the virtualenv, a Docker Compose service or a Docker image.
-- **Python debugger.** Breakpoints, stepping, variables and expressions, inside containers too.
+- **Refactoring.** Rename, extract, inline, move, change signature, with a preview of every change.
+- **Debugger.** Python, Node and Java: breakpoints, stepping, variables and expressions. Python inside containers too.
+- **Databases.** PostgreSQL, PostGIS and SQLite: structure, data, queries, diagram. Read-only until you say otherwise.
 - **Django.** Endpoints with their views, an HTTP client, `manage.py` commands, tests you start from the gutter.
 - **Docker and Kubernetes.** Services, logs, a terminal in the containers, pods, and manifests compared before they are applied.
 - **Documents.** Preview of Markdown, Mermaid diagrams, PDF, Word, CSV and images, with PDF export.
@@ -94,9 +96,39 @@ Files are on the left: double click to open, right click to create, rename or de
 | Cmd/Ctrl + Alt + R | `manage.py` commands |
 | Cmd/Ctrl + 1, 2, 3, 5 | Project, tasks, agent, debug |
 
+Problems are underlined while you type: Ruff for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next.
+
+### Refactoring
+
+Right click in the editor, or use PyCharm's shortcuts. You always see a preview and choose what to change. **Annulla l'ultimo refactoring** takes everything back.
+
+| Shortcut | Action |
+| --- | --- |
+| Shift + F6 | Rename |
+| Cmd/Ctrl + Alt + V, M | Extract variable, extract function |
+| Cmd/Ctrl + Alt + N | Inline |
+| F6, Cmd/Ctrl + F6 | Move to another module, change signature (Python only) |
+| Alt + F7 | Find usages |
+| Ctrl + Alt + O, Cmd/Ctrl + Alt + L | Optimize imports, reformat |
+
+When renaming, the certain occurrences are already ticked. Those in strings, templates and comments, or whose type is unknown, are listed apart for you to choose. For Java and other languages a rename only looks at the text.
+
+**Storia locale** (local history), in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. Deleted files are in the menu at the top right.
+
+### Databases
+
+The **Database** window finds Django's connections by itself, and those to a Compose service go through its published port. You can add others.
+
+- Every connection is read-only until you turn on **Scrittura** (write). If it looks like production you have to type its name.
+- What you change stays pending until you press **Salva nel database** (save). After 5 minutes it is undone.
+- Double click a cell to prepare its update query. **Diagramma** draws the tables and their links.
+- **All'agente** sends the agent only the structure, never the data.
+
+![The Database window](docs/database.png)
+
 ### 4. Run and debug, in Docker too
 
-Pick and edit **run configurations** from the menu at the top. Python ones can also be debugged, the others run any command.
+Pick and edit **run configurations** from the menu at the top. Python ones can be debugged. So can commands starting with `node`, `npm`, `npx`, `yarn`, `pnpm`, `java`, `mvn` or `gradle`, but only on this machine. Java needs a JDK 17 or later.
 
 The project **interpreter** is in **Impostazioni progetto**: this machine, a service of the Compose file or a Docker image. A configuration can use a different one. With a container:
 

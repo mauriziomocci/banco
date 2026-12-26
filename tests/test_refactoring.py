@@ -1,0 +1,365 @@
+"""Refactoring: previews, applying, undoing."""
+
+import re
+import shutil
+
+import pytest
+
+from tests.test_tools import write
+from workbench.errors import WorkbenchError
+from workbench.services import refactoring
+
+pytestmark = pytest.mark.django_db(transaction=True)
+MODELS = """class Ticket:
+    def __init__(self, code):
+        self.code = code
+
+    def price(self, days):
+        total = days * 2 + 1
+        return total
+
+
+def cheap(ticket, limit=10):
+    return ticket.price(1) < limit
+"""
+VIEWS = """from shop.models import Ticket, cheap
+
+
+def view(code):
+    ticket = Ticket(code)
+    label = "cheap"
+    return cheap(ticket), label
+"""
+
+
+@pytest.fixture
+def code(task):
+    write(
+        task.worktree,
+        {
+            "shop/models.py": MODELS,
+            "shop/views.py": VIEWS,
+            "shop/other.py": '"""Altro."""\n',
+            "templates/ticket.html": "<b>{{ cheap }}</b>\n",
+        },
+    )
+    return task
+
+
+@pytest.fixture
+def at(code):
+    """The position of a text in a file, as the editor sends it."""
+
+    def find(path: str, text: str, length: int = 0) -> dict:
+        source = refactoring.normalized(code.worktree, path)
+        start = source.index(text)
+        line, _ = refactoring.spot(source, start)
+        column = start - (source.rfind("\n", 0, start) + 1)
+        end, _ = refactoring.spot(source, start + length)
+        end_column = start + length - (source.rfind("\n", 0, start + length) + 1)
+        return {
+            "path": path,
+            "line": line,
+            "column": column,
+            "end_line": end,
+            "end_column": end_column,
+        }
+
+    return find
+
+
+@pytest.fixture
+def do(api, code):
+    def call(expected: int = 200, **data):
+        response = api.post(f"/api/tasks/{code.pk}/refactor/", data, format="json")
+        assert response.status_code == expected, response.json()
+        return response.json()
+
+    return call
+
+
+def read(task, path: str) -> str:
+    return refactoring.read_file(task.worktree, path)
+
+
+def test_rename_separates_code_from_plain_text(code, do, at) -> None:
+    found = do(action="rename", name="is_cheap", **at("shop/models.py", "cheap(ticket"))
+    sure = [(e["path"], e["line"]) for e in found["edits"] if e["sure"]]
+    assert sure == [("shop/models.py", 10), ("shop/views.py", 1), ("shop/views.py", 7)]
+    loose = {(e["path"], e["line"]) for e in found["edits"] if not e["sure"]}
+    assert loose == {("shop/views.py", 6), ("templates/ticket.html", 1)}
+    assert "is_cheap" not in read(code, "shop/models.py")
+    chosen = [e for e in found["edits"] if e["sure"] or e["path"].endswith("html")]
+    assert do(action="apply", edits=chosen, stamps=found["stamps"])["count"] == 3
+    assert "import Ticket, is_cheap" in read(code, "shop/views.py")
+    assert 'label = "cheap"' in read(code, "shop/views.py")
+    assert "{{ is_cheap }}" in read(code, "templates/ticket.html")
+    do(action="undo")
+    assert read(code, "shop/views.py") == VIEWS
+    do(409, action="undo")
+
+
+def test_rename_a_method_and_an_attribute(code, do, at) -> None:
+    found = do(action="rename", name="cost", **at("shop/models.py", "price(self"))
+    assert ("shop/models.py", 5) in {(e["path"], e["line"]) for e in found["edits"] if e["sure"]}
+    # The type of "ticket" is unknown there: the user decides.
+    assert 11 in {e["line"] for e in found["edits"]}
+
+
+def test_a_stale_preview_is_refused(code, do, at) -> None:
+    found = do(action="rename", name="is_cheap", **at("shop/models.py", "cheap(ticket"))
+    write(code.worktree, {"shop/views.py": VIEWS + "\n"})
+    do(409, action="apply", edits=found["edits"], stamps=found["stamps"])
+    assert "is_cheap" not in read(code, "shop/models.py")
+    do(409, action="apply", edits=[{"path": "../x", "start": 0, "end": 0, "text": "x"}], stamps={})
+
+
+@pytest.mark.parametrize("name", ["", "1x", "class", "a b", "a-b"])
+def test_invalid_names(do, at, name) -> None:
+    do(409, action="rename", name=name, **at("shop/models.py", "cheap(ticket"))
+
+
+def accept(do, found) -> None:
+    do(action="apply", edits=found["edits"], stamps=found["stamps"])
+
+
+def test_extract_and_inline(code, do, at) -> None:
+    place = at("shop/models.py", " days * 2", 9)
+    found = do(action="extract_variable", name="double", **place)
+    assert found["files"][0]["path"] == "shop/models.py"
+    accept(do, found)
+    assert "double = days * 2\n        total = double + 1" in read(code, "shop/models.py")
+    accept(do, do(action="inline", **at("shop/models.py", "double =")))
+    assert "total = days * 2 + 1" in read(code, "shop/models.py")
+    accept(do, do(action="extract_function", name="compute", **at("shop/models.py", "days * 2", 8)))
+    assert "def compute(self, days):" in read(code, "shop/models.py")
+    do(409, action="extract_variable", name="x", **at("shop/models.py", "days"))
+
+
+def test_move_a_function_and_fix_imports(code, do, at) -> None:
+    accept(do, do(action="move", to="shop/other.py", **at("shop/models.py", "cheap(ticket")))
+    assert "def cheap" in read(code, "shop/other.py")
+    assert "def cheap" not in read(code, "shop/models.py")
+    assert "shop.other" in read(code, "shop/views.py")
+    do(409, action="move", to="shop/missing.py", **at("shop/models.py", "Ticket:"))
+
+
+def test_change_signature(code, do, at) -> None:
+    place = at("shop/models.py", "cheap(ticket")
+    assert do(action="parameters", **place)["parameters"] == ["ticket", "limit"]
+    wanted = [
+        {"name": "currency", "new": True, "value": '"EUR"'},
+        {"name": "ticket"},
+    ]
+    accept(do, do(action="signature", parameters=wanted, **place))
+    assert "def cheap(currency, ticket):" in read(code, "shop/models.py")
+    assert 'cheap("EUR", ticket)' in read(code, "shop/views.py")
+
+
+def test_reorder_three_parameters(code, do, at) -> None:
+    write(code.worktree, {"shop/other.py": "def f(a, b, c):\n    return a\n\n\nf(1, 2, 3)\n"})
+    wanted = [{"name": "c"}, {"name": "a"}, {"name": "b"}]
+    accept(do, do(action="signature", parameters=wanted, **at("shop/other.py", "f(a")))
+    assert "def f(c, a, b):" in read(code, "shop/other.py")
+    assert "f(3, 1, 2)" in read(code, "shop/other.py")
+
+
+def test_a_new_signature_keeps_types_and_defaults(code, do, at) -> None:
+    text = (
+        "class A:\n    async def f(self, a: dict[str, int], b: 'B' = None, *, c: int = 3) -> int:\n"
+        "        return a\n\n\ndef g(x: A):\n    return A().f({}, 2)\n"
+    )
+    write(code.worktree, {"shop/other.py": text})
+    place = at("shop/other.py", "f(self")
+    names = do(action="parameters", **place)["parameters"]
+    assert names == ["a", "b", "c"]
+    wanted = [{"name": name} for name in names]
+    wanted.insert(2, {"name": "d", "new": True, "default": "0"})
+    found = do(action="signature", parameters=wanted, **place)
+    accept(do, found)
+    result = read(code, "shop/other.py")
+    assert "f(self, a: dict[str, int], b: 'B' = None, d=0, *, c: int = 3) -> int:" in result
+    assert "A().f({}, 2)" in result and "def g(x: A):" in result
+
+
+def change(definition: str, call: str, wanted: list) -> tuple[str, str]:
+    """The new definition and call for a function given as text."""
+    from workbench.services import signatures
+
+    text = f"{definition}\n{call}\n"
+    place = text.index("def ") + 4
+    plan = signatures.Plan(signatures.find(text, place), wanted)
+    names = {m.start() for m in re.finditer(r"(?<![\w])f(?=\()", text)} - {place}
+    edits, doubts = signatures.rewrite_calls(text, names, plan)
+    for start, end, value in sorted(edits, reverse=True):
+        text = text[:start] + value + text[end:]
+    return plan.header(), "?" if doubts else text.strip().split("\n")[-1]
+
+
+NEW = {"name": "n", "new": True, "value": "0"}
+
+
+@pytest.mark.parametrize(
+    ("definition", "call", "wanted", "header", "result"),
+    [
+        ("def f(a, b, c=1): pass", "f(1, 2, 3)", ["c", "a", "b"], None, None),
+        ("def f(a, b): pass", "f(1, b=2)", ["b", "a"], "b, a", "f(b=2, a=1)"),
+        ("def f(a, b): pass", "f(1, 2)", ["b"], "b", "f(2)"),
+        ("def f(a, b=2, c=3): pass", "f(1, c=9)", ["a", "c"], "a, c=3", "f(1, c=9)"),
+        ("def f(a, b=2, c=3): pass", "f(1, 5, 9)", ["a", "c"], "a, c=3", "f(1, 9)"),
+        ("def f(a, /, b): pass", "f(1, 2)", ["a", "b", NEW], "a, /, b, n", "f(1, 2, 0)"),
+        ("def f(a, *, k): pass", "f(1, k=2)", [NEW, "a", "k"], "n, a, *, k", "f(0, 1, k=2)"),
+        ("def f(a, *r, **k): pass", "f(1, x=2)", ["a", NEW], "a, n, *r, **k", "f(1, 0, x=2)"),
+        ("def f(a, *r): pass", "f(1, 2, 3)", ["a", NEW], "a, n, *r", "?"),
+        ("def f(a, b): pass", "f(*args)", ["b", "a"], "b, a", "?"),
+        ("def f(a, b): pass", "f(f(1, 2), f(3, 4))", ["b", "a"], "b, a", "f(f(4, 3), f(2, 1))"),
+        ("def f(a, b): pass", 'f("è🎫", 2)', ["b", "a"], "b, a", 'f(2, "è🎫")'),
+        ("def f(a, b): pass", "x.f(1, g((2, 3)))", ["b", "a"], "b, a", "x.f(g((2, 3)), 1)"),
+    ],
+)
+def test_signature_cases(definition, call, wanted, header, result) -> None:
+    items = [item if isinstance(item, dict) else {"name": item} for item in wanted]
+    found = change(definition, call, items)
+    if header is not None:
+        assert found == (header, result)
+    else:
+        assert found[1] == "f(3, 1, 2)"
+
+
+def test_signature_that_would_not_compile(code, do, at) -> None:
+    wanted = [{"name": "limit"}, {"name": "ticket"}]
+    do(409, action="signature", parameters=wanted, **at("shop/models.py", "cheap(ticket"))
+
+
+def test_signature_tells_what_it_cannot_change(code, do, at) -> None:
+    text = "class A:\n    def run(self, a):\n        return a\n\n\ndef g(x):\n    x.run(1)\n"
+    write(code.worktree, {"shop/other.py": text + "    A().run(2)\n    return map(A().run, x)\n"})
+    wanted = [{"name": "a"}, {"name": "b", "new": True, "value": "0"}]
+    found = do(action="signature", parameters=wanted, **at("shop/other.py", "run(self"))
+    assert len(found["edits"]) == 2
+    assert any(note.startswith("shop/other.py:7,") for note in found["notes"])
+    assert any("senza chiamarla" in note for note in found["notes"])
+
+
+def test_renaming_a_module_updates_its_imports(api, code) -> None:
+    body = {"action": "rename", "path": "shop/models.py", "to": "shop/entities.py", "imports": True}
+    assert api.post(f"/api/tasks/{code.pk}/files/", body, format="json").status_code == 200
+    assert "from shop.entities import" in read(code, "shop/views.py")
+    body = {"action": "rename", "path": "shop/entities.py", "to": "shop/models.py"}
+    api.post(f"/api/tasks/{code.pk}/files/", body, format="json")
+    assert "from shop.entities import" in read(code, "shop/views.py")
+
+
+def test_usages(api, code, at) -> None:
+    place = at("shop/models.py", "cheap(ticket")
+    data = api.get(f"/api/tasks/{code.pk}/usages/", place).json()
+    assert data["word"] == "cheap" and data["exact"]
+    assert [(h["path"], h["line"]) for h in data["hits"]] == [
+        ("shop/models.py", 10),
+        ("shop/views.py", 1),
+        ("shop/views.py", 7),
+    ]
+
+
+def test_windows_line_endings_and_wide_characters_survive(code, do, at) -> None:
+    text = 'icon = "🎫"; value = 1\r\nprint(value)\r\n'
+    write(code.worktree, {"shop/other.py": ""})
+    with open(f"{code.worktree}/shop/other.py", "wb") as file:
+        file.write(text.encode())
+    place = {"path": "shop/other.py", "line": 1, "column": 13, "end_line": 1, "end_column": 13}
+    found = do(action="rename", name="amount", **place)
+    sure = [e for e in found["edits"] if e["sure"]]
+    do(action="apply", edits=sure, stamps=found["stamps"])
+    with open(f"{code.worktree}/shop/other.py", "rb") as file:
+        assert file.read().decode() == text.replace("value", "amount")
+
+
+def test_java_rename_is_text_only(code, do, at) -> None:
+    write(code.worktree, {"A.java": "class A { int total; int get() { return total; } }\n"})
+    found = do(action="rename", name="sum", **at("A.java", "total"))
+    assert [e["sure"] for e in found["edits"] if e["path"] == "A.java"] == [False, False]
+    do(409, action="inline", **at("A.java", "total"))
+
+
+# --- JavaScript and TypeScript ---------------------------------------------------------------
+needs_node = pytest.mark.skipif(not shutil.which("node"), reason="Node is not installed")
+
+
+@pytest.fixture
+def web(code, monkeypatch):
+    from pathlib import Path
+
+    from workbench.services import toolbox
+
+    cached = Path.home() / ".cache" / "banco-tests"
+    original = toolbox.folder
+
+    def folder(tool):
+        from django.test import override_settings
+
+        with override_settings(BANCO_HOME=cached):
+            return original(tool)
+
+    monkeypatch.setattr(toolbox, "folder", folder)
+    write(
+        code.worktree,
+        {
+            "web/price.ts": "export function total(days: number) {\n  const base = days * 2;\n"
+            "  return base + 1;\n}\nexport const other = 1;\n",
+            "web/app.tsx": 'import { total } from "./price";\n\nexport const App = () => '
+            '<p title="total">{total(3)}</p>;\n',
+            "web/util.ts": "export const unused = 0;\n",
+            "node_modules/x/index.ts": "export const total = 1;\n",
+        },
+    )
+    return code
+
+
+@needs_node
+def test_typescript_refactorings(web, do, at) -> None:
+    found = do(action="rename", name="price", **at("web/price.ts", "total"))
+    assert [(e["path"], e["line"]) for e in found["edits"] if e["sure"]] == [
+        ("web/app.tsx", 1),
+        ("web/app.tsx", 3),
+        ("web/price.ts", 1),
+    ]
+    sure = [e for e in found["edits"] if e["sure"]]
+    do(action="apply", edits=sure, stamps=found["stamps"])
+    assert '<p title="total">{price(3)}</p>' in read(web, "web/app.tsx")
+    place = at("web/price.ts", "base + 1", 8)
+    accept(do, do(action="extract_variable", name="result", **place))
+    assert "const result = base + 1;" in read(web, "web/price.ts")
+    accept(do, do(action="inline", **at("web/price.ts", "base =")))
+    assert "const result = days * 2 + 1;" in read(web, "web/price.ts")
+    place = at("web/price.ts", "days * 2", 8)
+    accept(do, do(action="extract_function", name="twice", **place))
+    assert "function twice(days: number)" in read(web, "web/price.ts")
+    accept(do, do(action="move", to="web/util.ts", **at("web/price.ts", "price(")))
+    assert "function price" in read(web, "web/util.ts")
+    assert './util"' in read(web, "web/app.tsx")
+
+
+@needs_node
+def test_typescript_usages_and_file_rename(api, web, at) -> None:
+    data = api.get(f"/api/tasks/{web.pk}/usages/", at("web/price.ts", "total")).json()
+    assert [h["path"] for h in data["hits"]] == ["web/app.tsx", "web/app.tsx", "web/price.ts"]
+    body = {"action": "rename", "path": "web/price.ts", "to": "web/lib/cost.ts", "imports": True}
+    assert api.post(f"/api/tasks/{web.pk}/files/", body, format="json").status_code == 200
+    assert 'from "./lib/cost"' in read(web, "web/app.tsx")
+
+
+def test_a_file_that_is_not_the_expected_one_is_refused(tmp_path, settings, monkeypatch) -> None:
+    from dataclasses import replace
+
+    from workbench.services import toolbox
+
+    def fake(tool, archive):
+        archive.write_bytes(b"other")
+        if tool.sha256 != "expected":
+            raise WorkbenchError("no")
+
+    tool = replace(toolbox.TYPESCRIPT, name="fake")
+    monkeypatch.setattr(toolbox, "_download", fake)
+    with pytest.raises(WorkbenchError):
+        toolbox.folder(tool)
+    assert not (settings.BANCO_HOME / "tools" / "fake").exists()

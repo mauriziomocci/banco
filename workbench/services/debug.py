@@ -1,4 +1,4 @@
-"""Python debugging through the Debug Adapter Protocol, spoken directly to debugpy."""
+"""Debugging of Python, Node and Java through the Debug Adapter Protocol."""
 
 import asyncio
 import contextlib
@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import shlex
+import shutil
 import socket
 from collections import deque
 from pathlib import Path
@@ -15,7 +16,8 @@ from django.conf import settings
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
-from workbench.services.interpreters import Interpreter, Options
+from workbench.services import toolbox
+from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options
 from workbench.services.runtime import hub, runtime
 from workbench.services.shell import capture, kill_group, project_env, stream
 
@@ -24,7 +26,108 @@ CONTAINER_DEBUGPY = "/opt/banco-debugpy"
 STEPS = {"next": "next", "step_in": "stepIn", "step_out": "stepOut", "continue": "continue"}
 
 
+class Channel:
+    """One connection to a debug adapter. Node opens one for each process it follows."""
+
+    def __init__(self, on_event: Any, on_request: Any, on_close: Any) -> None:
+        self._on_event, self._on_request, self._on_close = on_event, on_request, on_close
+        self._writer: asyncio.StreamWriter | None = None
+        self._reading: asyncio.Task[None] | None = None
+        self._sequence = 0
+        self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self.initialized = asyncio.Event()
+        self.closed = False
+
+    async def open(self, host: str, port: int, adapter: str) -> None:
+        """Connect and say hello. A port may accept connections before anybody listens."""
+        reader, self._writer = await asyncio.open_connection(host, port)
+        hello = asyncio.ensure_future(
+            self.request(
+                "initialize",
+                adapterID=adapter,
+                clientID="banco",
+                pathFormat="path",
+                linesStartAt1=True,
+                columnsStartAt1=True,
+                supportsVariableType=True,
+                supportsStartDebuggingRequest=True,
+            )
+        )
+        try:
+            self._dispatch(await asyncio.wait_for(self._message(reader), 10))
+        except BaseException:
+            hello.cancel()
+            self._pending.clear()
+            self._writer.close()
+            raise
+        self._reading = asyncio.create_task(self._read(reader))
+        await hello
+
+    async def request(self, command: str, **arguments: Any) -> dict[str, Any]:
+        if self._writer is None or self.closed:
+            raise WorkbenchError("Il debug non è attivo.")
+        future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self._pending[self._sequence + 1] = future
+        await self._send({"type": "request", "command": command, "arguments": arguments})
+        response = await asyncio.wait_for(future, 30)
+        if not response["success"]:
+            detail = ((response.get("body") or {}).get("error") or {}).get("format")
+            raise WorkbenchError(detail or response.get("message") or f"{command} non riuscito")
+        return response.get("body") or {}
+
+    async def _send(self, message: dict[str, Any]) -> None:
+        assert self._writer
+        self._sequence += 1
+        payload = json.dumps({"seq": self._sequence, **message}).encode()
+        self._writer.write(b"Content-Length: %d\r\n\r\n%s" % (len(payload), payload))
+        await self._writer.drain()
+
+    async def answer(self, request: dict[str, Any]) -> None:
+        reply = {"request_seq": request["seq"], "command": request["command"], "success": True}
+        await self._send({"type": "response", **reply})
+
+    @staticmethod
+    async def _message(reader: asyncio.StreamReader) -> dict[str, Any]:
+        header = await reader.readuntil(b"\r\n\r\n")
+        fields = dict(line.split(": ", 1) for line in header.decode().strip().split("\r\n"))
+        return json.loads(await reader.readexactly(int(fields["Content-Length"])))
+
+    def _dispatch(self, body: dict[str, Any]) -> None:
+        if body["type"] == "response":
+            future = self._pending.pop(body["request_seq"], None)
+            if future and not future.done():
+                future.set_result(body)
+        elif body["type"] == "event":
+            if body["event"] == "initialized":
+                self.initialized.set()
+            self._on_event(self, body["event"], body.get("body") or {})
+        elif body["type"] == "request":
+            self._on_request(self, body)
+
+    async def _read(self, reader: asyncio.StreamReader) -> None:
+        try:
+            while True:
+                self._dispatch(await self._message(reader))
+        except (asyncio.IncompleteReadError, ConnectionError, OSError):
+            self.close()
+            self._on_close(self)
+
+    def close(self) -> None:
+        self.closed = True
+        for future in self._pending.values():
+            if not future.done():
+                future.set_exception(WorkbenchError("Il debug è terminato."))
+        self._pending.clear()
+        if self._writer:
+            self._writer.close()
+
+
 class DebugSession:
+    """A program under debug, whatever its language: the adapters all speak the same protocol."""
+
+    adapter = "debugpy"
+    exceptions: tuple[str, ...] = ("userUnhandled", "uncaught")
+
     def __init__(self, task_id: int, root: str, remote_root: str = "") -> None:
         self.task_id, self.root, self.remote_root = task_id, root, remote_root
         self.breakpoints: dict[str, list[int]] = {}
@@ -36,11 +139,9 @@ class DebugSession:
         self.frames: list[dict[str, Any]] = []
         self.variables: list[dict[str, Any]] = []
         self.output: deque[str] = deque(maxlen=400)
+        self.channels: list[Channel] = []
+        self.current: Channel | None = None
         self._process: asyncio.subprocess.Process | None = None
-        self._writer: asyncio.StreamWriter | None = None
-        self._sequence = 0
-        self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
-        self._initialized = asyncio.Event()
         self._jobs: set[asyncio.Task[Any]] = set()
 
     # --- state ---------------------------------------------------------------
@@ -63,9 +164,7 @@ class DebugSession:
         job.add_done_callback(self._jobs.discard)
 
     # --- lifecycle -----------------------------------------------------------
-    async def launch(
-        self, command: list[str], port: int, env: dict[str, str], breakpoints: Any, patience: float
-    ) -> None:
+    async def _start_process(self, command: list[str], env: dict[str, str]) -> None:
         self._process = await asyncio.create_subprocess_exec(
             *command,
             cwd=self.root,
@@ -75,41 +174,27 @@ class DebugSession:
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=True,
         )
-        self._spawn(self._pump_output())
+        self._spawn(self._pump_output(self._process))
+
+    async def launch(
+        self, command: list[str], port: int, env: dict[str, str], breakpoints: Any, patience: float
+    ) -> None:
+        await self._start_process(command, env)
         await self._attach("127.0.0.1", port, breakpoints, patience)
 
     async def attach(self, host: str, port: int, breakpoints: Any) -> None:
         await self._attach(host, port, breakpoints, patience=0)
 
-    async def _connect(self, host: str, port: int, patience: float) -> None:
-        """Reach debugpy. Docker accepts connections before it listens, so wait for an answer."""
+    async def _connect(self, host: str, port: int, patience: float) -> Channel:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + patience
         while True:
+            channel = Channel(self._event, self._reverse, self._lost)
             try:
-                reader, self._writer = await asyncio.open_connection(host, port)
-                hello = asyncio.ensure_future(
-                    self._request(
-                        "initialize",
-                        adapterID="debugpy",
-                        clientID="banco",
-                        pathFormat="path",
-                        linesStartAt1=True,
-                        columnsStartAt1=True,
-                        supportsVariableType=True,
-                    )
-                )
-                try:
-                    first = await asyncio.wait_for(self._message(reader), 10)
-                except BaseException:
-                    hello.cancel()
-                    self._pending.clear()
-                    self._writer.close()
-                    raise
-                self._dispatch(first)
-                self._spawn(self._read(reader))
-                await hello
-                return
+                await channel.open(host, port, self.adapter)
+                self.channels.append(channel)
+                self.current = self.current or channel
+                return channel
             except (OSError, asyncio.IncompleteReadError, TimeoutError) as error:
                 if self._process and self._process.returncode is not None:
                     raise WorkbenchError(
@@ -120,30 +205,40 @@ class DebugSession:
                 await asyncio.sleep(0.2)
 
     async def _attach(self, host: str, port: int, breakpoints: Any, patience: float) -> None:
-        await self._connect(host, port, patience)
         arguments: dict[str, Any] = {"justMyCode": True, "subProcess": False}
         if self.remote_root:
             arguments["pathMappings"] = [{"localRoot": self.root, "remoteRoot": self.remote_root}]
-        # debugpy answers "attach" only after configurationDone.
-        attached = asyncio.ensure_future(self._request("attach", **arguments))
-        await asyncio.wait_for(self._initialized.wait(), 20)
-        for path, lines in breakpoints.items():
-            await self.set_breakpoints(path, lines)
-        await self._request("setExceptionBreakpoints", filters=["userUnhandled", "uncaught"])
-        await self._request("configurationDone")
-        await attached
+        self.breakpoints = {path: list(lines) for path, lines in breakpoints.items()}
+        channel = await self._connect(host, port, patience)
+        await self._configure(channel, "attach", arguments)
+
+    async def _configure(self, channel: Channel, command: str, arguments: dict[str, Any]) -> None:
+        """The opening moves: the adapter answers the first only after the last."""
+        started = asyncio.ensure_future(channel.request(command, **arguments))
+        ready = asyncio.ensure_future(channel.initialized.wait())
+        await asyncio.wait({started, ready}, timeout=25, return_when=asyncio.FIRST_COMPLETED)
+        if started.done() and started.exception():
+            ready.cancel()
+            await started
+        await asyncio.wait_for(ready, 25)
+        for path, lines in self.breakpoints.items():
+            await self._send_breakpoints(channel, path, lines)
+        await channel.request("setExceptionBreakpoints", filters=list(self.exceptions))
+        await channel.request("configurationDone")
+        await started
         if self.state == "starting":
             self.state = "running"
         self._changed()
 
     async def close(self) -> None:
         if self.state != "ended":
-            if self._writer and not self._writer.is_closing():
-                with contextlib.suppress(Exception):
-                    terminate = self._process is not None
-                    await asyncio.wait_for(
-                        self._request("disconnect", terminateDebuggee=terminate), 3
-                    )
+            for channel in reversed(self.channels):
+                if not channel.closed:
+                    with contextlib.suppress(Exception):
+                        terminate = self._process is not None
+                        await asyncio.wait_for(
+                            channel.request("disconnect", terminateDebuggee=terminate), 3
+                        )
             self._end()
         if self.container:
             # Killing the docker client leaves the container alive.
@@ -156,80 +251,49 @@ class DebugSession:
 
     def _end(self) -> None:
         self.state, self.frames, self.variables, self.reason = "ended", [], [], ""
-        for future in self._pending.values():
-            if not future.done():
-                future.set_exception(WorkbenchError("Il debug è terminato."))
-        self._pending.clear()
-        if self._writer:
-            self._writer.close()
+        for channel in self.channels:
+            channel.close()
         self._changed()
 
-    # --- protocol --------------------------------------------------------------
-    async def _pump_output(self) -> None:
-        assert self._process and self._process.stdout
-        while data := await self._process.stdout.read(4096):
+    # --- what the adapter says ---------------------------------------------------
+    async def _pump_output(self, process: asyncio.subprocess.Process) -> None:
+        assert process.stdout
+        while data := await process.stdout.read(4096):
             self.output.append(data.decode(errors="replace"))
             self._changed()
-        await self._process.wait()
+        await process.wait()
 
-    @staticmethod
-    async def _message(reader: asyncio.StreamReader) -> dict[str, Any]:
-        header = await reader.readuntil(b"\r\n\r\n")
-        fields = dict(line.split(": ", 1) for line in header.decode().strip().split("\r\n"))
-        return json.loads(await reader.readexactly(int(fields["Content-Length"])))
+    def _lost(self, channel: Channel) -> None:
+        if self.state != "ended" and all(item.closed for item in self.channels):
+            self._end()
 
-    def _dispatch(self, body: dict[str, Any]) -> None:
-        if body["type"] == "response":
-            future = self._pending.pop(body["request_seq"], None)
-            if future and not future.done():
-                future.set_result(body)
-        elif body["type"] == "event":
-            self._event(body["event"], body.get("body") or {})
+    def _reverse(self, channel: Channel, request: dict[str, Any]) -> None:
+        """Requests from the adapter to us: only some adapters make them."""
 
-    async def _read(self, reader: asyncio.StreamReader) -> None:
-        try:
-            while True:
-                self._dispatch(await self._message(reader))
-        except (asyncio.IncompleteReadError, ConnectionError, OSError):
-            if self.state != "ended":
-                self._end()
-
-    async def _request(self, command: str, **arguments: Any) -> dict[str, Any]:
-        if self._writer is None or self.state == "ended":
-            raise WorkbenchError("Il debug non è attivo.")
-        self._sequence += 1
-        message = {
-            "seq": self._sequence,
-            "type": "request",
-            "command": command,
-            "arguments": arguments,
-        }
-        future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
-        self._pending[self._sequence] = future
-        payload = json.dumps(message).encode()
-        self._writer.write(b"Content-Length: %d\r\n\r\n%s" % (len(payload), payload))
-        await self._writer.drain()
-        response = await asyncio.wait_for(future, 30)
-        if not response["success"]:
-            raise WorkbenchError(response.get("message") or f"{command} non riuscito")
-        return response.get("body") or {}
-
-    def _event(self, name: str, body: dict[str, Any]) -> None:
-        if name == "initialized":
-            self._initialized.set()
-        elif name == "stopped":
+    def _event(self, channel: Channel, name: str, body: dict[str, Any]) -> None:
+        if name == "stopped":
+            self.current = channel
             self.thread = body.get("threadId", self.thread)
             detail = body.get("text") or body.get("description") or ""
             self.reason = f"Eccezione: {detail}" if body.get("reason") == "exception" else ""
             self._spawn(self._inspect())
         elif name == "continued":
-            self._running()
+            if channel is self.current:
+                self._running()
         elif name == "terminated":
-            self._end()
+            self._terminated(channel)
+
+    def _terminated(self, channel: Channel) -> None:
+        self._end()
 
     def _running(self) -> None:
         self.state, self.frames, self.variables, self.reason = "running", [], [], ""
         self._changed()
+
+    async def _request(self, command: str, **arguments: Any) -> dict[str, Any]:
+        if self.current is None or self.state == "ended":
+            raise WorkbenchError("Il debug non è attivo.")
+        return await self.current.request(command, **arguments)
 
     # --- inspection --------------------------------------------------------------
     async def _inspect(self) -> None:
@@ -258,7 +322,13 @@ class DebugSession:
 
     async def scope(self, frame_id: int) -> list[dict[str, Any]]:
         scopes = (await self._request("scopes", frameId=frame_id))["scopes"]
-        return await self.expand(scopes[0]["variablesReference"]) if scopes else []
+        cheap = [item for item in scopes if not item.get("expensive")][:3]
+        found: list[dict[str, Any]] = []
+        for item in cheap if self.adapter != "debugpy" else cheap[:1]:
+            names = {row["name"] for row in found}
+            rows = await self.expand(item["variablesReference"])
+            found += [row for row in rows if row["name"] not in names]
+        return found
 
     async def expand(self, reference: int) -> list[dict[str, Any]]:
         body = await self._request("variables", variablesReference=reference)
@@ -266,7 +336,7 @@ class DebugSession:
             {
                 "name": item["name"],
                 "value": item["value"][:2000],
-                "type": item.get("type", ""),
+                "type": item.get("type") or "",
                 "ref": item.get("variablesReference", 0),
             }
             for item in body["variables"][:300]
@@ -285,14 +355,177 @@ class DebugSession:
         await self._request(STEPS[action], threadId=self.thread)
 
     async def pause(self) -> None:
-        threads = (await self._request("threads"))["threads"]
-        await self._request("pause", threadId=threads[0]["id"])
+        for channel in reversed(self.channels):
+            if channel.closed:
+                continue
+            if threads := (await channel.request("threads"))["threads"]:
+                self.current = channel
+                await channel.request("pause", threadId=threads[0]["id"])
+                return
 
     async def set_breakpoints(self, path: str, lines: list[int]) -> None:
+        self.breakpoints[path] = lines
+        for channel in self.channels:
+            if not channel.closed:
+                await self._send_breakpoints(channel, path, lines)
+
+    async def _send_breakpoints(self, channel: Channel, path: str, lines: list[int]) -> None:
         source = {"path": str(Path(self.root).resolve() / path)}
-        await self._request(
+        await channel.request(
             "setBreakpoints", source=source, breakpoints=[{"line": line} for line in lines]
         )
+
+
+class NodeSession(DebugSession):
+    """JavaScript and TypeScript, through the debugger of VS Code.
+
+    It opens a new channel for every process: npm, then the tool it runs, then its workers.
+    """
+
+    adapter = "pwa-node"
+    exceptions = ("uncaught",)
+
+    async def start(self, words: list[str], env: dict[str, str], breakpoints: Any) -> None:
+        folder = await asyncio.to_thread(toolbox.folder, toolbox.JS_DEBUG)
+        node = shutil.which("node", path=env["PATH"])
+        if not node:
+            raise WorkbenchError("Serve Node installato.")
+        self.breakpoints = {path: list(lines) for path, lines in breakpoints.items()}
+        self.port = free_port()
+        script = folder / "js-debug/src/dapDebugServer.js"
+        await self._start_process([node, str(script), str(self.port), "127.0.0.1"], env)
+        self.output.clear()
+        channel = await self._connect("127.0.0.1", self.port, 20)
+        program, *arguments = words
+        await self._configure(
+            channel,
+            "launch",
+            {
+                "type": "pwa-node",
+                "request": "launch",
+                "name": "Banco",
+                "cwd": self.root,
+                "runtimeExecutable": shutil.which(program, path=env["PATH"]) or program,
+                "runtimeArgs": arguments,
+                "console": "internalConsole",
+                "outputCapture": "std",
+                "sourceMaps": True,
+                "autoAttachChildProcesses": True,
+                "skipFiles": ["<node_internals>/**", "**/node_modules/**"],
+                "resolveSourceMapLocations": [f"{self.root}/**", "!**/node_modules/**"],
+            },
+        )
+
+    def _reverse(self, channel: Channel, request: dict[str, Any]) -> None:
+        async def follow() -> None:
+            await channel.answer(request)
+            if request["command"] != "startDebugging":
+                return
+            settings = request["arguments"]["configuration"]
+            child = await self._connect("127.0.0.1", self.port, 5)
+            with contextlib.suppress(WorkbenchError, TimeoutError):
+                kind = request["arguments"].get("request", "launch")
+                await self._configure(child, kind, settings)
+
+        self._spawn(follow())
+
+    def _event(self, channel: Channel, name: str, body: dict[str, Any]) -> None:
+        if name == "output" and body.get("category") != "telemetry":
+            # Every channel repeats what its children print: the first one has it all.
+            self.output.append(body.get("output", ""))
+            self._changed()
+            return
+        super()._event(channel, name, body)
+
+    async def _inspect(self) -> None:
+        if self.reason:
+            # The event only says "exception": what happened comes with a second question.
+            with contextlib.suppress(WorkbenchError, TimeoutError):
+                info = await self._request("exceptionInfo", threadId=self.thread)
+                detail = info.get("description") or info.get("exceptionId") or ""
+                self.reason = f"Eccezione: {detail.splitlines()[0]}" if detail else self.reason
+        await super()._inspect()
+
+    def _terminated(self, channel: Channel) -> None:
+        if channel is self.channels[0]:
+            self._end()
+        elif channel is self.current:
+            self.current = self.channels[0]
+            self._running()
+
+
+class JavaSession(DebugSession):
+    """Java, through a small adapter of ours built on the debug interface of the JDK.
+
+    The adapter waits and every JVM of the command connects to it: Maven, then the program.
+    """
+
+    adapter = "java"
+    exceptions = ("uncaught",)
+    _adapter: asyncio.subprocess.Process | None = None
+
+    async def start(self, words: list[str], env: dict[str, str], breakpoints: Any) -> None:
+        java = shutil.which("java", path=env["PATH"])
+        if home := env.get("JAVA_HOME"):
+            java = shutil.which("java", path=f"{home}/bin") or java
+        if not java:
+            raise WorkbenchError("Serve un JDK installato, versione 17 o successiva.")
+        self.breakpoints = {path: list(lines) for path, lines in breakpoints.items()}
+        port, wire = free_port(), free_port()
+        source = toolbox.BUNDLED / "JavaDebugAdapter.java"
+        self._adapter = await asyncio.create_subprocess_exec(
+            java,
+            "--add-modules",
+            "jdk.jdi",
+            str(source),
+            str(port),
+            str(wire),
+            self.root,
+            env=env,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True,
+        )
+        self._spawn(self._pump_output(self._adapter))
+        self._process = self._adapter
+        channel = await self._connect("127.0.0.1", port, 40)
+        self.output.clear()
+        await self._configure(channel, "attach", {})
+        agent = f"-agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:{wire}"
+        options = f"{env.get('JAVA_TOOL_OPTIONS', '')} {agent}".strip()
+        await self._start_process(words, env | {"JAVA_TOOL_OPTIONS": options})
+        assert self._process
+        self._spawn(self._until_exit(self._process))
+
+    async def _until_exit(self, process: asyncio.subprocess.Process) -> None:
+        await process.wait()
+        await asyncio.sleep(0.3)
+        if self.state != "ended":
+            self._end()
+        if self._adapter:
+            kill_group(self._adapter)
+
+    async def close(self) -> None:
+        await super().close()
+        if self._adapter and self._adapter.returncode is None:
+            kill_group(self._adapter)
+
+
+NODE_COMMANDS = {"node", "npm", "npx", "yarn", "pnpm", "tsx", "ts-node", "vite", "next", "jest"}
+JAVA_COMMANDS = {"java", "mvn", "mvnw", "gradle", "gradlew"}
+
+
+def language(command: str) -> str:
+    """Which debugger a run configuration of type command can use, if any."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return ""
+    if any(set(word) <= set("&|;<>") for word in words if word):
+        return ""
+    name = Path(words[0]).name if words else ""
+    return "node" if name in NODE_COMMANDS else "java" if name in JAVA_COMMANDS else ""
 
 
 def free_port() -> int:
@@ -325,6 +558,31 @@ class DebugManager:
     def view(self, task_id: int) -> dict[str, Any]:
         session = self._sessions.get(task_id)
         return session.view() if session else {"state": "off", "frames": [], "variables": []}
+
+    def start_other(self, task: Task, command: str, interpreter: str = "") -> None:
+        """Node and Java programs, on this machine."""
+        if Interpreter(task, interpreter).is_container and not command.startswith(HOST_PREFIX):
+            raise WorkbenchError(
+                "Il debug di Node e Java per ora gira solo su questa macchina: nella "
+                "configurazione scegli Questa macchina, oppure inizia il comando con host:"
+            )
+        command = command.removeprefix(HOST_PREFIX).strip()
+        self.stop(task.pk)
+        kinds = {"node": NodeSession, "java": JavaSession}
+        kind = kinds.get(language(command))
+        if kind is None:
+            raise WorkbenchError(
+                "Per questo comando non c'è un debugger. Per Node inizia con node, npm, npx, yarn "
+                "o pnpm; per Java con java, mvn o gradle. Senza && né |."
+            )
+        session = self._sessions[task.pk] = kind(task.pk, task.worktree)
+        env = project_env(task.project.path)
+        try:
+            runtime.run(session.start(shlex.split(command), env, task.breakpoints), 90)
+        except (WorkbenchError, TimeoutError, OSError) as error:
+            session.error = str(error) or "Il debugger non risponde."
+            runtime.run(session.close())
+            raise WorkbenchError(session.error) from error
 
     def start(self, task: Task, attach: bool, command: str = "", interpreter: str = "") -> None:
         self.stop(task.pk)

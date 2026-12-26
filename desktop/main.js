@@ -99,7 +99,7 @@ else {
   app.on("activate", open);
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
   void app.whenReady().then(() => {
-    const allowed = new Set(["notifications", "clipboard-sanitized-write"]);
+    const allowed = new Set(["notifications", "clipboard-sanitized-write", "clipboard-read"]);
     session.defaultSession.setPermissionRequestHandler((contents, permission, answer) => answer(allowed.has(permission) && ours(contents.getURL())));
     session.defaultSession.setPermissionCheckHandler((contents, permission, from) => allowed.has(permission) && ours(from));
     // Keep the sign-in even if the computer is switched off abruptly.

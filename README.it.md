@@ -12,7 +12,9 @@ Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude,
 
 - **Editor.** Scrivi direttamente nel file e si salva da solo. Completamento, vai alla definizione, ricerca, differenze modificabili sul posto.
 - **Interprete locale o in container.** Esecuzione, debug, test, verifiche e `manage.py` girano nel virtualenv, in un servizio Docker Compose o in un'immagine Docker.
-- **Debugger Python.** Breakpoint, passi, variabili ed espressioni, anche dentro il container.
+- **Refactoring.** Rinomina, estrai, inline, sposta, cambia firma, con anteprima di ogni modifica.
+- **Debugger.** Python, Node e Java: breakpoint, passi, variabili ed espressioni. Python anche dentro il container.
+- **Database.** PostgreSQL, PostGIS e SQLite: struttura, dati, query, diagramma. In sola lettura finché non decidi altro.
 - **Django.** Endpoint con la loro view, client HTTP, comandi `manage.py`, test avviabili dal margine.
 - **Docker e Kubernetes.** Servizi, log, terminale nei container, pod, manifest confrontati prima di applicarli.
 - **Documenti.** Anteprima di Markdown, diagrammi Mermaid, PDF, Word, CSV e immagini, con esportazione in PDF.
@@ -92,9 +94,39 @@ I file stanno a sinistra: doppio clic per aprire, tasto destro per creare, rinom
 | Cmd/Ctrl + Alt + R | Comandi `manage.py` |
 | Cmd/Ctrl + 1, 2, 3, 5 | Progetto, task, agente, debug |
 
+Gli errori compaiono sottolineati mentre scrivi: Ruff per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo.
+
+### Refactoring
+
+Tasto destro nell'editor, oppure le scorciatoie di PyCharm. Vedi sempre un'anteprima e scegli cosa cambiare. **Annulla l'ultimo refactoring** riporta tutto com'era.
+
+| Scorciatoia | Azione |
+| --- | --- |
+| Maiusc + F6 | Rinomina |
+| Cmd/Ctrl + Alt + V, M | Estrai variabile, estrai funzione |
+| Cmd/Ctrl + Alt + N | Inline |
+| F6, Cmd/Ctrl + F6 | Sposta in un altro modulo, cambia firma (solo Python) |
+| Alt + F7 | Trova utilizzi |
+| Ctrl + Alt + O, Cmd/Ctrl + Alt + L | Ottimizza import, riformatta |
+
+Nella rinomina le occorrenze certe sono già selezionate. Quelle in stringhe, template e commenti, o di cui non si conosce il tipo, sono a parte e le scegli tu. Per Java e gli altri linguaggi la rinomina cerca solo il testo.
+
+La **storia locale**, nel menu di un file, conserva per 60 giorni la versione prima di ogni modifica fatta da Banco, anche se non committata. I file eliminati si ritrovano dal menu in alto a destra.
+
+### Database
+
+La finestra **Database** trova da sola le connessioni di Django, e quelle verso un servizio Compose passano dalla porta pubblicata. Ne puoi aggiungere altre.
+
+- Ogni connessione è in sola lettura finché non attivi **Scrittura**. Se sembra di produzione devi scriverne il nome.
+- Quello che modifichi resta in sospeso finché non premi **Salva nel database**. Dopo 5 minuti si annulla.
+- Doppio clic su una cella prepara la query di modifica. **Diagramma** disegna le tabelle e i loro legami.
+- **All'agente** passa solo la struttura, mai i dati.
+
+![La finestra Database](docs/database.png)
+
 ### 4. Esegui e fai debug, anche in Docker
 
-Le **configurazioni di avvio** si scelgono e si modificano dal menu in alto. Quelle Python si possono anche seguire col debugger, le altre lanciano qualunque comando.
+Le **configurazioni di avvio** si scelgono e si modificano dal menu in alto. Quelle Python si seguono col debugger. Anche i comandi che iniziano con `node`, `npm`, `npx`, `yarn`, `pnpm`, `java`, `mvn` o `gradle`, ma solo su questa macchina. Per Java serve un JDK 17 o successivo.
 
 L'**interprete** del progetto è in **Impostazioni progetto**: questa macchina, un servizio del file Compose o un'immagine Docker. Una configurazione può usarne uno diverso. Con un container:
 

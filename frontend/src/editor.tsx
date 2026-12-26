@@ -9,12 +9,14 @@ import { python } from "@codemirror/lang-python";
 import { yaml } from "@codemirror/lang-yaml";
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { unifiedMergeView } from "@codemirror/merge";
+import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror/lint";
 import { gotoLine, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range } from "@codemirror/state";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
 
 const LANGUAGES: [RegExp, () => ReturnType<typeof python>][] = [
@@ -128,14 +130,33 @@ const diffView = (original: string) => unifiedMergeView({
   },
 });
 
-export type EditorHandle = { focus: () => void; selection: () => { text: string; from: number; to: number } };
+type Spot = { line: number; column: number; end_line: number; end_column: number };
+type Problem = Spot & { message: string; code: string | number; severity: "error" | "warning"; fix: { title: string; edits: (Spot & { text: string })[] } | null };
+
+/** Problems found by the project's own tools, on the text as it is now. */
+const problems = (taskId: number, path: string) => linter(async (v): Promise<Diagnostic[]> => {
+  const { doc } = v.state;
+  const found = await api<Problem[]>(`tasks/${taskId}/inspect/`, "POST", { path, content: doc.toString() }).catch(() => []);
+  const at = (line: number, column: number) => { const row = doc.line(Math.min(Math.max(line, 1), doc.lines)); return Math.min(row.from + column - 1, row.to); };
+  return found.map((item) => {
+    const from = at(item.line, item.column), to = Math.max(from, at(item.end_line, item.end_column));
+    return { from, to, severity: item.severity, message: `${item.message}${item.code ? ` (${item.code})` : ""}`, actions: item.fix ? [{ name: item.fix.title, apply: (target: EditorView) => {
+      const { doc: now } = target.state;
+      if (now !== doc) return;
+      const place = (line: number, column: number) => line > now.lines ? now.length : Math.min(now.line(line).from + column - 1, now.line(line).to);
+      target.dispatch({ changes: item.fix!.edits.map((edit) => ({ from: place(edit.line, edit.column), to: place(edit.end_line, edit.end_column), insert: edit.text })) });
+    } }] : [] };
+  }).sort((a, b) => a.from - b.from);
+}, { delay: path.endsWith(".py") ? 600 : 2200 });
+
+export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: "cut" | "copy" | "paste") => Promise<void> };
 type Props = {
   taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean;
   target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null;
   renderComment: (comment: Comment) => ReactNode; renderDraft: (line: number, text: string, close: () => void) => ReactNode;
   onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
   onDefinition: (line: number, column: number) => void; onCursor: (line: number, column: number) => void;
-  onTest: (name: string, debug: boolean) => void; onAsk: () => void; handle: (handle: EditorHandle | null) => void;
+  onTest: (name: string, debug: boolean) => void; onAsk: () => void; onFormat: () => void; onRefactor: (action: Refactoring) => void; onUsages: () => void; onMenu: (x: number, y: number) => void; handle: (handle: EditorHandle | null) => void;
 };
 
 export function Editor(props: Props) {
@@ -209,6 +230,7 @@ export function Editor(props: Props) {
               return true;
             } },
           }) : [],
+          /\.(pyi?|json|[mc]?jsx?|tsx?)$/.test(path) ? [problems(taskId, path), lintGutter()] : [],
           foldGutter(), highlightActiveLineGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
           rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(), search({ top: true }), indentUnit.of(isPython || path.endsWith(".java") ? "    " : "  "),
           EditorState.allowMultipleSelections.of(true),
@@ -223,6 +245,15 @@ export function Editor(props: Props) {
             { key: "Mod-F8", run: here((line) => latest.current.onToggle(line)) },
             { key: "Mod-d", run: copyLineDown, preventDefault: true }, { key: "Mod-Backspace", run: deleteLine }, { key: "Mod-y", run: deleteLine },
             { key: "Mod-/", run: toggleComment }, { key: "Mod-l", run: gotoLine, preventDefault: true },
+            { key: "Mod-Alt-l", run: () => { latest.current.onFormat(); return true; } }, { key: "F2", run: nextDiagnostic },
+            { key: "Shift-F6", run: () => { latest.current.onRefactor("rename"); return true; } },
+            { key: "Mod-Alt-v", run: () => { latest.current.onRefactor("extract_variable"); return true; } },
+            { key: "Mod-Alt-m", run: () => { latest.current.onRefactor("extract_function"); return true; } },
+            { key: "Mod-Alt-n", run: () => { latest.current.onRefactor("inline"); return true; } },
+            { key: "Mod-F6", run: () => { latest.current.onRefactor("signature"); return true; } },
+            { key: "F6", run: () => { latest.current.onRefactor("move"); return true; } },
+            { key: "Ctrl-Alt-o", run: () => { latest.current.onRefactor("imports"); return true; } },
+            { key: "Alt-F7", run: () => { latest.current.onUsages(); return true; } },
             { key: "Alt-Enter", run: () => { latest.current.onAsk(); return true; } },
             { key: "Tab", run: acceptCompletion },
           ])),
@@ -232,6 +263,15 @@ export function Editor(props: Props) {
               if (!(event.metaKey || event.ctrlKey) || event.button) return false;
               const position = v.posAtCoords({ x: event.clientX, y: event.clientY });
               return position === null ? false : jump(v, position);
+            },
+            contextmenu(event, v) {
+              const position = v.posAtCoords({ x: event.clientX, y: event.clientY });
+              const { from, to } = v.state.selection.main;
+              // Like any IDE: a click outside the selection moves the cursor there first.
+              if (position !== null && (position < from || position > to)) v.dispatch({ selection: { anchor: position } });
+              event.preventDefault();
+              latest.current.onMenu(event.clientX, event.clientY);
+              return true;
             },
             blur: () => { latest.current.onBlur(); },
           }),
@@ -252,6 +292,37 @@ export function Editor(props: Props) {
       selection: () => {
         const { from, to } = editor.state.selection.main;
         return { text: editor.state.sliceDoc(from, to), from: editor.state.doc.lineAt(from).number, to: editor.state.doc.lineAt(to).number };
+      },
+      place: () => {
+        const { state } = editor;
+        const { from, to, head } = state.selection.main;
+        const first = state.doc.lineAt(from), last = state.doc.lineAt(to);
+        const word = state.wordAt(head);
+        return { line: first.number, column: from - first.from, end_line: last.number, end_column: to - last.from, word: word ? state.sliceDoc(word.from, word.to) : "" };
+      },
+      reformat: async () => {
+        const before = editor.state.doc;
+        const { content } = await api<{ content: string }>(`tasks/${latest.current.taskId}/format/`, "POST", { path: latest.current.path, content: before.toString() });
+        const old = before.toString();
+        if (editor.state.doc !== before || content === old) return;
+        // Only the lines that change, so the cursor and the breakpoints stay where they are.
+        const a = old.split("\n"), b = content.split("\n");
+        let start = 0, end = 0;
+        while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++;
+        while (end < Math.min(a.length, b.length) - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+        const from = start < a.length ? before.line(start + 1).from : before.length;
+        const to = end ? before.line(a.length - end + 1).from : before.length;
+        const middle = b.slice(start, b.length - end).join("\n");
+        editor.dispatch({ changes: { from, to, insert: end && start < b.length - end ? `${middle}\n` : middle } });
+      },
+      edit: async (action) => {
+        const { from, to } = editor.state.selection.main;
+        if (action === "paste") editor.dispatch(editor.state.replaceSelection(await navigator.clipboard.readText()));
+        else if (from !== to) {
+          await navigator.clipboard.writeText(editor.state.sliceDoc(from, to));
+          if (action === "cut") editor.dispatch(editor.state.replaceSelection(""));
+        }
+        editor.focus();
       },
     });
     return () => { latest.current.handle(null); editor.destroy(); };

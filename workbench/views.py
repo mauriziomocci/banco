@@ -38,12 +38,16 @@ from workbench.serializers import (
 from workbench.services import (
     agents,
     checks,
+    databases,
     django_tools,
     folders,
     git,
+    history,
+    inspections,
     interpreters,
     kubernetes,
     modules,
+    refactoring,
     repository,
     vault,
 )
@@ -476,8 +480,14 @@ class TaskViewSet(
             if name == "create":
                 modules.create_file(task.worktree, path)
             elif name == "rename":
-                modules.rename_file(task.worktree, path, str(request.data.get("to", "")))
+                history.remember(task, path, "rinomina")
+                target = str(request.data.get("to", ""))
+                if request.data.get("imports") is True:
+                    refactoring.move_file(task, path, target)
+                else:
+                    modules.rename_file(task.worktree, path, target)
             elif name == "delete":
+                history.remember(task, path, "eliminazione")
                 modules.delete_file(task.worktree, path)
             else:
                 raise WorkbenchError("Azione sui file sconosciuta.")
@@ -511,6 +521,7 @@ class TaskViewSet(
         if request.method == "PUT":
             self._idle(task)
             path = str(request.data["path"])
+            history.remember(task, path, "modifiche nell'editor", always=False)
             modules.write_file(
                 task.worktree, path, str(request.data["content"]), str(request.data["expected"])
             )
@@ -519,6 +530,84 @@ class TaskViewSet(
             path = request.query_params["path"]
         content = modules.read_file(task.worktree, path)
         return Response({"path": path, "content": content, **modules.links(task.worktree, path)})
+
+    @action(detail=True, methods=["get", "post"], url_path="history")
+    def local_history(self, request: Request, pk: str) -> Response:
+        task = self.get_object()
+        if request.method == "POST":
+            self._idle(task)
+            history.restore(task, str(request.data["path"]), str(request.data["version"]))
+            hub.task_changed(task.pk)
+            return self._detail(task)
+        path = request.query_params.get("path", "")
+        if version := request.query_params.get("version"):
+            return Response(history.compare(task, path, version))
+        return Response(history.versions(task, path) if path else history.deleted(task))
+
+    @action(detail=True, methods=["post"])
+    def inspect(self, request: Request, pk: str) -> Response:
+        path, text = str(request.data["path"]), str(request.data["content"])
+        return Response(inspections.inspect(self.get_object(), path, text))
+
+    @action(detail=True, methods=["post"], url_path="format")
+    def reformat(self, request: Request, pk: str) -> Response:
+        path, text = str(request.data["path"]), str(request.data["content"])
+        return Response({"content": inspections.reformat(self.get_object(), path, text)})
+
+    @action(detail=True, methods=["get", "post"])
+    def databases(self, request: Request, pk: str) -> Response:
+        task = self.get_object()
+        if request.method == "POST":
+            data = dict(request.data.items())
+            key, token = str(data.get("connection", "")), str(data.get("token", ""))
+            match str(data.get("action", "")):
+                case "save":
+                    databases.save(task, data)
+                case "remove":
+                    databases.remove(task, key)
+                case "write":
+                    confirm = str(data.get("confirm", ""))
+                    databases.set_writable(task, key, data.get("writable") is True, confirm)
+                case "schema":
+                    return Response(databases.schema(task, key))
+                case "table":
+                    query = databases.table_query(task, key, data)
+                    return Response({"sql": query, **databases.execute(task, key, query)})
+                case "run":
+                    return Response(databases.execute(task, key, str(data.get("sql", "")), token))
+                case "commit" | "rollback" as name:
+                    databases.close(task, token, commit=name == "commit")
+                case "cancel":
+                    databases.cancel(task, token)
+                case "csv":
+                    return Response({"csv": databases.export(task, key, str(data.get("sql", "")))})
+                case _:
+                    raise WorkbenchError("Azione sconosciuta.")
+        found, problem = databases.targets(task)
+        return Response({"connections": [item.view() for item in found], "problem": problem})
+
+    @action(detail=True, methods=["get"])
+    def usages(self, request: Request, pk: str) -> Response:
+        query = request.query_params
+        place = query["path"], int(query["line"]), int(query["column"])
+        return Response(refactoring.usages(self.get_object(), *place))
+
+    @action(detail=True, methods=["post"])
+    def refactor(self, request: Request, pk: str) -> Response:
+        task, data = self.get_object(), dict(request.data.items())
+        name = str(data.get("action", ""))
+        if name in {"apply", "undo"}:
+            self._idle(task)
+            if name == "apply":
+                count = refactoring.apply(task, data.get("edits", []), data.get("stamps", {}))
+            else:
+                count = refactoring.undo(task)
+            hub.task_changed(task.pk)
+            return Response({"count": count})
+        path = str(data.get("path", ""))
+        if name == "parameters":
+            return Response({"parameters": refactoring.parameters(task, path, data)})
+        return Response(refactoring.preview(task, name, path, data))
 
     @action(detail=True, methods=["get"])
     def definition(self, request: Request, pk: str) -> Response:
@@ -558,7 +647,10 @@ class TaskViewSet(
             if name in {"launch", "attach"}:
                 command = str(data.get("command", ""))
                 place = str(data.get("interpreter", ""))
-                debugger.start(task, name == "attach", command, place)
+                if data.get("type") == "shell":
+                    debugger.start_other(task, command, place)
+                else:
+                    debugger.start(task, name == "attach", command, place)
             elif name == "stop":
                 debugger.stop(task.pk)
             elif name in STEPS:

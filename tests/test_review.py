@@ -26,9 +26,9 @@ def detail(api, task: Task) -> dict:
 
 def check(api, task: Task) -> dict:
     assert api.post(f"/api/tasks/{task.pk}/checks/run/").status_code == 200
-    return wait_for(
-        lambda: (data := detail(api, task))["gate"]["checks"]["state"] != "running" and data
-    )
+    wait_for(lambda: detail(api, task)["gate"]["checks"]["state"] != "running")
+    # Read again: the list of a reply may be a moment older than its gate.
+    return detail(api, task)
 
 
 def test_project_is_detected_from_the_repository(api, repo) -> None:

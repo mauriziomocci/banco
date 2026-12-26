@@ -33,7 +33,7 @@ function buildTree(files: string[]): Node[] {
   return top;
 }
 
-export type FileAction = "create" | "rename" | "delete" | "history" | "rollback";
+export type FileAction = "create" | "rename" | "delete" | "history" | "local" | "rollback";
 
 export function Files({ name, files, status, active, locked, revertible, onOpen, onAction }: {
   name: string; files: string[]; status: Map<string, string>; active: string; locked: boolean; revertible: boolean;
@@ -107,7 +107,8 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
         <button role="menuitem" disabled={locked} onClick={() => onAction("create", parentOf(menu.node.path))}>Nuovo file</button>
         {!menu.node.children && <><button role="menuitem" disabled={locked} onClick={() => onAction("rename", menu.node.path)}>Rinomina o sposta</button>
           <button role="menuitem" disabled={locked} onClick={() => onAction("delete", menu.node.path)}>Elimina</button></>}
-        {!menu.node.children && <button role="menuitem" onClick={() => onAction("history", menu.node.path)}>Cronologia</button>}
+        {!menu.node.children && <button role="menuitem" onClick={() => onAction("history", menu.node.path)}>Cronologia git</button>}
+        {!menu.node.children && <button role="menuitem" onClick={() => onAction("local", menu.node.path)}>Storia locale</button>}
         {revertible && status.has(menu.node.path) && <button role="menuitem" disabled={locked} onClick={() => onAction("rollback", menu.node.path)}>Annulla le modifiche</button>}
         <button role="menuitem" onClick={() => void navigator.clipboard.writeText(menu.node.path)}>Copia percorso</button>
       </div>}
@@ -265,7 +266,7 @@ export function Debugger({ taskId, project, command, view, frame, onAction, onFr
         {button("continue", "resume", "Riprendi (F9)", halted ?? false)}{button("pause", "pause", "Pausa", view?.state === "running")}
         {button("next", "over", "Riga successiva (F8)", halted ?? false)}{button("step_in", "into", "Entra (F7)", halted ?? false)}{button("step_out", "out", "Esci (Maiusc+F8)", halted ?? false)}
         {!active && project.debug_attach && <button onClick={() => onAction("attach")}>Collega a {project.debug_attach}</button>}
-        <span className="muted">{halted ? `Fermo in ${top?.file}:${top?.line}` : active ? "In esecuzione" : command && `python ${command}`}</span>
+        <span className="muted">{halted ? `Fermo in ${top?.file}:${top?.line}` : active ? "In esecuzione" : command}</span>
         {view?.reason && <span className="warn">{view.reason}</span>}
       </div>
       <div className="columns">

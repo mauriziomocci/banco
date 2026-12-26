@@ -107,9 +107,17 @@ msgpack==1.2.4 ; platform_python_implementation == 'CPython'
 opentelemetry-api==1.46.2
     # via mcp
 packaging==26.4
-    # via incremental
+    # via
+    #   incremental
+    #   pytoolconfig
 parso==0.8.8
     # via jedi
+platformdirs==4.16.0
+    # via pytoolconfig
+psycopg==3.3.11
+    # via banco (pyproject.toml)
+psycopg-binary==3.3.11 ; implementation_name != 'pypy'
+    # via psycopg
 pycparser==3.12 ; implementation_name != 'PyPy'
     # via cffi
 pydantic==2.14.4
@@ -124,22 +132,30 @@ pyopenssl==26.5.1
     # via twisted
 python-multipart==0.0.37
     # via mcp
+pytoolconfig==1.4.0
+    # via rope
 pywin32==312 ; sys_platform == 'win32'
     # via mcp
 referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
+rope==1.16.0
+    # via banco (pyproject.toml)
 rpds-py==2026.12.2
     # via
     #   jsonschema
     #   referencing
+ruff==0.17.8
+    # via banco (pyproject.toml)
 service-identity==26.1.0
     # via twisted
 sniffio==1.3.1
     # via claude-agent-sdk
 sqlparse==0.6.1
-    # via django
+    # via
+    #   banco (pyproject.toml)
+    #   django
 sse-starlette==4.0.3
     # via mcp
 starlette==1.11.2
@@ -161,6 +177,7 @@ typing-extensions==4.16.0
     #   mcp
     #   mcp-types
     #   opentelemetry-api
+    #   psycopg
     #   pydantic
     #   pydantic-core
     #   pyopenssl
@@ -173,7 +190,9 @@ typing-inspection==0.4.5
     #   mcp
     #   pydantic
 tzdata==2026.6 ; sys_platform == 'win32'
-    # via django
+    # via
+    #   django
+    #   psycopg
 u-msgpack-python==2.9.0 ; platform_python_implementation != 'CPython'
     # via autobahn
 ujson==6.1.0

@@ -1,4 +1,7 @@
-"""API keys, in a file only the owner can read. They never leave through the API."""
+"""API keys and database passwords, in a file only the owner can read.
+
+They never leave through the API.
+"""
 
 import json
 import os
@@ -21,16 +24,16 @@ def _load() -> dict[str, str]:
         return {}
 
 
-def get(provider_id: int) -> str:
-    return _load().get(str(provider_id), "")
+def get(owner: int | str) -> str:
+    return _load().get(str(owner), "")
 
 
-def put(provider_id: int, key: str) -> None:
+def put(owner: int | str, key: str) -> None:
     with _lock:
         keys = _load()
-        keys.pop(str(provider_id), None)
+        keys.pop(str(owner), None)
         if key:
-            keys[str(provider_id)] = key
+            keys[str(owner)] = key
         temporary = f"{_path()}.tmp"
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(descriptor, "w") as handle:

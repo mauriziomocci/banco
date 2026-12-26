@@ -1,0 +1,539 @@
+"""Database client: PostgreSQL (PostGIS included) and SQLite.
+
+A connection is read-only unless the user says otherwise, and what it writes stays in an open
+transaction until confirmed. Passwords stay on the server: those of Django come from the project's
+settings each time, the others from Banco's key file.
+"""
+
+import csv
+import io
+import json
+import re
+import sqlite3
+import threading
+import time
+import uuid
+from contextlib import suppress
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import sqlparse
+
+from workbench.errors import WorkbenchError
+from workbench.models import Database, Task
+from workbench.services import vault
+from workbench.services.interpreters import Interpreter, compose_file
+from workbench.services.modules import safe_path
+from workbench.services.shell import capture, project_env
+
+ROWS, CSV_ROWS, CELL, PENDING_SECONDS = 500, 100_000, 5_000, 300
+PRODUCTION = re.compile(r"prod|\.rds\.amazonaws\.com", re.IGNORECASE)
+READING = {"SELECT", "EXPLAIN", "SHOW", "VALUES", "TABLE", "PRAGMA", "WITH"}
+MARK = "@@banco@@"
+SETTINGS = f"""
+import json
+from django.conf import settings
+print("{MARK}" + json.dumps({{name: {{key: str(value.get(key) or "") for key in
+    ("ENGINE", "NAME", "USER", "PASSWORD", "HOST", "PORT")}}
+    for name, value in settings.DATABASES.items()}}))
+"""
+
+
+@dataclass
+class Target:
+    key: str
+    name: str
+    engine: str
+    database: str
+    host: str = ""
+    port: int = 0
+    user: str = ""
+    password: str = field(default="", repr=False)
+    writable: bool = False
+    origin: str = "saved"
+
+    @property
+    def production(self) -> bool:
+        return bool(PRODUCTION.search(f"{self.name} {self.host} {self.database}"))
+
+    def view(self) -> dict[str, Any]:
+        shown = ("key", "name", "engine", "database", "host", "port", "user", "writable", "origin")
+        return {key: getattr(self, key) for key in shown} | {"production": self.production}
+
+
+# --- connections ----------------------------------------------------------------------------
+_django: dict[int, tuple[float, dict[str, dict[str, str]]]] = {}
+_writable: set[tuple[int, str]] = set()
+
+
+def django_settings(task: Task) -> dict[str, dict[str, str]]:
+    """What settings.DATABASES says, read where the project runs. Kept in memory only."""
+    if not Path(task.worktree, "manage.py").is_file():
+        return {}
+    known = _django.get(task.pk)
+    if known and time.monotonic() - known[0] < 120:
+        return known[1]
+    place = Interpreter(task)
+    command = place.wrap([place.python(), "manage.py", "shell", "-c", SETTINGS])
+    env = project_env(task.project.path)
+    result = capture(command, task.worktree, env=env, timeout=120)
+    line = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
+    if not line:
+        raise WorkbenchError(f"Non riesco a leggere DATABASES:\n{result.stderr.strip()[-1200:]}")
+    found = json.loads(line.removeprefix(MARK))
+    _django[task.pk] = (time.monotonic(), found)
+    return found
+
+
+def published(task: Task, host: str, port: int) -> tuple[str, int]:
+    """A Compose service name means nothing on this machine: use the port it publishes here."""
+    name = compose_file(task.worktree)
+    if not name or host in {"", "localhost", "127.0.0.1"} or "." in host:
+        return host, port
+    env = project_env(task.project.path)
+    base = ["docker", "compose", "-f", name]
+    for project in ([], ["-p", f"banco-{task.pk}"]):
+        command = [*base[:2], *project, *base[2:], "port", host, str(port)]
+        with suppress(WorkbenchError):
+            output = capture(command, task.worktree, env=env).stdout.strip()
+            if match := re.fullmatch(r"(\S+):(\d+)", output.splitlines()[0] if output else ""):
+                return "127.0.0.1", int(match[2])
+    raise WorkbenchError(
+        f"{host} è un servizio di Docker Compose e non risponde da qui. Avvialo, e controlla che "
+        f"pubblichi la porta {port} (ports nel file Compose)."
+    )
+
+
+def targets(task: Task) -> tuple[list[Target], str]:
+    found, problem = [], ""
+    try:
+        for name, value in django_settings(task).items():
+            engine = value["ENGINE"].rsplit(".", 1)[-1]
+            kind = {"postgresql": "postgres", "postgis": "postgres", "sqlite3": "sqlite"}.get(
+                engine
+            )
+            kind = "sqlite" if engine == "spatialite" else kind
+            if kind is None:
+                continue
+            database = value["NAME"]
+            if kind == "sqlite":
+                database = Interpreter(task).local_path(database)
+            key = f"django:{name}"
+            found.append(
+                Target(
+                    key,
+                    f"Django, {name}",
+                    kind,
+                    database,
+                    value["HOST"],
+                    int(value["PORT"] or 5432) if kind == "postgres" else 0,
+                    value["USER"],
+                    value["PASSWORD"],
+                    (task.pk, key) in _writable,
+                    "django",
+                )
+            )
+    except WorkbenchError as error:
+        problem = str(error)
+    for item in task.project.databases.all():
+        found.append(
+            Target(
+                str(item.pk),
+                item.name,
+                item.engine,
+                item.database,
+                item.host,
+                item.port or 5432,
+                item.user,
+                vault.get(f"database:{item.pk}"),
+                (task.pk, str(item.pk)) in _writable,
+            )
+        )
+    return found, problem
+
+
+def target(task: Task, key: str) -> Target:
+    found = next((item for item in targets(task)[0] if item.key == key), None)
+    if not found:
+        raise WorkbenchError("Connessione non trovata.")
+    return found
+
+
+def set_writable(task: Task, key: str, writable: bool, confirm: str) -> None:
+    """Valid until Banco restarts: a connection always comes back read-only."""
+    item = target(task, key)
+    if writable and item.production and confirm != item.name:
+        raise WorkbenchError("Sembra un database di produzione: per scriverci conferma il nome.")
+    (_writable.add if writable else _writable.discard)((task.pk, key))
+
+
+def save(task: Task, data: dict[str, Any]) -> None:
+    engine = str(data.get("engine", ""))
+    if engine not in {"postgres", "sqlite"}:
+        raise WorkbenchError("Tipo di database sconosciuto.")
+    values = {
+        "name": str(data.get("name", "")).strip()[:80],
+        "engine": engine,
+        "database": str(data.get("database", "")).strip(),
+        "host": str(data.get("host", "")).strip(),
+        "port": int(data.get("port") or 0),
+        "user": str(data.get("user", "")).strip(),
+    }
+    if not values["name"] or not values["database"]:
+        raise WorkbenchError("Servono un nome e un database.")
+    password = str(data.get("password", ""))
+    if key := str(data.get("connection", "")):
+        item = task.project.databases.get(pk=int(key))
+        # A password belongs to its server: it does not follow the connection elsewhere.
+        moved = (item.host, item.port, item.user) != (
+            values["host"],
+            values["port"],
+            values["user"],
+        )
+        for name, value in values.items():
+            setattr(item, name, value)
+        item.save()
+        if password or moved:
+            vault.put(f"database:{item.pk}", password)
+    else:
+        item = Database.objects.create(project=task.project, **values)
+        vault.put(f"database:{item.pk}", password)
+
+
+def remove(task: Task, key: str) -> None:
+    item = task.project.databases.get(pk=int(key))
+    vault.put(f"database:{item.pk}", "")
+    item.delete()
+
+
+def connect(task: Task, item: Target) -> Any:
+    if item.engine == "sqlite":
+        path = Path(item.database)
+        path = path if path.is_absolute() else safe_path(task.worktree, item.database)
+        if not path.is_file():
+            raise WorkbenchError(f"Il file {path} non esiste ancora.")
+        mode = "rw" if item.writable else "ro"
+        uri = f"{path.resolve().as_uri()}?mode={mode}"
+        connection = sqlite3.connect(uri, uri=True, check_same_thread=False, isolation_level=None)
+        connection.create_function("REGEXP", 2, lambda a, b: bool(re.search(a, str(b))))
+        return connection
+    host, port = published(task, item.host, item.port)
+    options = "-c statement_timeout=60000 -c lock_timeout=10000"
+    if not item.writable:
+        options += " -c default_transaction_read_only=on"
+    try:
+        return psycopg.connect(
+            host=host or None,
+            port=port,
+            user=item.user or None,
+            password=item.password or None,
+            dbname=item.database,
+            connect_timeout=8,
+            options=options,
+            application_name="Banco",
+        )
+    except psycopg.Error as error:
+        raise WorkbenchError(f"Connessione non riuscita: {str(error).strip()}") from error
+
+
+# --- structure -----------------------------------------------------------------------------------
+TABLES = """
+select n.nspname, c.relname,
+  case c.relkind when 'v' then 'view' when 'm' then 'view' else 'table' end,
+  greatest(c.reltuples, 0)::bigint
+from pg_class c join pg_namespace n on n.oid = c.relnamespace
+where c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relispartition
+  and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
+order by 1, 2
+"""
+COLUMNS = """
+select n.nspname, c.relname, a.attname, format_type(a.atttypid, a.atttypmod), not a.attnotnull,
+  coalesce((select true from pg_index i
+    where i.indrelid = c.oid and i.indisprimary and a.attnum = any(i.indkey)), false),
+  (select fn.nspname || '.' || fc.relname || '.' || fa.attname from pg_constraint k
+    join pg_class fc on fc.oid = k.confrelid join pg_namespace fn on fn.oid = fc.relnamespace
+    join pg_attribute fa on fa.attrelid = k.confrelid and fa.attnum = k.confkey[1]
+    where k.conrelid = c.oid and k.contype = 'f' and k.conkey[1] = a.attnum limit 1)
+from pg_attribute a join pg_class c on c.oid = a.attrelid
+join pg_namespace n on n.oid = c.relnamespace
+where a.attnum > 0 and not a.attisdropped and c.relkind in ('r', 'p', 'v', 'm', 'f')
+  and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
+order by 1, 2, a.attnum
+"""
+INDEXES = """
+select schemaname, tablename, indexname, indexdef from pg_indexes
+where schemaname not in ('pg_catalog', 'information_schema') order by 1, 2, 3
+"""
+
+
+def schema(task: Task, key: str) -> list[dict[str, Any]]:
+    item = target(task, key)
+    connection = connect(task, item)
+    try:
+        return _sqlite_schema(connection) if item.engine == "sqlite" else _pg_schema(connection)
+    except (psycopg.Error, sqlite3.Error) as error:
+        raise WorkbenchError(str(error).strip()) from error
+    finally:
+        connection.close()
+
+
+def _pg_schema(connection: Any) -> list[dict[str, Any]]:
+    tables: dict[tuple[str, str], dict[str, Any]] = {}
+    for space, name, kind, rows in connection.execute(TABLES):
+        tables[space, name] = {
+            "schema": space,
+            "name": name,
+            "kind": kind,
+            "rows": rows,
+            "columns": [],
+            "indexes": [],
+        }
+    for space, name, column, kind, null, primary, foreign in connection.execute(COLUMNS):
+        if (space, name) in tables:
+            tables[space, name]["columns"].append(
+                {"name": column, "type": kind, "null": null, "pk": primary, "fk": foreign or ""}
+            )
+    for space, name, index, text in connection.execute(INDEXES):
+        if (space, name) in tables:
+            tables[space, name]["indexes"].append({"name": index, "text": text})
+    return list(tables.values())
+
+
+def _sqlite_schema(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+    names = connection.execute(
+        "select name, type from sqlite_master where type in ('table', 'view')"
+        " and name not like 'sqlite_%' order by name"
+    ).fetchall()
+    tables = []
+    for name, kind in names:
+        quoted = '"' + name.replace('"', '""') + '"'
+        foreign = {
+            row[3]: f"main.{row[2]}.{row[4] or 'id'}"
+            for row in connection.execute(f"pragma foreign_key_list({quoted})")
+        }
+        columns = [
+            {
+                "name": row[1],
+                "type": row[2].lower(),
+                "null": not row[3] and not row[5],
+                "pk": bool(row[5]),
+                "fk": foreign.get(row[1], ""),
+            }
+            for row in connection.execute(f"pragma table_info({quoted})")
+        ]
+        indexes = [
+            {"name": row[0], "text": row[1] or ""}
+            for row in connection.execute(
+                "select name, sql from sqlite_master where type = 'index' and tbl_name = ?", (name,)
+            )
+        ]
+        tables.append(
+            {
+                "schema": "main",
+                "name": name,
+                "kind": kind,
+                "rows": -1,
+                "columns": columns,
+                "indexes": indexes,
+            }
+        )
+    return tables
+
+
+# --- queries --------------------------------------------------------------------------------------
+@dataclass
+class Running:
+    """A connection busy with a query, or waiting for the user to confirm what it wrote."""
+
+    task_id: int
+    connection: Any
+    engine: str
+    timer: threading.Timer | None = None
+
+
+_running: dict[str, Running] = {}
+_lock = threading.Lock()
+
+
+def show(value: Any) -> Any:
+    if value is None or isinstance(value, bool | int):
+        return value if not isinstance(value, int) or abs(value) < 2**53 else str(value)
+    if isinstance(value, bytes | memoryview):
+        raw = bytes(value)
+        return f"\\x{raw[:200].hex()}{'…' if len(raw) > 200 else ''}"
+    text = json.dumps(value, ensure_ascii=False) if isinstance(value, dict | list) else str(value)
+    return text if len(text) <= CELL else f"{text[:CELL]}…"
+
+
+def statements(text: str) -> list[str]:
+    found = [sqlparse.format(item, strip_comments=True).strip() for item in sqlparse.split(text)]
+    return [item.rstrip(";").strip() for item in found if item.rstrip(";").strip()]
+
+
+def execute(task: Task, key: str, text: str, token: str = "") -> dict[str, Any]:
+    """Run the statements in one transaction and return what each gives back."""
+    item = target(task, key)
+    todo = statements(text)
+    if not todo:
+        raise WorkbenchError("Scrivi una query.")
+    connection = connect(task, item)
+    token = token or uuid.uuid4().hex
+    running = Running(task.pk, connection, item.engine)
+    with _lock:
+        _running[token] = running
+    results, wrote = [], False
+    try:
+        if item.engine == "sqlite":
+            connection.execute("begin")
+        for statement in todo:
+            started = time.monotonic()
+            cursor = connection.execute(statement)
+            result: dict[str, Any] = {"statement": statement[:300], "columns": [], "rows": []}
+            if cursor.description:
+                rows = cursor.fetchmany(ROWS + 1)
+                result["columns"] = [column[0] for column in cursor.description]
+                result["rows"] = [[show(value) for value in row] for row in rows[:ROWS]]
+                result["more"] = len(rows) > ROWS
+                result["total"] = cursor.rowcount if item.engine == "postgres" else -1
+            else:
+                result["count"] = cursor.rowcount
+            first = re.match(r"\w+", statement)
+            wrote = wrote or not first or first[0].upper() not in READING or not cursor.description
+            result["ms"] = round((time.monotonic() - started) * 1000)
+            results.append(result)
+        pending = item.writable and _has_written(running, wrote)
+        if pending:
+            _wait(token, running)
+        else:
+            _finish(token, commit=False)
+        return {"results": results, "pending": token if pending else ""}
+    except (psycopg.Error, sqlite3.Error) as error:
+        _finish(token, commit=False)
+        raise WorkbenchError(_explain(error, item)) from error
+    except BaseException:
+        _finish(token, commit=False)
+        raise
+
+
+def _has_written(running: Running, wrote: bool) -> bool:
+    if running.engine == "sqlite":
+        return wrote and running.connection.in_transaction
+    if running.connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
+        return False
+    # Postgres knows for sure, functions with side effects included.
+    query = "select pg_current_xact_id_if_assigned() is not null"
+    return running.connection.execute(query).fetchone()[0]
+
+
+def _explain(error: Exception, item: Target) -> str:
+    text = str(error).strip()
+    if "read-only" in text or "readonly" in text:
+        return f"La connessione è in sola lettura: per scrivere, attiva la scrittura.\n{text}"
+    if isinstance(error, psycopg.errors.QueryCanceled):
+        return f"Query interrotta.\n{text}"
+    return text
+
+
+def _wait(token: str, running: Running) -> None:
+    """Locks must not stay open forever because somebody went to lunch."""
+    running.timer = threading.Timer(PENDING_SECONDS, _finish, [token], {"commit": False})
+    running.timer.daemon = True
+    running.timer.start()
+
+
+def _finish(token: str, commit: bool) -> bool:
+    with _lock:
+        running = _running.pop(token, None)
+    if running is None:
+        return False
+    if running.timer:
+        running.timer.cancel()
+    try:
+        if commit:
+            running.connection.execute("commit")
+        else:
+            with suppress(psycopg.Error, sqlite3.Error):
+                running.connection.execute("rollback")
+    finally:
+        running.connection.close()
+    return True
+
+
+def _own(task: Task, token: str) -> Running:
+    running = _running.get(token)
+    if running is None or running.task_id != task.pk:
+        raise WorkbenchError("La transazione non è più aperta: dopo 5 minuti si annulla da sola.")
+    return running
+
+
+def close(task: Task, token: str, commit: bool) -> None:
+    _own(task, token)
+    try:
+        _finish(token, commit)
+    except (psycopg.Error, sqlite3.Error) as error:
+        raise WorkbenchError(f"Conferma non riuscita: {str(error).strip()}") from error
+
+
+def cancel(task: Task, token: str) -> None:
+    running = _running.get(token)
+    if running and running.task_id == task.pk and running.timer is None:
+        stop = "interrupt" if running.engine == "sqlite" else "cancel"
+        getattr(running.connection, stop)()
+
+
+def table_query(task: Task, key: str, data: dict[str, Any]) -> str:
+    """The query behind a table view. Names are quoted, the filter is the user's own SQL."""
+    item = target(task, key)
+    space, name = str(data.get("schema", "")), str(data.get("table", ""))
+    known = next((t for t in schema(task, key) if t["schema"] == space and t["name"] == name), None)
+    if known is None:
+        raise WorkbenchError("La tabella non esiste più: aggiorna lo schema.")
+
+    def quote(text: str) -> str:
+        return '"' + text.replace('"', '""') + '"'
+
+    columns = [
+        f"ST_AsEWKT({quote(c['name'])}) AS {quote(c['name'])}"
+        if re.match(r"(public\.)?(geometry|geography)", c["type"])
+        else quote(c["name"])
+        for c in known["columns"]
+    ]
+    source = quote(name) if item.engine == "sqlite" else f"{quote(space)}.{quote(name)}"
+    query = f"SELECT {', '.join(columns)}\nFROM {source}"
+    if where := str(data.get("where", "")).strip():
+        query += f"\nWHERE {where}"
+    names = {c["name"] for c in known["columns"]}
+    if (order := str(data.get("order", ""))) in names:
+        query += f"\nORDER BY {quote(order)}{' DESC' if data.get('descending') is True else ''}"
+    elif primary := [quote(c["name"]) for c in known["columns"] if c["pk"]]:
+        query += f"\nORDER BY {', '.join(primary)}"
+    return f"{query}\nLIMIT 200 OFFSET {max(int(data.get('offset') or 0), 0)}"
+
+
+def export(task: Task, key: str, text: str) -> str:
+    """The rows of one query as CSV."""
+    todo = statements(text)
+    if len(todo) != 1:
+        raise WorkbenchError("Per esportare serve una sola query.")
+    item = target(task, key)
+    item.writable = False
+    connection = connect(task, item)
+    try:
+        cursor = connection.execute(todo[0])
+        if not cursor.description:
+            raise WorkbenchError("Questa query non restituisce righe.")
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow([column[0] for column in cursor.description])
+        for row in cursor.fetchmany(CSV_ROWS):
+            # A cell that starts like a formula would run in a spreadsheet.
+            writer.writerow(
+                [f"'{v}" if isinstance(v, str) and v[:1] in "=+-@\t" and v[:1] else v for v in row]
+            )
+        return output.getvalue()
+    except (psycopg.Error, sqlite3.Error) as error:
+        raise WorkbenchError(_explain(error, item)) from error
+    finally:
+        connection.close()

@@ -61,7 +61,7 @@ function Page({ html, taskId, path, dark, onOpen }: { html: string; taskId: numb
   }} />;
 }
 
-function Diagram({ source, dark }: { source: string; dark: boolean }) {
+export function Diagram({ source, dark }: { source: string; dark: boolean }) {
   const [svg, setSvg] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {

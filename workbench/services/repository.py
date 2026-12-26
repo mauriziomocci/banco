@@ -8,6 +8,7 @@ from typing import Any
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Provider, Task
 from workbench.services import git as core
+from workbench.services import history
 from workbench.services.modules import safe_path
 from workbench.services.shell import capture
 
@@ -221,6 +222,7 @@ def refuse_markers(task: Task) -> None:
 def rollback(task: Task, path: str) -> None:
     """Throw away the uncommitted changes of one file."""
     target = safe_path(task.worktree, path)
+    history.remember(task, path, "annullamento delle modifiche")
     known = capture(["git", "cat-file", "-e", f"HEAD:{path}"], task.worktree)
     literal = ("--literal-pathspecs",)
     if known.returncode == 0:

@@ -22,6 +22,9 @@ export function InterpreterSelect({ id, project, value, inherit = false, onChang
   );
 }
 
+/** Python always; other commands when the first word tells that it is Node or Java. The server checks again. */
+export const debuggable = (config?: RunConfig) => !config || config.type === "python" || /^(host:\s*)?(\S*\/)?(node|npm|npx|yarn|pnpm|tsx|ts-node|vite|next|jest|java|mvnw?|gradlew?)(\s|$)/.test(config.command);
+
 const NEW: RunConfig = { name: "", type: "python", command: "", interpreter: "" };
 
 export function RunConfigs({ project, selected, onSaved, onClose }: { project: Project; selected: string; onSaved: (name: string) => void; onClose: () => void }) {
@@ -41,7 +44,7 @@ export function RunConfigs({ project, selected, onSaved, onClose }: { project: P
           <button type="button" className="text" onClick={() => add({ ...NEW, name: "Nuova" })}>Aggiungi</button></div>
         {item ? <div className="stack">
           <Field label="Nome"><input id="c-name" required maxLength={80} value={item.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-          <Field label="Tipo"><select id="c-type" value={item.type} onChange={(e) => set({ type: e.target.value as RunConfig["type"] })}><option value="python">Python, con debug</option><option value="shell">Comando (npm, Maven, Docker…)</option></select></Field>
+          <Field label="Tipo"><select id="c-type" value={item.type} onChange={(e) => set({ type: e.target.value as RunConfig["type"] })}><option value="python">Python, con debug</option><option value="shell">Comando (npm, Maven, Docker…), con debug per Node e Java</option></select></Field>
           <Field label="Comando" hint={item.type === "python" ? "Quello che scriveresti dopo python." : "Per eseguirlo su questa macchina anche con un interprete in container, inizia con host:"}><input id="c-command" className="mono" required placeholder={item.type === "python" ? "manage.py runserver --noreload 0.0.0.0:8000" : "npm run dev"} value={item.command} onChange={(e) => set({ command: e.target.value })} /></Field>
           <Field label="Dove gira"><InterpreterSelect id="c-where" inherit project={project} value={item.interpreter} onChange={(interpreter) => set({ interpreter })} /></Field>
           <div className="row"><button type="button" onClick={() => add({ ...item, name: `${item.name} (copia)` })}>Duplica</button><button type="button" onClick={() => { setItems(items.filter((_, at) => at !== index)); setIndex(Math.max(index - 1, 0)); }}>Elimina</button></div>

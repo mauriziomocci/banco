@@ -1,0 +1,110 @@
+"""Local history: what a file was before each change, committed or not.
+
+Banco keeps a copy whenever it overwrites or removes a file. For what an agent does there are
+already the restore points, one for each turn: here they show up as versions too.
+"""
+
+import zlib
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+from django.utils import timezone
+
+from workbench.errors import WorkbenchError
+from workbench.models import FileVersion, Message, Task
+from workbench.services.modules import MAX_FILE_BYTES, read_file, safe_path
+from workbench.services.shell import capture
+
+KEEP_DAYS, KEEP_VERSIONS = 60, 150
+# Autosave writes every second: one version per minute of typing is enough.
+QUIET = timedelta(minutes=1)
+
+
+def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
+    """Keep the file as it is now, before something changes it."""
+    target = safe_path(task.worktree, path)
+    if not target.is_file() or target.stat().st_size > MAX_FILE_BYTES:
+        return
+    versions = FileVersion.objects.filter(project=task.project, root=task.worktree, path=path)
+    last = versions.first()
+    now = timezone.now()
+    if last and not always and last.label == label and now - last.created_at < QUIET:
+        return
+    content = zlib.compress(target.read_bytes())
+    if last and bytes(last.content) == content:
+        return
+    FileVersion.objects.create(
+        project=task.project, root=task.worktree, path=path, label=label, content=content
+    )
+    extra = versions.values_list("pk", flat=True)[KEEP_VERSIONS:]
+    FileVersion.objects.filter(pk__in=list(extra)).delete()
+    FileVersion.objects.filter(created_at__lt=now - timedelta(days=KEEP_DAYS)).delete()
+
+
+def versions(task: Task, path: str) -> list[dict[str, Any]]:
+    safe_path(task.worktree, path)
+    rows = [
+        {"id": f"v{item.pk}", "date": item.created_at, "label": f"Prima di: {item.label}"}
+        for item in FileVersion.objects.filter(
+            project=task.project, root=task.worktree, path=path
+        ).defer("content")
+    ]
+    seen = ""
+    turns = Message.objects.filter(task=task).exclude(checkpoint="").order_by("-id")[:60]
+    for message in turns:
+        command = ["git", "rev-parse", "-q", "--verify", f"{message.checkpoint}:{path}"]
+        blob = capture(command, task.worktree).stdout.strip()
+        if blob and blob != seen:
+            label = f"Prima di: {message.text.strip().splitlines()[0][:80]}" if message.text else ""
+            rows.append(
+                {"id": f"c{message.checkpoint}", "date": message.created_at, "label": label}
+            )
+        seen = blob
+    return sorted(rows, key=lambda item: item["date"], reverse=True)
+
+
+def deleted(task: Task) -> list[dict[str, Any]]:
+    """Files that have a version but are gone, the most recent first."""
+    rows: dict[str, dict[str, Any]] = {}
+    kept = FileVersion.objects.filter(project=task.project, root=task.worktree).defer("content")
+    for item in kept[:3000]:
+        if item.path not in rows and not Path(task.worktree, item.path).exists():
+            rows[item.path] = {"path": item.path, "date": item.created_at, "label": item.label}
+    return list(rows.values())[:200]
+
+
+def content(task: Task, path: str, version: str) -> str:
+    safe_path(task.worktree, path)
+    if version.startswith("v") and version[1:].isdigit():
+        item = FileVersion.objects.filter(
+            pk=int(version[1:]), project=task.project, root=task.worktree, path=path
+        ).first()
+        if item:
+            return zlib.decompress(bytes(item.content)).decode(errors="replace")
+    elif Message.objects.filter(task=task, checkpoint=version[1:]).exclude(checkpoint="").exists():
+        result = capture(["git", "show", f"{version[1:]}:{path}"], task.worktree)
+        if not result.returncode:
+            return result.stdout
+    raise WorkbenchError("Questa versione non c'è più.")
+
+
+def compare(task: Task, path: str, version: str) -> list[dict[str, Any]]:
+    """What changed from that version to now."""
+    import difflib
+
+    from workbench.services.git import parse_diff
+
+    old = content(task, path, version).replace("\r\n", "\n")
+    exists = safe_path(task.worktree, path).is_file()
+    new = read_file(task.worktree, path).replace("\r\n", "\n") if exists else ""
+    lines = difflib.unified_diff(old.split("\n"), new.split("\n"), "a", "b", lineterm="")
+    return parse_diff("\n".join([f"diff --git a/{path} b/{path}", *list(lines)[2:]]))
+
+
+def restore(task: Task, path: str, version: str) -> None:
+    text = content(task, path, version)
+    remember(task, path, "ripristino di una versione")
+    target = safe_path(task.worktree, path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(text.encode())

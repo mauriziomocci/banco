@@ -82,7 +82,7 @@ export function Branches({ task, onAct, onPush, onClose }: { task: Task; onAct: 
   );
 }
 
-function DiffText({ file }: { file: DiffFile }) {
+export function DiffText({ file }: { file: DiffFile }) {
   if (file.binary) return <p className="muted">File binario</p>;
   return <pre className="history-diff">{file.lines.map((line, index) => <span key={index} className={line.kind}>{line.kind === "hunk" ? `⋯ ${line.text}` : `${{ add: "+", del: "-", ctx: " " }[line.kind]}${line.text}`}{"\n"}</span>)}{file.truncated && "…"}</pre>;
 }

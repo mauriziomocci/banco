@@ -57,6 +57,47 @@ class Project(TimeStampedModel):
         return self.name
 
 
+class Database(models.Model):
+    """A connection the user added. Its password is in the vault."""
+
+    class Engine(models.TextChoices):
+        POSTGRES = "postgres", "PostgreSQL"
+        SQLITE = "sqlite", "SQLite"
+
+    project = models.ForeignKey(Project, models.CASCADE, related_name="databases")
+    name = models.CharField(max_length=80)
+    engine = models.CharField(max_length=16, choices=Engine.choices)
+    database = models.CharField(max_length=1024)
+    host = models.CharField(max_length=255, blank=True)
+    port = models.PositiveIntegerField(default=0)
+    user = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class FileVersion(models.Model):
+    """A file as it was before a change: the local history."""
+
+    project = models.ForeignKey(Project, models.CASCADE, related_name="versions")
+    # The project folder or the worktree of a task: they hold different files.
+    root = models.CharField(max_length=1024)
+    path = models.CharField(max_length=1024)
+    label = models.CharField(max_length=120)
+    content = models.BinaryField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+        indexes = [models.Index(fields=["project", "root", "path"])]
+
+    def __str__(self) -> str:
+        return self.path
+
+
 class Task(TimeStampedModel):
     class Status(models.TextChoices):
         IDLE = "idle", "Fermo"
