@@ -16,9 +16,9 @@ import { Deleted, LocalHistory } from "./history";
 import { Branches, type GitAction, History, Unfinished } from "./git";
 import { EvidenceList, Plan, SpecKit } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
-import { Confirm, Dialog, Field, useAction } from "./ui";
+import { Confirm, Dialog, Field, Tabs, useAction } from "./ui";
 
-export const MODES: Record<string, string> = { acceptEdits: "Modifica i file, chiede per i comandi", default: "Chiede sempre", plan: "Solo piano, nessuna modifica" };
+export const MODES: Record<string, string> = { acceptEdits: "Chiede per i comandi", default: "Chiede sempre", plan: "Prepara solo il piano" };
 
 /** State that comes back at the next visit. */
 export function useStored<T>(key: string, initial: T) {
@@ -166,8 +166,8 @@ const BOTTOM: [Bottom, IconName, string][] = [["git", "branch", `Git (${keys("�
 const RIGHT: [Right, IconName, string][] = [["agent", "agent", `Agente (${keys("⌘3")})`], ["spec", "spec", `Spec Kit (${keys("⌘4")})`], ["plan", "plan", "Piano"], ["team", "team", "Subagenti"]];
 const TITLES: Record<Left | Right | Bottom, string> = { files: "Progetto", commit: "Commit", tasks: "Task", search: "Cerca", endpoints: "Endpoint", agent: "Agente", spec: "Spec Kit", plan: "Piano", evidence: "Prove", team: "Subagenti", terminal: "Terminale", debug: "Debug", run: "Docker", database: "Database", usages: "Utilizzi", git: "Git", kubernetes: "Kubernetes", checks: "Verifiche", http: "Client HTTP" };
 
-function Window({ title, onHide, children, className = "" }: { title: string; onHide: () => void; children: ReactNode; className?: string }) {
-  return <section className={`window ${className}`} aria-label={title}><header><h2>{title}</h2><button className="icon" title="Nascondi" aria-label={`Nascondi ${title}`} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
+function Window({ title, onHide, children, extra, className = "" }: { title: string; onHide: () => void; children: ReactNode; extra?: ReactNode; className?: string }) {
+  return <section className={`window ${className}`} aria-label={title}><header><h2>{title}</h2><span className="grow" />{extra}<button className="icon" title="Nascondi" aria-label={`Nascondi ${title}`} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
 }
 
 function Splitter({ axis, onMove }: { axis: "x" | "y"; onMove: (delta: number) => void }) {
@@ -224,6 +224,9 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [left, setLeft] = useStored<Left | null>("banco-left", "files");
   const [right, setRight] = useStored<Right | null>("banco-right", "agent");
   const [bottom, setBottom] = useStored<Bottom | null>("banco-bottom", null);
+  // The conversation in the place of the editor. A task starts there, a folder starts from its files.
+  const [wide, setWide] = useStored(`banco-wide-${task.id}`, !task.in_place);
+  useEffect(() => { if (right !== "agent") setWide(false); }, [right]);
   const [size, setSize] = useStored("banco-size", { left: 280, right: 380, bottom: 280 });
   const diff = useResource<DiffFile[]>(`tasks/${task.id}/diff/`, () => false);
   const listing = useResource<string[]>(`tasks/${task.id}/files/`, () => false);
@@ -255,7 +258,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   useEffect(() => { if (task.approvals.length) setRight("agent"); }, [task.approvals.length]);
   useEffect(() => { if (task.plan_state === "draft" && task.plan) setRight("plan"); }, [task.plan_state, task.plan]);
 
-  const go = (path: string, line?: number, asDiff?: boolean) => { open.open(path, asDiff); setTarget(line ? { path, line } : null); if (matchMedia("(max-width: 900px)").matches) { setLeft(null); setBottom(null); setRight(null); } };
+  const go = (path: string, line?: number, asDiff?: boolean) => { open.open(path, asDiff); setWide(false); setTarget(line ? { path, line } : null); if (matchMedia("(max-width: 900px)").matches) { setLeft(null); setBottom(null); setRight(null); } };
   const toggle = <T,>(value: T | null, set: (next: T | null) => void, next: T) => set(value === next ? null : next);
   const shell = (name: string, text: string) => { setCommand({ name, text }); setBottom("terminal"); };
 
@@ -470,7 +473,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       { label: "Trova e sostituisci nel file", keys: "⌘F", off: !text, run: edit("find") }, { label: "Cerca nei file", keys: "⇧⌘F", run: () => setLeft("search") }] },
     { title: "Vista", items: [
       { label: "Progetto", keys: "⌘1", on: left === "files", run: () => toggle(left, setLeft, "files") }, { label: "Commit", keys: "⌘K", on: left === "commit", run: () => toggle(left, setLeft, "commit") }, { label: "Task", keys: "⌘2", on: left === "tasks", run: () => toggle(left, setLeft, "tasks") }, { label: "Endpoint", on: left === "endpoints", run: () => toggle(left, setLeft, "endpoints") }, "-",
-      { label: "Agente", keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: "Spec Kit", keys: "⌘4", on: right === "spec", run: () => toggle(right, setRight, "spec") }, { label: "Piano", on: right === "plan", run: () => toggle(right, setRight, "plan") }, { label: "Subagenti", on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
+      { label: "Agente", keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: "Allarga la conversazione", on: wide, run: () => { setRight("agent"); setWide(!wide); } }, { label: "Spec Kit", keys: "⌘4", on: right === "spec", run: () => toggle(right, setRight, "spec") }, { label: "Piano", on: right === "plan", run: () => toggle(right, setRight, "plan") }, { label: "Subagenti", on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
       pane("terminal", "Terminale", "⌥F12"), pane("git", "Git", "⌘9"), pane("debug", "Debug", "⌘5"), pane("checks", "Verifiche"), pane("evidence", "Prove"), pane("database", "Database"), pane("run", "Docker"), pane("kubernetes", "Kubernetes"), "-",
       { label: "Nascondi tutte le finestre", keys: "⇧⌘F12", run: () => { setLeft(null); setRight(null); setBottom(null); } }, { label: dark ? "Tema chiaro" : "Tema scuro", run: general.theme }] },
     { title: "Naviga", items: [
@@ -519,7 +522,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       <div className="work">
         <nav className="stripe" aria-label="Finestre">{stripe(LEFT, left, setLeft, (key) => key === "commit" ? changes.length : key === "tasks" ? tasks.filter((t) => t.state === "approval").length : 0)}<span className="grow" />{stripe(BOTTOM, bottom, setBottom, (key) => key === "checks" ? task.gate.checks.failed : 0)}</nav>
         <div className="center">
-          <div className="upper">
+          <div className={`upper ${wide ? "wide" : ""}`}>
             {left && <><div className="side" style={{ width: size.left }}><Window title={left === "files" ? project.name : TITLES[left]} onHide={() => setLeft(null)}>
               {left === "files" && <Files name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} />}
               {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
@@ -528,10 +531,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest({ ...request, method, url: `${request.url.match(/^https?:\/\/[^/]+/)?.[0] ?? "http://localhost:8001"}${item.route}` }); setBottom("http"); }} />}
             </Window></div><Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, left: Math.min(Math.max(old.left + d, 180), 700) }))} /></>}
             <main className="editors">
-              <div className="file-tabs" role="tablist">{open.tabs.map((path) => { const b = open.buffers.get(path); return (
-                <div key={path} role="tab" aria-selected={path === open.active} tabIndex={0} title={path} onClick={() => { open.setActive(path); setTarget(null); }} onAuxClick={(e) => { if (e.button === 1) open.close(path); }} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); open.setActive(path); } }}>
-                  <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title="Salvataggio in corso" />}
-                  <button className="icon" aria-label={`Chiudi ${path}`} onClick={(e) => { e.stopPropagation(); open.close(path); }}><Icon name="close" /></button></div>); })}</div>
+              <Tabs label="File aperti" className="file-tabs" items={open.tabs} active={open.active} title={(path) => path} onPick={(path) => { open.setActive(path); setTarget(null); }} onClose={(path) => open.close(path)}>{(path) => { const b = open.buffers.get(path); return <>
+                <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title="Salvataggio in corso" />}</>; }}</Tabs>
               {buffer && !buffer.error && <div className="crumbs"><span className="grow">{open.active.split("/").join(" › ")}</span>
                 {(buffer.uses.length > 0 || buffer.usedBy.length > 0) && <details className="related"><summary>Moduli collegati</summary><div className="menu">
                   {buffer.uses.length > 0 && <b>Usa</b>}{buffer.uses.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}{buffer.usedBy.length > 0 && <b>Usato da</b>}{buffer.usedBy.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}</div></details>}
@@ -554,12 +555,12 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               </div>
               {!open.tabs.length && <div className="hints"><p>Vai al file <kbd>{keys("⇧⇧")}</kbd></p><p>Cerca nei file <kbd>{keys("⇧⌘F")}</kbd></p><p>Commit <kbd>{keys("⌘K")}</kbd></p><p>Agente <kbd>{keys("⌘3")}</kbd></p><p>Terminale <kbd>{keys("⌥F12")}</kbd></p><p className="muted">Doppio clic su un file per aprirlo</p></div>}
             </main>
-            {right && <><Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, right: Math.min(Math.max(old.right - d, 260), 900) }))} /><div className="side" style={{ width: size.right }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right">
-              {right === "agent" ? <><div className="options">
-                <select id="task-provider" aria-label="Chi lavora" value={task.provider} disabled={busy} onChange={(e) => update({ provider: Number(e.target.value) })}>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-                <TaskModel key={`${task.provider}-${task.model}`} task={task} provider={provider} onSave={(model) => update({ model })} />
-                <select id="task-mode" aria-label="Permessi" value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
-                <div className="window-body"><Conversation actions={<select id="quick-actions" aria-label="Azioni rapide" value="" onChange={(e) => quick(e.target.value)}><option value="">Azioni rapide…</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} task={task} text={message} setText={setMessage} /></div></> : right === "spec" ? <div className="window-body"><SpecKit task={task} onOpen={(path) => go(path)} onNew={onNew} /></div>
+            {right && <>{!wide && <Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, right: Math.min(Math.max(old.right - d, 260), 900) }))} />}<div className="side" style={{ width: size.right }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right" extra={right === "agent" && <button className="icon expand" title={wide ? "Riporta di lato" : "Allarga"} aria-label="Allarga la conversazione" aria-pressed={wide} onClick={() => setWide(!wide)}><Icon name="expand" /></button>}>
+              {right === "agent" ? <div className="window-body"><Conversation controls={<>
+                <select id="quick-actions" aria-label="Azioni rapide" title="Azioni rapide" value="" onChange={(e) => quick(e.target.value)}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>
+                <select id="task-mode" aria-label="Permessi" title="Permessi" value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
+                <select id="task-provider" aria-label="Chi lavora" title="Chi lavora" value={task.provider} disabled={busy} onChange={(e) => update({ provider: Number(e.target.value) })}>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+                <TaskModel key={`${task.provider}-${task.model}`} task={task} provider={provider} onSave={(model) => update({ model })} /></>} task={task} text={message} setText={setMessage} /></div> : right === "spec" ? <div className="window-body"><SpecKit task={task} onOpen={(path) => go(path)} onNew={onNew} /></div>
                 : right === "plan" ? <div className="window-body"><Plan key={task.plan_state} task={task} dark={dark} onOpen={(path) => go(path)} /></div> : <div className="window-body"><Agents task={task} available={agents} /></div>}
             </Window></div></>}
           </div>

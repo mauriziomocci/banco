@@ -81,7 +81,7 @@ Press **+** and write what has to be done, or choose **Apri senza agente** (open
 
 With **Prima un piano** (plan first) the agent changes nothing until you approve. The plan opens on the right: edit it by hand, or select a passage and comment on it.
 
-The conversation is on the right. When the agent wants to run a command you can allow it, allow it for the whole turn, or deny it and say what to do instead. **Azioni rapide** prepares common requests: tests, documentation, diagrams, Docker, Kubernetes. Files are read-only while the agent works.
+The conversation is on the right. **Allarga** puts it in the place of the editor, and opening a file moves it back to the side. A new task starts that way. Permissions and model are chosen under the text. When the agent wants to run a command you can allow it, allow it for the whole turn, or deny it and say what to do instead. The **+** next to them prepares common requests: tests, documentation, diagrams, Docker, Kubernetes. Files are read-only while the agent works.
 
 ### Spec Kit
 
@@ -212,6 +212,8 @@ docker compose up -d --build
 - **Docker and container interpreters:** they do not work inside this container, because they would need the Docker socket, which amounts to root access. Use `./banco` if you need it.
 
 > **Banco gives access to a shell. Never expose it directly to the internet.** The port listens only locally: reach it with `ssh -L 8765:localhost:8765 server`, a VPN, or an HTTPS proxy. Behind a tunnel or a proxy everybody shares the ten sign-in attempts a minute.
+>
+> **Cookies do not tell ports apart.** The browser also sends the session of Banco to the other servers open on `localhost`: run only programs you trust there.
 
 ## Settings
 

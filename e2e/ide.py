@@ -48,7 +48,7 @@ with sync_playwright() as pw:
         p.keyboard.press('Shift');p.keyboard.press('Shift'); p.fill('#quick','test_serv'); p.keyboard.press('Enter'); expect(p.locator('.run-test:visible')).to_have_count(2+0) if False else None
         t=p.locator('.cm-line',has_text='def test_second'); expect(t).to_be_visible(); bx=t.bounding_box(); g=p.locator('.tests:visible').bounding_box(); p.mouse.click(g['x']+6,bx['y']+8); expect(p.locator('.xterm-rows')).to_contain_text('1 passed',timeout=30000); shot('04-test'); step('test from gutter')
         # debug
-        p.locator('[role=tab]',has_text=re.compile(r'^[a-z]*services\.py')).first.click(); l=p.locator('.cm-line:visible',has_text='if ticket.validations'); expect(l).to_be_visible(); bx=l.bounding_box(); g=p.locator('.points:visible').bounding_box(); p.mouse.click(g['x']+6,bx['y']+8); expect(p.locator('.points:visible .dot:visible')).to_have_count(1)
+        p.locator('.file-tabs .tab > .name',has_text=re.compile(r'^[a-z]*services\.py')).first.click(); l=p.locator('.cm-line:visible',has_text='if ticket.validations'); expect(l).to_be_visible(); bx=l.bounding_box(); g=p.locator('.points:visible').bounding_box(); p.mouse.click(g['x']+6,bx['y']+8); expect(p.locator('.points:visible .dot:visible')).to_have_count(1)
         p.select_option('#run-config','Test')
         p.keyboard.press('Shift+F9'); expect(p.locator('.cm-line.stopped')).to_contain_text('if ticket.validations',timeout=40000); p.fill('#expression','ticket.code'); p.press('#expression','Enter'); expect(p.locator('.result')).to_contain_text('T-1'); p.keyboard.press('F8'); expect(p.locator('.cm-line.stopped')).to_contain_text('append'); shot('05-debug'); p.click('.debug [aria-label^=Ferma]'); step('debug')
         # the same, in a container
@@ -71,9 +71,9 @@ with sync_playwright() as pw:
         # file ops
         p.keyboard.press('ControlOrMeta+1'); 
         if not p.locator('.tree').is_visible(): p.keyboard.press('ControlOrMeta+1')
-        row('models.py').click(button='right'); p.click('.menu >> text=Nuovo file'); p.fill('#file-path','validations/notes.py'); p.click('dialog >> text=Crea'); expect(p.locator('[role=tab]',has_text='notes.py')).to_be_visible(); expect(p.locator('.crumbs > .grow')).to_contain_text('notes.py'); expect(p.locator('.editor:visible')).to_have_count(1); p.wait_for_timeout(300); p.keyboard.type('X = 1'); p.wait_for_timeout(1500)
-        row('notes.py').click(button='right'); p.click('.menu >> text=Rinomina'); p.fill('#file-path','validations/memo.py'); p.locator('dialog .primary').click(); expect(p.locator('[role=tab]',has_text='memo.py')).to_be_visible(); expect(p.locator('.cm-line:visible',has_text='X = 1')).to_be_visible(); shot('07-files')
-        row('memo.py').click(button='right'); p.click('.menu[role=menu] >> text=Elimina'); p.click('dialog .danger'); expect(p.locator('[role=tab]',has_text='memo.py')).to_have_count(0); step('file operations')
+        row('models.py').click(button='right'); p.click('.menu >> text=Nuovo file'); p.fill('#file-path','validations/notes.py'); p.click('dialog >> text=Crea'); expect(p.locator('.file-tabs .tab > .name',has_text='notes.py')).to_be_visible(); expect(p.locator('.crumbs > .grow')).to_contain_text('notes.py'); expect(p.locator('.editor:visible')).to_have_count(1); p.wait_for_timeout(300); p.keyboard.type('X = 1'); p.wait_for_timeout(1500)
+        row('notes.py').click(button='right'); p.click('.menu >> text=Rinomina'); p.fill('#file-path','validations/memo.py'); p.locator('dialog .primary').click(); expect(p.locator('.file-tabs .tab > .name',has_text='memo.py')).to_be_visible(); expect(p.locator('.cm-line:visible',has_text='X = 1')).to_be_visible(); shot('07-files')
+        row('memo.py').click(button='right'); p.click('.menu[role=menu] >> text=Elimina'); p.click('dialog .danger'); expect(p.locator('.file-tabs .tab > .name',has_text='memo.py')).to_have_count(0); step('file operations')
         # documents
         def show(name):
             p.keyboard.press('Shift');p.keyboard.press('Shift'); p.fill('#quick',name); p.keyboard.press('Enter')
@@ -94,7 +94,7 @@ with sync_playwright() as pw:
         # restore
         p.locator('.talk .user').first.hover(); p.locator('.talk >> text=Torna a prima').first.click(); p.click('dialog .danger'); expect(p.locator('.talk')).to_contain_text('riportati'); assert 'TicketAlreadyValidated' not in open(f).read(); step('restore')
         p.locator('.talk .system').last.hover(); p.locator('.talk >> text=Torna a prima').last.click(); p.click('dialog .danger'); p.wait_for_timeout(1000); assert 'TicketAlreadyValidated' in open(f).read()
-        p.click('.gear summary'); p.click('text=Vista chiara'); p.locator('[role=tab]',has_text=re.compile(r'^[a-z]*services\.py')).first.click(); p.wait_for_timeout(500); shot('08-chiara')
+        p.click('.gear summary'); p.click('text=Vista chiara'); p.locator('.file-tabs .tab > .name',has_text=re.compile(r'^[a-z]*services\.py')).first.click(); p.wait_for_timeout(500); shot('08-chiara')
         p.set_viewport_size({'width':390,'height':844}); p.wait_for_timeout(400); print('overflow',p.evaluate('document.documentElement.scrollWidth')); shot('09-telefono')
     except Exception as e:
         shot('ERR'); print('FAIL',str(e)[:1500])

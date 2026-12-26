@@ -79,7 +79,7 @@ Premi **+** e scrivi cosa va fatto, oppure scegli **Apri senza agente** per lavo
 
 Con **Prima un piano** l'agente non modifica niente finché non approvi. Il piano compare a destra: lo correggi a mano, oppure selezioni un punto e lo commenti.
 
-La conversazione sta a destra. Quando l'agente vuole eseguire un comando puoi consentirlo, consentirlo per tutto il turno, oppure negarlo e dire cosa fare invece. **Azioni rapide** prepara le richieste più comuni: test, documentazione, diagrammi, Docker, Kubernetes. Mentre l'agente lavora i file sono in sola lettura.
+La conversazione sta a destra. **Allarga** la porta al posto dell'editor, e aprire un file la rimette di lato. Un task nuovo parte già così. I permessi e il modello si scelgono sotto il testo. Quando l'agente vuole eseguire un comando puoi consentirlo, consentirlo per tutto il turno, oppure negarlo e dire cosa fare invece. Il **+** accanto prepara le richieste più comuni: test, documentazione, diagrammi, Docker, Kubernetes. Mentre l'agente lavora i file sono in sola lettura.
 
 ### Spec Kit
 
@@ -210,6 +210,8 @@ docker compose up -d --build
 - **Docker e interpreti in container:** qui non funzionano, perché servirebbe il socket di Docker, che equivale a dare i permessi di root. Se ti serve, usa `./banco`.
 
 > **Banco dà accesso a una shell. Non esporlo mai direttamente su internet.** La porta ascolta solo in locale: raggiungila con `ssh -L 8765:localhost:8765 server`, una VPN o un proxy HTTPS. Dietro un tunnel o un proxy i dieci tentativi di accesso al minuto sono in comune fra tutti.
+>
+> **I cookie non distinguono le porte.** Il browser manda la sessione di Banco anche agli altri server aperti su `localhost`: avvia in locale solo programmi di cui ti fidi.
 
 ## Variabili
 

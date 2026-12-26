@@ -1,3 +1,4 @@
+import { Icon } from "./icons";
 import { type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 
 export const Notice = createContext<(text: string, bad?: boolean) => void>(() => {});
@@ -49,6 +50,24 @@ export function Confirm({ title, text, action, onYes, onClose }: {
       <p>{text}</p>
       <div className="row"><button className="danger" onClick={onYes}>{action}</button></div>
     </Dialog>
+  );
+}
+
+/** A strip of open things: a click shows one, its cross or the middle button closes it. */
+export function Tabs({ label, className, items, active, title, closing, onPick, onClose, children }: {
+  label: string; className: string; items: string[]; active: string; title?: (item: string) => string; closing?: string;
+  onPick: (item: string) => void; onClose: (item: string) => void; children: (item: string) => ReactNode;
+}) {
+  // Not a tablist: a tab may not hold the button that closes it.
+  return (
+    <div className={className} role="group" aria-label={label}>
+      {items.map((item) => (
+        <div key={item} className={`tab ${item === active ? "on" : ""}`} title={title?.(item)} onAuxClick={(e) => { if (e.button === 1) onClose(item); }}>
+          <button className="name" aria-current={item === active || undefined} onClick={() => onPick(item)}>{children(item)}</button>
+          <button className="icon" title={closing} aria-label={`Chiudi ${item}`} onClick={() => onClose(item)}><Icon name="close" /></button>
+        </div>
+      ))}
+    </div>
   );
 }
 

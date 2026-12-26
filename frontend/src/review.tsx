@@ -84,7 +84,7 @@ function Tools({ items }: { items: Message[] }) {
   );
 }
 
-export function Conversation({ task, text, setText, actions }: { task: Task; text: string; setText: (text: string) => void; actions: ReactNode }) {
+export function Conversation({ task, text, setText, controls }: { task: Task; text: string; setText: (text: string) => void; controls: ReactNode }) {
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState<Message | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -116,12 +116,11 @@ export function Conversation({ task, text, setText, actions }: { task: Task; tex
       )}
       <div className="composer">
         {!working && task.queued > 0 && <p className="warn">{task.queued === 1 ? "Un messaggio aspetta ancora: parte prima del prossimo che invii." : `${task.queued} messaggi aspettano ancora: partono prima del prossimo che invii.`}</p>}
-        <div className="row"><label htmlFor="message" className="grow"><b>Nuova istruzione</b></label>{actions}</div>
-        <textarea id="message" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
-          placeholder={working ? "Verrà letta alla fine del turno in corso" : ""} />
-        <div className="row">
-          <button className="primary" disabled={busy || !text.trim()} onClick={send}>{working ? "Metti in coda" : "Invia"}</button>
+        <textarea id="message" aria-label="Nuova istruzione" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
+          placeholder={working ? "Verrà letta alla fine del turno in corso" : "Nuova istruzione"} />
+        <div className="row controls">{controls}<span className="grow" />
           {working && <button disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/stop/`, "POST"))}>Ferma</button>}
+          <button className="primary" disabled={busy || !text.trim()} onClick={send}>{working ? "Metti in coda" : "Invia"}</button>
         </div>
       </div>
       <div ref={end} />

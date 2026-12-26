@@ -22,8 +22,8 @@ export function ModelInput({ provider, value, onChange, id }: { provider?: Provi
   }, [provider?.id, provider?.base_url, provider?.has_key]);
   return (
     <>
-      <input id={id} list={`${id}-list`} value={value} onChange={(e) => onChange(e.target.value)}
-        placeholder={provider?.model || (provider?.kind === "openai" ? "Scegli o scrivi un modello" : "Predefinito")} />
+      <input id={id} aria-label="Modello" list={`${id}-list`} value={value} onChange={(e) => onChange(e.target.value)}
+        placeholder={provider?.model || (provider?.kind === "openai" ? "Scegli o scrivi un modello" : "Modello predefinito")} />
       <datalist id={`${id}-list`}>{models.map((model) => <option key={model} value={model} />)}</datalist>
       {error && <small className="warn">{error}</small>}
     </>
