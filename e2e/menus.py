@@ -12,5 +12,7 @@ with sync_playwright() as pw:
     p.click('.menubar >> text=Modifica'); p.hover('.menubar >> text=Codice'); expect(p.locator('.menubar .menu')).to_contain_text('Riformatta'); p.keyboard.press('Escape'); expect(p.locator('.menubar .menu')).to_have_count(0)
     p.click('.menubar >> text=Modifica'); p.click('.menubar .menu >> text=Annulla'); p.click('.menubar >> text=Modifica'); p.click('.menubar .menu >> text=Annulla'); p.wait_for_timeout(300); print(repr(p.locator('.cm-content').inner_text()[:80])); assert '# x' not in p.locator('.cm-content').inner_text()
     p.click('.menubar >> text=Aiuto'); p.click('.menubar .menu >> text=Scorciatoie'); p.wait_for_timeout(300); p.screenshot(path='/tmp/keys.png'); p.locator('dialog header button').click()
-    p.focus('.menubar [data-menu="0"]'); p.keyboard.press('ArrowRight'); p.keyboard.press('ArrowDown'); p.keyboard.press('ArrowRight'); expect(p.locator('[data-menu="2"]')).to_have_attribute('aria-expanded','true')
+    # Without pauses: a key must never act on the menu that the previous one has already left.
+    for _ in range(10):
+        p.focus('.menubar [data-menu="0"]'); p.keyboard.press('ArrowRight'); p.keyboard.press('ArrowDown'); p.keyboard.press('ArrowRight'); expect(p.locator('[data-menu="2"]')).to_have_attribute('aria-expanded','true'); p.keyboard.press('Escape'); expect(p.locator('[data-menu="2"]')).to_be_focused()
     p.click('.menubar >> text=Vista') ; p.click('.menubar >> text=Refactor') ; p.click('.menubar >> text=Refactor'); p.click('.menubar >> text=Esegui >> nth=0'); p.wait_for_timeout(200); p.screenshot(path='/tmp/menu.png'); print(errors,'ok')

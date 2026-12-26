@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 export type MenuItem = { label: string; keys?: string; run: () => void; off?: boolean; on?: boolean } | "-";
 export type Menu = { title: string; items: MenuItem[] };
@@ -14,18 +15,18 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
     window.addEventListener("blur", shut);
     return () => { window.removeEventListener("pointerdown", shut); window.removeEventListener("blur", shut); };
   }, [open]);
-  const focus = (selector: string) => setTimeout(() => bar.current?.querySelector<HTMLElement>(selector)?.focus());
+  // At once: the next key may come before a timer, and would start from the old place.
+  const move = (index: number, selector: string) => { flushSync(() => setOpen(index)); bar.current?.querySelector<HTMLElement>(selector)?.focus(); };
   const keys = (event: KeyboardEvent) => {
     const items = [...bar.current!.querySelectorAll<HTMLElement>(".menu button:not(:disabled)")];
     const at = items.indexOf(document.activeElement as HTMLElement);
     const side = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (event.key === "Escape" && open >= 0) { focus(`[data-menu="${open}"]`); setOpen(-1); }
+    if (event.key === "Escape" && open >= 0) move(-1, `[data-menu="${open}"]`);
     else if (side) {
       const now = Number((document.activeElement as HTMLElement).dataset.menu ?? open);
       const next = (now + side + menus.length) % menus.length;
-      if (open >= 0) setOpen(next);
-      focus(`[data-menu="${next}"]`);
-    } else if (event.key === "ArrowDown" && open < 0) { setOpen(Number((document.activeElement as HTMLElement).dataset.menu ?? 0)); focus(".menu button:not(:disabled)"); }
+      move(open >= 0 ? next : -1, `[data-menu="${next}"]`);
+    } else if (event.key === "ArrowDown" && open < 0) move(Number((document.activeElement as HTMLElement).dataset.menu ?? 0), ".menu button:not(:disabled)");
     else if (event.key === "ArrowDown") items[(at + 1) % items.length]?.focus();
     else if (event.key === "ArrowUp") items[(at - 1 + items.length) % items.length]?.focus();
     else return;
