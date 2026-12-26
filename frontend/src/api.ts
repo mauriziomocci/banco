@@ -132,8 +132,10 @@ export function connect(onStatus: (online: boolean) => void) {
       const event = JSON.parse(message.data) as LiveEvent;
       listeners.forEach((listener) => listener(event));
     };
-    socket.onclose = () => {
+    socket.onclose = ({ code }) => {
       if (closing) return;
+      // The session ended in another window: to try again would be of no use.
+      if (code === 4401) { window.dispatchEvent(new Event("banco:logout")); return; }
       onStatus(false);
       retry = window.setTimeout(open, 1500);
     };

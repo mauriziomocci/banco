@@ -1,20 +1,37 @@
 """The single WebSocket: change notifications out, terminal input in."""
 
 import asyncio
+import contextlib
+import time
+from importlib import import_module
 from typing import Any
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from django.conf import settings
+from django.contrib.auth import get_user
+from django.http import HttpRequest
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.runtime import hub, runtime
 from workbench.services.terminal import terminals
 
+# A session may also end elsewhere: it expires, or the password changes from the command line.
+RECHECK_SECONDS = 30
+
+
+def signed_in(session_key: str | None) -> bool:
+    """Read the session again: the one of the connection says how things were at the start."""
+    request = HttpRequest()
+    request.session = import_module(settings.SESSION_ENGINE).SessionStore(session_key)
+    return get_user(request).is_authenticated
+
 
 class WorkbenchConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self) -> None:
-        if not self.scope["user"].is_authenticated:
+        self._allowed = await self._still_signed_in()
+        if not self._allowed:
             await self.close(code=4401)
             return
         await self.accept()
@@ -32,11 +49,27 @@ class WorkbenchConsumer(AsyncJsonWebsocketConsumer):
         if not self._loop.is_closed():
             self._loop.call_soon_threadsafe(self._outbox.put_nowait, event)
 
+    async def _still_signed_in(self) -> bool:
+        return await database_sync_to_async(signed_in)(self.scope["session"].session_key)
+
     async def _send_all(self) -> None:
+        checked = time.monotonic()
         while True:
-            await self.send_json(await self._outbox.get())
+            event = None
+            with contextlib.suppress(TimeoutError):
+                left = checked + RECHECK_SECONDS - time.monotonic()
+                event = await asyncio.wait_for(self._outbox.get(), max(left, 0))
+            if event is None or event["type"] == "session":
+                self._allowed, checked = await self._still_signed_in(), time.monotonic()
+                if not self._allowed:
+                    await self.close(code=4401)
+                    return
+            else:
+                await self.send_json(event)
 
     async def receive_json(self, content: dict[str, Any], **kwargs: Any) -> None:
+        if not self._allowed:
+            return
         kind, task_id = content.get("type"), content.get("task")
         name = str(content.get("name", ""))[:80]
         if not isinstance(task_id, int):

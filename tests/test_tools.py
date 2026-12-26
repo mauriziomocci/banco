@@ -1,5 +1,6 @@
 """Module links, the real debugger, the terminal and the socket."""
 
+import asyncio
 import json
 import shutil
 import subprocess
@@ -9,6 +10,9 @@ from pathlib import Path
 import pytest
 from asgiref.sync import sync_to_async
 from channels.testing import WebsocketCommunicator
+from django.conf import settings
+from django.contrib.sessions.backends.db import SessionStore
+from django.test import Client
 from packaging.specifiers import SpecifierSet
 
 from tests.conftest import wait_for
@@ -174,12 +178,23 @@ def test_project_virtualenv_comes_first(tmp_path) -> None:
     assert "BANCO_SECRET_KEY" not in env and "DJANGO_SETTINGS_MODULE" not in env
 
 
-async def test_terminal_survives_a_closed_tab(task, django_user_model) -> None:
-    user = await sync_to_async(django_user_model.objects.create_user)("t", password="x")
+def live(client) -> WebsocketCommunicator:
+    """The connection that a window opens, with the session of its browser."""
+    socket = WebsocketCommunicator(WorkbenchConsumer.as_asgi(), "/ws/")
+    cookie = client.cookies.get(settings.SESSION_COOKIE_NAME)
+    socket.scope["session"] = SessionStore(cookie and cookie.value)
+    return socket
 
+
+@pytest.fixture
+def browser(client, django_user_model):
+    client.force_login(django_user_model.objects.create_user("t", password="x"))
+    return client
+
+
+async def test_terminal_survives_a_closed_tab(task, browser) -> None:
     async def connect():
-        socket = WebsocketCommunicator(WorkbenchConsumer.as_asgi(), "/ws/")
-        socket.scope["user"] = user
+        socket = live(browser)
         assert (await socket.connect())[0]
         await socket.send_json_to({"type": "terminal.open", "task": task.pk, "name": "Terminale 1"})
         return socket
@@ -201,10 +216,8 @@ async def test_terminal_survives_a_closed_tab(task, django_user_model) -> None:
     await second.disconnect()
 
 
-async def test_several_terminals_are_independent(task, django_user_model) -> None:
-    user = await sync_to_async(django_user_model.objects.create_user)("t", password="x")
-    socket = WebsocketCommunicator(WorkbenchConsumer.as_asgi(), "/ws/")
-    socket.scope["user"] = user
+async def test_several_terminals_are_independent(task, browser) -> None:
+    socket = live(browser)
     assert (await socket.connect())[0]
 
     async def send(kind: str, name: str = "", **values) -> None:
@@ -229,12 +242,47 @@ async def test_several_terminals_are_independent(task, django_user_model) -> Non
     await socket.disconnect()
 
 
-async def test_socket_needs_a_login() -> None:
-    from django.contrib.auth.models import AnonymousUser
+async def test_socket_needs_a_login(client) -> None:
+    assert not (await live(client).connect())[0]
 
-    socket = WebsocketCommunicator(WorkbenchConsumer.as_asgi(), "/ws/")
-    socket.scope["user"] = AnonymousUser()
-    assert not (await socket.connect())[0]
+
+@pytest.mark.parametrize("way", ["logout", "password"])
+async def test_the_end_of_a_session_closes_its_shells(
+    task, browser, django_user_model, monkeypatch, way
+) -> None:
+    """After "log out" in one window, another one could still run commands."""
+    if way == "password":
+        monkeypatch.setattr("workbench.consumers.RECHECK_SECONDS", 0.2)
+    socket = live(browser)
+    assert (await socket.connect())[0]
+    shell = {"task": task.pk, "name": "Terminale 1"}
+    await socket.send_json_to(shell | {"type": "terminal.open"})
+    while (await socket.receive_json_from(timeout=10))["type"] != "terminal_replay":
+        pass
+    if way == "logout":
+        assert (await sync_to_async(browser.delete)("/api/auth/")).status_code == 204
+    else:
+        user = await django_user_model.objects.aget()
+        user.set_password("another")
+        await user.asave()
+    while (event := await socket.receive_output(timeout=5))["type"] != "websocket.close":
+        pass
+    assert event["code"] == 4401
+    await socket.send_json_to(shell | {"type": "terminal.input", "data": "touch ran-after\n"})
+    await asyncio.sleep(0.5)
+    assert not Path(task.worktree, "ran-after").exists()
+    await socket.disconnect()
+
+
+async def test_another_session_goes_on(task, browser, django_user_model) -> None:
+    other = Client()
+    await sync_to_async(other.force_login)(await django_user_model.objects.aget())
+    socket = live(browser)
+    assert (await socket.connect())[0]
+    assert (await sync_to_async(other.delete)("/api/auth/")).status_code == 204
+    await socket.send_json_to({"type": "terminal.list", "task": task.pk})
+    assert (await socket.receive_json_from(timeout=5))["type"] == "terminals"
+    await socket.disconnect()
 
 
 docker_ready = (

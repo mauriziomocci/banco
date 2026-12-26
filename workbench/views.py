@@ -157,6 +157,8 @@ class AuthView(APIView):
 
     def delete(self, request: Request) -> Response:
         logout(request)
+        # The other windows of this session still have a live connection, with a shell behind it.
+        hub.publish({"type": "session"})
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
