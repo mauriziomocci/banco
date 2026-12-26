@@ -8,6 +8,7 @@ from typing import Any
 
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as lazy
+from django.utils.translation import gettext_noop as noop
 
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Provider, Task
@@ -273,7 +274,7 @@ def _mergeable(task: Task, path: str, ours: str, theirs: str) -> bool:
 def rollback(task: Task, path: str) -> None:
     """Throw away the uncommitted changes of one file."""
     target = safe_path(task.worktree, path)
-    history.remember(task, path, _("undone changes"))
+    history.remember(task, path, noop("undone changes"))
     known = capture(["git", "cat-file", "-e", f"HEAD:{path}"], task.worktree)
     literal = ("--literal-pathspecs",)
     if known.returncode == 0:

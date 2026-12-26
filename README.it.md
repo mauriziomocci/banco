@@ -53,7 +53,7 @@ Per aggiornare: `./banco update`, oppure `./banco update FILE.bundle` se la vers
 
 ## Come si usa
 
-Banco parte in inglese. Scegli un'altra lingua quando accedi, o dall'ingranaggio in alto a destra: finestre, menu e messaggi cambiano insieme. I nomi salvati nel progetto, come una configurazione di avvio o un task, restano come sono stati scritti. L'agente risponde nella lingua in cui gli scrivi.
+Banco parte in inglese. Scegli un'altra lingua quando accedi, o dall'ingranaggio in alto a destra: finestre, menu e messaggi cambiano insieme. I comandi del terminale e i menu dell'app per Mac sono solo in inglese. I nomi salvati nel progetto, come una configurazione di avvio o un task, restano come sono stati scritti. L'agente risponde nella lingua in cui gli scrivi.
 
 ### 1. Aggiungi un progetto
 

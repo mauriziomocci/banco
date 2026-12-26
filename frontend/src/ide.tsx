@@ -470,7 +470,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       { label: t("Project settings…"), run: general.settings }, { label: t("Model connections…"), run: general.models }, ...(system?.ide ? [{ label: t("Open in external IDE"), run: () => void run(() => api(`tasks/${task.id}/open-ide/`, "POST")) }] : []), "-",
       { label: task.in_place ? t("Close folder…") : t("Delete task…"), run: () => setDialog("delete") }, { label: t("Sign out"), run: general.logout }] },
     { title: t("Edit|menu"), items: [
-      { label: t("Cancel"), keys: "⌘Z", off: !writable, run: edit("undo") }, { label: t("Redo"), keys: "⇧⌘Z", off: !writable, run: edit("redo") }, "-",
+      { label: t("Undo"), keys: "⌘Z", off: !writable, run: edit("undo") }, { label: t("Redo"), keys: "⇧⌘Z", off: !writable, run: edit("redo") }, "-",
       { label: t("Cut"), keys: "⌘X", off: !writable, run: edit("cut") }, { label: t("Copy"), keys: "⌘C", off: !text, run: edit("copy") }, { label: t("Paste"), keys: "⌘V", off: !writable, run: edit("paste") }, { label: t("Select all"), keys: "⌘A", off: !text, run: edit("selectAll") }, "-",
       { label: t("Find and replace in file"), keys: "⌘F", off: !text, run: edit("find") }, { label: t("Find in files"), keys: "⇧⌘F", run: () => setLeft("search") }] },
     { title: t("View"), items: [
