@@ -168,7 +168,9 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const list = projects.data ?? [];
   const selected = tasks.data?.find((item) => item.id === taskId);
   const project = list.find((item) => item.id === (selected?.project ?? projectId)) ?? list[0];
-  const agents = useResource<AgentSpec[]>(project ? `projects/${project.id}/agents/` : null, never);
+  // A task from another one is made in the project of that one, whatever is open.
+  const target = (dialog === "task" && origin && list.find((item) => item.id === origin.project)) || project;
+  const agents = useResource<AgentSpec[]>(target ? `projects/${target.id}/agents/` : null, never);
   const mine = tasks.data?.filter((item) => item.project === project?.id) ?? [];
   const waiting = tasks.data?.filter((item) => item.state === "approval").length ?? 0;
   useEffect(() => { document.title = waiting ? `(${waiting}) Banco` : "Banco"; }, [waiting]);
@@ -197,8 +199,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   };
   const choose = (id: number) => { setProjectId(id); localStorage.setItem("banco-project", String(id)); void openFolder(id); };
   const close = () => setDialog(null);
-  // A task from another one is made in the project of that one.
-  const startTask = (from?: TaskItem) => { setOrigin(from ?? null); if (from) pick(from.id); setDialog("task"); };
+  const startTask = (from?: TaskItem) => { setOrigin(from ?? null); setDialog("task"); };
   const held = useRef(false);
   const tree = <TaskTree held={held} projects={list} tasks={tasks.data ?? []} current={selected?.id ?? null} onPick={pick} onNew={startTask} />;
 
@@ -224,7 +225,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
             ? <><h1>{t("Choose your first repository")}</h1><p>{t("It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.")}</p><button className="primary" onClick={() => setDialog("project")}>{t("Add project")}</button></>
             : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p>{tree}</>}</main></div>}
       {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
-      {dialog === "task" && project && providers.data && <NewTask project={project} origin={origin} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
+      {dialog === "task" && target && providers.data && <NewTask project={target} origin={origin} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
       {dialog === "settings" && project && <ProjectSettings project={project} onClose={close} onChange={() => void projects.reload()} />}
       {dialog === "providers" && providers.data && <Providers providers={providers.data} system={system.data} onClose={close} onChange={() => void providers.reload()} />}
     </Notice.Provider>

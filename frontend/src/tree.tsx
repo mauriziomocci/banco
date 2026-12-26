@@ -93,7 +93,7 @@ export function TaskTree({ projects, tasks, current, held, onPick, onNew }: {
   const activate = (row: Row) => row.task ? onPick(row.task.id) : toggle(row);
   const show = (task: TaskItem, element: Element) => { const { left, bottom } = element.getBoundingClientRect(); setMenu({ x: left, y: bottom, task }); };
   const archive = (task: TaskItem, archived: boolean) => run(() => api(`tasks/${task.id}/`, "PATCH", { archived }), archived ? t("Task archived. Its files and its branch stay.") : t("Task brought back."));
-  const busy = (task: TaskItem) => ["approval", "queued", "working"].includes(task.state);
+  const busy = (task: TaskItem) => ["approval", "queued", "working", "checking"].includes(task.state);
   const name = (row: Row): ReactNode => <span className="name"><b>{row.title}</b>{row.word && <small className={row.tone}>{row.word}</small>}</span>;
   return (
     <div className="window-body tasks">

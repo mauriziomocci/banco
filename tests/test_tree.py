@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tests.conftest import run
-from workbench.models import Approval, Project, Task
+from workbench.models import Approval, CheckRun, Project, Task
 
 ROW = {"id", "project", "title", "state", "in_place", "group", "lead", "parent", "archived"}
 
@@ -90,6 +90,20 @@ def test_a_question_is_not_put_away(api, task) -> None:
     response = api.patch(f"/api/tasks/{task.pk}/", {"archived": True}, format="json")
     assert response.json()["detail"] == "This task waits for your answer."
     assert rows(api)[task.pk]["archived"] is False
+
+
+def test_running_checks_are_not_put_away(api, task) -> None:
+    CheckRun.objects.create(task=task, command="pytest")
+    response = api.patch(f"/api/tasks/{task.pk}/", {"archived": True}, format="json")
+    assert response.json()["detail"] == "The checks are running: wait for them to end."
+    assert rows(api)[task.pk]["archived"] is False
+
+
+def test_a_plan_nobody_wants_can_be_put_away(api, task) -> None:
+    """It waits until somebody approves it: refused, the task could never leave."""
+    Task.objects.filter(pk=task.pk).update(plan_state=Task.PlanState.DRAFT)
+    response = api.patch(f"/api/tasks/{task.pk}/", {"archived": True}, format="json")
+    assert (response.status_code, rows(api)[task.pk]["state"]) == (200, "plan")
 
 
 def test_the_project_folder_is_not_put_away(api, task) -> None:
