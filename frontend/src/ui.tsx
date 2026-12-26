@@ -1,4 +1,4 @@
-import { type ReactNode, createContext, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 
 export const Notice = createContext<(text: string, bad?: boolean) => void>(() => {});
 
@@ -25,7 +25,14 @@ export function useAction() {
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
+  useLayoutEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    ref.current!.showModal();
+    // The browser starts from the first control, which is "Chiudi": start from what the user came for.
+    ref.current!.querySelector<HTMLElement>("input, textarea, select")?.focus();
+    // Once the dialog is gone, and only if nothing else has taken the keyboard.
+    return () => queueMicrotask(() => { if (document.activeElement === document.body) before?.focus(); });
+  }, []);
   return (
     <dialog ref={ref} onClose={onClose} aria-label={title}>
       <header><h2>{title}</h2><button onClick={onClose}>Chiudi</button></header>

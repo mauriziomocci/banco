@@ -151,7 +151,7 @@ export function QuickOpen({ files, onOpen, onClose }: { files: string[]; onOpen:
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") { e.preventDefault(); setIndex(Math.min(index + 1, found.length - 1)); }
           if (e.key === "ArrowUp") { e.preventDefault(); setIndex(Math.max(index - 1, 0)); }
-          if (e.key === "Enter") pick(found[index]);
+          if (e.key === "Enter") { e.preventDefault(); pick(found[index]); }
         }} />
       <ul className="quick">{found.map((path, n) => <li key={path}><button aria-current={n === index || undefined} onClick={() => pick(path)}><FileIcon path={path} />{path.split("/").pop()}<span className="where">{path.split("/").slice(0, -1).join("/")}</span></button></li>)}</ul>
     </Dialog>

@@ -237,7 +237,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [annotated, setAnnotated] = useState("");
   const [blame, setBlame] = useState<BlameLine[] | null>(null);
   const [views, setViews] = useStored<Record<string, "code" | "split" | "preview">>(`banco-views-${task.id}`, {});
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useStored(`banco-message-${task.id}`, "");
   const [request, setRequest] = useState(EMPTY_REQUEST);
   const [dialog, setDialog] = useState<"deleted" | "branches" | "quick" | "manage" | "delete" | "configs" | "keys" | null>(null);
   const [fileDialog, setFileDialog] = useState<{ action: FileAction; path: string; to: string } | null>(null);
@@ -502,7 +502,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             </Window></div><Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, left: Math.min(Math.max(old.left + d, 180), 700) }))} /></>}
             <main className="editors">
               <div className="file-tabs" role="tablist">{open.tabs.map((path) => { const b = open.buffers.get(path); return (
-                <div key={path} role="tab" aria-selected={path === open.active} tabIndex={0} title={path} onClick={() => { open.setActive(path); setTarget(null); }} onAuxClick={(e) => { if (e.button === 1) open.close(path); }} onKeyDown={(e) => { if (e.key === "Enter") open.setActive(path); }}>
+                <div key={path} role="tab" aria-selected={path === open.active} tabIndex={0} title={path} onClick={() => { open.setActive(path); setTarget(null); }} onAuxClick={(e) => { if (e.button === 1) open.close(path); }} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); open.setActive(path); } }}>
                   <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title="Salvataggio in corso" />}
                   <button className="icon" aria-label={`Chiudi ${path}`} onClick={(e) => { e.stopPropagation(); open.close(path); }}><Icon name="close" /></button></div>); })}</div>
               {buffer && !buffer.error && <div className="crumbs"><span className="grow">{open.active.split("/").join(" › ")}</span>
@@ -517,7 +517,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               {buffer?.error && <p className="empty">{buffer.error}</p>}
               <div className="panes">
               {open.tabs.map((path) => { const b = open.buffers.get(path); return b && !b.error && previewKind(path) !== "media" ? (
-                <Editor key={path} taskId={task.id} path={path} loaded={b.loaded} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} visible={path === open.active && look !== "preview"} target={target?.path === path ? target : null}
+                <Editor key={path} taskId={task.id} path={path} version={task.gate.tree} loaded={b.loaded} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} visible={path === open.active && look !== "preview"} target={target?.path === path ? target : null}
                   blame={annotated === path ? blame : null} breakpoints={task.breakpoints[path] ?? []} stoppedAt={current?.path === path ? current.line : null} comments={task.comments.filter((c) => c.path === path && c.state !== "resolved")}
                   renderComment={(comment) => <Note comment={comment} task={task} />} renderDraft={(line, text, close) => <Draft task={task} path={path} line={line} text={text} onClose={close} />}
                   onChange={(text) => open.change(path, text)} onBlur={() => void open.flush(path)} onToggle={(line) => togglePoint(path, line)} onCursor={(line, column) => setCursor({ line, column })} onTest={(name, withDebug) => runTest(path, name, withDebug)} onAsk={ask} onFormat={() => void run(async () => { await handles.current.get(path)?.reformat(); })} onRefactor={refactor} onUsages={usages} onMenu={(x, y) => setMenuAt({ x, y })}

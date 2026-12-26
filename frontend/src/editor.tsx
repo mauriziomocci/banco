@@ -133,6 +133,9 @@ const diffView = (original: string) => unifiedMergeView({
 type Spot = { line: number; column: number; end_line: number; end_column: number };
 type Problem = Spot & { message: string; code: string | number; severity: "error" | "warning"; fix: { title: string; edits: (Spot & { text: string })[] } | null };
 
+/** Another file has changed: this one may have new problems, or fewer. */
+const filesChanged = StateEffect.define<null>();
+
 /** Problems found by the project's own tools, on the text as it is now. */
 const problems = (taskId: number, path: string) => linter(async (v): Promise<Diagnostic[]> => {
   const { doc } = v.state;
@@ -147,13 +150,13 @@ const problems = (taskId: number, path: string) => linter(async (v): Promise<Dia
       target.dispatch({ changes: item.fix!.edits.map((edit) => ({ from: place(edit.line, edit.column), to: place(edit.end_line, edit.end_column), insert: edit.text })) });
     } }] : [] };
   }).sort((a, b) => a.from - b.from);
-}, { delay: path.endsWith(".py") ? 600 : 2200 });
+}, { delay: path.endsWith(".py") ? 600 : 2200, needsRefresh: (update) => update.transactions.some((item) => item.effects.some((effect) => effect.is(filesChanged))) });
 
 const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic };
 export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
 export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
 type Props = {
-  taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean;
+  taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; version: string;
   target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null;
   renderComment: (comment: Comment) => ReactNode; renderDraft: (line: number, text: string, close: () => void) => ReactNode;
   onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
@@ -353,6 +356,7 @@ export function Editor(props: Props) {
       class: "blame", lineMarker: (v, block) => { const line = blame[v.state.doc.lineAt(block.from).number - 1]; return line ? new Author(line) : null; },
     })) });
   }, [props.blame]);
+  useEffect(() => { view.current!.dispatch({ effects: filesChanged.of(null) }); }, [props.version]);
   const marks = props.breakpoints.join();
   useEffect(() => { view.current!.dispatch({ effects: setPoints.of(marks ? marks.split(",").map(Number) : []) }); }, [marks, props.loaded]);
   useEffect(() => {

@@ -108,15 +108,19 @@ function NewTask({ project, providers, agents, onClose, onDone }: {
   project: Project; providers: Provider[]; agents: AgentSpec[]; onClose: () => void; onDone: (id: number) => void;
 }) {
   const { busy, run } = useAction();
-  const [prompt, setPrompt] = useState("");
+  const draft = `banco-new-task-${project.id}`;
+  const [prompt, setPrompt] = useStored(draft, "");
   const [provider, setProvider] = useState((providers.find((p) => p.is_default) ?? providers[0])?.id);
   const [model, setModel] = useState("");
   const [mode, setMode] = useState("acceptEdits");
   const [team, setTeam] = useState<string[]>([]);
   const [planning, setPlanning] = useState(false);
   const chosen = providers.find((item) => item.id === provider);
-  const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => onDone((await api<{ id: number }>("tasks/", "POST",
-    { project: project.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" })).id));
+  const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => {
+    const { id } = await api<{ id: number }>("tasks/", "POST", { project: project.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" });
+    if (withAgent) localStorage.removeItem(draft);
+    onDone(id);
+  });
   return (
     <Dialog title={`Nuovo task in ${project.name}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
