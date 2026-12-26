@@ -67,7 +67,12 @@ revert() {
     done
     if ! git diff --quiet "$old"; then
       echo "banco: non aggiornato, e non riesco a rimettere la versione precedente." >&2
-      echo "Esegui: git reset --hard $old. Qui restano .venv.old e i dati di prima, in $backup" >&2
+      echo "Banco è fermo. Sistemato git, questi comandi rimettono codice, pacchetti e dati:" >&2
+      echo "  cd '$PWD'" >&2
+      echo "  git reset --hard $old" >&2
+      if [ -d .venv.old ]; then echo "  rm -rf .venv && mv .venv.old .venv" >&2; fi
+      if [ -f "$backup" ]; then echo "  rm -f '$data-wal' '$data-shm' && mv '$backup' '$data'" >&2; fi
+      echo "  ./banco serve" >&2
       rm -f "$lock"
       exit 1
     fi
@@ -96,13 +101,15 @@ update() {
   git merge-base --is-ancestor "$old" "$new" || fail "qui ci sono commit che la nuova versione non ha."
 
   data=$home/banco.sqlite3 backup=$home/before-update.sqlite3 saved=
+  # The way back of an earlier update was not finished: this is the only copy of the data.
+  [ ! -e "$backup" ] || fail "un aggiornamento precedente si è interrotto e i dati di prima sono in $backup. Se Banco funziona, elimina quel file e riprova."
   mkdir -p "$home"
   echo $$ >"$lock"
   BANCO_UPDATING=$$; export BANCO_UPDATING
   trap revert EXIT
   trap 'exit 1' HUP INT TERM
   stop
-  rm -rf .venv.old "$backup"
+  rm -rf .venv.old
   if [ -d .venv ]; then cp -Rp .venv .venv.old; fi
   # A newer version may change the data in a way that this one cannot read.
   if [ -f "$data" ]; then

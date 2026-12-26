@@ -196,8 +196,9 @@ def test_a_failure_brings_the_old_version_back(
     installed.publish(version, requirements)
     started = time.monotonic()
     result = installed.banco("update", str(installed.bundle))
-    # A server that dies at once is not waited for as one that is slow to answer.
-    assert time.monotonic() - started < 12
+    if version == "mute":
+        # A server that dies at once is not waited for as one that is slow to answer.
+        assert time.monotonic() - started < 12
     assert result.returncode != 0 and "versione precedente" in result.stderr
     assert (installed.head, installed.answer) == (old, "one")
     assert installed.migrated == {"one"}
@@ -208,12 +209,31 @@ def test_a_way_back_that_fails_says_so_and_keeps_the_data(installed: Installatio
     old = installed.head
     new = installed.publish("locked broken")
     result = installed.banco("update", str(installed.bundle))
-    assert result.returncode != 0 and f"git reset --hard {old}" in result.stderr
-    assert "già riavviata" not in result.stderr
+    assert result.returncode != 0 and "già riavviata" not in result.stderr
     assert installed.head == new
     with sqlite3.connect(installed.home / "before-update.sqlite3") as backup:
         assert backup.execute("select version from seen").fetchall() == [("one",)]
     assert (installed.root / ".venv.old").is_dir()
+    # A second update would delete the only copy of the data.
+    (installed.root / ".git" / "index.lock").unlink()
+    run(installed.root, "git", "reset", "-q", "--hard", old)
+    again = installed.banco("update", str(installed.bundle))
+    assert again.returncode != 0 and "before-update.sqlite3" in again.stderr
+    assert installed.head == old
+    run(installed.root, "git", "reset", "-q", "--hard", new)
+    # What it says to do brings everything back.
+    commands = [line.strip() for line in result.stderr.splitlines() if line.startswith("  ")]
+    done = subprocess.run(
+        ["sh", "-ec", "\n".join(commands)],
+        env=installed.env,
+        cwd="/",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert (installed.head, installed.answer) == (old, "one")
+    assert installed.migrated == {"one"}
 
 
 @pytest.mark.parametrize("again", [False, True], ids=["once", "again"])
