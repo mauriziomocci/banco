@@ -52,6 +52,9 @@ export function Confirm({ title, text, action, onYes, onClose }: {
   );
 }
 
+/** A day and an hour, as the reader writes them. */
+export const moment = (value: string | number) => new Date(value).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return <label className="field"><b>{label}</b>{children}{hint && <small>{hint}</small>}</label>;
 }

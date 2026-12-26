@@ -14,10 +14,11 @@ import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKey
 import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range } from "@codemirror/state";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
+import { moment } from "./ui";
 
 const LANGUAGES: [RegExp, () => ReturnType<typeof python>][] = [
   [/\.pyi?$/, python], [/\.tsx?$/, () => javascript({ typescript: true, jsx: true })],
@@ -39,6 +40,15 @@ class Mark extends GutterMarker {
     return node;
   }
 }
+/** A press on a gutter. The right button, and Ctrl on a Mac, open the menu of the margin instead. */
+const press = (action: (line: number, view: EditorView, event: MouseEvent) => void) => ({
+  mousedown(view: EditorView, block: { from: number }, event: Event) {
+    const mouse = event as MouseEvent;
+    if (mouse.button || mouse.ctrlKey) return false;
+    action(view.state.doc.lineAt(block.from).number, view, mouse);
+    return true;
+  },
+});
 const dot = new Mark("dot");
 const run = new Mark("run-test", "▶", "Esegui il test. Con Alt: debug");
 const plus = new Mark("add-note", "+", "Commenta questa riga");
@@ -62,7 +72,7 @@ class Author extends GutterMarker {
   toDOM() {
     const node = document.createElement("span");
     node.className = "author";
-    const date = this.line.time ? new Date(Number(this.line.time) * 1000).toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit", year: "2-digit" }) : "";
+    const date = this.line.time ? moment(Number(this.line.time) * 1000) : "";
     node.textContent = this.line.sha ? `${date} ${this.line.author.split(" ").at(-1)}` : "";
     node.title = this.line.sha ? `${this.line.summary}\n${this.line.author}, ${date}\n${this.line.sha.slice(0, 10)}` : "Non ancora committata";
     return node;
@@ -150,18 +160,19 @@ const problems = (taskId: number, path: string) => linter(async (v): Promise<Dia
       target.dispatch({ changes: item.fix!.edits.map((edit) => ({ from: place(edit.line, edit.column), to: place(edit.end_line, edit.end_column), insert: edit.text })) });
     } }] : [] };
   }).sort((a, b) => a.from - b.from);
-}, { delay: path.endsWith(".py") ? 600 : 2200, needsRefresh: (update) => update.transactions.some((item) => item.effects.some((effect) => effect.is(filesChanged))) });
+  // A new look at the same text must not close what the reader is reading.
+}, { hideOn: (change) => change.docChanged ? null : false, delay: path.endsWith(".py") ? 600 : 2200, needsRefresh: (update) => update.transactions.some((item) => item.effects.some((effect) => effect.is(filesChanged))) });
 
 const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic };
 export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
 export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
 type Props = {
   taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; version: string;
-  target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null;
+  target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null; wrap: boolean;
   renderComment: (comment: Comment) => ReactNode; renderDraft: (line: number, text: string, close: () => void) => ReactNode;
   onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
   onDefinition: (line: number, column: number) => void; onCursor: (line: number, column: number) => void;
-  onTest: (name: string, debug: boolean) => void; onAsk: () => void; onFormat: () => void; onRefactor: (action: Refactoring) => void; onUsages: () => void; onMenu: (x: number, y: number) => void; handle: (handle: EditorHandle | null) => void;
+  onTest: (name: string, debug: boolean) => void; onAsk: () => void; onFormat: () => void; onRefactor: (action: Refactoring) => void; onUsages: () => void; onMenu: (x: number, y: number) => void; onMargin: (x: number, y: number, line: number) => void; handle: (handle: EditorHandle | null) => void;
 };
 
 export function Editor(props: Props) {
@@ -169,7 +180,7 @@ export function Editor(props: Props) {
   const view = useRef<EditorView>(null);
   const latest = useRef(props);
   latest.current = props;
-  const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment(), blame: new Compartment() });
+  const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment(), blame: new Compartment(), wrap: new Compartment() });
   const slots = useRef(new Map<string, HTMLElement>());
   const [draft, setDraft] = useState<{ line: number; text: string } | null>(null);
   const theme = (dark: boolean) => [syntaxHighlighting(dark ? oneDarkHighlightStyle : defaultHighlightStyle), EditorView.theme({}, { dark })];
@@ -177,11 +188,7 @@ export function Editor(props: Props) {
     diffView(original),
     gutter({
       class: "note-gutter", lineMarker: () => plus, initialSpacer: () => plus,
-      domEventHandlers: { mousedown(v, block) {
-        const line = v.state.doc.lineAt(block.from);
-        setDraft({ line: line.number, text: line.text });
-        return true;
-      } },
+      domEventHandlers: press((line, v) => setDraft({ line, text: v.state.doc.line(line).text })),
     }),
   ];
 
@@ -220,20 +227,19 @@ export function Editor(props: Props) {
       state: EditorState.create({
         doc: props.loaded.text,
         extensions: [
-          parts.current.blame.of([]), points, stopped, notes,
+          parts.current.blame.of([]), parts.current.wrap.of([]), points, stopped, notes,
           gutter({
             class: "points", markers: (v) => v.state.field(points), initialSpacer: () => dot,
-            domEventHandlers: { mousedown(v, block) { latest.current.onToggle(v.state.doc.lineAt(block.from).number); return true; } },
+            domEventHandlers: press((line) => latest.current.onToggle(line)),
           }),
-          lineNumbers({ domEventHandlers: { mousedown(v, block) { latest.current.onToggle(v.state.doc.lineAt(block.from).number); return true; } } }),
+          lineNumbers({ domEventHandlers: press((line) => latest.current.onToggle(line)) }),
           isPython && /(^|\/)(tests?|test_\w+|\w+_test)(\/|\.py$)/.test(path) ? gutter({
             class: "tests", initialSpacer: () => run,
             lineMarker: (v, block) => TEST_LINE.test(v.state.doc.lineAt(block.from).text) ? run : null,
-            domEventHandlers: { mousedown(v, block, event) {
-              const name = testName(v, block.from);
-              if (name) latest.current.onTest(name, (event as MouseEvent).altKey);
-              return true;
-            } },
+            domEventHandlers: press((line, v, event) => {
+              const name = testName(v, v.state.doc.line(line).from);
+              if (name) latest.current.onTest(name, event.altKey);
+            }),
           }) : [],
           /\.(pyi?|json|[mc]?jsx?|tsx?)$/.test(path) ? [problems(taskId, path), lintGutter()] : [],
           foldGutter(), highlightActiveLineGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
@@ -356,6 +362,15 @@ export function Editor(props: Props) {
       class: "blame", lineMarker: (v, block) => { const line = blame[v.state.doc.lineAt(block.from).number - 1]; return line ? new Author(line) : null; },
     })) });
   }, [props.blame]);
+  useEffect(() => { view.current!.dispatch({ effects: parts.current.wrap.reconfigure(props.wrap ? EditorView.lineWrapping : []) }); }, [props.wrap, props.path]);
+  const margin = (event: PageMouseEvent) => {
+    if (!(event.target as Element).closest(".cm-gutters")) return;
+    event.preventDefault();
+    const v = view.current!;
+    v.focus();
+    const { from } = v.lineBlockAtHeight(event.clientY - v.documentTop);
+    props.onMargin(event.clientX, event.clientY, v.state.doc.lineAt(from).number);
+  };
   // Only what is on screen looks again at the files, and a hidden editor does it when it comes back.
   const seen = useRef(props.version);
   useEffect(() => {
@@ -411,7 +426,7 @@ export function Editor(props: Props) {
   }, [layout, props.loaded, props.original]);
 
   return <>
-    <div className="editor" ref={host} hidden={!props.visible} />
+    <div className="editor" ref={host} hidden={!props.visible} onContextMenu={margin} />
     {placed.map((item) => createPortal(item.content, hostFor(item.key), item.key))}
   </>;
 }

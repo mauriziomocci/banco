@@ -67,7 +67,7 @@ The **branch** name at the top opens the list of local and remote branches. From
 
 - **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it is not on the remote yet.
 - **Git** (Cmd/Ctrl + 9): history, what each commit changed, cherry-pick and revert. For a single file: right click, **Cronologia** (history).
-- **Autori** (authors), above the editor, shows who wrote each line.
+- **Autori** (authors), above the editor or with a right click on the left margin, shows who wrote each line, with day and time. The same menu opens the commit of the line, the history of the file and the breakpoint, and wraps long lines.
 
 In your own folder checks warn but do not block the commit. In tasks they do.
 

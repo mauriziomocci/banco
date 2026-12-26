@@ -65,7 +65,7 @@ Il nome del **branch**, in alto, apre l'elenco dei branch locali e remoti. Da l√
 
 - **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non √® ancora sul remoto.
 - **Git** (Cmd/Ctrl + 9): cronologia, contenuto dei commit, cherry-pick e revert. Per un solo file: tasto destro, **Cronologia**.
-- **Autori**, sopra l'editor, mostra chi ha scritto ogni riga.
+- **Autori**, sopra l'editor o con il tasto destro sul margine sinistro, mostra chi ha scritto ogni riga, con giorno e ora. Lo stesso menu apre il commit della riga, la storia del file e il breakpoint, e manda a capo le righe lunghe.
 
 Nella tua cartella le verifiche avvisano ma non bloccano il commit. Nei task lo bloccano.
 
