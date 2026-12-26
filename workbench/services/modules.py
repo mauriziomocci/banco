@@ -21,10 +21,18 @@ SCRIPT_IMPORT = re.compile(
 JAVA_IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)\s*;", re.MULTILINE)
 
 
+def inside_git(path: Path) -> bool:
+    """Whether a relative path enters the folder of git, whose hooks run at the next command.
+
+    A Mac and Windows open it as .GIT too, Windows also as ".git." and as GIT~1.
+    """
+    return any(part.casefold().rstrip(". ") in {".git", "git~1"} for part in path.parts)
+
+
 def safe_path(root: str, relative: str) -> Path:
     base = Path(root).resolve()
     target = (base / relative).resolve()
-    if not target.is_relative_to(base) or ".git" in target.relative_to(base).parts:
+    if not target.is_relative_to(base) or inside_git(target.relative_to(base)):
         raise WorkbenchError("Percorso fuori dal worktree.")
     return target
 

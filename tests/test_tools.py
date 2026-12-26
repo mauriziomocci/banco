@@ -12,6 +12,7 @@ from asgiref.sync import sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.conf import settings
 from django.contrib.sessions.backends.db import SessionStore
+from django.db import OperationalError
 from django.test import Client
 from packaging.specifiers import SpecifierSet
 
@@ -274,6 +275,29 @@ async def test_the_end_of_a_session_closes_its_shells(
     await socket.disconnect()
 
 
+async def test_a_check_that_fails_closes_the_shell_too(task, browser, monkeypatch) -> None:
+    """Nobody would look at the session again, and the shell would stay open."""
+
+    def locked(session_key: str | None) -> bool:
+        raise OperationalError("database is locked")
+
+    monkeypatch.setattr("workbench.consumers.RECHECK_SECONDS", 0.2)
+    socket = live(browser)
+    assert (await socket.connect())[0]
+    shell = {"task": task.pk, "name": "Terminale 1"}
+    await socket.send_json_to(shell | {"type": "terminal.open"})
+    while (await socket.receive_json_from(timeout=10))["type"] != "terminal_replay":
+        pass
+    monkeypatch.setattr("workbench.consumers.signed_in", locked)
+    while (event := await socket.receive_output(timeout=5))["type"] != "websocket.close":
+        pass
+    # Not 4401: the window comes back on its own, and is checked again.
+    assert event["code"] == 1011
+    await socket.send_json_to(shell | {"type": "terminal.input", "data": "touch ran-after\n"})
+    await asyncio.sleep(0.5)
+    assert not Path(task.worktree, "ran-after").exists()
+
+
 async def test_another_session_goes_on(task, browser, django_user_model) -> None:
     other = Client()
     await sync_to_async(other.force_login)(await django_user_model.objects.aget())
@@ -281,7 +305,9 @@ async def test_another_session_goes_on(task, browser, django_user_model) -> None
     assert (await socket.connect())[0]
     assert (await sync_to_async(other.delete)("/api/auth/")).status_code == 204
     await socket.send_json_to({"type": "terminal.list", "task": task.pk})
-    assert (await socket.receive_json_from(timeout=5))["type"] == "terminals"
+    # The shells of other tasks may speak first.
+    while (await socket.receive_json_from(timeout=5))["type"] != "terminals":
+        pass
     await socket.disconnect()
 
 

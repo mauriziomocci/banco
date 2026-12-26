@@ -2,21 +2,27 @@
 
 import asyncio
 import contextlib
+import logging
 import time
 from importlib import import_module
 from typing import Any
+from urllib.parse import urlsplit
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from channels.security.websocket import WebsocketDenier
 from django.conf import settings
 from django.contrib.auth import get_user
+from django.db import DatabaseError
 from django.http import HttpRequest
+from django.http.request import split_domain_port, validate_host
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.runtime import hub, runtime
 from workbench.services.terminal import terminals
 
+logger = logging.getLogger(__name__)
 # A session may also end elsewhere: it expires, or the password changes from the command line.
 RECHECK_SECONDS = 30
 
@@ -26,6 +32,24 @@ def signed_in(session_key: str | None) -> bool:
     request = HttpRequest()
     request.session = import_module(settings.SESSION_ENGINE).SessionStore(session_key)
     return get_user(request).is_authenticated
+
+
+def own_pages_only(application: Any) -> Any:
+    """Let in the pages of this Banco: same host and same port, or an origin the user trusts.
+
+    The host alone is not enough. Cookies do not know ports, so a page of any other server of this
+    machine carries the session of Banco, and here a connection means a shell.
+    """
+
+    async def guard(scope: dict[str, Any], receive: Any, send: Any) -> Any:
+        headers = {name: value.decode("latin-1").lower() for name, value in scope["headers"]}
+        origin, host = headers.get(b"origin", ""), headers.get(b"host", "")
+        known = validate_host(split_domain_port(host)[0], settings.ALLOWED_HOSTS)
+        if origin in settings.CSRF_TRUSTED_ORIGINS or (known and urlsplit(origin).netloc == host):
+            return await application(scope, receive, send)
+        return await WebsocketDenier()(scope, receive, send)
+
+    return guard
 
 
 class WorkbenchConsumer(AsyncJsonWebsocketConsumer):
@@ -53,6 +77,16 @@ class WorkbenchConsumer(AsyncJsonWebsocketConsumer):
         return await database_sync_to_async(signed_in)(self.scope["session"].session_key)
 
     async def _send_all(self) -> None:
+        try:
+            await self._relay()
+        except DatabaseError:
+            logger.exception("The session could not be read again")
+            await self.close(code=1011)
+        finally:
+            # Whatever ended it, nobody looks at the session any more: no more commands.
+            self._allowed = False
+
+    async def _relay(self) -> None:
         checked = time.monotonic()
         while True:
             event = None

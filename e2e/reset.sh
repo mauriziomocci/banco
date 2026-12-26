@@ -5,6 +5,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=/tmp/banco-e2e
 plugins=$HOME/.docker/cli-plugins
 export HOME=/tmp/banco-e2e-home BANCO_HOME=/tmp/bh BANCO_PORT=8799 BANCO_USER=dev BANCO_PASSWORD=correct-horse-9
+# menus.py and focus.py make a second account, which is closed otherwise.
+export BANCO_SIGNUP=1
 export FAKE_KUBECTL_LOG=/tmp/kubectl.log PATH="$here/bin:$PATH"
 mkdir -p "$HOME/.docker"
 # On a Mac, "docker compose" is a plugin of the home: only this comes from the real one, no login.
