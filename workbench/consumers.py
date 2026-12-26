@@ -13,7 +13,6 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from channels.security.websocket import WebsocketDenier
 from django.conf import settings
 from django.contrib.auth import get_user
-from django.db import DatabaseError
 from django.http import HttpRequest
 from django.http.request import split_domain_port, validate_host
 
@@ -79,8 +78,9 @@ class WorkbenchConsumer(AsyncJsonWebsocketConsumer):
     async def _send_all(self) -> None:
         try:
             await self._relay()
-        except DatabaseError:
-            logger.exception("The session could not be read again")
+        except Exception:
+            # Nobody waits for this task: a window left open would hear nothing any more.
+            logger.exception("The live connection stopped")
             await self.close(code=1011)
         finally:
             # Whatever ended it, nobody looks at the session any more: no more commands.

@@ -110,6 +110,7 @@ class SignUpView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [LoginThrottle]
 
+    @transaction.atomic
     def post(self, request: Request) -> Response:
         if not can_sign_up(request):
             raise WorkbenchError(

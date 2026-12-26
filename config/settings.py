@@ -122,6 +122,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_THROTTLE_RATES": {"login": "10/min"},
     # Whoever tries passwords also chooses X-Forwarded-For: count by the real address.
+    # Behind a proxy or a tunnel everybody has the same one, and shares the ten tries.
     "NUM_PROXIES": 0,
     "EXCEPTION_HANDLER": "workbench.errors.exception_handler",
 }

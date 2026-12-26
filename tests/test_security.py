@@ -10,12 +10,14 @@ from asgiref.sync import sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.conf import settings as configuration
 from django.core.cache import cache
+from django.db import connection
 from django.test import Client
 
 from workbench.errors import WorkbenchError
 from workbench.services.engines.openai import Toolbox, ToolError
 from workbench.services.modules import safe_path
 from workbench.services.shell import project_env
+from workbench.views import can_sign_up
 
 pytestmark = pytest.mark.django_db(transaction=True)
 SIGN_UP = "/api/auth/signup/"
@@ -64,6 +66,44 @@ def test_sign_up_closes_after_the_first_account(settings, django_user_model) -> 
     assert Client().post(SIGN_UP, ACCOUNT, "application/json").status_code == 409
     assert Client().get("/api/auth/").json()["signup"] is False
     assert django_user_model.objects.count() == 1
+
+
+def test_two_first_accounts_do_not_pass_together(monkeypatch, settings, django_user_model) -> None:
+    """The question and the answer are one transaction: a second request waits for the first."""
+    settings.BANCO_SIGNUP, settings.BANCO_FIRST_SIGNUP = False, True
+    together = []
+
+    def looked(request) -> bool:
+        together.append(connection.in_atomic_block)
+        return can_sign_up(request)
+
+    monkeypatch.setattr("workbench.views.can_sign_up", looked)
+    assert Client().post(SIGN_UP, ACCOUNT, "application/json").status_code == 200
+    assert together == [True]
+
+
+@pytest.mark.parametrize(
+    ("variables", "expected"),
+    [
+        ({}, "False True"),
+        ({"BANCO_SIGNUP": "1"}, "True True"),
+        ({"BANCO_SIGNUP": "0"}, "False False"),
+        ({"BANCO_HOST": "0.0.0.0"}, "False False"),
+        ({"BANCO_HTTPS": "1"}, "False False"),
+    ],
+)
+def test_who_starts_banco_decides_on_sign_up(tmp_path, variables, expected) -> None:
+    code = "from config import settings; print(settings.BANCO_SIGNUP, settings.BANCO_FIRST_SIGNUP)"
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("BANCO_")}
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        env=kept | {"BANCO_HOME": str(tmp_path)} | variables,
+        cwd=configuration.BASE_DIR,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.stdout.strip() == expected, done.stderr
 
 
 def test_a_header_does_not_reset_the_login_limit(django_user_model) -> None:

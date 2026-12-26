@@ -281,11 +281,12 @@ async def test_the_end_of_a_session_closes_its_shells(
     await socket.disconnect()
 
 
-async def test_a_check_that_fails_closes_the_shell_too(task, browser, monkeypatch) -> None:
+@pytest.mark.parametrize("problem", [OperationalError("database is locked"), OSError("no")])
+async def test_a_check_that_fails_closes_the_shell_too(task, browser, monkeypatch, problem) -> None:
     """Nobody would look at the session again, and the shell would stay open."""
 
     def locked(session_key: str | None) -> bool:
-        raise OperationalError("database is locked")
+        raise problem
 
     monkeypatch.setattr("workbench.consumers.RECHECK_SECONDS", 0.2)
     socket = live(browser)

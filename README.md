@@ -211,7 +211,7 @@ docker compose up -d --build
 - **LM Studio on the same server:** use `http://host.docker.internal:1234/v1`.
 - **Docker and container interpreters:** they do not work inside this container, because they would need the Docker socket, which amounts to root access. Use `./banco` if you need it.
 
-> **Banco gives access to a shell. Never expose it directly to the internet.** The port listens only locally: reach it with `ssh -L 8765:localhost:8765 server`, a VPN, or an HTTPS proxy.
+> **Banco gives access to a shell. Never expose it directly to the internet.** The port listens only locally: reach it with `ssh -L 8765:localhost:8765 server`, a VPN, or an HTTPS proxy. Behind a tunnel or a proxy everybody shares the ten sign-in attempts a minute.
 
 ## Settings
 
