@@ -6,6 +6,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from django.conf import settings
 from django.utils.text import slugify
@@ -88,6 +89,7 @@ def remove_worktree(task: Task) -> None:
     if Path(task.worktree).exists():
         git(root, "worktree", "remove", "--force", task.worktree, timeout=300)
     capture(["git", "worktree", "prune"], root)
+    forget_checkpoints(task)
     tip = capture(["git", "rev-parse", "--verify", "-q", f"refs/heads/{task.branch}"], root)
     if tip.stdout.strip() == task.base_commit:
         capture(["git", "branch", "-D", task.branch], root)
@@ -102,13 +104,78 @@ def snapshot(task: Task) -> str:
         return git(task.worktree, "write-tree", env=env).strip()
 
 
+def checkpoint(task: Task) -> str:
+    """Keep the current files under a private ref and return the commit that holds them."""
+    tree = snapshot(task)
+    identity = {
+        f"GIT_{role}_{field}": value
+        for role in ("AUTHOR", "COMMITTER")
+        for field, value in (("NAME", "Banco"), ("EMAIL", "banco@localhost"))
+    }
+    env = os.environ | identity
+    commit = git(
+        task.worktree, "commit-tree", tree, "-p", "HEAD", "-m", "checkpoint", env=env
+    ).strip()
+    git(task.worktree, "update-ref", f"refs/banco/{task.pk}/{commit}", commit)
+    return commit
+
+
+def restore(task: Task, commit: str) -> None:
+    """Put the files back as they were at a checkpoint. Commits and ignored files stay."""
+    current = snapshot(task)
+    raw = git(
+        task.worktree,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=D",
+        "-z",
+        current,
+        commit,
+    )
+    for name in filter(None, raw.split("\0")):
+        Path(task.worktree, name).unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory() as folder:
+        env = os.environ | {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+        git(task.worktree, "read-tree", commit, env=env)
+        git(task.worktree, "checkout-index", "-a", "-f", env=env, timeout=120)
+
+
+def forget_checkpoints(task: Task) -> None:
+    listed = capture(
+        ["git", "for-each-ref", "--format=delete %(refname)", f"refs/banco/{task.pk}/"],
+        task.project.path,
+    ).stdout
+    if listed:
+        capture(["git", "update-ref", "--stdin"], task.project.path, stdin=listed)
+
+
+def merge_request_url(task: Task) -> str:
+    """The page that opens a pull or merge request for the pushed branch."""
+    result = capture(["git", "remote", "get-url", "origin"], task.worktree)
+    match = re.match(
+        r"(?:https?://(?:[^@/]+@)?|(?:ssh://)?git@)([^:/]+)(?::\d+)?[:/](.+?)(?:\.git)?/?$",
+        result.stdout.strip(),
+    )
+    if result.returncode or not match:
+        return ""
+    host, name = match[1], match[2]
+    base, branch = quote(task.project.base_branch, safe=""), quote(task.branch, safe="")
+    if "github" in host:
+        return f"https://{host}/{name}/compare/{base}...{branch}?expand=1"
+    if "bitbucket" in host:
+        return f"https://{host}/{name}/pull-requests/new?source={branch}&dest={base}"
+    query = f"merge_request[source_branch]={branch}&merge_request[target_branch]={base}"
+    return f"https://{host}/{name}/-/merge_requests/new?{query}"
+
+
 def head(task: Task) -> tuple[str, str]:
     commit, tree = git(task.worktree, "rev-parse", "HEAD", "HEAD^{tree}").split()
     return commit, tree
 
 
-def diff(task: Task, tree: str) -> list[dict[str, Any]]:
-    raw = git(
+def raw_diff(task: Task, tree: str) -> str:
+    return git(
         task.worktree,
         "-c",
         "core.quotepath=off",
@@ -120,7 +187,16 @@ def diff(task: Task, tree: str) -> list[dict[str, Any]]:
         tree,
         timeout=120,
     )
-    return parse_diff(raw)
+
+
+def diff(task: Task, tree: str) -> list[dict[str, Any]]:
+    return parse_diff(raw_diff(task, tree))
+
+
+def original(task: Task, path: str) -> str:
+    """The file as it was when the task started, or nothing if it is new."""
+    result = capture(["git", "show", f"{task.base_commit}:{path}"], task.worktree)
+    return result.stdout if result.returncode == 0 else ""
 
 
 def parse_diff(raw: str) -> list[dict[str, Any]]:

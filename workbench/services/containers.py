@@ -10,10 +10,10 @@ from typing import Any
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
+from workbench.services.interpreters import compose_command, compose_file
 from workbench.services.runtime import hub, runtime
 from workbench.services.shell import capture, project_env, stream
 
-COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
 SERVICE_ACTIONS = {"start", "stop", "restart"}
 
 
@@ -32,13 +32,10 @@ class Containers:
     @staticmethod
     def modes(task: Task) -> dict[str, Any]:
         root = Path(task.worktree)
-        compose = next((name for name in COMPOSE_FILES if (root / name).is_file()), "")
-        return {"compose": compose, "dockerfile": (root / "Dockerfile").is_file()}
-
-    def _compose(self, task: Task) -> list[str]:
-        if not (name := self.modes(task)["compose"]):
-            raise WorkbenchError("Nel worktree non c'è un file Docker Compose.")
-        return ["docker", "compose", "-p", self._name(task), "-f", name]
+        return {
+            "compose": compose_file(task.worktree),
+            "dockerfile": (root / "Dockerfile").is_file(),
+        }
 
     def view(self, task: Task) -> dict[str, Any]:
         view = self.modes(task) | {
@@ -65,7 +62,7 @@ class Containers:
         return view
 
     def _services(self, task: Task, env: dict[str, str]) -> tuple[list[dict[str, Any]], str]:
-        base = self._compose(task)
+        base = compose_command(task)
         names = capture([*base, "config", "--services"], task.worktree, env=env)
         if names.returncode:
             return [], names.stderr.strip()[-1500:]
@@ -109,7 +106,7 @@ class Containers:
             raise WorkbenchError("Servizio non valido.")
         target = [service] if service else []
         if action in {"up", "down", "logs"} | SERVICE_ACTIONS:
-            base = self._compose(task)
+            base = compose_command(task)
             commands = {
                 "up": [*base, "up", "-d", "--build", *target],
                 "down": [*base, "down", "--remove-orphans"],
@@ -168,7 +165,7 @@ class Containers:
             hub.publish({"type": "docker", "task": task_id})
 
     def forget(self, task: Task) -> None:
-        """Remove the containers of a deleted task, keeping its volumes."""
+        """Remove the containers and built images of a deleted task, keeping its volumes."""
         if not shutil.which("docker"):
             return
         self.act(task, "cancel")
@@ -176,7 +173,7 @@ class Containers:
         capture(["docker", "rm", "-f", self._name(task)], task.worktree, env=env)
         if self.modes(task)["compose"]:
             capture(
-                [*self._compose(task), "down", "--remove-orphans"],
+                [*compose_command(task), "down", "--remove-orphans", "--rmi", "local"],
                 task.worktree,
                 env=env,
                 timeout=120,

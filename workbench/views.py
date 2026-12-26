@@ -10,6 +10,7 @@ from typing import Any
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.db import transaction
+from django.http import FileResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
@@ -24,7 +25,7 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from workbench.errors import WorkbenchError
-from workbench.models import AgentRun, Approval, CheckRun, Comment, Project, Provider, Task
+from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Project, Provider, Task
 from workbench.serializers import (
     CommentSerializer,
     ProjectSerializer,
@@ -34,14 +35,24 @@ from workbench.serializers import (
     TaskListSerializer,
     gate,
 )
-from workbench.services import agents, checks, git, modules, vault
+from workbench.services import (
+    agents,
+    checks,
+    django_tools,
+    git,
+    interpreters,
+    kubernetes,
+    modules,
+    vault,
+)
 from workbench.services.containers import containers
 from workbench.services.debug import STEPS, debugger
 from workbench.services.engines.base import Decision, EngineError
 from workbench.services.engines.claude import claude_cli
 from workbench.services.engines.openai import list_models
+from workbench.services.review import reviews
 from workbench.services.runtime import hub, runtime
-from workbench.services.sessions import comments_prompt, manager
+from workbench.services.sessions import comments_prompt, manager, restore
 from workbench.services.shell import capture, project_env
 from workbench.services.terminal import terminals
 
@@ -148,6 +159,10 @@ class ProjectViewSet(viewsets.ModelViewSet):
         project.delete()
 
     @action(detail=True, methods=["get"])
+    def interpreters(self, request: Request, pk: str) -> Response:
+        return Response(interpreters.available(self.get_object()))
+
+    @action(detail=True, methods=["get"])
     def agents(self, request: Request, pk: str) -> Response:
         found = agents.available(self.get_object().path)
         return Response(
@@ -201,7 +216,8 @@ class TaskViewSet(
                 git.remove_worktree(task)
                 task.delete()
                 raise WorkbenchError(f"La preparazione del worktree è fallita:\n{detail}")
-        manager.send(task, prompt)
+        if prompt:
+            manager.send(task, prompt)
         hub.publish({"type": "tasks"})
         return Response({"id": task.pk}, status=status.HTTP_201_CREATED)
 
@@ -289,6 +305,40 @@ class TaskViewSet(
         hub.task_changed(int(pk))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @action(detail=True, methods=["post"])
+    def review(self, request: Request, pk: str) -> Response:
+        task = self.get_object()
+        self._idle(task)
+        provider = get_object_or_404(Provider, pk=request.data.get("provider"))
+        reviews.start(task, provider, str(request.data.get("model", "")))
+        return self._detail(task)
+
+    @action(detail=True, methods=["post"], url_path=r"messages/(?P<message_id>\d+)/restore")
+    def restore(self, request: Request, pk: str, message_id: str) -> Response:
+        task = self.get_object()
+        self._idle(task)
+        restore(task, get_object_or_404(Message, pk=message_id, task_id=pk))
+        return self._detail(task)
+
+    @action(detail=True, methods=["post"], url_path="run-line")
+    def run_line(self, request: Request, pk: str) -> Response:
+        config = {key: str(value) for key, value in request.data.items()}
+        return Response({"text": interpreters.run_line(self.get_object(), config)})
+
+    @action(detail=True, methods=["get"], url_path="django")
+    def django_project(self, request: Request, pk: str) -> Response:
+        return Response(django_tools.inspect_project(self.get_object()))
+
+    @action(detail=True, methods=["post"], url_path="http")
+    def http_client(self, request: Request, pk: str) -> Response:
+        data = request.data
+        headers = {str(key): str(value) for key, value in dict(data.get("headers") or {}).items()}
+        return Response(
+            django_tools.send_request(
+                str(data["method"]), str(data["url"]), headers, str(data.get("body", ""))
+            )
+        )
+
     @action(detail=True, methods=["post"], url_path="checks/run")
     def run_checks(self, request: Request, pk: str) -> Response:
         task = self.get_object()
@@ -340,9 +390,43 @@ class TaskViewSet(
         return self._detail(task)
 
     # --- code -------------------------------------------------------------------------
-    @action(detail=True, methods=["get"])
+    @action(detail=True, methods=["get", "post"])
     def files(self, request: Request, pk: str) -> Response:
-        return Response(modules.list_files(self.get_object().worktree))
+        task = self.get_object()
+        if request.method == "POST":
+            self._idle(task)
+            path, name = str(request.data.get("path", "")), request.data.get("action")
+            if name == "create":
+                modules.create_file(task.worktree, path)
+            elif name == "rename":
+                modules.rename_file(task.worktree, path, str(request.data.get("to", "")))
+            elif name == "delete":
+                modules.delete_file(task.worktree, path)
+            else:
+                raise WorkbenchError("Azione sui file sconosciuta.")
+            hub.task_changed(task.pk)
+        return Response(modules.list_files(task.worktree))
+
+    @action(detail=True, methods=["get"])
+    def original(self, request: Request, pk: str) -> Response:
+        return Response({"content": git.original(self.get_object(), request.query_params["path"])})
+
+    @action(detail=True, methods=["get"])
+    def search(self, request: Request, pk: str) -> Response:
+        text = request.query_params.get("text", "")
+        return Response(modules.search(self.get_object().worktree, text) if text.strip() else [])
+
+    @action(detail=True, methods=["post"])
+    def complete(self, request: Request, pk: str) -> Response:
+        data = request.data
+        found = modules.complete(
+            self.get_object().worktree,
+            str(data["path"]),
+            str(data["content"]),
+            int(data["line"]),
+            int(data["column"]),
+        )
+        return Response(found)
 
     @action(detail=True, methods=["get", "put"])
     def file(self, request: Request, pk: str) -> Response:
@@ -395,7 +479,9 @@ class TaskViewSet(
             data = request.data
             name = data.get("action")
             if name in {"launch", "attach"}:
-                debugger.start(task, attach=name == "attach")
+                command = str(data.get("command", ""))
+                place = str(data.get("interpreter", ""))
+                debugger.start(task, name == "attach", command, place)
             elif name == "stop":
                 debugger.stop(task.pk)
             elif name in STEPS:
@@ -429,6 +515,37 @@ class TaskViewSet(
         debugger.sync_breakpoints(task.pk, path, lines)
         hub.task_changed(task.pk)
         return Response(task.breakpoints)
+
+    @action(detail=True, methods=["get"])
+    def media(self, request: Request, pk: str) -> FileResponse:
+        path, kind = modules.media(self.get_object().worktree, request.query_params["path"])
+        response = FileResponse(path.open("rb"), content_type=kind)
+        # Project files are not trusted: opened on their own they may not run anything.
+        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @action(detail=True, methods=["get", "post"])
+    def kubernetes(self, request: Request, pk: str) -> Response:
+        task = self.get_object()
+        if request.method == "GET":
+            return Response(kubernetes.contexts(task))
+        data = {key: str(value) for key, value in request.data.items()}
+        name, context = data.get("action", ""), data.get("context", "")
+        namespace = data.get("namespace", "")
+        if name == "list":
+            return Response(kubernetes.resources(task, context, namespace))
+        if name == "diff":
+            text = kubernetes.diff(task, context, namespace, data["path"])
+        elif name in {"apply", "restart"}:
+            options = {key: data[key] for key in ("path", "kind", "name") if key in data}
+            confirm = data.get("confirm", "")
+            text = kubernetes.change(task, context, namespace, confirm, **options)
+        else:
+            text = kubernetes.read(
+                task, name, context, namespace, data.get("kind", ""), data.get("name", "")
+            )
+        return Response({"text": text})
 
     @action(detail=True, methods=["get", "post"])
     def docker(self, request: Request, pk: str) -> Response:

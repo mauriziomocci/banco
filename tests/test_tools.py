@@ -11,7 +11,6 @@ from channels.testing import WebsocketCommunicator
 
 from tests.conftest import wait_for
 from workbench.consumers import WorkbenchConsumer
-from workbench.models import Project
 from workbench.services import modules
 from workbench.services.debug import debugger
 from workbench.services.shell import project_env
@@ -79,8 +78,47 @@ def test_files_outside_the_worktree_are_refused(api, task, path) -> None:
     assert api.get(f"/api/tasks/{task.pk}/file/", {"path": path}).status_code == 409
 
 
+def test_files_can_be_created_renamed_and_deleted(api, task) -> None:
+    url = f"/api/tasks/{task.pk}/files/"
+
+    def act(**body):
+        return api.post(url, body, format="json")
+
+    assert "shop/new/a.py" in act(action="create", path="shop/new/a.py").json()
+    assert act(action="create", path="shop/new/a.py").status_code == 409
+    renamed = act(action="rename", path="shop/new/a.py", to="shop/b.py").json()
+    assert "shop/b.py" in renamed and "shop/new/a.py" not in renamed
+    assert act(action="rename", path="shop/b.py", to="shop/models.py").status_code == 409
+    assert "shop/b.py" not in act(action="delete", path="shop/b.py").json()
+    for path in ("../out.py", ".git/hooks/x", "", "shop"):
+        assert act(action="create", path=path).status_code == 409
+    task.status = "working"
+    task.save()
+    assert act(action="create", path="c.py").status_code == 409
+
+
+def test_search_original_and_completion(api, task) -> None:
+    url = f"/api/tasks/{task.pk}"
+    write(task.worktree, {"shop/models.py": "class Ticket:\n    used = True\n"})
+    assert (
+        api.get(f"{url}/original/", {"path": "shop/models.py"})
+        .json()["content"]
+        .endswith("used = False\n")
+    )
+    assert api.get(f"{url}/original/", {"path": "nope.py"}).json() == {"content": ""}
+    found = api.get(f"{url}/search/", {"text": "USED = true"}).json()
+    assert found == [
+        {"path": "shop/models.py", "line": 2, "text": "    used = True"},
+        {"path": "shop/services.py", "line": 5, "text": "    ticket.used = True"},
+    ]
+    assert api.get(f"{url}/search/", {"text": "-e"}).status_code == 200
+    source = "from shop.models import Ticket\nTicket().us"
+    body = {"path": "shop/x.py", "content": source, "line": 2, "column": 11}
+    labels = [item["label"] for item in api.post(f"{url}/complete/", body, format="json").json()]
+    assert "used" in labels
+
+
 def test_debugger_stops_steps_and_evaluates(api, task) -> None:
-    Project.objects.update(debug_command="-m pytest -q -p no:cacheprovider")
     url = f"/api/tasks/{task.pk}"
     api.put(f"{url}/breakpoints/", {"path": "shop/services.py", "lines": [5]}, format="json")
 
@@ -94,7 +132,7 @@ def test_debugger_stops_steps_and_evaluates(api, task) -> None:
 
         return wait_for(ready)
 
-    response = act(action="launch")
+    response = act(action="launch", command="-m pytest -q -p no:cacheprovider")
     assert response.status_code == 200, response.json()
     view = stopped(5)
     assert view["frames"][0]["path"] == "shop/services.py"
@@ -116,9 +154,7 @@ def test_debugger_stops_steps_and_evaluates(api, task) -> None:
 
 
 def test_debugger_shows_why_a_program_did_not_start(task) -> None:
-    Project.objects.update(debug_command="missing.py")
-    task.refresh_from_db()
-    debugger.start(task, attach=False)
+    debugger.start(task, attach=False, command="missing.py")
     view = wait_for(lambda: (v := debugger.view(task.pk))["state"] == "ended" and v)
     assert "missing.py" in view["output"]
 

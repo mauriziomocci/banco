@@ -15,6 +15,7 @@ from workbench.models import (
     Task,
 )
 from workbench.services import checks, git, vault
+from workbench.services.review import reviews
 
 
 class ProviderSerializer(serializers.ModelSerializer):
@@ -61,7 +62,15 @@ class ProviderSerializer(serializers.ModelSerializer):
         return provider
 
 
+class RunConfigSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=80)
+    type = serializers.ChoiceField(choices=["python", "shell"])
+    command = serializers.CharField(max_length=2000)
+    interpreter = serializers.CharField(max_length=300, allow_blank=True, default="")
+
+
 class ProjectSerializer(serializers.ModelSerializer):
+    run_configs = RunConfigSerializer(many=True, required=False)
     name = serializers.CharField(max_length=120, required=False, allow_blank=True)
     checks = serializers.ListField(child=serializers.CharField(max_length=2000), required=False)
 
@@ -76,7 +85,9 @@ class ProjectSerializer(serializers.ModelSerializer):
             "auto_checks",
             "instructions",
             "setup_command",
-            "debug_command",
+            "interpreter",
+            "interpreter_python",
+            "run_configs",
             "debug_attach",
             "debug_remote_root",
         ]
@@ -98,20 +109,23 @@ class ProjectSerializer(serializers.ModelSerializer):
             path=root,
             base_branch=branch,
             checks=checks.detect(root),
-            debug_command=checks.detect_debug_command(root),
+            run_configs=checks.detect_run_configs(root),
         )
 
     def update(self, project: Project, data: dict[str, Any]) -> Project:
         data.pop("path", None)
         if "checks" in data:
             data["checks"] = [item.strip() for item in data["checks"] if item.strip()]
+        configs = data.pop("run_configs", None)
+        if configs is not None:
+            project.run_configs = [{"interpreter": ""} | item for item in configs]
         return super().update(project, data)
 
 
 class MessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = Message
-        fields = ["id", "role", "author", "text", "created_at"]
+        fields = ["id", "role", "author", "text", "checkpoint", "created_at"]
 
 
 class AgentRunSerializer(serializers.ModelSerializer):
@@ -137,8 +151,8 @@ class CommentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Comment
-        fields = ["id", "path", "line", "side", "line_text", "body", "state"]
-        read_only_fields = ["state"]
+        fields = ["id", "path", "line", "side", "line_text", "body", "author", "state"]
+        read_only_fields = ["author", "state"]
 
 
 class CheckRunSerializer(serializers.ModelSerializer):
@@ -176,7 +190,8 @@ class TaskListSerializer(serializers.ModelSerializer):
 
 
 class TaskCreateSerializer(serializers.ModelSerializer):
-    prompt = serializers.CharField(max_length=100_000)
+    # Without a prompt the task is a plain worktree, for working by hand.
+    prompt = serializers.CharField(max_length=100_000, allow_blank=True)
 
     class Meta:
         model = Task
@@ -184,7 +199,7 @@ class TaskCreateSerializer(serializers.ModelSerializer):
 
     def create(self, data: dict[str, Any]) -> Task:
         prompt = data.pop("prompt").strip()
-        first_line = prompt.splitlines()[0]
+        first_line = prompt.splitlines()[0] if prompt else "Lavoro manuale"
         title = first_line if len(first_line) <= 90 else f"{first_line[:87]}..."
         location = git.create_worktree(data["project"], title, uuid4().hex[:5])
         return Task.objects.create(title=title, **data, **location)
@@ -198,6 +213,8 @@ class TaskDetailSerializer(serializers.ModelSerializer):
     checks = CheckRunSerializer(source="check_runs", many=True)
     gate = serializers.SerializerMethodField()
     queued = serializers.SerializerMethodField()
+    reviewing = serializers.SerializerMethodField()
+    request_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Task
@@ -224,6 +241,8 @@ class TaskDetailSerializer(serializers.ModelSerializer):
             "checks",
             "gate",
             "queued",
+            "reviewing",
+            "request_url",
         ]
         read_only_fields = [
             field
@@ -234,6 +253,12 @@ class TaskDetailSerializer(serializers.ModelSerializer):
 
     def get_queued(self, task: Task) -> int:
         return len(task.queue)
+
+    def get_reviewing(self, task: Task) -> bool:
+        return task.pk in reviews.running
+
+    def get_request_url(self, task: Task) -> str:
+        return git.merge_request_url(task) if task.pushed_sha else ""
 
     def get_messages(self, task: Task) -> list[dict[str, Any]]:
         recent = list(task.messages.order_by("-id")[:500])[::-1]

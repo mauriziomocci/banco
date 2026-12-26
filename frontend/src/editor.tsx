@@ -1,4 +1,5 @@
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from "@codemirror/autocomplete";
+import { copyLineDown, defaultKeymap, deleteLine, history, historyKeymap, indentWithTab, toggleComment } from "@codemirror/commands";
 import { css } from "@codemirror/lang-css";
 import { html } from "@codemirror/lang-html";
 import { java } from "@codemirror/lang-java";
@@ -6,65 +7,122 @@ import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
 import { python } from "@codemirror/lang-python";
 import { yaml } from "@codemirror/lang-yaml";
-import { bracketMatching, defaultHighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
-import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorState, RangeSet, StateEffect, StateField } from "@codemirror/state";
+import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
+import { unifiedMergeView } from "@codemirror/merge";
+import { gotoLine, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
+import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range } from "@codemirror/state";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
-import { Decoration, type DecorationSet, EditorView, GutterMarker, drawSelection, gutter, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
-import { useEffect, useRef } from "react";
+import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { type Comment, api } from "./api";
 
-const languages: [RegExp, () => ReturnType<typeof python>][] = [
+const LANGUAGES: [RegExp, () => ReturnType<typeof python>][] = [
   [/\.pyi?$/, python], [/\.tsx?$/, () => javascript({ typescript: true, jsx: true })],
   [/\.[mc]?jsx?$/, () => javascript({ jsx: true })], [/\.java$/, java], [/\.json$/, json],
   [/\.(html|vue|svg|xml)$/, html], [/\.s?css$/, css], [/\.ya?ml$/, yaml],
 ];
+const TEST_LINE = /^(\s*)(?:async\s+)?(?:def\s+(test\w*)|class\s+(Test\w*|\w+Tests?))\b/;
+const external = Annotation.define<boolean>();
 
-const setBreakpoints = StateEffect.define<number[]>();
-const setCurrent = StateEffect.define<number | null>();
-
-class Dot extends GutterMarker {
+// --- gutters: breakpoints, tests, comments -----------------------------------------
+class Mark extends GutterMarker {
+  constructor(readonly className: string, readonly text = "", readonly title = "") { super(); }
+  eq(other: Mark) { return other.className === this.className; }
   toDOM() {
-    const dot = document.createElement("span");
-    dot.className = "dot";
-    return dot;
+    const node = document.createElement("span");
+    node.className = this.className;
+    node.textContent = this.text;
+    node.title = this.title;
+    return node;
   }
 }
-const dot = new Dot();
-const breakpoints = StateField.define<RangeSet<GutterMarker>>({
+const dot = new Mark("dot");
+const run = new Mark("run-test", "▶", "Esegui il test. Con Alt: debug");
+const plus = new Mark("add-note", "+", "Commenta questa riga");
+
+const setPoints = StateEffect.define<number[]>();
+const points = StateField.define<RangeSet<GutterMarker>>({
   create: () => RangeSet.empty,
   update(value, transaction) {
     value = value.map(transaction.changes);
-    for (const effect of transaction.effects) {
-      if (effect.is(setBreakpoints)) {
-        const { doc } = transaction.state;
-        value = RangeSet.of(
-          effect.value.filter((n) => n <= doc.lines).map((n) => dot.range(doc.line(n).from)), true);
-      }
+    for (const effect of transaction.effects) if (effect.is(setPoints)) {
+      const { doc } = transaction.state;
+      value = RangeSet.of(effect.value.filter((n) => n <= doc.lines).map((n) => dot.range(doc.line(n).from)), true);
     }
     return value;
   },
 });
-const currentLine = StateField.define<DecorationSet>({
+
+const setStopped = StateEffect.define<number | null>();
+const stopped = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, transaction) {
-    for (const effect of transaction.effects) {
-      if (effect.is(setCurrent)) {
-        const n = effect.value;
-        value = n && n <= transaction.state.doc.lines
-          ? Decoration.set(Decoration.line({ class: "stopped" }).range(transaction.state.doc.line(n).from))
-          : Decoration.none;
-      }
+    for (const effect of transaction.effects) if (effect.is(setStopped)) {
+      const n = effect.value;
+      value = n && n <= transaction.state.doc.lines
+        ? Decoration.set(Decoration.line({ class: "stopped" }).range(transaction.state.doc.line(n).from)) : Decoration.none;
     }
     return value;
   },
   provide: (field) => EditorView.decorations.from(field),
 });
 
+// --- notes: React content inside block widgets -----------------------------------------
+type Slot = { key: string; line: number; host: HTMLElement };
+class Note extends WidgetType {
+  constructor(readonly slot: Slot) { super(); }
+  eq(other: Note) { return other.slot.key === this.slot.key; }
+  toDOM() { return this.slot.host; }
+  ignoreEvent() { return true; }
+}
+const setNotes = StateEffect.define<Slot[]>();
+const notes = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, transaction) {
+    value = value.map(transaction.changes);
+    for (const effect of transaction.effects) if (effect.is(setNotes)) {
+      const { doc } = transaction.state;
+      const ranges: Range<Decoration>[] = effect.value.map((slot) =>
+        Decoration.widget({ widget: new Note(slot), block: true, side: 1 }).range(doc.line(Math.min(slot.line, doc.lines)).to));
+      value = Decoration.set(ranges, true);
+    }
+    return value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+/** The line a comment talks about: same number, or the nearest line with the same text. */
+export function placeComment(comment: Comment, lines: string[]): number | null {
+  if (comment.side === "old") return null;
+  if (lines[comment.line - 1] === comment.line_text) return comment.line;
+  let best: number | null = null;
+  lines.forEach((line, index) => {
+    if (line === comment.line_text && (best === null || Math.abs(index + 1 - comment.line) < Math.abs(best - comment.line))) best = index + 1;
+  });
+  return best;
+}
+
+const diffView = (original: string) => unifiedMergeView({
+  original, gutter: true, highlightChanges: true, collapseUnchanged: { margin: 4, minSize: 8 },
+  mergeControls: (type, action) => {
+    const button = document.createElement("button");
+    button.textContent = "Ripristina";
+    button.title = "Riporta queste righe a com'erano";
+    button.className = type === "reject" ? "revert" : "revert hidden";
+    button.onmousedown = action;
+    return button;
+  },
+});
+
+export type EditorHandle = { focus: () => void; selection: () => { text: string; from: number; to: number } };
 type Props = {
-  path: string; content: string; dark: boolean; readOnly: boolean; line: number | null;
-  points: number[]; stoppedAt: number | null;
-  onChange: (value: string) => void; onSave: () => void; onToggle: (line: number) => void;
-  onDefinition: (line: number, column: number) => void;
+  taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean;
+  target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[];
+  renderComment: (comment: Comment) => ReactNode; renderDraft: (line: number, text: string, close: () => void) => ReactNode;
+  onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
+  onDefinition: (line: number, column: number) => void; onCursor: (line: number, column: number) => void;
+  onTest: (name: string, debug: boolean) => void; onAsk: () => void; handle: (handle: EditorHandle | null) => void;
 };
 
 export function Editor(props: Props) {
@@ -72,75 +130,184 @@ export function Editor(props: Props) {
   const view = useRef<EditorView>(null);
   const latest = useRef(props);
   latest.current = props;
-  const locked = useRef(new Compartment());
+  const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment() });
+  const slots = useRef(new Map<string, HTMLElement>());
+  const [draft, setDraft] = useState<{ line: number; text: string } | null>(null);
+  const theme = (dark: boolean) => [syntaxHighlighting(dark ? oneDarkHighlightStyle : defaultHighlightStyle), EditorView.theme({}, { dark })];
+  const diff = (original: string | null) => original === null ? [] : [
+    diffView(original),
+    gutter({
+      class: "note-gutter", lineMarker: () => plus, initialSpacer: () => plus,
+      domEventHandlers: { mousedown(v, block) {
+        const line = v.state.doc.lineAt(block.from);
+        setDraft({ line: line.number, text: line.text });
+        return true;
+      } },
+    }),
+  ];
 
   useEffect(() => {
-    const language = languages.find(([pattern]) => pattern.test(props.path));
+    const { path, taskId } = props;
+    const language = LANGUAGES.find(([pattern]) => pattern.test(path));
+    const isPython = path.endsWith(".py");
     const jump = (target: EditorView, position: number) => {
       const line = target.state.doc.lineAt(position);
       latest.current.onDefinition(line.number, position - line.from);
       return true;
     };
+    const here = (action: (line: number) => void) => (v: EditorView) => { action(v.state.doc.lineAt(v.state.selection.main.head).number); return true; };
+    const complete = async (context: CompletionContext) => {
+      const word = context.matchBefore(/[\w]*/);
+      const before = context.state.sliceDoc(Math.max(0, context.pos - 1), context.pos);
+      if (!context.explicit && !word?.text && before !== ".") return null;
+      const line = context.state.doc.lineAt(context.pos);
+      const found = await api<{ label: string; type: string }[]>(`tasks/${taskId}/complete/`, "POST",
+        { path, content: context.state.doc.toString(), line: line.number, column: context.pos - line.from }).catch(() => []);
+      return context.aborted || !found.length ? null : { from: word?.from ?? context.pos, options: found, validFor: /^\w*$/ };
+    };
+    const testName = (v: EditorView, from: number) => {
+      const line = v.state.doc.lineAt(from);
+      const match = TEST_LINE.exec(line.text);
+      if (!match) return "";
+      if (match[3]) return match[3];
+      for (let n = line.number - 1; match[1] && n > 0; n--) {
+        const owner = /^class\s+(\w+)/.exec(v.state.doc.line(n).text);
+        if (owner) return `${owner[1]}::${match[2]}`;
+      }
+      return match[2];
+    };
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
-        doc: props.content,
+        doc: props.loaded.text,
         extensions: [
-          breakpoints, currentLine,
+          points, stopped, notes,
           gutter({
-            class: "points", markers: (v) => v.state.field(breakpoints), initialSpacer: () => dot,
-            domEventHandlers: {
-              mousedown(v, block) { latest.current.onToggle(v.state.doc.lineAt(block.from).number); return true; },
-            },
+            class: "points", markers: (v) => v.state.field(points), initialSpacer: () => dot,
+            domEventHandlers: { mousedown(v, block) { latest.current.onToggle(v.state.doc.lineAt(block.from).number); return true; } },
           }),
-          lineNumbers(), history(), drawSelection(), bracketMatching(), highlightActiveLine(),
-          highlightSelectionMatches(), search({ top: true }), indentUnit.of("    "),
-          syntaxHighlighting(props.dark ? oneDarkHighlightStyle : defaultHighlightStyle),
-          EditorView.theme({}, { dark: props.dark }),
+          lineNumbers({ domEventHandlers: { mousedown(v, block) { latest.current.onToggle(v.state.doc.lineAt(block.from).number); return true; } } }),
+          isPython && /(^|\/)(tests?|test_\w+|\w+_test)(\/|\.py$)/.test(path) ? gutter({
+            class: "tests", initialSpacer: () => run,
+            lineMarker: (v, block) => TEST_LINE.test(v.state.doc.lineAt(block.from).text) ? run : null,
+            domEventHandlers: { mousedown(v, block, event) {
+              const name = testName(v, block.from);
+              if (name) latest.current.onTest(name, (event as MouseEvent).altKey);
+              return true;
+            } },
+          }) : [],
+          foldGutter(), highlightActiveLineGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
+          rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(), search({ top: true }), indentUnit.of(isPython || path.endsWith(".java") ? "    " : "  "),
+          EditorState.allowMultipleSelections.of(true),
+          autocompletion(isPython ? { override: [complete] } : {}),
+          parts.current.theme.of(theme(props.dark)),
           language ? language[1]() : [],
-          locked.current.of(EditorState.readOnly.of(props.readOnly)),
-          keymap.of([
-            { key: "Mod-s", preventDefault: true, run: () => { latest.current.onSave(); return true; } },
-            { key: "F12", run: (v) => jump(v, v.state.selection.main.head) },
-            { key: "F9", run: (v) => { latest.current.onToggle(v.state.doc.lineAt(v.state.selection.main.head).number); return true; } },
-            indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap,
-          ]),
+          parts.current.locked.of(EditorState.readOnly.of(props.readOnly)),
+          parts.current.diff.of(diff(props.original)),
+          Prec.high(keymap.of([
+            { key: "Mod-s", preventDefault: true, run: () => { latest.current.onBlur(); return true; } },
+            { key: "Mod-b", run: (v) => jump(v, v.state.selection.main.head) }, { key: "F12", run: (v) => jump(v, v.state.selection.main.head) },
+            { key: "Mod-F8", run: here((line) => latest.current.onToggle(line)) },
+            { key: "Mod-d", run: copyLineDown, preventDefault: true }, { key: "Mod-Backspace", run: deleteLine }, { key: "Mod-y", run: deleteLine },
+            { key: "Mod-/", run: toggleComment }, { key: "Mod-l", run: gotoLine, preventDefault: true },
+            { key: "Alt-Enter", run: () => { latest.current.onAsk(); return true; } },
+            { key: "Tab", run: acceptCompletion },
+          ])),
+          keymap.of([indentWithTab, ...closeBracketsKeymap, ...completionKeymap, ...foldKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
           EditorView.domEventHandlers({
             mousedown(event, v) {
               if (!(event.metaKey || event.ctrlKey) || event.button) return false;
               const position = v.posAtCoords({ x: event.clientX, y: event.clientY });
               return position === null ? false : jump(v, position);
             },
+            blur: () => { latest.current.onBlur(); },
           }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) latest.current.onChange(update.state.doc.toString());
+            if (update.docChanged && !update.transactions.some((item) => item.annotation(external))) latest.current.onChange(update.state.doc.toString());
+            if (update.selectionSet || update.docChanged) {
+              const line = update.state.doc.lineAt(update.state.selection.main.head);
+              latest.current.onCursor(line.number, update.state.selection.main.head - line.from + 1);
+            }
           }),
-          EditorView.contentAttributes.of({ "aria-label": `Codice di ${props.path}` }),
+          EditorView.contentAttributes.of({ "aria-label": `Codice di ${path}` }),
         ],
       }),
     });
     view.current = editor;
-    return () => editor.destroy();
-    // A different file, content from disk or theme needs a fresh editor.
-  }, [props.path, props.content, props.dark]);
+    latest.current.handle({
+      focus: () => editor.focus(),
+      selection: () => {
+        const { from, to } = editor.state.selection.main;
+        return { text: editor.state.sliceDoc(from, to), from: editor.state.doc.lineAt(from).number, to: editor.state.doc.lineAt(to).number };
+      },
+    });
+    return () => { latest.current.handle(null); editor.destroy(); };
+  }, [props.path]);
 
+  // New text from disk: change only what differs, so cursor and scroll stay put.
   useEffect(() => {
-    view.current?.dispatch({ effects: locked.current.reconfigure(EditorState.readOnly.of(props.readOnly)) });
-  }, [props.readOnly, props.path, props.content, props.dark]);
-  const points = props.points.join();
+    const editor = view.current!;
+    const old = editor.state.doc.toString();
+    const { text } = props.loaded;
+    if (old === text) return;
+    let from = 0;
+    while (from < old.length && old[from] === text[from]) from++;
+    let end = 0;
+    while (end < Math.min(old.length, text.length) - from && old[old.length - 1 - end] === text[text.length - 1 - end]) end++;
+    editor.dispatch({ changes: { from, to: old.length - end, insert: text.slice(from, text.length - end) }, annotations: external.of(true) });
+  }, [props.loaded]);
+  useEffect(() => { view.current!.dispatch({ effects: parts.current.locked.reconfigure(EditorState.readOnly.of(props.readOnly)) }); }, [props.readOnly]);
+  useEffect(() => { view.current!.dispatch({ effects: parts.current.theme.reconfigure(theme(props.dark)) }); }, [props.dark]);
+  useEffect(() => { view.current!.dispatch({ effects: parts.current.diff.reconfigure(diff(props.original)) }); if (props.original === null) setDraft(null); }, [props.original]);
+  const marks = props.breakpoints.join();
+  useEffect(() => { view.current!.dispatch({ effects: setPoints.of(marks ? marks.split(",").map(Number) : []) }); }, [marks, props.loaded]);
   useEffect(() => {
-    view.current?.dispatch({ effects: setBreakpoints.of(points ? points.split(",").map(Number) : []) });
-  }, [points, props.path, props.content, props.dark]);
-  useEffect(() => {
-    const editor = view.current;
-    if (!editor) return;
-    editor.dispatch({ effects: setCurrent.of(props.stoppedAt) });
-    const target = props.stoppedAt ?? props.line;
-    if (target && target <= editor.state.doc.lines) {
-      const { from } = editor.state.doc.line(target);
+    const editor = view.current!;
+    editor.requestMeasure();
+    if (!props.visible) return;
+    const line = props.stoppedAt ?? props.target?.line;
+    editor.dispatch({ effects: setStopped.of(props.stoppedAt) });
+    if (line && line <= editor.state.doc.lines) {
+      const { from } = editor.state.doc.line(line);
       editor.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
+      editor.focus();
     }
-  }, [props.stoppedAt, props.line, props.path, props.content, props.dark]);
+  }, [props.stoppedAt, props.target, props.visible]);
 
-  return <div className="editor" ref={host} />;
+  // A hidden editor must not keep the keyboard: keys would go to the wrong file.
+  useEffect(() => { if (props.visible) view.current!.focus(); else view.current!.contentDOM.blur(); }, [props.visible]);
+
+  // Comments show in the diff, anchored to their line.
+  const placed: { key: string; line: number; content: ReactNode }[] = [];
+  if (props.original !== null) {
+    const lines = props.loaded.text.split("\n");
+    for (const comment of props.comments) {
+      const line = placeComment(comment, lines);
+      if (line) placed.push({ key: `c${comment.id}`, line, content: props.renderComment(comment) });
+    }
+    if (draft) placed.push({ key: "draft", line: draft.line, content: props.renderDraft(draft.line, draft.text, () => setDraft(null)) });
+  }
+  const hostFor = (key: string) => {
+    let node = slots.current.get(key);
+    if (!node) {
+      node = document.createElement("div");
+      node.className = "note-host";
+      node.contentEditable = "false";
+      slots.current.set(key, node);
+    }
+    return node;
+  };
+  const layout = placed.map((item) => `${item.key}:${item.line}`).join();
+  useEffect(() => {
+    const editor = view.current!;
+    editor.dispatch({ effects: setNotes.of(placed.map(({ key, line }) => ({ key, line, host: hostFor(key) }))) });
+    const observer = new ResizeObserver(() => editor.requestMeasure());
+    placed.forEach(({ key }) => observer.observe(hostFor(key)));
+    return () => observer.disconnect();
+  }, [layout, props.loaded, props.original]);
+
+  return <>
+    <div className="editor" ref={host} hidden={!props.visible} />
+    {placed.map((item) => createPortal(item.content, hostFor(item.key), item.key))}
+  </>;
 }

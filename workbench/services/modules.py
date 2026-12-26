@@ -11,6 +11,7 @@ import jedi
 
 from workbench.errors import WorkbenchError
 from workbench.services.git import git
+from workbench.services.shell import capture
 
 MAX_FILE_BYTES = 1_500_000
 SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
@@ -48,12 +49,90 @@ def read_file(root: str, relative: str) -> str:
         raise WorkbenchError("Il file non è in UTF-8.") from error
 
 
+MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+
+
+def media(root: str, relative: str) -> tuple[Path, str]:
+    """A document or picture that the page previews, with its type."""
+    path = safe_path(root, relative)
+    kind = MEDIA_TYPES.get(path.suffix.lower())
+    if kind is None or not path.is_file():
+        raise WorkbenchError("Questo file non ha un'anteprima.")
+    return path, kind
+
+
 def write_file(root: str, relative: str, content: str, expected: str) -> None:
     """Save only if nobody, agent included, changed the file since it was opened."""
     path = safe_path(root, relative)
     if read_file(root, relative) != expected:
         raise WorkbenchError("Il file è cambiato nel frattempo: riaprilo prima di salvare.")
     path.write_bytes(content.encode())
+
+
+def create_file(root: str, relative: str) -> None:
+    path = safe_path(root, relative)
+    if path == Path(root).resolve() or not relative.strip() or relative.endswith("/"):
+        raise WorkbenchError("Scrivi il nome del file.")
+    if path.exists():
+        raise WorkbenchError("Esiste già.")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    except OSError as error:
+        raise WorkbenchError(f"Non riesco a crearlo: {error.strerror}") from error
+
+
+def rename_file(root: str, relative: str, target: str) -> None:
+    source, destination = safe_path(root, relative), safe_path(root, target)
+    if not source.is_file():
+        raise WorkbenchError("Il file non esiste.")
+    if destination.exists():
+        raise WorkbenchError("Esiste già un file con quel nome.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    source.rename(destination)
+
+
+def delete_file(root: str, relative: str) -> None:
+    path = safe_path(root, relative)
+    if not path.is_file():
+        raise WorkbenchError("Il file non esiste.")
+    path.unlink()
+
+
+def search(root: str, text: str, limit: int = 300) -> list[dict[str, Any]]:
+    """Find a literal text in the project files, ignoring case."""
+    command = ["git", "grep", "-nIiFz", "--untracked", "--max-count=50", "-e", text]
+    result = capture(command, root)
+    if result.returncode > 1:
+        raise WorkbenchError(result.stderr.strip())
+    found = []
+    for row in result.stdout.split("\n")[:limit]:
+        path, _, rest = row.partition("\0")
+        line, _, content = rest.partition("\0")
+        if line.isdigit():
+            found.append({"path": path, "line": int(line), "text": content[:300]})
+    return found
+
+
+def complete(root: str, path: str, source: str, line: int, column: int) -> list[dict[str, str]]:
+    """Python completions at the cursor, computed on the unsaved text."""
+    base = Path(root).resolve()
+    script = jedi.Script(source, path=safe_path(root, path), project=jedi.Project(base))
+    try:
+        names = script.complete(line, column)
+    except (ValueError, RecursionError):
+        return []
+    return [{"label": item.name, "type": item.type} for item in names[:80]]
 
 
 # --- links -------------------------------------------------------------------

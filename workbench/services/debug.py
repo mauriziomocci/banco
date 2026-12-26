@@ -4,8 +4,8 @@ import asyncio
 import contextlib
 import importlib.util
 import json
+import os
 import shlex
-import shutil
 import socket
 from collections import deque
 from pathlib import Path
@@ -15,9 +15,12 @@ from django.conf import settings
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
+from workbench.services.interpreters import Interpreter, Options
 from workbench.services.runtime import hub, runtime
-from workbench.services.shell import kill_group, project_env
+from workbench.services.shell import capture, kill_group, project_env, stream
 
+CONTAINER_PORT = 5678
+CONTAINER_DEBUGPY = "/opt/banco-debugpy"
 STEPS = {"next": "next", "step_in": "stepIn", "step_out": "stepOut", "continue": "continue"}
 
 
@@ -28,6 +31,7 @@ class DebugSession:
         self.state = "starting"
         self.error = ""
         self.reason = ""
+        self.container = ""
         self.thread: int | None = None
         self.frames: list[dict[str, Any]] = []
         self.variables: list[dict[str, Any]] = []
@@ -59,24 +63,11 @@ class DebugSession:
         job.add_done_callback(self._jobs.discard)
 
     # --- lifecycle -----------------------------------------------------------
-    async def launch(self, command: str, env: dict[str, str], breakpoints: Any) -> None:
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        python = shutil.which("python3", path=env["PATH"]) or shutil.which(
-            "python", path=env["PATH"]
-        )
-        if not python:
-            raise WorkbenchError("Python non trovato nel progetto.")
+    async def launch(
+        self, command: list[str], port: int, env: dict[str, str], breakpoints: Any, patience: float
+    ) -> None:
         self._process = await asyncio.create_subprocess_exec(
-            python,
-            "-Xfrozen_modules=off",
-            "-m",
-            "debugpy",
-            "--listen",
-            f"127.0.0.1:{port}",
-            "--wait-for-client",
-            *shlex.split(command),
+            *command,
             cwd=self.root,
             env=env,
             stdin=asyncio.subprocess.DEVNULL,
@@ -85,34 +76,51 @@ class DebugSession:
             start_new_session=True,
         )
         self._spawn(self._pump_output())
-        await self._attach("127.0.0.1", port, breakpoints, attempts=100)
+        await self._attach("127.0.0.1", port, breakpoints, patience)
 
     async def attach(self, host: str, port: int, breakpoints: Any) -> None:
-        await self._attach(host, port, breakpoints, attempts=1)
+        await self._attach(host, port, breakpoints, patience=0)
 
-    async def _attach(self, host: str, port: int, breakpoints: Any, attempts: int) -> None:
-        for attempt in range(attempts):
+    async def _connect(self, host: str, port: int, patience: float) -> None:
+        """Reach debugpy. Docker accepts connections before it listens, so wait for an answer."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + patience
+        while True:
             try:
                 reader, self._writer = await asyncio.open_connection(host, port)
-                break
-            except OSError as error:
+                hello = asyncio.ensure_future(
+                    self._request(
+                        "initialize",
+                        adapterID="debugpy",
+                        clientID="banco",
+                        pathFormat="path",
+                        linesStartAt1=True,
+                        columnsStartAt1=True,
+                        supportsVariableType=True,
+                    )
+                )
+                try:
+                    first = await asyncio.wait_for(self._message(reader), 10)
+                except BaseException:
+                    hello.cancel()
+                    self._pending.clear()
+                    self._writer.close()
+                    raise
+                self._dispatch(first)
+                self._spawn(self._read(reader))
+                await hello
+                return
+            except (OSError, asyncio.IncompleteReadError, TimeoutError) as error:
                 if self._process and self._process.returncode is not None:
                     raise WorkbenchError(
                         "Il programma è terminato subito:\n" + "".join(self.output)[-1500:]
                     ) from error
-                if attempt == attempts - 1:
+                if loop.time() >= deadline:
                     raise WorkbenchError(f"Nessun debugger in ascolto su {host}:{port}.") from error
-                await asyncio.sleep(0.15)
-        self._spawn(self._read(reader))
-        await self._request(
-            "initialize",
-            adapterID="debugpy",
-            clientID="banco",
-            pathFormat="path",
-            linesStartAt1=True,
-            columnsStartAt1=True,
-            supportsVariableType=True,
-        )
+                await asyncio.sleep(0.2)
+
+    async def _attach(self, host: str, port: int, breakpoints: Any, patience: float) -> None:
+        await self._connect(host, port, patience)
         arguments: dict[str, Any] = {"justMyCode": True, "subProcess": False}
         if self.remote_root:
             arguments["pathMappings"] = [{"localRoot": self.root, "remoteRoot": self.remote_root}]
@@ -137,6 +145,10 @@ class DebugSession:
                         self._request("disconnect", terminateDebuggee=terminate), 3
                     )
             self._end()
+        if self.container:
+            # Killing the docker client leaves the container alive.
+            env = os.environ.copy()
+            await stream(["docker", "rm", "-f", self.container], self.root, env, timeout=30)
         if self._process and self._process.returncode is None:
             kill_group(self._process)
         for job in tuple(self._jobs):
@@ -160,18 +172,24 @@ class DebugSession:
             self._changed()
         await self._process.wait()
 
+    @staticmethod
+    async def _message(reader: asyncio.StreamReader) -> dict[str, Any]:
+        header = await reader.readuntil(b"\r\n\r\n")
+        fields = dict(line.split(": ", 1) for line in header.decode().strip().split("\r\n"))
+        return json.loads(await reader.readexactly(int(fields["Content-Length"])))
+
+    def _dispatch(self, body: dict[str, Any]) -> None:
+        if body["type"] == "response":
+            future = self._pending.pop(body["request_seq"], None)
+            if future and not future.done():
+                future.set_result(body)
+        elif body["type"] == "event":
+            self._event(body["event"], body.get("body") or {})
+
     async def _read(self, reader: asyncio.StreamReader) -> None:
         try:
             while True:
-                header = await reader.readuntil(b"\r\n\r\n")
-                fields = dict(line.split(": ", 1) for line in header.decode().strip().split("\r\n"))
-                body = json.loads(await reader.readexactly(int(fields["Content-Length"])))
-                if body["type"] == "response":
-                    if future := self._pending.pop(body["request_seq"], None):
-                        if not future.done():
-                            future.set_result(body)
-                elif body["type"] == "event":
-                    self._event(body["event"], body.get("body") or {})
+                self._dispatch(await self._message(reader))
         except (asyncio.IncompleteReadError, ConnectionError, OSError):
             if self.state != "ended":
                 self._end()
@@ -277,14 +295,24 @@ class DebugSession:
         )
 
 
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def debugpy_package() -> Path:
+    spec = importlib.util.find_spec("debugpy")
+    assert spec and spec.origin
+    return Path(spec.origin).parent.resolve()
+
+
 def bundled_debugpy() -> str:
     """Folder that exposes only Banco's debugpy, for projects that do not install it."""
     folder = settings.BANCO_HOME / "debugpy"
     folder.mkdir(exist_ok=True)
-    spec = importlib.util.find_spec("debugpy")
-    assert spec and spec.origin
-    source, link = Path(spec.origin).parent, folder / "debugpy"
-    if not link.exists() or link.resolve() != source.resolve():
+    source, link = debugpy_package(), folder / "debugpy"
+    if not link.exists() or link.resolve() != source:
         link.unlink(missing_ok=True)
         link.symlink_to(source)
     return str(folder)
@@ -298,10 +326,11 @@ class DebugManager:
         session = self._sessions.get(task_id)
         return session.view() if session else {"state": "off", "frames": [], "variables": []}
 
-    def start(self, task: Task, attach: bool) -> None:
+    def start(self, task: Task, attach: bool, command: str = "", interpreter: str = "") -> None:
         self.stop(task.pk)
         project = task.project
-        remote_root = project.debug_remote_root if attach else ""
+        place = Interpreter(task, interpreter)
+        remote_root = place.remote_root if attach or place.is_container else ""
         session = DebugSession(task.pk, task.worktree, remote_root)
         self._sessions[task.pk] = session
         try:
@@ -310,17 +339,48 @@ class DebugManager:
                 if not (host and port.isdigit()):
                     raise WorkbenchError("Indirizzo del debugger non valido: usa host:porta.")
                 runtime.run(session.attach(host, int(port), task.breakpoints), 40)
+                return
+            program = shlex.split(command.strip().removeprefix("python3 ").removeprefix("python "))
+            if not program:
+                raise WorkbenchError("La configurazione non ha un comando Python.")
+            port_number = free_port()
+            env = project_env(project.path, {"PYTHONUNBUFFERED": "1"})
+            if place.is_container:
+                session.container = f"banco-{task.pk}-debug"
+                # One may be left over if Banco was killed during a session.
+                capture(["docker", "rm", "-f", session.container], task.worktree, env=env)
+                options = Options(
+                    ports=True,
+                    publish=[f"127.0.0.1:{port_number}:{CONTAINER_PORT}"],
+                    volumes=[f"{debugpy_package()}:{CONTAINER_DEBUGPY}/debugpy:ro"],
+                    env={
+                        "PYDEVD_DISABLE_FILE_VALIDATION": "1",
+                    },
+                    name=session.container,
+                )
+                # Run by path, so the PYTHONPATH of the image stays as it is.
+                debugpy = [f"{CONTAINER_DEBUGPY}/debugpy"]
+                listen, patience = f"0.0.0.0:{CONTAINER_PORT}", 170.0
             else:
-                command = project.debug_command.strip()
-                if not command:
-                    raise WorkbenchError("Imposta il comando di debug nel progetto.")
-                command = command.removeprefix("python3 ").removeprefix("python ")
-                env = project_env(project.path, {"PYTHONUNBUFFERED": "1"})
                 previous = env.get("PYTHONPATH")
                 extra = [previous] if previous else []
                 env["PYTHONPATH"] = ":".join([*extra, bundled_debugpy()])
                 env["PYDEVD_DISABLE_FILE_VALIDATION"] = "1"
-                runtime.run(session.launch(command, env, task.breakpoints), 60)
+                options = Options()
+                debugpy = ["-m", "debugpy"]
+                listen, patience = f"127.0.0.1:{port_number}", 20.0
+            debugged = [
+                place.python(),
+                "-Xfrozen_modules=off",
+                *debugpy,
+                "--listen",
+                listen,
+                "--wait-for-client",
+                *program,
+            ]
+            line = place.wrap(debugged, options)
+            launch = session.launch(line, port_number, env, task.breakpoints, patience)
+            runtime.run(launch, patience + 40)
         except (WorkbenchError, TimeoutError) as error:
             session.error = str(error) or "Il debugger non risponde."
             runtime.run(session.close())

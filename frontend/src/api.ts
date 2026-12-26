@@ -4,14 +4,17 @@ export type Provider = {
   id: number; name: string; kind: "subscription" | "anthropic" | "openai" | "anthropic_compatible";
   base_url: string; model: string; context_tokens: number; is_default: boolean; has_key: boolean;
 };
+export type RunConfig = { name: string; type: "python" | "shell"; command: string; interpreter: string };
+export type Interpreter = { id: string; name: string };
 export type Project = {
   id: number; name: string; path: string; base_branch: string; checks: string[];
-  auto_checks: boolean; instructions: string; setup_command: string; debug_command: string;
+  auto_checks: boolean; instructions: string; setup_command: string; run_configs: RunConfig[];
+  interpreter: string; interpreter_python: string;
   debug_attach: string; debug_remote_root: string;
 };
 export type AgentSpec = { name: string; description: string; source: "banco" | "user" | "project" };
 export type TaskItem = { id: number; project: number; title: string; state: string };
-export type Message = { id: number; role: "user" | "assistant" | "tool" | "system"; author: string; text: string };
+export type Message = { id: number; role: "user" | "assistant" | "tool" | "system"; author: string; text: string; checkpoint: string };
 export type AgentRun = {
   id: number; name: string; description: string; activity: string; status: string; can_stop: boolean;
 };
@@ -21,7 +24,7 @@ export type Question = {
 };
 export type Approval = { id: number; tool: string; payload: Record<string, unknown> };
 export type Comment = {
-  id: number; path: string; line: number; side: "new" | "old"; line_text: string; body: string;
+  id: number; path: string; line: number; side: "new" | "old"; line_text: string; body: string; author: string;
   state: "draft" | "sent" | "resolved";
 };
 export type Check = {
@@ -39,7 +42,7 @@ export type Task = {
   permission_mode: string; team: string[]; commit_message: string; commit_sha: string;
   pushed_sha: string; breakpoints: Record<string, number[]>; messages: Message[];
   agents: AgentRun[]; approvals: Approval[]; comments: Comment[]; checks: Check[]; gate: Gate;
-  queued: number;
+  queued: number; reviewing: boolean; request_url: string;
 };
 export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx"; old: number | null; new: number | null; text: string };
 export type DiffFile = {
@@ -60,6 +63,10 @@ export type DockerView = {
   services: { name: string; state: string; health: string; status: string; ports: number[] }[];
   container: { name: string; state: string; ports: number[] } | null;
 };
+export type Hit = { path: string; line: number; text: string };
+export type Endpoint = { route: string; name: string; view: string; path: string; line: number; methods: string[] };
+export type DjangoInfo = { django: boolean; endpoints: Endpoint[]; commands: { name: string; app: string }[] };
+export type HttpAnswer = { status: number; reason: string; ms: number; headers: Record<string, string>; body: string };
 export type System = {
   host: string; claude: { logged_in: boolean; plan?: string }; ide: boolean;
 };

@@ -1,21 +1,16 @@
 import "@fontsource-variable/inter-tight";
 import "@fontsource-variable/jetbrains-mono";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { type AgentSpec, type Project, type Provider, type System, type Task, type TaskItem, api, connect, setToken, useLive, useResource } from "./api";
-import { Agents, Checks, Conversation, Diff, submitKey } from "./review";
+import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource } from "./api";
+import { Icon } from "./icons";
+import { Ide, MODES, TaskList } from "./ide";
+import { submitKey } from "./review";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
-import { Code, Docker, type Place, Terminal } from "./tools";
-import { Confirm, Dialog, Field, Notice, useAction } from "./ui";
+import { Dialog, Field, Notice, useAction } from "./ui";
 
 const never = () => false;
-const MODES: Record<string, string> = { acceptEdits: "Modifica i file, chiede per i comandi", default: "Chiede sempre", plan: "Solo piano, nessuna modifica" };
-const STATES: Record<string, [string, string]> = {
-  approval: ["Aspetta te", "warn"], queued: ["In coda", "info"], working: ["Al lavoro", "info"], failed: ["Errore", "warn"],
-  checking: ["Verifiche in corso", "info"], checks_failed: ["Verifica fallita", "warn"], comments: ["Commenti aperti", "warn"],
-  review: ["Da approvare", ""], empty: ["Nessuna modifica", "quiet"], committed: ["Committato", "quiet"], missing: ["Worktree mancante", "warn"],
-};
 
 function useDark() {
   const [choice, setChoice] = useState<string | null>(() => localStorage.getItem("banco-theme"));
@@ -77,12 +72,12 @@ function NewTask({ project, providers, agents, onClose, onDone }: {
   const [mode, setMode] = useState("acceptEdits");
   const [team, setTeam] = useState<string[]>([]);
   const chosen = providers.find((item) => item.id === provider);
-  const create = () => prompt.trim() && run(async () => onDone((await api<{ id: number }>("tasks/", "POST",
-    { project: project.id, provider, model, permission_mode: mode, team, prompt })).id));
+  const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => onDone((await api<{ id: number }>("tasks/", "POST",
+    { project: project.id, provider, model, permission_mode: mode, team, prompt: withAgent ? prompt : "" })).id));
   return (
     <Dialog title={`Nuovo task in ${project.name}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
-        <Field label="Cosa va fatto?"><textarea id="prompt" autoFocus required rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={submitKey(create)} /></Field>
+        <Field label="Cosa va fatto?"><textarea id="prompt" autoFocus required rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={submitKey(() => void create())} /></Field>
         <div className="cols">
           <Field label="Chi lavora"><select id="provider" value={provider} onChange={(e) => { setProvider(Number(e.target.value)); setModel(""); }}>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
           <Field label="Modello"><ModelInput id="model" provider={chosen} value={model} onChange={setModel} /></Field>
@@ -90,95 +85,11 @@ function NewTask({ project, providers, agents, onClose, onDone }: {
         <Field label="Permessi"><select id="mode" value={mode} onChange={(e) => setMode(e.target.value)}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
         <details><summary>Team di subagenti{team.length > 0 && `: ${team.join(", ")}`}</summary>
           <div className="team">{agents.map((agent) => <label key={agent.name}><input type="checkbox" checked={team.includes(agent.name)} onChange={(e) => setTeam(e.target.checked ? [...team, agent.name] : team.filter((n) => n !== agent.name))} /><span><b>{agent.name}</b><small>{agent.description}</small></span></label>)}</div></details>
-        <button className="primary" disabled={busy || !prompt.trim()}>{busy ? "Preparo il worktree…" : "Avvia in un nuovo worktree"}</button>
+        <div className="row"><button className="primary" disabled={busy || !prompt.trim()}>{busy ? "Preparo il worktree…" : "Avvia l'agente"}</button>
+          <button type="button" disabled={busy} title="Un branch nuovo per lavorare a mano" onClick={() => void create(false)}>Apri senza agente</button></div>
       </form>
     </Dialog>
   );
-}
-
-function CommitBar({ task }: { task: Task }) {
-  const { busy, run } = useAction();
-  const { gate } = task;
-  const [message, setMessage] = useState(task.commit_message);
-  useEffect(() => { setMessage(task.commit_message); }, [task.commit_message]);
-  const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
-  if (!gate.changed) {
-    return (
-      <footer className="commit">
-        <div className="grow"><h2>{gate.committed ? "Commit eseguito" : "Niente da approvare"}</h2>
-          <p>{gate.committed ? <>Sul branch <code>{task.branch}</code>{task.pushed_sha && !gate.can_push && ", inviato al remoto"}</> : "Il commit si apre quando c'è una modifica."}</p></div>
-        {gate.can_push && <button className="primary" disabled={busy} onClick={() => call("push", undefined, "Branch inviato al remoto.")}>Invia al remoto</button>}
-        {gate.can_undo && <button disabled={busy} onClick={() => call("uncommit", undefined, "Commit annullato, modifiche conservate.")}>Annulla commit</button>}
-      </footer>
-    );
-  }
-  const texts: Record<string, string> = {
-    none: "Nessuna verifica configurata", missing: "Verifiche da eseguire", running: "Verifiche in corso", stale: "Verifiche da rieseguire",
-    passed: "Tutte le verifiche superate", failed: gate.checks.failed === 1 ? "1 verifica fallita" : `${gate.checks.failed} verifiche fallite`,
-  };
-  const working = task.status === "working" || task.status === "queued";
-  return (
-    <footer className="commit">
-      <div><h2>{gate.ready ? "Pronto per il commit" : "Non ancora approvabile"}</h2>
-        <p className={working || !["passed", "none"].includes(gate.checks.state) ? "warn" : ""}>{working ? "L'agente sta lavorando" : texts[gate.checks.state]}</p>
-        <p className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? "1 commento aperto" : `${gate.open_comments} commenti aperti` : "Nessun commento aperto"}</p></div>
-      <label className="grow">Messaggio di commit<textarea id="commit" className="mono" rows={3} value={message} onChange={(e) => setMessage(e.target.value)} /></label>
-      <button className="primary" disabled={busy || !gate.ready || !message.trim()} onClick={() => call("commit", { message, tree: gate.tree }, "Commit creato.")}>Approva e committa</button>
-    </footer>
-  );
-}
-
-type Tab = "task" | "agents" | "diff" | "checks" | "code" | "run" | "terminal";
-
-function TaskView({ id, project, providers, agents, system, dark, onDeleted, onProject }: {
-  id: number; project: Project; providers: Provider[]; agents: AgentSpec[]; system: System | null; dark: boolean; onDeleted: () => void; onProject: () => void;
-}) {
-  const { data: task, error } = useResource<Task>(`tasks/${id}/`, (e) => e.type === "task" && e.task === id);
-  const { busy, run } = useAction();
-  const [tab, setTab] = useState<Tab>("task");
-  const [place, setPlace] = useState<Place | null>(null);
-  const [removing, setRemoving] = useState(false);
-  if (error && !task) return <main className="main"><pre className="bad">{error}</pre></main>;
-  if (!task) return <main className="main"><p className="empty">Apro il task…</p></main>;
-  const provider = providers.find((item) => item.id === task.provider);
-  const update = (body: object) => run(() => api(`tasks/${id}/`, "PATCH", body));
-  const active = task.agents.filter((agent) => agent.status === "running").length;
-  const tabs: [Tab, string][] = [["task", task.approvals.length ? "Task (1 richiesta)".replace("1 richiesta", task.approvals.length === 1 ? "1 richiesta" : `${task.approvals.length} richieste`) : "Task"],
-    ["agents", active ? `Agenti (${active} attivi)` : "Agenti"], ["diff", "Diff"], ["checks", task.gate.checks.failed ? `Verifiche (${task.gate.checks.failed} fallite)`.replace("(1 fallite)", "(1 fallita)") : "Verifiche"],
-    ["code", "Codice e debug"], ["run", "Esegui"], ["terminal", "Terminale"]];
-  return (
-    <main className="main">
-      <header className="head">
-        <div className="row top"><div className="grow"><h1>{task.title}</h1><code>{task.branch}</code></div>
-          {system?.ide && <button disabled={busy} onClick={() => run(() => api(`tasks/${id}/open-ide/`, "POST"))}>Apri nell'IDE</button>}
-          <button onClick={() => setRemoving(true)}>Elimina</button></div>
-        <div className="row options">
-          <label>Chi lavora <select id="task-provider" value={task.provider} disabled={busy} onChange={(e) => update({ provider: Number(e.target.value) })}>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          <TaskModel key={`${task.provider}-${task.model}`} task={task} provider={provider} onSave={(model) => update({ model })} />
-          <label>Permessi <select id="task-mode" value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-        </div>
-        <nav className="tabs" aria-label="Sezioni">{tabs.map(([key, label]) => <button key={key} aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)}>{label}</button>)}</nav>
-      </header>
-      <section className={`body tab-${tab}`}>
-        {tab === "task" && <Conversation task={task} />}
-        {tab === "agents" && <Agents task={task} available={agents} />}
-        {tab === "diff" && <Diff task={task} onOpen={(path, line) => { setPlace({ path, line }); setTab("code"); }} />}
-        {tab === "checks" && <Checks task={task} onSettings={onProject} />}
-        {tab === "code" && <Code task={task} project={project} dark={dark} place={place} setPlace={setPlace} />}
-        {tab === "run" && <Docker task={task} />}
-        {tab === "terminal" && <Terminal task={task} />}
-      </section>
-      <CommitBar task={task} />
-      {removing && <Confirm title="Eliminare il task?" action="Elimina il task" onClose={() => setRemoving(false)}
-        text={`Si perdono la conversazione e le modifiche non committate.${task.gate.committed || task.commit_sha ? ` Il branch ${task.branch} con i suoi commit resta nel repository.` : ""}`}
-        onYes={() => run(() => api(`tasks/${id}/`, "DELETE"), "Task eliminato.").then((ok) => { setRemoving(false); if (ok) onDeleted(); })} />}
-    </main>
-  );
-}
-
-function TaskModel({ task, provider, onSave }: { task: Task; provider?: Provider; onSave: (model: string) => void }) {
-  const [model, setModel] = useState(task.model);
-  return <label onBlur={() => { if (model !== task.model) onSave(model); }}>Modello <ModelInput id="task-model" provider={provider} value={model} onChange={setModel} /></label>;
 }
 
 function Workbench({ onLogout }: { onLogout: () => void }) {
@@ -205,39 +116,42 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const mine = tasks.data?.filter((item) => item.project === project?.id) ?? [];
   const waiting = tasks.data?.filter((item) => item.state === "approval").length ?? 0;
   useEffect(() => { document.title = waiting ? `(${waiting}) Banco` : "Banco"; }, [waiting]);
+  const before = useRef<Map<number, string> | null>(null);
+  useEffect(() => {
+    if (!tasks.data) return;
+    const old = before.current;
+    before.current = new Map(tasks.data.map((item) => [item.id, item.state]));
+    if (!old || !document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
+    for (const item of tasks.data) {
+      const was = old.get(item.id);
+      if (was === item.state) continue;
+      const text = item.state === "approval" ? "Aspetta una tua risposta" : item.state === "failed" ? "Si è fermato con un errore" : was === "working" || was === "checking" ? { review: "Pronto da approvare", checks_failed: "Una verifica è fallita", empty: "Ha finito" }[item.state] : "";
+      if (text) { const note = new Notification(item.title, { body: text, tag: `task-${item.id}` }); note.onclick = () => { window.focus(); pick(item.id); }; }
+    }
+  }, [tasks.data]);
   const pick = (id: number | null) => { setTaskId(id); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
   const choose = (id: number) => { setProjectId(id); localStorage.setItem("banco-project", String(id)); pick(null); };
   const close = () => setDialog(null);
 
+  const picker = (
+    <select id="project" aria-label="Progetto" value={project?.id ?? ""} onChange={(e) => e.target.value === "add" ? setDialog("project") : choose(Number(e.target.value))}>
+      {!list.length && <option value="">Nessun progetto</option>}{list.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}<option value="add">Aggiungi progetto…</option></select>);
+  const menu = (extra: ReactNode) => (
+    <details className="related gear"><summary className="icon" title="Menu" aria-label="Menu"><Icon name="gear" /></summary><div className="menu" onClick={(e) => (e.currentTarget.parentElement as HTMLDetailsElement).removeAttribute("open")}>
+      {extra}{project && <button onClick={() => setDialog("settings")}>Impostazioni progetto</button>}<button onClick={() => setDialog("providers")}>Modelli</button>
+      {"Notification" in window && Notification.permission === "default" && <button onClick={() => void Notification.requestPermission()}>Attiva le notifiche</button>}
+      <button onClick={toggle}>{dark ? "Vista chiara" : "Vista scura"}</button><button onClick={onLogout}>Esci</button></div></details>);
+  const banner = notice.text ? <div className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label="Chiudi avviso" onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
+
   return (
     <Notice.Provider value={notify}>
-      <div className="app">
-        <aside className="side">
-          <div className="row"><h1 className="grow">Banco</h1><button className="primary" disabled={!project} onClick={() => setDialog("task")}>Nuovo task</button></div>
-          <div className="row"><select id="project" aria-label="Progetto" className="grow" value={project?.id ?? ""} onChange={(e) => choose(Number(e.target.value))}>
-            {!list.length && <option value="">Nessun progetto</option>}{list.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-            <button onClick={() => setDialog("project")} aria-label="Aggiungi progetto">Aggiungi</button></div>
-          <nav className="tasks" aria-label="Task">
-            {mine.map((item) => { const [label, tone] = STATES[item.state] ?? [item.state, ""]; return (
-              <button key={item.id} aria-current={item.id === taskId ? "page" : undefined} onClick={() => pick(item.id)}><b>{item.title}</b><span className={tone}>{label}</span></button>); })}
-          </nav>
-          <div className="foot">
-            {project && <button onClick={() => setDialog("settings")}>Impostazioni progetto</button>}
-            <button onClick={() => setDialog("providers")}>Modelli</button>
-            <button onClick={toggle}>{dark ? "Vista chiara" : "Vista scura"}</button>
-            <button onClick={onLogout}>Esci</button>
-            <small>{online ? `Le sessioni girano su ${system.data?.host ?? "…"}` : "Connessione persa. Riprovo…"}</small>
-          </div>
-        </aside>
-        <div className="content">
-          {notice.text && <div className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button onClick={() => setNotice({ text: "", bad: false })}>Chiudi</button></div>}
-          {selected && project && providers.data
-            ? <TaskView key={selected.id} id={selected.id} project={project} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} onDeleted={() => pick(null)} onProject={() => setDialog("settings")} />
-            : <main className="main welcome">{!projects.data ? null : !list.length
-              ? <><h1>Scegli il primo repository</h1><p>Banco lavora su copie isolate: la tua cartella non viene toccata finché non fai merge.</p><button className="primary" onClick={() => setDialog("project")}>Aggiungi progetto</button></>
-              : <><h1>{mine.length ? "Scegli un task" : `Nessun task in ${project?.name}`}</h1><p>Ogni task ha il suo branch, la sua sessione e le sue verifiche.</p><button className="primary" onClick={() => setDialog("task")}>Nuovo task</button></>}</main>}
-        </div>
-      </div>
+      {selected && project && providers.data
+        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine}
+          onPick={pick} onNew={() => setDialog("task")} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} notice={banner} />
+        : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu(null)}</header>{banner}
+          <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
+            ? <><h1>Scegli il primo repository</h1><p>Banco lavora su copie isolate: la tua cartella non viene toccata finché non fai merge.</p><button className="primary" onClick={() => setDialog("project")}>Aggiungi progetto</button></>
+            : <><h1>{project?.name}</h1><p>Ogni task ha il suo branch, i suoi file e la sua conversazione.</p><TaskList tasks={mine} current={null} onPick={pick} onNew={() => setDialog("task")} /></>}</main></div>}
       {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload(); choose(id); }} />}
       {dialog === "task" && project && providers.data && <NewTask project={project} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
       {dialog === "settings" && project && <ProjectSettings project={project} onClose={close} onChange={() => void projects.reload()} />}

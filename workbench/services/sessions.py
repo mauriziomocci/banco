@@ -12,14 +12,16 @@ from django.db.models import Q
 
 from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Task
-from workbench.services import agents, vault
+from workbench.services import agents, git, vault
 from workbench.services.engines import engine_for
 from workbench.services.engines.base import Decision, Engine, EngineError, Job
+from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import hub, in_thread, runtime
 
 logger = logging.getLogger(__name__)
 COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
 ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
+RESTORED = "File riportati a prima di un turno precedente."
 RESUME = (
     "The previous turn was interrupted because the machine or the server stopped. Check the "
     "current state of the files, then finish this request:\n\n{prompt}"
@@ -125,7 +127,14 @@ class SessionManager:
             locked = Task.objects.select_for_update().get(pk=task.pk)
             if locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
                 raise WorkbenchError("Aspetta la fine delle verifiche in corso.")
-            Message.objects.create(task=locked, role=Message.Role.USER, text=text)
+            last = locked.messages.last()
+            if last and last.text == RESTORED:
+                note = "Note: I restored the files to an earlier state. Read them again.\n\n"
+            else:
+                note = ""
+            saved = "" if locked.is_busy else git.checkpoint(locked)
+            Message.objects.create(task=locked, role=Message.Role.USER, text=text, checkpoint=saved)
+            text = note + text
             locked.queue = [*locked.queue, text]
             start = not locked.is_busy
             if start:
@@ -236,7 +245,9 @@ class SessionManager:
             context_tokens=provider.context_tokens,
             permission_mode=task.permission_mode,
             session_id=task.session_id,
-            instructions=task.project.instructions,
+            instructions="\n\n".join(
+                filter(None, [task.project.instructions, Interpreter(task).advice()])
+            ),
             history=task.history,
             team=[item for item in agents.available(task.project.path) if item.name in chosen],
         )
@@ -283,6 +294,18 @@ class SessionManager:
             self._engines.pop(task_id, None)
             if self._runs.get(task_id) is asyncio.current_task():
                 self._runs.pop(task_id, None)
+
+
+def restore(task: Task, message: Message) -> None:
+    """Undo the turns from this message on. The state before the undo is kept as well."""
+    if not message.checkpoint:
+        raise WorkbenchError("Questo messaggio non ha un punto di ripristino.")
+    saved = git.checkpoint(task)
+    git.restore(task, message.checkpoint)
+    Message.objects.create(
+        task=task, role=Message.Role.SYSTEM, author="Banco", text=RESTORED, checkpoint=saved
+    )
+    hub.task_changed(task.pk)
 
 
 def comments_prompt(comments: list[Comment]) -> str:

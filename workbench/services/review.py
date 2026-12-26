@@ -1,0 +1,136 @@
+"""A second opinion: another model reads the change with fresh eyes and leaves draft comments."""
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from workbench.errors import WorkbenchError
+from workbench.models import Comment, Message, Provider, Task
+from workbench.services import git, vault
+from workbench.services.engines import engine_for
+from workbench.services.engines.base import Decision, EngineError, Job
+from workbench.services.runtime import hub, in_thread, runtime
+
+AUTHOR = "Revisore"
+PROMPT = """\
+You are an independent reviewer. You did not write this change: look for what is wrong with it.
+
+Request the change must satisfy:
+{request}
+
+Read the changed files and the code around them, then review the diff below. Report only real \
+problems: wrong behaviour, missing cases, races, security, performance (for example N+1 queries), \
+tests that do not prove what they claim. No style remarks, no praise. Do not edit anything.
+
+Finish with a fenced block whose language is `review`, holding a JSON array. Each item has "path", \
+"line" (line number in the new file, on a line of the diff) and "body" (the problem, how it fails \
+and the fix, in the language of the request). Use an empty array if you found nothing.
+
+```diff
+{diff}
+```"""
+BLOCK = re.compile(r"```(?:review|json)\s*\n(.*?)\n\s*```", re.DOTALL)
+MAX_DIFF = 60_000
+
+
+class ReviewSink:
+    """Keeps nothing of the reviewer's work except its report, and allows no action."""
+
+    async def session(self, session_id: str) -> None: ...
+    async def history(self, history: list[dict[str, Any]]) -> None: ...
+    async def say(self, text: str, author: str = "") -> None: ...
+    async def activity(self, text: str, author: str = "", call_id: str = "") -> None: ...
+    async def agent_started(self, call_id: str, name: str, description: str) -> None: ...
+    async def agent_linked(self, call_id: str, sdk_task_id: str) -> None: ...
+    async def agent_finished(self, call_id: str, status: str) -> None: ...
+
+    async def ask(self, tool: str, payload: dict[str, Any]) -> Decision:
+        return Decision(allowed=False, message="Read-only review: use what you can read.")
+
+
+def parse_report(text: str) -> list[dict[str, Any]]:
+    blocks = BLOCK.findall(text)
+    if not blocks:
+        raise EngineError("Il revisore non ha risposto nel formato richiesto.")
+    try:
+        items = json.loads(blocks[-1])
+        return [
+            {"path": str(item["path"]), "line": int(item["line"]), "body": str(item["body"])}
+            for item in items
+        ]
+    except (ValueError, KeyError, TypeError) as error:
+        raise EngineError("Il revisore ha dato un elenco illeggibile.") from error
+
+
+class Reviews:
+    def __init__(self) -> None:
+        self.running: set[int] = set()
+
+    def start(self, task: Task, provider: Provider, model: str) -> None:
+        if task.pk in self.running:
+            raise WorkbenchError("Una revisione è già in corso.")
+        raw = git.raw_diff(task, git.snapshot(task))
+        if not raw.strip():
+            raise WorkbenchError("Non ci sono modifiche da rivedere.")
+        if len(raw) > MAX_DIFF:
+            raw = f"{raw[:MAX_DIFF]}\n... diff cut here: read the files for the rest ..."
+        requests = task.messages.filter(role=Message.Role.USER).values_list("text", flat=True)[:10]
+        job = Job(
+            task_id=task.pk,
+            prompt=PROMPT.format(request="\n\n".join(requests) or task.title, diff=raw),
+            worktree=task.worktree,
+            project_path=task.project.path,
+            branch=task.branch,
+            kind=provider.kind,
+            base_url=provider.base_url,
+            api_key=vault.get(provider.pk),
+            model=model or provider.model,
+            context_tokens=provider.context_tokens,
+            permission_mode="plan",
+            session_id="",
+            instructions=task.project.instructions,
+        )
+        self.running.add(task.pk)
+        hub.task_changed(task.pk)
+        runtime.spawn(self._run(job, provider.name))
+
+    async def _run(self, job: Job, name: str) -> None:
+        try:
+            report = parse_report(await engine_for(job.kind).run(job, ReviewSink()))
+            text = await in_thread(self._store)(job, report)
+        except Exception as error:
+            text = f"Revisione non riuscita: {error}"
+        message = {"role": Message.Role.SYSTEM, "author": f"{AUTHOR} ({name})", "text": text}
+        try:
+            await in_thread(Message.objects.create)(task_id=job.task_id, **message)
+        finally:
+            self.running.discard(job.task_id)
+            hub.task_changed(job.task_id)
+
+    @staticmethod
+    def _store(job: Job, report: list[dict[str, Any]]) -> str:
+        root = Path(job.worktree).resolve()
+        saved = 0
+        for item in report:
+            path = (root / item["path"]).resolve()
+            if not path.is_relative_to(root) or not path.is_file():
+                continue
+            lines = path.read_text(errors="replace").splitlines()
+            line = min(max(item["line"], 1), max(len(lines), 1))
+            Comment.objects.create(
+                task_id=job.task_id,
+                path=str(path.relative_to(root)),
+                line=line,
+                line_text=lines[line - 1] if lines else "",
+                body=item["body"],
+                author=AUTHOR,
+            )
+            saved += 1
+        if not saved:
+            return "Nessun problema trovato."
+        noun = "1 osservazione" if saved == 1 else f"{saved} osservazioni"
+        return f"{noun} nel diff. Elimina quelle che non condividi e invia le altre all'agente."
+
+
+reviews = Reviews()

@@ -2,20 +2,23 @@
 
 [Leggi in italiano](README.it.md)
 
-An agent-first workbench for software development. You describe a task, an agent works on an isolated copy of your repository, you review the diff, the checks run on their own, and the commit opens only when everything is in order.
+A classic IDE with agents inside. The file tree, editor, debugger, terminal, Docker, Kubernetes and commit window are where a PyCharm user looks for them, with the same shortcuts. On top of that, each task has an agent working on an isolated copy of the repository.
 
-It runs on your machine or on your server, with your Claude subscription, the Anthropic API, LM Studio, or any OpenAI-compatible API. The interface is in Italian: this guide gives each label with its translation.
+It runs in the browser, on your computer or on your own server, with a Claude subscription, the Anthropic API, LM Studio or any OpenAI-compatible API. The interface is in Italian.
 
-![A finished task, ready to commit](docs/task.png)
+![Editor showing the changes of a task](docs/editor.png)
 
-## What you get
+## Features
 
-- **Isolated tasks.** Each one has its own git worktree, branch and conversation. Your checkout is never touched.
-- **Review.** Comment on diff lines and send the comments back to the agent.
-- **Checks.** Linters, type checks and tests run after every turn. A failed or outdated check blocks the commit.
-- **Agent teams.** Pick subagents per task, including the ones you already have in `~/.claude/agents`.
-- **Persistent sessions.** Turns interrupted by a shutdown resume when Banco starts again.
-- **Tools.** Editor with module links, Python debugger, Docker and Docker Compose, terminal, light and dark themes.
+- **Editor.** Type straight into the file and it saves itself. Completion, go to definition, search, and diffs you can edit in place.
+- **Local or container interpreter.** Run, debug, tests, checks and `manage.py` use the virtualenv, a Docker Compose service or a Docker image.
+- **Python debugger.** Breakpoints, stepping, variables and expressions, inside containers too.
+- **Django.** Endpoints with their views, an HTTP client, `manage.py` commands, tests you start from the gutter.
+- **Docker and Kubernetes.** Services, logs, a terminal in the containers, pods, and manifests compared before they are applied.
+- **Documents.** Preview of Markdown, Mermaid diagrams, PDF, Word, CSV and images, with PDF export.
+- **Isolated tasks.** Each one has its own git worktree, branch and conversation. Your working folder is not touched.
+- **Control over the agents' work.** Automatic checks, review by a second model, restore points. A failed or stale check blocks the commit.
+- **Durable sessions.** Turns interrupted by a shutdown resume when you restart Banco.
 
 ## Install
 
@@ -37,48 +40,69 @@ The first start installs the dependencies and asks you to create a user. Then op
 
 To update, run `git pull` and start it again.
 
-## Use it
+## How to use it
 
-### 1. Add a repository
+Button names below are the Italian ones you see on screen.
 
-Press **Aggiungi** (Add) and type the folder of a git repository with at least one commit. Banco detects the checks and the debug command for Python, Django, Node, React and Java. Change them in **Impostazioni progetto** (Project settings).
+### 1. Add a project
 
-### 2. Start a task
+Choose **Aggiungi progetto** and type the folder of a git repository with at least one commit. Banco detects checks and run configurations for Python, Django, Node, React and Java.
 
-Press **Nuovo task** (New task) and choose:
+### 2. Open a task
 
-- **Cosa va fatto?** What to do, in your words.
-- **Chi lavora** and **Modello**: provider and model.
-- **Permessi** (Permissions): edit files and ask before commands, always ask, or plan only.
-- **Team di subagenti**: the subagents the coordinator can use.
+Press **+** and write what has to be done, or choose **Apri senza agente** (open without an agent) to work by hand. Pick the model, the permissions (edits files and asks for commands, always asks, plan only) and the subagents, including the ones you have in `~/.claude/agents`.
 
-### 3. Follow and answer
+The conversation is on the right. When the agent wants to run a command you can allow it, allow it for the whole turn, or deny it and say what to do instead. **Azioni rapide** prepares common requests: tests, documentation, diagrams, Docker, Kubernetes. Files are read-only while the agent works.
 
-The **Task** tab shows the conversation. When the agent wants to run a command you can allow it (**Consenti**), allow it for the whole turn, or refuse (**Nega**) and say what to do instead. A message sent while it works waits for the end of the turn.
+### 3. Write code
 
-### 4. Review the diff
+Files are on the left: double click to open, right click to create, rename or delete. Click the gutter for a breakpoint, or the arrow next to a test to run it.
 
-In **Diff**, select a line to comment on it, then send your comments to the agent. Mark each one as resolved (**Segna risolto**) when you are happy with the answer.
+| Shortcut | Action |
+| --- | --- |
+| Shift twice | Go to file |
+| Cmd/Ctrl + Shift + F | Search in files |
+| Cmd/Ctrl + B, or Cmd/Ctrl + click | Go to definition |
+| Alt + Enter | Ask the agent about the selected lines |
+| Shift + F10, Shift + F9 | Run, debug |
+| F8, F7, Shift + F8, F9 | Step over, step into, step out, resume |
+| Cmd/Ctrl + K | Commit |
+| Alt + F12 | Terminal |
+| Cmd/Ctrl + Alt + R | `manage.py` commands |
+| Cmd/Ctrl + 1, 2, 3, 5 | Project, tasks, agent, debug |
 
-![Commenting on the diff](docs/diff.png)
+### 4. Run and debug, in Docker too
 
-### 5. Check and commit
+Pick and edit **run configurations** from the menu at the top. Python ones can also be debugged, the others run any command.
 
-**Verifiche** (Checks) shows every result. On a failure, **Passa l'errore all'agente** hands the output to the agent. When the checks pass and no comment is open, edit the commit message and press **Approva e committa** (Approve and commit). You can then undo the commit or push the branch.
+The project **interpreter** is in **Impostazioni progetto**: this machine, a service of the Compose file or a Docker image. A configuration can use a different one. With a container:
 
-### Code and debugger
+- the task's code is mounted in `/app`, or in the folder you set;
+- the services it depends on, such as the database, start too;
+- the debugger needs no change to the image: Banco brings `debugpy`;
+- checks run there as well, except `docker`, `kubectl` and `git` commands and those starting with `host:`;
+- after changing the Dockerfile, **Avvia tutto** in the Docker window rebuilds the images;
+- ports are those of the service, so stop the service before debugging it.
 
-In **Codice e debug**, click the margin or press F9 to set a breakpoint, then **Avvia debug** (Start debugging). Cmd/Ctrl + click or F12 goes to the definition, Cmd/Ctrl + S saves. Below the editor you find the modules this file uses and the ones that use it.
+![The debugger stopped inside a container](docs/debug.png)
 
-![The debugger stopped on a breakpoint](docs/debug.png)
+Completion reads the packages installed on this machine, not those in the container: to have it for your dependencies you also need a local `.venv`.
 
-The debugger is for Python: it starts a command, or attaches to `debugpy` in a container. Run Node and Java from the terminal and the checks.
-
-### Docker and terminal
-
-**Esegui** (Run) starts Docker Compose services or a Dockerfile from the task's worktree, with state, ports and logs. **Terminale** opens a shell in the same folder, which stays alive when you close the tab.
+**Docker** starts the Compose services or the Dockerfile from the task's worktree, with state, ports, logs and a terminal. **Kubernetes** shows pods, deployments and services of the chosen context. You see the differences before applying a manifest, and if the context looks like production you have to type its name.
 
 ![Docker Compose services](docs/docker.png)
+
+### 5. Review and commit
+
+**Commit** lists the changed files and opens them with their differences. You can fix them there, comment a line with the **+** in the gutter and send the comments to the agent, or ask another model for a review. **Torna a prima**, on a message, takes the files back to that point.
+
+The commit opens when checks pass and no comment is open. Afterwards you can undo it or push the branch.
+
+### Documents
+
+Markdown and Mermaid are shown next to the source while you type. **Esporta PDF** uses the browser's print dialog.
+
+![Markdown with a diagram](docs/documents.png)
 
 ## Models
 
@@ -109,7 +133,7 @@ docker compose up -d --build
 - **Subscription:** run `claude setup-token` on your computer and put the result in `CLAUDE_CODE_OAUTH_TOKEN`.
 - **Projects** appear under `/projects` and must be writable by uid 1000.
 - **LM Studio on the same server:** use `http://host.docker.internal:1234/v1`.
-- **Docker tab:** it does not work inside this container, because it would need the Docker socket, which amounts to root access. Use `./banco` if you need it.
+- **Docker and container interpreters:** they do not work inside this container, because they would need the Docker socket, which amounts to root access. Use `./banco` if you need it.
 
 > **Banco gives access to a shell. Never expose it directly to the internet.** The port listens only locally: reach it with `ssh -L 8765:localhost:8765 server`, a VPN, or an HTTPS proxy.
 
@@ -121,7 +145,7 @@ docker compose up -d --build
 | `BANCO_HOST`, `BANCO_PORT` | `127.0.0.1`, `8765` | Listening address |
 | `BANCO_MAX_SESSIONS` | `4` | Parallel sessions, about 1 GB each |
 | `BANCO_AUTO_RESUME` | `true` | Resume interrupted turns |
-| `BANCO_IDE_COMMAND` | `open -a PyCharm` on a Mac | Command behind "Apri nell'IDE" (Open in the IDE) |
+| `BANCO_IDE_COMMAND` | `open -a PyCharm` on a Mac | Command behind "Apri nell'IDE" (open in the external IDE) |
 | `BANCO_CLAUDE_CLI` | the bundled one | Another Claude Code CLI |
 | `BANCO_CHECK_TIMEOUT` | `900` | Seconds allowed for each check |
 
@@ -129,7 +153,7 @@ New worktrees receive the project's `.env` and `node_modules`, and commands use 
 
 ## Status
 
-Version 1.0 is new. The automated tests cover Linux with scripted models, a real debugger and real containers. macOS, live models and the Docker image still need testing in the field.
+Version 1.0 is new. The automated tests cover Linux with scripted models, a real debugger and real containers. Kubernetes was tested against a simulated `kubectl`. macOS, live models, a real cluster and the Docker image of Banco still need testing in the field.
 
 ## Development
 

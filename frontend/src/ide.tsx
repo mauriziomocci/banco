@@ -1,0 +1,442 @@
+import { LOCAL, RunConfigs } from "./run";
+import { type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type AgentSpec, type DebugView, type DiffFile, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, api, useResource } from "./api";
+import { Editor, type EditorHandle, placeComment } from "./editor";
+import { Kubernetes } from "./kubernetes";
+import { Preview, previewKind } from "./preview";
+import { FileIcon, Icon, type IconName } from "./icons";
+import { Agents, Checks, Commit, Conversation, Draft, Note, checkText } from "./review";
+import { ModelInput } from "./settings";
+import { type DebugAction, Debugger, Docker, EMPTY_REQUEST, Endpoints, type FileAction, Files, HttpClient, ManageDialog, QuickOpen, Search, Terminal } from "./tools";
+import { Confirm, Dialog, Field, useAction } from "./ui";
+
+export const MODES: Record<string, string> = { acceptEdits: "Modifica i file, chiede per i comandi", default: "Chiede sempre", plan: "Solo piano, nessuna modifica" };
+
+/** State that comes back at the next visit. */
+export function useStored<T>(key: string, initial: T) {
+  const [value, setValue] = useState<T>(() => {
+    try { return JSON.parse(localStorage.getItem(key) ?? "") as T; } catch { return initial; }
+  });
+  useEffect(() => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage may be full or off */ } }, [key, value]);
+  return [value, setValue] as const;
+}
+
+// --- open files -------------------------------------------------------------------------
+type Buffer = {
+  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; conflict: boolean;
+  uses: string[]; usedBy: string[]; saving: boolean;
+};
+
+function useBuffers(task: Task, files: DiffFile[]) {
+  const buffers = useRef(new Map<string, Buffer>());
+  const timers = useRef(new Map<string, number>());
+  const [tabs, setTabs] = useStored<string[]>(`banco-tabs-${task.id}`, []);
+  const [active, setActive] = useStored(`banco-active-${task.id}`, "");
+  const [, redraw] = useState(0);
+  const refresh = () => redraw((n) => n + 1);
+  const blocked = useRef(false);
+  const latestFiles = useRef(files);
+  latestFiles.current = files;
+  blocked.current = task.status === "working" || task.status === "queued" || task.gate.checks.state === "running";
+  const url = `tasks/${task.id}/file/`;
+
+  const load = async (path: string, wantDiff?: boolean) => {
+    const old = buffers.current.get(path);
+    const change = latestFiles.current.find((item) => item.path === path);
+    const base = { text: "", disk: "", original: "", diff: wantDiff ?? old?.diff ?? false, deleted: false, error: "", conflict: false, uses: [] as string[], usedBy: [] as string[], saving: false };
+    if (previewKind(path) === "media") {
+      buffers.current.set(path, { ...base, loaded: { text: "" } });
+      refresh();
+      return;
+    }
+    try {
+      const original = old?.original !== undefined && !old.error ? old.original
+        : (await api<{ content: string }>(`tasks/${task.id}/original/?path=${encodeURIComponent(change?.old_path ?? path)}`)).content;
+      if (change?.status === "deleted") {
+        buffers.current.set(path, { ...base, original, deleted: true, diff: true, loaded: { text: "" } });
+      } else {
+        const source = await api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`);
+        const now = buffers.current.get(path);
+        const links = { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by };
+        if (now && now.text !== now.disk) { Object.assign(now, links); if (source.content !== now.disk) now.conflict = true; }
+        else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links);
+        else buffers.current.set(path, { ...base, ...links, original, disk: source.content, text: source.content, loaded: { text: source.content } });
+      }
+    } catch (error) {
+      buffers.current.set(path, { ...base, loaded: { text: "" }, error: (error as Error).message });
+    }
+    refresh();
+  };
+
+  const flush = async (path: string): Promise<void> => {
+    clearTimeout(timers.current.get(path));
+    const buffer = buffers.current.get(path);
+    if (!buffer || buffer.saving || buffer.conflict || buffer.text === buffer.disk || blocked.current) return;
+    buffer.saving = true;
+    const { text } = buffer;
+    try {
+      await api(url, "PUT", { path, content: text, expected: buffer.disk });
+      buffer.disk = text;
+    } catch (error) {
+      // Either the file changed on disk, or a turn or check has just started: tell them apart.
+      const now = await api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`).catch(() => null);
+      if (now && now.content !== buffer.disk) buffer.conflict = true;
+      else buffer.error = "";
+      void error;
+    }
+    buffer.saving = false;
+    refresh();
+    if (buffer.text !== buffer.disk && !buffer.conflict) schedule(path);
+  };
+  const schedule = (path: string) => {
+    clearTimeout(timers.current.get(path));
+    timers.current.set(path, window.setTimeout(() => void flush(path), 900));
+  };
+
+  const change = (path: string, text: string) => {
+    const buffer = buffers.current.get(path);
+    if (!buffer) return;
+    const before = buffer.text !== buffer.disk;
+    buffer.text = text;
+    schedule(path);
+    if (before !== (text !== buffer.disk) || previewKind(path)) refresh();
+  };
+  const open = useCallback((path: string, wantDiff?: boolean) => {
+    setTabs((old) => old.includes(path) ? old : [...old, path]);
+    setActive(path);
+    const buffer = buffers.current.get(path);
+    if (buffer && !buffer.error) { if (wantDiff !== undefined && !buffer.deleted) { buffer.diff = wantDiff; refresh(); } } else void load(path, wantDiff);
+  }, [task.id]);
+  const close = (path: string) => {
+    void flush(path).then(() => buffers.current.delete(path));
+    setTabs((old) => {
+      const next = old.filter((item) => item !== path);
+      if (active === path) setActive(next[Math.min(old.indexOf(path), next.length - 1)] ?? "");
+      return next;
+    });
+  };
+  const resolve = async (path: string, mine: boolean) => {
+    const buffer = buffers.current.get(path)!;
+    const now = await api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`);
+    buffer.conflict = false;
+    buffer.disk = now.content;
+    if (mine) await flush(path);
+    else { buffer.text = now.content; buffer.loaded = { text: now.content }; }
+    refresh();
+  };
+  const rename = (from: string, to: string) => {
+    buffers.current.delete(from);
+    setTabs((old) => old.map((item) => item === from ? to : item));
+    if (active === from) setActive(to);
+  };
+
+  // A tab without a buffer: restored from the last visit, or just renamed.
+  useEffect(() => { tabs.forEach((path) => { if (!buffers.current.has(path)) void load(path); }); }, [tabs]);
+  // The tree hash changes with every edit on disk, ours or the agent's.
+  useEffect(() => { tabs.forEach((path) => void load(path)); }, [task.gate.tree, files]);
+  useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (b && b.text !== b.disk) schedule(path); }); }, [task.status, task.gate.checks.state]);
+  const unsaved = tabs.some((path) => { const b = buffers.current.get(path); return b && b.text !== b.disk; });
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+  return { buffers: buffers.current, tabs, active, setActive, open, close, change, flush, resolve, rename, unsaved, toggleDiff: (path: string) => { const b = buffers.current.get(path); if (b) { b.diff = !b.diff; refresh(); } } };
+}
+
+// --- layout -------------------------------------------------------------------------------
+type Left = "files" | "commit" | "tasks" | "search" | "endpoints";
+type Right = "agent" | "team";
+type Bottom = "kubernetes" | "terminal" | "debug" | "run" | "checks" | "http";
+const LEFT: [Left, IconName, string][] = [["files", "files", "Progetto (Cmd+1)"], ["commit", "commit", "Commit (Cmd+K)"], ["tasks", "tasks", "Task (Cmd+2)"], ["search", "search", "Cerca nei file (Cmd+Maiusc+F)"], ["endpoints", "endpoints", "Endpoint"]];
+const BOTTOM: [Bottom, IconName, string][] = [["run", "docker", "Docker"], ["kubernetes", "kubernetes", "Kubernetes"], ["checks", "checks", "Verifiche"], ["debug", "bug", "Debug (Cmd+5)"], ["terminal", "terminal", "Terminale (Alt+F12)"]];
+const RIGHT: [Right, IconName, string][] = [["agent", "agent", "Agente (Cmd+3)"], ["team", "team", "Subagenti"]];
+const TITLES: Record<Left | Right | Bottom, string> = { files: "Progetto", commit: "Commit", tasks: "Task", search: "Cerca", endpoints: "Endpoint", agent: "Agente", team: "Subagenti", terminal: "Terminale", debug: "Debug", run: "Docker", kubernetes: "Kubernetes", checks: "Verifiche", http: "Client HTTP" };
+
+function Window({ title, onHide, children, className = "" }: { title: string; onHide: () => void; children: ReactNode; className?: string }) {
+  return <section className={`window ${className}`} aria-label={title}><header><h2>{title}</h2><button className="icon" title="Nascondi" aria-label={`Nascondi ${title}`} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
+}
+
+function Splitter({ axis, onMove }: { axis: "x" | "y"; onMove: (delta: number) => void }) {
+  const down = (event: ReactPointerEvent) => {
+    event.preventDefault();
+    let last = axis === "x" ? event.clientX : event.clientY;
+    const move = (e: PointerEvent) => { const now = axis === "x" ? e.clientX : e.clientY; onMove(now - last); last = now; };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); document.body.classList.remove("dragging"); };
+    document.body.classList.add("dragging");
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  return <div className={`splitter ${axis}`} role="separator" aria-orientation={axis === "x" ? "vertical" : "horizontal"} onPointerDown={down} />;
+}
+
+const ACTIONS: [string, string][] = [
+  ["Spiega", "Spiegami come funziona {file}: scopo, flusso e punti delicati. Non modificare niente."],
+  ["Scrivi i test", "Scrivi i test mancanti per {file}, compresi casi limite ed errori. Eseguili."],
+  ["Documenta", "Scrivi la documentazione di {file} in docs/, in Markdown, con esempi d'uso reali e un diagramma Mermaid dove aiuta."],
+  ["Disegna l'architettura", "Crea docs/architecture.md con diagrammi Mermaid dell'architettura reale del progetto: componenti, flusso delle richieste e modello dei dati. Ricavali dal codice, senza inventare."],
+  ["Aggiorna il README", "Aggiorna il README: installazione, configurazione, comandi e variabili d'ambiente. Verifica ogni comando sul codice."],
+  ["Prepara Docker", "Prepara o migliora Dockerfile e compose.yaml: build a più stadi, utente non root, healthcheck e dipendenze tra servizi."],
+  ["Prepara Kubernetes", "Prepara i manifest Kubernetes in k8s/: Deployment con probe, risorse e securityContext, Service, ConfigMap e, dove serve, Ingress. Nessun segreto in chiaro. Non applicarli al cluster."],
+];
+const STATES: Record<string, [string, string]> = {
+  approval: ["Aspetta te", "warn"], queued: ["In coda", "info"], working: ["Al lavoro", "info"], failed: ["Errore", "warn"], checking: ["Verifiche in corso", "info"],
+  checks_failed: ["Verifica fallita", "warn"], comments: ["Commenti aperti", "warn"], review: ["Da approvare", ""], empty: ["Nessuna modifica", "quiet"], committed: ["Committato", "quiet"], missing: ["Worktree mancante", "warn"],
+};
+export function TaskList({ tasks, current, onPick, onNew }: { tasks: TaskItem[]; current: number | null; onPick: (id: number) => void; onNew: () => void }) {
+  return (
+    <div className="window-body tasks"><button className="primary" onClick={onNew}>Nuovo task</button>
+      {tasks.map((item) => { const [label, tone] = STATES[item.state] ?? [item.state, ""]; return <button key={item.id} aria-current={item.id === current || undefined} onClick={() => onPick(item.id)}><b>{item.title}</b><span className={tone}>{label}</span></button>; })}
+      {!tasks.length && <p className="empty">Nessun task in questo progetto</p>}</div>
+  );
+}
+
+type Props = {
+  id: number; project: Project; projects: ReactNode; providers: Provider[]; agents: AgentSpec[]; system: System | null; dark: boolean; online: boolean; tasks: TaskItem[];
+  onPick: (id: number | null) => void; onNew: () => void; onProject: () => void; onProjectChange: () => void; menu: (extra: ReactNode) => ReactNode; notice: ReactNode;
+};
+
+export function Ide(props: Props) {
+  const { data: task, error } = useResource<Task>(`tasks/${props.id}/`, (e) => e.type === "task" && e.task === props.id);
+  if (!task) return <div className="loading">{error ? <><pre className="bad">{error}</pre><button onClick={() => props.onPick(null)}>Torna ai task</button></> : <p className="empty">Apro il task…</p>}</div>;
+  return <TaskIde {...props} task={task} />;
+}
+
+function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, onPick, onNew, onProject, onProjectChange, menu, notice }: Props & { task: Task }) {
+  const { busy, run } = useAction();
+  const [left, setLeft] = useStored<Left | null>("banco-left", "files");
+  const [right, setRight] = useStored<Right | null>("banco-right", "agent");
+  const [bottom, setBottom] = useStored<Bottom | null>("banco-bottom", null);
+  const [size, setSize] = useStored("banco-size", { left: 280, right: 380, bottom: 280 });
+  const diff = useResource<DiffFile[]>(`tasks/${task.id}/diff/`, () => false);
+  const listing = useResource<string[]>(`tasks/${task.id}/files/`, () => false);
+  const debug = useResource<DebugView>(`tasks/${task.id}/debug/`, (e) => e.type === "debug" && e.task === task.id);
+  const changes = useMemo(() => diff.data ?? [], [diff.data]);
+  const open = useBuffers(task, changes);
+  const [target, setTarget] = useState<{ path: string; line: number } | null>(null);
+  const [cursor, setCursor] = useState({ line: 1, column: 1 });
+  const [frame, setFrame] = useState(0);
+  const [command, setCommand] = useState("");
+  const [views, setViews] = useStored<Record<string, "code" | "split" | "preview">>(`banco-views-${task.id}`, {});
+  const [message, setMessage] = useState("");
+  const [request, setRequest] = useState(EMPTY_REQUEST);
+  const [dialog, setDialog] = useState<"quick" | "manage" | "delete" | "configs" | null>(null);
+  const [fileDialog, setFileDialog] = useState<{ action: FileAction; path: string; to: string } | null>(null);
+  const handles = useRef(new Map<string, EditorHandle>());
+  const working = task.status === "working" || task.status === "queued";
+  const view = debug.data;
+  const debugging = view ? ["starting", "running", "stopped"].includes(view.state) : false;
+  const status = useMemo(() => new Map(changes.map((item) => [item.path, item.status])), [changes]);
+  const files = listing.data ?? [];
+  useEffect(() => { void diff.reload(); void listing.reload(); }, [task.gate.tree]);
+  useEffect(() => { if (task.approvals.length) setRight("agent"); }, [task.approvals.length]);
+
+  const go = (path: string, line?: number, asDiff?: boolean) => { open.open(path, asDiff); setTarget(line ? { path, line } : null); if (matchMedia("(max-width: 900px)").matches) { setLeft(null); setBottom(null); setRight(null); } };
+  const toggle = <T,>(value: T | null, set: (next: T | null) => void, next: T) => set(value === next ? null : next);
+  const shell = (text: string) => { setCommand(text); setBottom("terminal"); };
+
+  // --- debugger
+  const [picked, setPicked] = useStored(`banco-run-${project.id}`, "");
+  const config = project.run_configs.find((item) => item.name === picked) ?? project.run_configs[0];
+  const act = (action: DebugAction, what: RunConfig | undefined = config) => {
+    if (action === "launch" && !what) { setDialog("configs"); return; }
+    setBottom("debug");
+    void run(async () => {
+      await Promise.all(open.tabs.map(open.flush));
+      await api(`tasks/${task.id}/debug/`, "POST", { action, ...(action === "launch" && { command: what!.command, interpreter: what!.interpreter }) });
+      await debug.reload();
+    });
+  };
+  // The server knows how to reach the interpreter: here, in a Compose service or in an image.
+  const start = (what: RunConfig | undefined = config) => {
+    if (!what) { setDialog("configs"); return; }
+    void run(async () => {
+      await Promise.all(open.tabs.map(open.flush));
+      shell((await api<{ text: string }>(`tasks/${task.id}/run-line/`, "POST", what)).text);
+    });
+  };
+  const python = (command: string): RunConfig => ({ name: "", type: "python", command, interpreter: "" });
+  const top = view?.state === "stopped" ? view.frames[0] : undefined;
+  useEffect(() => {
+    setFrame(top?.id ?? 0);
+    const own = view?.frames.find((item) => item.path);
+    if (own) { setBottom("debug"); open.open(own.path); setTarget(null); setFrame(own.id); }
+  }, [top?.id, top?.line]);
+  const current = view?.state === "stopped" ? view.frames.find((item) => item.id === frame) : undefined;
+  const pickFrame = (id: number) => { setFrame(id); const item = view?.frames.find((f) => f.id === id); if (item?.path) { open.open(item.path); setTarget(null); } };
+  const togglePoint = (path: string, line: number) => {
+    const lines = task.breakpoints[path] ?? [];
+    void run(() => api(`tasks/${task.id}/breakpoints/`, "PUT", { path, lines: lines.includes(line) ? lines.filter((n) => n !== line) : [...lines, line] }));
+  };
+  const runTest = (path: string, name: string, withDebug: boolean) => {
+    const test = python(`-m pytest ${path}::${name}`);
+    if (withDebug) act("launch", test); else start(test);
+  };
+  const ask = () => {
+    const selected = handles.current.get(open.active)?.selection();
+    if (!open.active || !selected) return;
+    const where = selected.from === selected.to ? `${open.active}:${selected.from}` : `${open.active}:${selected.from}-${selected.to}`;
+    setMessage((old) => `${old ? `${old}\n\n` : ""}In ${where}${selected.text.trim() ? `\n\`\`\`\n${selected.text}\n\`\`\`` : ""}\n`);
+    setRight("agent");
+    setTimeout(() => { const box = document.getElementById("message") as HTMLTextAreaElement | null; box?.focus(); box?.setSelectionRange(box.value.length, box.value.length); }, 60);
+  };
+
+  const quick = (template: string) => {
+    setMessage(template.replaceAll("{file}", open.active || "il progetto"));
+    setTimeout(() => document.getElementById("message")?.focus(), 60);
+  };
+
+  // --- shortcuts, the ones PyCharm users have in their fingers
+  const shift = useRef(0);
+  const keys = useRef<(event: KeyboardEvent) => void>(() => {});
+  keys.current = (event) => {
+    if (event.key === "Shift" && !event.repeat) {
+      if (event.timeStamp - shift.current < 350) setDialog("quick");
+      shift.current = event.timeStamp;
+      return;
+    }
+    shift.current = 0;
+    const mod = event.metaKey || event.ctrlKey;
+    const name = `${mod ? "Mod-" : ""}${event.altKey ? "Alt-" : ""}${event.shiftKey ? "Shift-" : ""}${event.key.length === 1 ? event.key.toLowerCase() : event.key}`;
+    const halted = view?.state === "stopped";
+    const actions: Record<string, (() => void) | false> = {
+      "Mod-1": () => toggle(left, setLeft, "files"), "Mod-2": () => toggle(left, setLeft, "tasks"), "Mod-3": () => toggle(right, setRight, "agent"), "Mod-5": () => toggle(bottom, setBottom, "debug"),
+      "Mod-k": () => setLeft("commit"), "Mod-Shift-f": () => setLeft("search"), "Mod-Shift-o": () => setDialog("quick"), "Mod-Shift-n": () => setDialog("quick"), "Alt-F12": () => toggle(bottom, setBottom, "terminal"), "Mod-Alt-r": () => setDialog("manage"),
+      "Shift-F10": () => start(), "Shift-F9": () => { if (config?.type !== "shell") act("launch"); }, F9: halted && (() => act("continue")), F8: halted && (() => act("next")), F7: halted && (() => act("step_in")), "Shift-F8": halted && (() => act("step_out")), "Mod-F2": debugging && (() => act("stop")),
+    };
+    const action = actions[name];
+    if (action) { event.preventDefault(); action(); }
+  };
+  useEffect(() => { 
+    // The terminal swallows every key: take function keys and Cmd shortcuts before it, and leave it Ctrl.
+    const inShell = (event: KeyboardEvent) => event.target instanceof Element && !!event.target.closest(".shell");
+    const early = (event: KeyboardEvent) => {
+      if (!inShell(event) || !(/^F\d+$/.test(event.key) || event.metaKey)) return;
+      keys.current(event);
+      if (event.defaultPrevented) event.stopPropagation();
+    };
+    const late = (event: KeyboardEvent) => { if (!inShell(event)) keys.current(event); };
+    window.addEventListener("keydown", early, true);
+    window.addEventListener("keydown", late);
+    return () => { window.removeEventListener("keydown", early, true); window.removeEventListener("keydown", late); };
+  }, []);
+
+  // --- file operations
+  const applyFile = () => {
+    const { action, path, to } = fileDialog!;
+    void run(async () => {
+      await open.flush(path);
+      await api(`tasks/${task.id}/files/`, "POST", action === "create" ? { action, path: to } : { action, path, to });
+      setFileDialog(null);
+      await listing.reload();
+      if (action === "create") go(to);
+      if (action === "rename") open.rename(path, to);
+      if (action === "delete") open.close(path);
+    });
+  };
+
+  const buffer = open.buffers.get(open.active);
+  const kind = previewKind(open.active);
+  const look = kind === "media" ? "preview" : kind === "text" ? views[open.active] ?? (/\.(md|markdown|mmd|mermaid)$/i.test(open.active) ? "split" : "code") : "code";
+  const provider = providers.find((item) => item.id === task.provider);
+  const update = (body: object) => run(() => api(`tasks/${task.id}/`, "PATCH", body));
+  const stripe = <T extends string>(items: [T, IconName, string][], value: T | null, set: (next: T | null) => void, badge?: (key: T) => number | string) => items.map(([key, icon, label]) => (
+    <button key={key} className="icon" title={label} aria-label={label} aria-pressed={value === key} onClick={() => toggle(value, set, key)}><Icon name={icon} />{badge?.(key) ? <span className="badge">{badge(key)}</span> : null}</button>));
+  const orphans = buffer?.diff ? task.comments.filter((c) => c.path === open.active && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
+
+  return (
+    <div className="ide">
+      <header className="bar">
+        <b className="brand">Banco</b>{projects}
+        <select id="task" className="grow-little" aria-label="Task" value={task.id} onChange={(e) => onPick(Number(e.target.value))}>{tasks.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
+        <button className="icon" title="Nuovo task" aria-label="Nuovo task" onClick={onNew}><Icon name="plus" /></button>
+        <span className="grow" />
+        {working && <span className="pulse">{task.approvals.length ? "L'agente aspetta te" : "Agente al lavoro"}</span>}
+        <select id="run-config" aria-label="Configurazione di avvio" title={config?.command} value={config?.name ?? ""} onChange={(e) => { if (e.target.value === "\n") setDialog("configs"); else setPicked(e.target.value); }}>
+          {!config && <option value="">Nessuna configurazione</option>}{project.run_configs.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}<option value={"\n"}>Modifica configurazioni…</option></select>
+        <button className="icon go" title="Esegui (Maiusc+F10)" aria-label="Esegui" disabled={busy} onClick={() => start()}><Icon name="play" /></button>
+        <button className="icon go" title={config?.type === "shell" ? "Il debug è per le configurazioni Python" : "Debug (Maiusc+F9)"} aria-label="Debug" disabled={busy || debugging || config?.type === "shell"} onClick={() => act("launch")}><Icon name="bug" /></button>
+        <button className="icon halt" title="Ferma (Cmd+F2)" aria-label="Ferma" disabled={!debugging} onClick={() => act("stop")}><Icon name="stop" /></button>
+        {menu(<>
+          <button onClick={() => setDialog("quick")}>Vai al file <kbd>⇧⇧</kbd></button><button onClick={() => setDialog("manage")}>Comandi manage.py <kbd>⌥⌘R</kbd></button><button onClick={() => setBottom("http")}>Client HTTP</button>
+          {system?.ide && <button onClick={() => run(() => api(`tasks/${task.id}/open-ide/`, "POST"))}>Apri nell'IDE esterno</button>}<button onClick={() => setDialog("delete")}>Elimina il task</button></>)}
+      </header>
+      {notice}
+      <div className="work">
+        <nav className="stripe" aria-label="Finestre">{stripe(LEFT, left, setLeft, (key) => key === "commit" ? changes.length : key === "tasks" ? tasks.filter((t) => t.state === "approval").length : 0)}<span className="grow" />{stripe(BOTTOM, bottom, setBottom, (key) => key === "checks" ? task.gate.checks.failed : 0)}</nav>
+        <div className="center">
+          <div className="upper">
+            {left && <><div className="side" style={{ width: size.left }}><Window title={left === "files" ? project.name : TITLES[left]} onHide={() => setLeft(null)}>
+              {left === "files" && <Files name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} onAction={(action, path) => setFileDialog({ action, path, to: path })} />}
+              {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
+              {left === "tasks" && <TaskList tasks={tasks} current={task.id} onPick={onPick} onNew={onNew} />}
+              {left === "search" && <Search taskId={task.id} onOpen={go} />}
+              {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest({ ...request, method, url: `${request.url.match(/^https?:\/\/[^/]+/)?.[0] ?? "http://localhost:8001"}${item.route}` }); setBottom("http"); }} />}
+            </Window></div><Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, left: Math.min(Math.max(old.left + d, 180), 700) }))} /></>}
+            <main className="editors">
+              <div className="file-tabs" role="tablist">{open.tabs.map((path) => { const b = open.buffers.get(path); return (
+                <div key={path} role="tab" aria-selected={path === open.active} tabIndex={0} title={path} onClick={() => { open.setActive(path); setTarget(null); }} onAuxClick={(e) => { if (e.button === 1) open.close(path); }} onKeyDown={(e) => { if (e.key === "Enter") open.setActive(path); }}>
+                  <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title="Salvataggio in corso" />}
+                  <button className="icon" aria-label={`Chiudi ${path}`} onClick={(e) => { e.stopPropagation(); open.close(path); }}><Icon name="close" /></button></div>); })}</div>
+              {buffer && !buffer.error && <div className="crumbs"><span className="grow">{open.active.split("/").join(" › ")}</span>
+                {(buffer.uses.length > 0 || buffer.usedBy.length > 0) && <details className="related"><summary>Moduli collegati</summary><div className="menu">
+                  {buffer.uses.length > 0 && <b>Usa</b>}{buffer.uses.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}{buffer.usedBy.length > 0 && <b>Usato da</b>}{buffer.usedBy.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}</div></details>}
+                {kind === "text" && (["code", "split", "preview"] as const).map((item) => <button key={item} className="text" aria-pressed={look === item} onClick={() => setViews({ ...views, [open.active]: item })}>{{ code: "Codice", split: "Affiancati", preview: "Anteprima" }[item]}</button>)}
+                <button className="text" onClick={ask} title="Alt+Invio">Chiedi all'agente</button>
+                {!buffer.deleted && kind !== "media" && <button className="text" aria-pressed={buffer.diff} onClick={() => open.toggleDiff(open.active)}>Differenze</button>}</div>}
+              {buffer?.conflict && <div className="notice bad"><span className="grow">Il file è cambiato su disco mentre lo modificavi.</span><button onClick={() => run(() => open.resolve(open.active, false))}>Ricarica dal disco</button><button onClick={() => run(() => open.resolve(open.active, true))}>Tieni la mia versione</button></div>}
+              {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}
+              {buffer?.error && <p className="empty">{buffer.error}</p>}
+              <div className="panes">
+              {open.tabs.map((path) => { const b = open.buffers.get(path); return b && !b.error && previewKind(path) !== "media" ? (
+                <Editor key={path} taskId={task.id} path={path} loaded={b.loaded} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} visible={path === open.active && look !== "preview"} target={target?.path === path ? target : null}
+                  breakpoints={task.breakpoints[path] ?? []} stoppedAt={current?.path === path ? current.line : null} comments={task.comments.filter((c) => c.path === path && c.state !== "resolved")}
+                  renderComment={(comment) => <Note comment={comment} task={task} />} renderDraft={(line, text, close) => <Draft task={task} path={path} line={line} text={text} onClose={close} />}
+                  onChange={(text) => open.change(path, text)} onBlur={() => void open.flush(path)} onToggle={(line) => togglePoint(path, line)} onCursor={(line, column) => setCursor({ line, column })} onTest={(name, withDebug) => runTest(path, name, withDebug)} onAsk={ask}
+                  onDefinition={(line, column) => run(async () => { await open.flush(path); const found = await api<{ path: string; line: number }>(`tasks/${task.id}/definition/?path=${encodeURIComponent(path)}&line=${line}&column=${column}`); go(found.path, found.line); })}
+                  handle={(handle) => { if (handle) handles.current.set(path, handle); else handles.current.delete(path); }} />) : null; })}
+              {buffer && !buffer.error && !buffer.deleted && look !== "code" && <Preview key={open.active} taskId={task.id} path={open.active} text={buffer.text} version={task.gate.tree} dark={dark} onOpen={(path) => go(path)} />}
+              </div>
+              {!open.tabs.length && <div className="hints"><p>Vai al file <kbd>⇧⇧</kbd></p><p>Cerca nei file <kbd>⇧⌘F</kbd></p><p>Commit <kbd>⌘K</kbd></p><p>Agente <kbd>⌘3</kbd></p><p>Terminale <kbd>⌥F12</kbd></p><p className="muted">Doppio clic su un file per aprirlo</p></div>}
+            </main>
+            {right && <><Splitter axis="x" onMove={(d) => setSize((old) => ({ ...old, right: Math.min(Math.max(old.right - d, 260), 900) }))} /><div className="side" style={{ width: size.right }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right">
+              {right === "agent" ? <><div className="options">
+                <select id="task-provider" aria-label="Chi lavora" value={task.provider} disabled={busy} onChange={(e) => update({ provider: Number(e.target.value) })}>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+                <TaskModel key={`${task.provider}-${task.model}`} task={task} provider={provider} onSave={(model) => update({ model })} />
+                <select id="task-mode" aria-label="Permessi" value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
+                <div className="window-body"><Conversation actions={<select id="quick-actions" aria-label="Azioni rapide" value="" onChange={(e) => quick(e.target.value)}><option value="">Azioni rapide…</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} task={task} text={message} setText={setMessage} /></div></> : <div className="window-body"><Agents task={task} available={agents} /></div>}
+            </Window></div></>}
+          </div>
+          {bottom && <><Splitter axis="y" onMove={(d) => setSize((old) => ({ ...old, bottom: Math.min(Math.max(old.bottom - d, 120), innerHeight - 220) }))} /><div className="under" style={{ height: size.bottom }}><Window title={TITLES[bottom]} onHide={() => setBottom(null)}>
+            {bottom === "terminal" && <Terminal task={task} command={command} onSent={() => setCommand("")} />}
+            {bottom === "debug" && <Debugger taskId={task.id} project={project} command={config?.command ?? ""} view={view} frame={frame} onAction={act} onFrame={pickFrame} />}
+            {bottom === "run" && <div className="window-body"><Docker task={task} onShell={shell} /></div>}
+            {bottom === "kubernetes" && <div className="window-body"><Kubernetes task={task} onOpen={(path) => go(path)} /></div>}
+            {bottom === "checks" && <div className="window-body"><Checks task={task} onSettings={onProject} /></div>}
+            {bottom === "http" && <div className="window-body"><HttpClient taskId={task.id} draft={request} setDraft={setRequest} /></div>}
+          </Window></div></>}
+        </div>
+        <nav className="stripe" aria-label="Finestre dell'agente">{stripe(RIGHT, right, setRight, (key) => key === "agent" ? task.approvals.length : task.agents.filter((a) => a.status === "running").length)}</nav>
+      </div>
+      <footer className="status">
+        <button onClick={() => setLeft("commit")} title="Branch del task">{task.branch}</button>
+        <button className={["passed", "none"].includes(task.gate.checks.state) ? "" : "warn"} onClick={() => setBottom("checks")}>{checkText(task.gate.checks)}</button><span className="grow" />
+        {open.unsaved && <span>Salvo…</span>}<button className="wide" title="Interprete del progetto" onClick={onProject}>{project.interpreter === LOCAL ? "Python locale" : project.interpreter.replace(/^compose:/, "Compose: ").replace(/^image:/, "Docker: ")}</button>{buffer && <span>{cursor.line}:{cursor.column}</span>}<span className="wide">UTF-8</span><span>{online ? `Sessioni su ${system?.host ?? "…"}` : "Connessione persa. Riprovo…"}</span>
+      </footer>
+      {dialog === "quick" && <QuickOpen files={files} onOpen={(path) => go(path)} onClose={() => setDialog(null)} />}
+      {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
+      {dialog === "manage" && <ManageDialog taskId={task.id} onRun={(command) => start(python(`manage.py ${command}`))} onClose={() => setDialog(null)} />}
+      {dialog === "delete" && <Confirm title="Eliminare il task?" action="Elimina il task" onClose={() => setDialog(null)} text={`Si perdono la conversazione e le modifiche non committate.${task.gate.committed || task.commit_sha ? ` Il branch ${task.branch} con i suoi commit resta nel repository.` : ""}`}
+        onYes={() => run(() => api(`tasks/${task.id}/`, "DELETE"), "Task eliminato.").then((ok) => { setDialog(null); if (ok) onPick(null); })} />}
+      {fileDialog?.action === "delete" && <Confirm title="Eliminare il file?" text={fileDialog.path} action="Elimina" onYes={applyFile} onClose={() => setFileDialog(null)} />}
+      {fileDialog && fileDialog.action !== "delete" && <Dialog title={fileDialog.action === "create" ? "Nuovo file" : "Rinomina o sposta"} onClose={() => setFileDialog(null)}>
+        <form onSubmit={(e) => { e.preventDefault(); applyFile(); }}><Field label="Percorso nel progetto"><input id="file-path" className="mono" autoFocus required value={fileDialog.to} onChange={(e) => setFileDialog({ ...fileDialog, to: e.target.value })} /></Field><button className="primary" disabled={busy}>{fileDialog.action === "create" ? "Crea" : "Rinomina"}</button></form></Dialog>}
+    </div>
+  );
+}
+
+function TaskModel({ task, provider, onSave }: { task: Task; provider?: Provider; onSave: (model: string) => void }) {
+  const [model, setModel] = useState(task.model);
+  return <span className="model" onBlur={() => { if (model !== task.model) onSave(model); }}><ModelInput id="task-model" provider={provider} value={model} onChange={setModel} /></span>;
+}

@@ -1,0 +1,112 @@
+"""Local and container interpreters, run configurations and debugging inside a container."""
+
+import os
+import shutil
+import subprocess
+
+import pytest
+
+from tests.conftest import wait_for
+from tests.test_tools import write
+from workbench.errors import WorkbenchError
+from workbench.models import Project
+from workbench.services.checks import detect_run_configs
+from workbench.services.interpreters import Interpreter, Options, run_line
+
+pytestmark = pytest.mark.django_db(transaction=True)
+IMAGE = os.environ.get("BANCO_TEST_IMAGE", "python:3.13-slim")
+image_ready = (
+    shutil.which("docker")
+    and not subprocess.run(
+        ["docker", "image", "inspect", IMAGE], capture_output=True, check=False
+    ).returncode
+)
+needs_image = pytest.mark.skipif(not image_ready, reason=f"{IMAGE} is not on this machine")
+PROGRAM = "import os\nvalue = 40 + 2\nprint('value', value, os.getcwd(), flush=True)\n"
+
+
+def test_local_commands_are_left_alone(task) -> None:
+    place = Interpreter(task)
+    assert place.wrap(["python", "x.py"]) == ["python", "x.py"]
+    assert place.advice() == ""
+    config = {"type": "python", "command": "manage.py check --tag 'a b'"}
+    assert run_line(task, config) == "python manage.py check --tag 'a b'"
+
+
+def test_image_interpreter_mounts_the_worktree(task) -> None:
+    place = Interpreter(task, "image:shop:dev")
+    line = place.wrap(["python", "x.py"], Options(publish=["127.0.0.1:9:5678"]))
+    assert line[:3] == ["docker", "run", "--rm"]
+    assert f"{task.worktree}:/app" in line
+    assert line[line.index("-p") + 1] == "127.0.0.1:9:5678"
+    assert line[-4:] == ["--entrypoint", "python", "shop:dev", "x.py"]
+    assert place.local_path("/app/shop/a.py") == f"{task.worktree}/shop/a.py"
+    assert place.local_path("/application/a.py") == "/application/a.py"
+
+
+def test_host_commands_stay_on_the_host(task) -> None:
+    place = Interpreter(task, "image:shop:dev")
+    assert place.shell("docker compose ps") == ["/bin/sh", "-c", "docker compose ps"]
+    assert place.shell("host: npm test") == ["/bin/sh", "-c", "npm test"]
+    assert place.shell("pytest -q")[0] == "docker"
+
+
+@pytest.mark.parametrize("choice", ["image:", "image:--privileged", "compose:-v", "ssh:box"])
+def test_invalid_interpreters_are_refused(task, choice) -> None:
+    with pytest.raises(WorkbenchError):
+        Interpreter(task, choice)
+
+
+def test_run_configs_are_detected_and_saved(api, task, tmp_path) -> None:
+    write(tmp_path, {"manage.py": "", "package.json": '{"scripts": {"dev": "vite"}}'})
+    names = [item["name"] for item in detect_run_configs(str(tmp_path))]
+    assert names == ["Server Django", "Test", "npm dev"]
+    url = f"/api/projects/{task.project_id}/"
+    config = {"name": "Coda", "type": "shell", "command": "celery -A config worker"}
+    assert api.patch(url, {"run_configs": [config]}, format="json").status_code == 200
+    assert Project.objects.get().run_configs == [config | {"interpreter": ""}]
+    bad = config | {"type": "magic"}
+    assert api.patch(url, {"run_configs": [bad]}, format="json").status_code == 400
+
+
+@needs_image
+@pytest.mark.parametrize("kind", ["image", "compose"])
+def test_debugger_stops_inside_the_container(api, task, kind) -> None:
+    write(
+        task.worktree,
+        {"job.py": PROGRAM, "compose.yaml": f"services:\n  web:\n    image: {IMAGE}\n"},
+    )
+    interpreter = f"image:{IMAGE}" if kind == "image" else "compose:web"
+    Project.objects.update(interpreter=interpreter)
+    points = {"path": "job.py", "lines": [3]}
+    assert api.put(f"/api/tasks/{task.pk}/breakpoints/", points, format="json").status_code < 300
+    url = f"/api/tasks/{task.pk}/debug/"
+    body = {"action": "launch", "command": "job.py"}
+    response = api.post(url, body, format="json")
+    assert response.status_code < 300, response.json()
+    view = wait_for(lambda: (v := api.get(url).json())["state"] == "stopped" and v, 60)
+    top = view["frames"][0]
+    assert (top["path"], top["line"]) == ("job.py", 3)
+    assert {"value": "42"}.items() <= {v["name"]: v["value"] for v in view["variables"]}.items()
+    api.post(url, {"action": "continue"}, format="json")
+    ended = wait_for(lambda: (v := api.get(url).json())["state"] == "ended" and v, 60)
+    assert "value 42 /app" in ended["output"]
+    listing = ["docker", "ps", "-aq", "--filter", f"name=banco-{task.pk}-debug"]
+    wait_for(lambda: not subprocess.check_output(listing, text=True).strip())
+
+
+@needs_image
+def test_checks_run_in_the_container(api, task) -> None:
+    Project.objects.update(
+        interpreter=f"image:{IMAGE}", checks=["pwd; exit 3", "host: test -d .git -o -f .git"]
+    )
+    response = api.post(f"/api/tasks/{task.pk}/checks/run/")
+    assert response.status_code < 300, response.content
+    done = lambda: (  # noqa: E731
+        (c := api.get(f"/api/tasks/{task.pk}/").json()["checks"])
+        and all(item["status"] != "running" for item in c)
+        and c
+    )
+    first, second = wait_for(done, 60)
+    assert (first["status"], first["exit_code"], first["output"].strip()) == ("failed", 3, "/app")
+    assert second["status"] == "passed"

@@ -138,6 +138,12 @@ def test_create_and_delete_a_task(api, project, subscription, repo, fake_claude)
     assert "task/" not in run(repo, "git", "branch")
 
 
+def test_task_without_a_prompt_is_a_plain_worktree(api, project, subscription) -> None:
+    body = {"project": project.pk, "provider": subscription.pk, "prompt": ""}
+    task = Task.objects.get(pk=api.post("/api/tasks/", body, format="json").json()["id"])
+    assert (task.title, task.status, task.messages.count()) == ("Lavoro manuale", "idle", 0)
+
+
 def test_setup_failure_leaves_nothing_behind(api, project, subscription, repo) -> None:
     Project.objects.update(setup_command="echo broken >&2; exit 3")
     body = {"project": project.pk, "provider": subscription.pk, "prompt": "x"}

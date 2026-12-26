@@ -42,7 +42,11 @@ class Project(TimeStampedModel):
     auto_checks = models.BooleanField(default=True)
     instructions = models.TextField(blank=True)
     setup_command = models.TextField(blank=True)
-    debug_command = models.CharField(max_length=512, blank=True)
+    # "local", "compose:<service>" or "image:<name>"
+    interpreter = models.CharField(max_length=300, default="local")
+    interpreter_python = models.CharField(max_length=200, default="python", blank=True)
+    # Each one has a name, a type ("python" or "shell"), a command and maybe its own interpreter.
+    run_configs = models.JSONField(default=list, blank=True)
     debug_attach = models.CharField(max_length=255, blank=True)
     debug_remote_root = models.CharField(max_length=512, default="/app", blank=True)
 
@@ -109,6 +113,7 @@ class Message(models.Model):
     role = models.CharField(max_length=16, choices=Role.choices)
     author = models.CharField(max_length=120, blank=True)
     text = models.TextField()
+    checkpoint = models.CharField(max_length=64, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -175,6 +180,7 @@ class Comment(models.Model):
     side = models.CharField(max_length=3, choices=[("new", "new"), ("old", "old")], default="new")
     line_text = models.TextField(blank=True)
     body = models.TextField()
+    author = models.CharField(max_length=120, blank=True)
     state = models.CharField(max_length=16, choices=State.choices, default=State.DRAFT)
     created_at = models.DateTimeField(auto_now_add=True)
 

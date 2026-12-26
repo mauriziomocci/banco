@@ -2,20 +2,23 @@
 
 [Read in English](README.md)
 
-Un banco di lavoro per sviluppare con gli agenti. Descrivi un compito, un agente lavora su una copia isolata del repository, tu rivedi il diff, le verifiche girano da sole e il commit si apre solo quando tutto è a posto.
+Un IDE classico con gli agenti dentro. Albero dei file, editor, debugger, terminale, Docker, Kubernetes e commit stanno dove li cerca chi usa PyCharm, con le stesse scorciatoie. In più, ogni task ha un agente che lavora su una copia isolata del repository.
 
-Gira sul tuo computer o su un tuo server, con l'abbonamento Claude, l'API Anthropic, LM Studio o qualsiasi API compatibile OpenAI.
+Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude, l'API Anthropic, LM Studio o qualsiasi API compatibile OpenAI.
 
-![Un task finito, pronto per il commit](docs/task.png)
+![Editor con le differenze del task](docs/editor.png)
 
 ## Cosa offre
 
+- **Editor.** Scrivi direttamente nel file e si salva da solo. Completamento, vai alla definizione, ricerca, differenze modificabili sul posto.
+- **Interprete locale o in container.** Esecuzione, debug, test, verifiche e `manage.py` girano nel virtualenv, in un servizio Docker Compose o in un'immagine Docker.
+- **Debugger Python.** Breakpoint, passi, variabili ed espressioni, anche dentro il container.
+- **Django.** Endpoint con la loro view, client HTTP, comandi `manage.py`, test avviabili dal margine.
+- **Docker e Kubernetes.** Servizi, log, terminale nei container, pod, manifest confrontati prima di applicarli.
+- **Documenti.** Anteprima di Markdown, diagrammi Mermaid, PDF, Word, CSV e immagini, con esportazione in PDF.
 - **Task isolati.** Ognuno ha il suo worktree git, il suo branch e la sua conversazione. La tua cartella di lavoro non viene toccata.
-- **Revisione.** Commenti le righe del diff e rimandi i commenti all'agente.
-- **Verifiche.** Linter, controllo dei tipi e test partono dopo ogni turno. Una verifica fallita o non aggiornata blocca il commit.
-- **Team di agenti.** Scegli i subagenti per ogni task, compresi quelli che hai già in `~/.claude/agents`.
+- **Controllo sul lavoro degli agenti.** Verifiche automatiche, revisione da parte di un secondo modello, punti di ripristino. Una verifica fallita o non aggiornata blocca il commit.
 - **Sessioni persistenti.** I turni interrotti da uno spegnimento riprendono quando riavvii Banco.
-- **Strumenti.** Editor con link tra i moduli, debugger Python, Docker e Docker Compose, terminale, vista chiara e scura.
 
 ## Installazione
 
@@ -39,46 +42,65 @@ Per aggiornare, esegui `git pull` e riavvia.
 
 ## Come si usa
 
-### 1. Aggiungi un repository
+### 1. Aggiungi un progetto
 
-Premi **Aggiungi** e scrivi la cartella di un repository git con almeno un commit. Banco riconosce le verifiche e il comando di debug per Python, Django, Node, React e Java. Si cambiano in **Impostazioni progetto**.
+Scegli **Aggiungi progetto** e scrivi la cartella di un repository git con almeno un commit. Banco riconosce verifiche e configurazioni di avvio per Python, Django, Node, React e Java.
 
-### 2. Avvia un task
+### 2. Apri un task
 
-Premi **Nuovo task** e scegli:
+Premi **+** e scrivi cosa va fatto, oppure scegli **Apri senza agente** per lavorare a mano. Scegli il modello, i permessi (modifica i file e chiede per i comandi, chiede sempre, solo piano) e i subagenti, compresi quelli che hai in `~/.claude/agents`.
 
-- **Cosa va fatto?** Il compito, a parole tue.
-- **Chi lavora** e **Modello**: provider e modello.
-- **Permessi:** modifica i file e chiede per i comandi, chiede sempre, oppure solo piano.
-- **Team di subagenti:** quelli che il coordinatore può usare.
+La conversazione sta a destra. Quando l'agente vuole eseguire un comando puoi consentirlo, consentirlo per tutto il turno, oppure negarlo e dire cosa fare invece. **Azioni rapide** prepara le richieste più comuni: test, documentazione, diagrammi, Docker, Kubernetes. Mentre l'agente lavora i file sono in sola lettura.
 
-### 3. Segui e rispondi
+### 3. Scrivi codice
 
-La scheda **Task** mostra la conversazione. Quando l'agente vuole eseguire un comando puoi consentirlo, consentirlo per tutto il turno, oppure negarlo e dire cosa fare invece. Un messaggio inviato mentre lavora aspetta la fine del turno.
+I file stanno a sinistra: doppio clic per aprire, tasto destro per creare, rinominare o eliminare. Clic sul margine per un breakpoint, sulla freccia accanto a un test per avviarlo.
 
-### 4. Rivedi il diff
+| Scorciatoia | Azione |
+| --- | --- |
+| Maiusc due volte | Vai al file |
+| Cmd/Ctrl + Maiusc + F | Cerca nei file |
+| Cmd/Ctrl + B, o clic con Cmd/Ctrl | Vai alla definizione |
+| Alt + Invio | Chiedi all'agente sulle righe selezionate |
+| Maiusc + F10, Maiusc + F9 | Esegui, avvia il debug |
+| F8, F7, Maiusc + F8, F9 | Riga successiva, entra, esci, riprendi |
+| Cmd/Ctrl + K | Commit |
+| Alt + F12 | Terminale |
+| Cmd/Ctrl + Alt + R | Comandi `manage.py` |
+| Cmd/Ctrl + 1, 2, 3, 5 | Progetto, task, agente, debug |
 
-In **Diff** seleziona una riga per commentarla, poi invia i commenti all'agente. Quando la risposta ti convince, premi **Segna risolto**.
+### 4. Esegui e fai debug, anche in Docker
 
-![Un commento sul diff](docs/diff.png)
+Le **configurazioni di avvio** si scelgono e si modificano dal menu in alto. Quelle Python si possono anche seguire col debugger, le altre lanciano qualunque comando.
 
-### 5. Verifica e committa
+L'**interprete** del progetto è in **Impostazioni progetto**: questa macchina, un servizio del file Compose o un'immagine Docker. Una configurazione può usarne uno diverso. Con un container:
 
-**Verifiche** mostra ogni risultato. Se una fallisce, **Passa l'errore all'agente** gli gira l'output. Quando le verifiche passano e non ci sono commenti aperti, ritocca il messaggio e premi **Approva e committa**. Dopo puoi annullare il commit o inviare il branch al remoto.
+- il codice del task viene montato in `/app`, o nella cartella che indichi;
+- partono anche i servizi da cui dipende, come il database;
+- il debugger non richiede modifiche all'immagine: `debugpy` lo porta Banco;
+- anche le verifiche girano lì, tranne i comandi `docker`, `kubectl` e `git` e quelli che iniziano con `host:`;
+- se cambi il Dockerfile, **Avvia tutto** nella finestra Docker ricostruisce le immagini;
+- le porte sono quelle del servizio, quindi ferma il servizio prima di avviarlo in debug.
 
-### Codice e debugger
+![Il debugger fermo in un container](docs/debug.png)
 
-In **Codice e debug** fai clic sul margine o premi F9 per un breakpoint, poi **Avvia debug**. Cmd/Ctrl + clic o F12 va alla definizione, Cmd/Ctrl + S salva. Sotto l'editor trovi i moduli che il file usa e quelli che lo usano.
+Il completamento legge i pacchetti installati su questa macchina, non quelli nel container: per averlo sulle dipendenze serve anche un `.venv` locale.
 
-![Il debugger fermo su un breakpoint](docs/debug.png)
-
-Il debugger è per Python: avvia un comando oppure si collega a `debugpy` in un container. Node e Java si eseguono da terminale e verifiche.
-
-### Docker e terminale
-
-**Esegui** avvia i servizi Docker Compose o un Dockerfile dal worktree del task, con stato, porte e log. **Terminale** apre una shell nella stessa cartella, che resta viva quando chiudi la scheda del browser.
+**Docker** avvia i servizi Compose o il Dockerfile dal worktree del task, con stato, porte, log e terminale. **Kubernetes** mostra pod, deployment e servizi del contesto scelto. Prima di applicare un manifest vedi le differenze, e se il contesto sembra di produzione devi scriverne il nome.
 
 ![I servizi Docker Compose](docs/docker.png)
+
+### 5. Rivedi e committa
+
+**Commit** elenca i file cambiati e li apre con le differenze. Puoi correggerli lì, commentare una riga con il **+** sul margine e inviare i commenti all'agente, o chiedere una revisione a un altro modello. **Torna a prima**, su un messaggio, riporta i file a quel punto.
+
+Il commit si apre quando le verifiche passano e non ci sono commenti aperti. Dopo puoi annullarlo o inviare il branch al remoto.
+
+### Documenti
+
+Markdown e Mermaid si vedono accanto al codice mentre scrivi. **Esporta PDF** usa la stampa del browser.
+
+![Markdown con un diagramma](docs/documents.png)
 
 ## Modelli
 
@@ -109,7 +131,7 @@ docker compose up -d --build
 - **Abbonamento:** esegui `claude setup-token` sul tuo computer e metti il risultato in `CLAUDE_CODE_OAUTH_TOKEN`.
 - **I progetti** si vedono sotto `/projects` e devono essere scrivibili dall'uid 1000.
 - **LM Studio sullo stesso server:** usa `http://host.docker.internal:1234/v1`.
-- **Scheda Esegui:** in questo contenitore non funziona, perché servirebbe il socket di Docker, che equivale a dare i permessi di root. Se ti serve, usa `./banco`.
+- **Docker e interpreti in container:** qui non funzionano, perché servirebbe il socket di Docker, che equivale a dare i permessi di root. Se ti serve, usa `./banco`.
 
 > **Banco dà accesso a una shell. Non esporlo mai direttamente su internet.** La porta ascolta solo in locale: raggiungila con `ssh -L 8765:localhost:8765 server`, una VPN o un proxy HTTPS.
 
@@ -129,7 +151,7 @@ I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usan
 
 ## Stato
 
-La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, un debugger vero e container veri. macOS, modelli reali e immagine Docker vanno ancora provati sul campo.
+La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, un debugger vero e container veri. Kubernetes è stato provato con un `kubectl` simulato. macOS, modelli reali, un cluster vero e l'immagine Docker di Banco vanno ancora provati sul campo.
 
 ## Sviluppo
 

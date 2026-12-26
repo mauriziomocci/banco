@@ -1,3 +1,4 @@
+import { InterpreterSelect, LOCAL } from "./run";
 import { useEffect, useState } from "react";
 import { type Project, type Provider, type System, api } from "./api";
 import { Confirm, Dialog, Field, useAction } from "./ui";
@@ -104,13 +105,14 @@ export function ProjectSettings({ project, onChange, onClose }: { project: Proje
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <p className="muted"><code>{project.path}</code></p>
         <Field label="Branch di partenza"><input id="p-base" required value={data.base_branch} onChange={(e) => set({ base_branch: e.target.value })} /></Field>
-        <Field label="Verifiche, una per riga" hint="Girano nel worktree del task, con il virtualenv del progetto se c'è. Vanno bene anche comandi docker compose.">
+        <Field label="Verifiche, una per riga" hint="Girano nel worktree del task, con il virtualenv del progetto se c'è. Con un interprete in container girano lì dentro, tranne i comandi docker, kubectl e git e quelli che iniziano con host:">
           <textarea id="p-checks" className="mono" rows={5} value={data.checks} onChange={(e) => set({ checks: e.target.value })} /></Field>
         <label className="check"><input type="checkbox" checked={data.auto_checks} onChange={(e) => set({ auto_checks: e.target.checked })} /> Eseguile da sole quando l'agente finisce</label>
         <Field label="Istruzioni per gli agenti" hint="Si aggiungono al CLAUDE.md del progetto."><textarea id="p-notes" rows={3} value={data.instructions} onChange={(e) => set({ instructions: e.target.value })} /></Field>
         <Field label="Preparazione del worktree" hint="Comando eseguito alla creazione di ogni task. $BANCO_PROJECT è la cartella del progetto. .env e node_modules arrivano già da soli."><textarea id="p-setup" className="mono" rows={2} value={data.setup_command} onChange={(e) => set({ setup_command: e.target.value })} /></Field>
-        <Field label="Comando di debug" hint="Quello che scriveresti dopo python."><input id="p-debug" className="mono" value={data.debug_command} onChange={(e) => set({ debug_command: e.target.value })} /></Field>
-        <Field label="Debugger in un container" hint="Per esempio 127.0.0.1:5678, se nel container gira debugpy --listen 0.0.0.0:5678."><input id="p-attach" className="mono" value={data.debug_attach} onChange={(e) => set({ debug_attach: e.target.value })} /></Field>
+        <Field label="Interprete" hint="Esecuzione, debug, test, verifiche e manage.py girano qui. In un container il codice del task viene montato nella cartella indicata sotto."><InterpreterSelect id="p-interpreter" project={project} value={data.interpreter} onChange={(interpreter) => set({ interpreter })} /></Field>
+        {data.interpreter !== LOCAL && <Field label="Python nel container"><input id="p-python" className="mono" value={data.interpreter_python} onChange={(e) => set({ interpreter_python: e.target.value })} /></Field>}
+        <Field label="Debugger già in ascolto" hint="Serve solo per collegarsi a un processo avviato altrove, per esempio 127.0.0.1:5678 dove gira debugpy --listen 0.0.0.0:5678."><input id="p-attach" className="mono" value={data.debug_attach} onChange={(e) => set({ debug_attach: e.target.value })} /></Field>
         <Field label="Cartella del codice nel container"><input id="p-root" className="mono" value={data.debug_remote_root} onChange={(e) => set({ debug_remote_root: e.target.value })} /></Field>
         <div className="row"><button className="primary" disabled={busy}>Salva</button><button type="button" onClick={() => setRemoving(true)}>Togli da Banco</button></div>
       </form>

@@ -13,6 +13,7 @@ from django.db import transaction
 from workbench.errors import WorkbenchError
 from workbench.models import CheckRun, Project, Task
 from workbench.services import git
+from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import hub, in_thread, runtime
 from workbench.services.shell import project_env, stream
 
@@ -62,10 +63,36 @@ def detect(root: str) -> list[str]:
     return found
 
 
-def detect_debug_command(root: str) -> str:
-    if (Path(root) / "manage.py").exists():
-        return "manage.py runserver --noreload 127.0.0.1:8001"
-    return "-m pytest -q"
+def detect_run_configs(root: str) -> list[dict[str, str]]:
+    folder = Path(root)
+    found = []
+
+    def add(name: str, kind: str, command: str) -> None:
+        found.append({"name": name, "type": kind, "command": command, "interpreter": ""})
+
+    if (folder / "manage.py").exists():
+        add("Server Django", "python", "manage.py runserver --noreload 0.0.0.0:8000")
+    if list(folder.glob("*.py")) or (folder / "pyproject.toml").exists():
+        add("Test", "python", "-m pytest -q")
+    if (folder / "package.json").exists():
+        try:
+            scripts = json.loads((folder / "package.json").read_text()).get("scripts", {})
+        except ValueError:
+            scripts = {}
+        for name in ("dev", "start"):
+            if name in scripts:
+                add(f"npm {name}", "shell", f"npm run {name}")
+    if (folder / "pom.xml").exists():
+        maven = "./mvnw" if (folder / "mvnw").exists() else "mvn"
+        spring = "spring-boot" in (folder / "pom.xml").read_text(errors="replace")
+        add("Java", "shell", f"{maven} {'spring-boot:run' if spring else 'compile exec:java'}")
+    elif (folder / "gradlew").exists():
+        add("Java", "shell", "./gradlew run")
+    return found
+
+
+def place_command(task: Task, command: str) -> list[str]:
+    return Interpreter(task).shell(command)
 
 
 def start(task: Task) -> None:
@@ -108,10 +135,11 @@ async def _execute(task: Task, project: Project, run_ids: list[int]) -> None:
     for pk in run_ids:
         started = time.monotonic()
         try:
+            command = await in_thread(place_command)(task, commands[pk])
             code, output = await stream(
-                commands[pk], task.worktree, env, timeout=settings.BANCO_CHECK_TIMEOUT
+                command, task.worktree, env, timeout=settings.BANCO_CHECK_TIMEOUT
             )
-        except OSError as error:
+        except (OSError, WorkbenchError) as error:
             code, output = 126, str(error)
         await save(
             pk,

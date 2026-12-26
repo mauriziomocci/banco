@@ -1,6 +1,7 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { type Approval, type Comment, type DiffFile, type DiffLine, type Message, type Question, type Task, api, useResource } from "./api";
-import { Rich, useAction } from "./ui";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api } from "./api";
+import { FileIcon } from "./icons";
+import { Confirm, Rich, useAction } from "./ui";
 
 export const submitKey = (action: () => void) => (event: KeyboardEvent) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); action(); }
@@ -83,9 +84,9 @@ function Tools({ items }: { items: Message[] }) {
   );
 }
 
-export function Conversation({ task }: { task: Task }) {
+export function Conversation({ task, text, setText, actions }: { task: Task; text: string; setText: (text: string) => void; actions: ReactNode }) {
   const { busy, run } = useAction();
-  const [text, setText] = useState("");
+  const [undoing, setUndoing] = useState<Message | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const groups: Message[][] = [];
   for (const message of task.messages) {
@@ -102,7 +103,8 @@ export function Conversation({ task }: { task: Task }) {
     <div className="talk">
       {groups.map((group) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} /> : (
         <article key={group[0].id} className={group[0].role}>
-          <h3>{group[0].role === "user" ? "Tu" : group[0].author || "Agente"}</h3>
+          <header><h3>{group[0].role === "user" ? "Tu" : group[0].author || "Agente"}</h3>
+            {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>Torna a prima</button>}</header>
           {group[0].role === "user" ? <p className="plain">{group[0].text}</p> : <Rich text={group[0].text} />}
         </article>
       ))}
@@ -113,8 +115,8 @@ export function Conversation({ task }: { task: Task }) {
           {task.queued > 0 && task.status === "working" && `, ${task.queued} in coda`}</p>
       )}
       <div className="composer">
-        <label htmlFor="message"><b>Nuova istruzione</b></label>
-        <textarea id="message" rows={3} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
+        <div className="row"><label htmlFor="message" className="grow"><b>Nuova istruzione</b></label>{actions}</div>
+        <textarea id="message" rows={4} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
           placeholder={working ? "Verrà letta alla fine del turno in corso" : ""} />
         <div className="row">
           <button className="primary" disabled={busy || !text.trim()} onClick={send}>{working ? "Metti in coda" : "Invia"}</button>
@@ -122,6 +124,9 @@ export function Conversation({ task }: { task: Task }) {
         </div>
       </div>
       <div ref={end} />
+      {undoing && <Confirm title="Tornare a prima di questo punto?" action="Ripristina i file" onClose={() => setUndoing(null)}
+        text="I file del task tornano com'erano. La conversazione e i commit restano, e puoi annullare anche questo ripristino."
+        onYes={() => { const { id } = undoing; setUndoing(null); void run(() => api(`tasks/${task.id}/messages/${id}/restore/`, "POST"), "File ripristinati."); }} />}
     </div>
   );
 }
@@ -161,106 +166,87 @@ export function Agents({ task, available }: { task: Task; available: { name: str
   );
 }
 
-// --- diff ---------------------------------------------------------------------------
-const SIGN = { add: "+", del: "−", ctx: " ", hunk: " " };
-type Spot = { path: string; side: "new" | "old"; line: number; text: string };
-
-function Note({ comment, task }: { comment: Comment; task: Task }) {
+// --- notes on lines ------------------------------------------------------------------
+export function Note({ comment, task }: { comment: Comment; task: Task }) {
   const { busy, run } = useAction();
   const url = `tasks/${task.id}/comments/${comment.id}/`;
   return (
     <div className="note">
-      <p className="plain">{comment.body}</p>
-      <div className="row">
-        <span>{comment.state === "draft" ? "Da inviare" : "Inviato"}</span>
-        <button disabled={busy} onClick={() => run(() => api(url, comment.state === "draft" ? "DELETE" : "PATCH"))}>
-          {comment.state === "draft" ? "Elimina" : "Segna risolto"}
-        </button>
-      </div>
+      <p className="plain">{comment.author && <b>{comment.author}: </b>}{comment.body}</p>
+      <div className="row"><span className="grow">{comment.state === "draft" ? "Da inviare" : "Inviato all'agente"}</span>
+        <button className="link" disabled={busy} onClick={() => run(() => api(url, comment.state === "draft" ? "DELETE" : "PATCH"))}>
+          {comment.state === "draft" ? "Elimina" : "Segna risolto"}</button></div>
     </div>
   );
 }
 
-function Draft({ task, spot, onClose }: { task: Task; spot: Spot; onClose: () => void }) {
+export function Draft({ task, path, line, text, onClose }: { task: Task; path: string; line: number; text: string; onClose: () => void }) {
   const { busy, run } = useAction();
   const [body, setBody] = useState("");
   const save = async () => {
-    const data = { path: spot.path, line: spot.line, side: spot.side, line_text: spot.text, body };
-    if (body.trim() && await run(() => api(`tasks/${task.id}/comments/`, "POST", data))) onClose();
+    if (body.trim() && await run(() => api(`tasks/${task.id}/comments/`, "POST", { path, line, side: "new", line_text: text, body }))) onClose();
   };
   return (
-    <div className="note draft">
-      <textarea autoFocus rows={2} aria-label="Commento sulla riga" placeholder="Cosa va cambiato qui?" value={body}
-        onChange={(e) => setBody(e.target.value)} onKeyDown={submitKey(save)} />
-      <div className="row">
-        <button className="primary" disabled={busy || !body.trim()} onClick={save}>Aggiungi commento</button>
-        <button onClick={onClose}>Annulla</button>
-      </div>
+    <div className="note">
+      <textarea autoFocus rows={2} aria-label="Commento sulla riga" placeholder="Cosa va cambiato qui?" value={body} onChange={(e) => setBody(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Escape") onClose(); submitKey(save)(e); }} />
+      <div className="row"><button className="primary" disabled={busy || !body.trim()} onClick={save}>Aggiungi commento</button><button onClick={onClose}>Annulla</button></div>
     </div>
   );
 }
 
-function FileDiff({ file, task, spot, setSpot, onOpen }: {
-  file: DiffFile; task: Task; spot: Spot | null; setSpot: (spot: Spot | null) => void;
-  onOpen: (path: string, line: number) => void;
-}) {
-  const comments = task.comments.filter((c) => c.path === file.path && c.state !== "resolved");
-  const placed = new Set<number>();
-  const at = (line: DiffLine) => {
-    const side = line.kind === "del" ? "old" : "new";
-    const found = comments.filter((c) => c.side === side && c.line === (side === "old" ? line.old : line.new) && c.line_text === line.text);
-    found.forEach((c) => placed.add(c.id));
-    return found;
-  };
-  const first = file.lines.find((line) => line.kind === "add")?.new ?? 1;
-  const rows = file.lines.map((line, index) => {
-    if (line.kind === "hunk") return <div key={index} className="hunk">{line.text || "⋯"}</div>;
-    const side = line.kind === "del" ? "old" as const : "new" as const;
-    const number = (side === "old" ? line.old : line.new)!;
-    const active = spot?.path === file.path && spot.side === side && spot.line === number;
-    return (
-      <div key={index}>
-        <button className={`line ${line.kind}`} onClick={() => setSpot({ path: file.path, side, line: number, text: line.text })}>
-          <i>{line.old}</i><i>{line.new}</i><i>{SIGN[line.kind]}</i><span>{line.text || " "}</span>
-        </button>
-        {at(line).map((comment) => <Note key={comment.id} comment={comment} task={task} />)}
-        {active && <Draft task={task} spot={spot} onClose={() => setSpot(null)} />}
-      </div>
-    );
-  });
-  const moved = comments.filter((comment) => !placed.has(comment.id));
-  return (
-    <details className="file" open={file.lines.length < 800}>
-      <summary><b>{file.old_path !== file.path && `${file.old_path} → `}{file.path}</b>
-        <span>+{file.added} −{file.removed}</span></summary>
-      {file.status !== "deleted" && !file.binary && <button className="link" onClick={() => onOpen(file.path, first)}>Apri nell'editor</button>}
-      {moved.map((comment) => (
-        <div key={comment.id}><p className="hunk">Commento su una riga che è cambiata: {comment.line_text.trim()}</p><Note comment={comment} task={task} /></div>
-      ))}
-      {file.binary ? <p className="hunk">File binario</p> : <div className="lines"><div>{rows}</div></div>}
-      {file.truncated && <p className="hunk">Diff troppo lungo: apri il file per vedere il resto.</p>}
-    </details>
-  );
-}
+// --- commit window -------------------------------------------------------------------------
+const CHECK_TEXT: Record<string, string> = {
+  none: "Nessuna verifica configurata", missing: "Verifiche da eseguire", running: "Verifiche in corso", stale: "Verifiche da rieseguire", passed: "Tutte le verifiche superate",
+};
+export const checkText = ({ state, failed }: Task["gate"]["checks"]) => CHECK_TEXT[state] ?? (failed === 1 ? "1 verifica fallita" : `${failed} verifiche fallite`);
 
-export function Diff({ task, onOpen }: { task: Task; onOpen: (path: string, line: number) => void }) {
-  const { data: files, error, reload } = useResource<DiffFile[]>(`tasks/${task.id}/diff/`, () => false);
+export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
+  task: Task; files: DiffFile[]; providers: Provider[]; unsaved: boolean; onOpen: (path: string) => void; onChecks: () => void;
+}) {
   const { busy, run } = useAction();
-  const [spot, setSpot] = useState<Spot | null>(null);
-  useEffect(() => { void reload(); }, [task.gate.tree, reload]);
-  if (error) return <pre className="bad">{error}</pre>;
-  if (!files) return <p>Carico il diff…</p>;
-  if (!files.length) return <p>Ancora nessuna modifica. Il diff compare qui appena un file cambia.</p>;
+  const { gate } = task;
+  const [message, setMessage] = useState(task.commit_message);
+  const [reviewer, setReviewer] = useState(0);
+  useEffect(() => { setMessage(task.commit_message); }, [task.commit_message]);
+  const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
+  const working = task.status === "working" || task.status === "queued";
   const drafts = task.comments.filter((c) => c.state === "draft").length;
+  const others = providers.filter((p) => p.id !== task.provider);
+  const chosen = reviewer || others[0]?.id || task.provider;
   return (
-    <div className="stack">
-      <p className="muted">Seleziona una riga per commentarla. Blu: aggiunta. Arancio: rimossa.</p>
-      {drafts > 0 && (
-        <button className="primary sticky" disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/comments/send/`, "POST"))}>
-          Invia {drafts === 1 ? "1 commento" : `${drafts} commenti`} all'agente
-        </button>
-      )}
-      {files.map((file) => <FileDiff key={file.path} {...{ file, task, spot, setSpot, onOpen }} />)}
+    <div className="window-body commit">
+      <ul className="changes">
+        {files.map((file) => {
+          const notes = task.comments.filter((c) => c.path === file.path && c.state !== "resolved").length;
+          return (
+            <li key={file.path}><button onClick={() => onOpen(file.path)} title={file.path}>
+              <FileIcon path={file.path} /><span className={`name ${file.status}`}>{file.path.split("/").pop()}</span>
+              <span className="where">{file.path.split("/").slice(0, -1).join("/")}</span>
+              {notes > 0 && <span className="badge">{notes}</span>}<span className="count">+{file.added} −{file.removed}</span></button></li>
+          );
+        })}
+        {!files.length && <li className="empty">Nessuna modifica</li>}
+      </ul>
+      {drafts > 0 && <button className="primary" disabled={busy} onClick={() => call("comments/send")}>Invia {drafts === 1 ? "1 commento" : `${drafts} commenti`} all'agente</button>}
+      {gate.changed && <div className="row review">
+        <select id="reviewer" aria-label="Chi rivede" value={chosen} onChange={(e) => setReviewer(Number(e.target.value))}>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <button disabled={busy || working || task.reviewing} onClick={() => call("review", { provider: chosen })}>{task.reviewing ? "Revisione in corso…" : "Fai rivedere"}</button>
+      </div>}
+      {gate.changed ? <>
+        <textarea id="commit" className="mono" rows={5} aria-label="Messaggio di commit" placeholder="Messaggio di commit" value={message} onChange={(e) => setMessage(e.target.value)} />
+        <ul className="gates">
+          <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{working ? "L'agente sta lavorando" : checkText(gate.checks)}</button></li>
+          <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? "1 commento aperto" : `${gate.open_comments} commenti aperti` : "Nessun commento aperto"}</li>
+          {unsaved && <li className="warn">Salvataggio in corso</li>}
+        </ul>
+        <button className="primary" disabled={busy || unsaved || !gate.ready || !message.trim()} onClick={() => call("commit", { message, tree: gate.tree }, "Commit creato.")}>Commit</button>
+      </> : <p className="empty">{gate.committed ? <>Commit eseguito su <code>{task.branch}</code></> : "Il commit si apre quando c'è una modifica."}</p>}
+      <div className="row">
+        {gate.can_push && <button className="primary" disabled={busy} onClick={() => call("push", undefined, "Branch inviato al remoto.")}>Push</button>}
+        {gate.can_undo && <button disabled={busy} onClick={() => call("uncommit", undefined, "Commit annullato, modifiche conservate.")}>Annulla commit</button>}
+        {task.request_url && <a href={task.request_url} target="_blank" rel="noreferrer">Apri la richiesta di merge</a>}
+      </div>
     </div>
   );
 }
