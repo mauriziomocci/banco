@@ -7,6 +7,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.request import urlopen
@@ -27,6 +28,18 @@ if sys.argv[1] == "migrate":
 if sys.argv[1] == "check":
     (home / "checking").touch()
     time.sleep(60 if "slow" in version else 0)
+    if "locked" in version:
+        pathlib.Path(".git/index.lock").touch()
+    if "logged" in version:
+        # What a version that dies while writing leaves next to the data: a valid log.
+        log = home / "banco.sqlite3-wal"
+        connection = sqlite3.connect(home / "banco.sqlite3")
+        connection.execute("pragma journal_mode=wal")
+        connection.execute("insert into seen values ('unfinished')")
+        connection.commit()
+        content = log.read_bytes()
+        connection.close()
+        log.write_bytes(content)
     sys.exit("check failed" if "broken" in version else 0)
 """
 DAPHNE = """\
@@ -171,8 +184,8 @@ def test_nothing_new_leaves_the_server_alone(installed: Installation) -> None:
 
 @pytest.mark.parametrize(
     ("version", "requirements"),
-    [("two", "no-such-package-of-banco==1\n"), ("broken", ""), ("mute", "")],
-    ids=["dependencies", "check", "start"],
+    [("two", "no-such-package-of-banco==1\n"), ("broken", ""), ("mute", ""), ("logged broken", "")],
+    ids=["dependencies", "check", "start", "log"],
 )
 def test_a_failure_brings_the_old_version_back(
     installed: Installation, version: str, requirements: str
@@ -181,23 +194,53 @@ def test_a_failure_brings_the_old_version_back(
     marker = installed.root / ".venv" / "of-the-old-version"
     marker.touch()
     installed.publish(version, requirements)
+    started = time.monotonic()
     result = installed.banco("update", str(installed.bundle))
+    # A server that dies at once is not waited for as one that is slow to answer.
+    assert time.monotonic() - started < 12
     assert result.returncode != 0 and "versione precedente" in result.stderr
     assert (installed.head, installed.answer) == (old, "one")
     assert installed.migrated == {"one"}
     assert marker.exists() and not (installed.root / ".venv.old").exists()
 
 
-def test_an_interruption_brings_the_old_version_back(installed: Installation) -> None:
+def test_a_way_back_that_fails_says_so_and_keeps_the_data(installed: Installation) -> None:
+    old = installed.head
+    new = installed.publish("locked broken")
+    result = installed.banco("update", str(installed.bundle))
+    assert result.returncode != 0 and f"git reset --hard {old}" in result.stderr
+    assert "già riavviata" not in result.stderr
+    assert installed.head == new
+    with sqlite3.connect(installed.home / "before-update.sqlite3") as backup:
+        assert backup.execute("select version from seen").fetchall() == [("one",)]
+    assert (installed.root / ".venv.old").is_dir()
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["once", "again"])
+@pytest.mark.parametrize("name", ["SIGHUP", "SIGINT", "SIGTERM"])
+def test_an_interruption_brings_the_old_version_back(
+    installed: Installation, name: str, again: bool
+) -> None:
+    """Who thinks it is stuck presses Ctrl+C twice: the second must not stop the way back."""
     old = installed.head
     installed.publish("slow")
     command = [str(installed.root / "banco"), "update", str(installed.bundle)]
-    update = subprocess.Popen(command, env=installed.env, start_new_session=True)
+    update = subprocess.Popen(
+        command,
+        env=installed.env,
+        start_new_session=True,
+        # As in a terminal: tests running in the background would pass on a deaf SIGINT.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+    )
     wait_for((installed.home / "checking").exists)
-    os.killpg(update.pid, signal.SIGTERM)
+    os.killpg(update.pid, signal.Signals[name])
+    while again and (installed.root / ".venv.old").exists() and update.poll() is None:
+        os.killpg(update.pid, signal.Signals[name])
+        time.sleep(0.01)
     assert update.wait(30) != 0
     assert (installed.head, installed.answer) == (old, "one")
     assert installed.migrated == {"one"}
+    assert not (installed.root / ".venv.old").exists()
 
 
 @pytest.mark.parametrize(
@@ -207,6 +250,7 @@ def test_an_interruption_brings_the_old_version_back(installed: Installation) ->
         ("branch", "branch main"),
         ("diverged", "commit che la nuova versione non ha"),
         ("file", "missing.bundle"),
+        ("remote", "non riesco a leggere la nuova versione"),
     ],
 )
 def test_what_cannot_be_updated_is_refused_before_stopping(
@@ -220,10 +264,10 @@ def test_what_cannot_be_updated_is_refused_before_stopping(
         run(installed.root, "git", "switch", "-qc", "work")
     elif problem == "diverged":
         run(installed.root, "git", "commit", "-q", "--allow-empty", "-m", "mine")
-    else:
+    elif problem == "file":
         source = "missing.bundle"
     head, before = installed.head, installed.pid
-    result = installed.banco("update", source)
+    result = installed.banco("update", *([source] if problem != "remote" else []))
     assert result.returncode != 0 and message in result.stderr
     assert (installed.head, installed.pid, installed.answer) == (head, before, "one")
     if problem == "changes":
@@ -237,6 +281,7 @@ def test_nobody_starts_banco_in_the_middle(installed: Installation) -> None:
     lock.write_text(str(os.getpid()))
     result = installed.banco("serve")
     assert result.returncode != 0 and "aggiornando" in result.stderr
+    assert "già aggiornando" in installed.banco("update").stderr
     gone = subprocess.Popen(["true"])
     gone.wait()
     lock.write_text(str(gone.pid))  # left by an update that was killed

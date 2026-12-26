@@ -52,16 +52,30 @@ updating() {
   [ "$other" != "${BANCO_UPDATING:-}" ] && kill -0 "$other" 2>/dev/null
 }
 
-# Any way out of the update before its end comes here.
+# Any way out of the update before its end comes here. Nothing stops the way back: not a second
+# Ctrl+C, not a step that fails.
 revert() {
-  trap - EXIT HUP INT TERM
+  trap - EXIT
+  trap '' HUP INT TERM
+  set +e
   if [ -n "$saved" ]; then
     (stop) >/dev/null 2>&1 || true
-    git reset -q --hard "$old"
+    # Git listens to the signals on its own, even when they are ignored here.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      if git reset -q --hard "$old" 2>/dev/null; then break; fi
+      sleep 0.3
+    done
+    if ! git diff --quiet "$old"; then
+      echo "banco: non aggiornato, e non riesco a rimettere la versione precedente." >&2
+      echo "Esegui: git reset --hard $old. Qui restano .venv.old e i dati di prima, in $backup" >&2
+      rm -f "$lock"
+      exit 1
+    fi
     if [ -d .venv.old ]; then rm -rf .venv; mv .venv.old .venv; fi
     if [ -f "$backup" ]; then rm -f "$data-wal" "$data-shm"; mv "$backup" "$data"; fi
   fi
-  if ./banco serve; then echo "banco: non aggiornato. Resta la versione precedente, già riavviata." >&2
+  # The server must not inherit deaf ears.
+  if (trap - HUP INT TERM; exec ./banco serve); then echo "banco: non aggiornato. Resta la versione precedente, già riavviata." >&2
   else echo "banco: non aggiornato. Resta la versione precedente: avviala con ./banco" >&2; fi
   rm -rf .venv.old "$backup" "$lock"
   exit 1
