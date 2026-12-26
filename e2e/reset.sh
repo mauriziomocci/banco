@@ -19,6 +19,8 @@ git add -A && git commit -qm "chore: start"
 # The python3 of the machine may be too old for Django: use the one of Banco, and keep the result.
 venv=${E2E_VENV:-/tmp/banco-e2e-venv}
 if [ ! -x "$venv/bin/ruff" ]; then
+  # Never empty a folder that somebody else chose.
+  [ -z "${E2E_VENV:-}" ] || { echo "E2E_VENV has no ruff: install django, pytest, pytest-django and ruff there" >&2; exit 1; }
   "$here/../.venv/bin/python" -m venv --clear "$venv"
   "$venv/bin/python" -m pip -q install "django>=5" pytest pytest-django ruff
 fi

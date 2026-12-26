@@ -110,6 +110,8 @@ I file stanno a sinistra: doppio clic per aprire, tasto destro per creare, rinom
 | Cmd/Ctrl + Alt + R | Comandi `manage.py` |
 | Cmd/Ctrl + 1, 2, 3, 4, 5 | Progetto, task, agente, Spec Kit, debug |
 
+Banco mostra le scorciatoie come sono sulla tua tastiera. Nel terminale, fuori dal Mac, Ctrl con una lettera resta alla shell: Ctrl + K lì taglia la riga.
+
 Tutto si raggiunge anche dai menu in alto, con la scorciatoia accanto. **Aiuto** le elenca.
 
 Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo.

@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { keys as shown } from "./keys";
 
 export type MenuItem = { label: string; keys?: string; run: () => void; off?: boolean; on?: boolean } | "-";
 export type Menu = { title: string; items: MenuItem[] };
@@ -39,7 +40,7 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
         <div key={menu.title}>
           <button data-menu={index} aria-haspopup="menu" aria-expanded={open === index} onClick={() => setOpen(open === index ? -1 : index)} onPointerEnter={() => { if (open >= 0) setOpen(index); }}>{menu.title}</button>
           {open === index && <div className="menu" role="menu">{menu.items.map((item, row) => item === "-" ? <hr key={row} /> : (
-            <button key={row} role="menuitem" disabled={item.off} onClick={() => { setOpen(-1); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{item.keys}</kbd>}</button>))}</div>}
+            <button key={row} role="menuitem" disabled={item.off} onClick={() => { setOpen(-1); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{shown(item.keys)}</kbd>}</button>))}</div>}
         </div>))}
     </nav>
   );

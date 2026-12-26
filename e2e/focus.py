@@ -8,7 +8,7 @@ def check(name, ok):
     if not ok: failed.append(name)
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1600,'height':1000})
-    p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','maurizio'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
+    p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','tester'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); p.locator('.hints').wait_for()
     names=['manage.py','Dockerfile']; before={n:Path(SAMPLE,n).read_text() for n in names}
     for n in names: p.locator('.tree [role=treeitem]',has_text=n).first.dblclick(); p.locator('.cm-content').last.wait_for(); p.wait_for_timeout(300)
@@ -27,6 +27,14 @@ with sync_playwright() as pw:
     expect(wrong).to_have_count(1,timeout=15000); Path(SAMPLE,'desk.py').write_text('def refund() -> int:\n    return 2\n'); back()
     try: expect(wrong).to_have_count(0,timeout=12000); check('a problem fixed elsewhere goes away', True)
     except AssertionError: check('a problem fixed elsewhere goes away', False)
+    # A file behind another one does not ask again at every change: it does when it comes back.
+    asked=[]; p.on('request',lambda r: asked.append(r.post_data_json.get('path')) if '/inspect/' in r.url else None)
+    quick(); p.locator('#quick').fill('desk.py'); p.locator('.quick button',has_text='desk.py').wait_for(); p.keyboard.press('Enter'); p.wait_for_timeout(2500); asked.clear()
+    Path(SAMPLE,'desk.py').write_text('def sell() -> int:\n    return 1\n'); back(); p.wait_for_timeout(2500)
+    check('only the file on screen asks for its problems', set(asked)=={'desk.py'})
+    p.locator('.file-tabs [role=tab]',has_text='caller.py').click()
+    try: expect(p.locator('.cm-content:visible .cm-lintRange-error')).to_have_count(1,timeout=12000); check('a file that comes back looks again', True)
+    except AssertionError: check('a file that comes back looks again', False)
     # The same key on the tab of a file and on the one of a terminal.
     tabs=p.locator('.file-tabs [role=tab][aria-selected=false]'); tabs.first.focus(); p.keyboard.press('Enter'); p.wait_for_timeout(1500)
     for n in names: check(f'{n} is as it was', Path(SAMPLE,n).read_text()==before[n])
@@ -43,5 +51,7 @@ with sync_playwright() as pw:
     p.fill('#message','da non perdere'); p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','anche questo'); p.wait_for_timeout(200); p.reload(); p.locator('#message').wait_for()
     check('an unsent message survives', p.input_value('#message')=='da non perdere')
     p.click('[aria-label="Nuovo task"]'); check('an unsent task too', p.input_value('#prompt')=='anche questo')
+    # Once the task exists, its request is not a draft any more.
+    p.click('dialog .primary'); expect(p.locator('dialog')).to_have_count(0,timeout=20000); p.click('[aria-label="Nuovo task"]'); check('a created task leaves no draft', p.input_value('#prompt')=='')
     b.close()
 print('failed:',failed)

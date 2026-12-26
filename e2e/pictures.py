@@ -1,4 +1,4 @@
-"""Takes every window and dialog in both themes and at every width, and measures them.
+"""Takes and measures every window and dialog in both themes, and the editor at every width.
 
 AXE is the path of axe.min.js (npm pack axe-core). Pictures and measures.json go to the current folder.
 """

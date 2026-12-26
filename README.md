@@ -112,6 +112,8 @@ Files are on the left: double click to open, right click to create, rename or de
 | Cmd/Ctrl + Alt + R | `manage.py` commands |
 | Cmd/Ctrl + 1, 2, 3, 4, 5 | Project, tasks, agent, Spec Kit, debug |
 
+Banco shows the shortcuts as your keyboard has them. In the terminal, outside the Mac, Ctrl with a letter belongs to the shell: Ctrl + K cuts the line there.
+
 Everything is also in the menus at the top, with its shortcut. **Aiuto** (Help) lists them.
 
 Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next.
