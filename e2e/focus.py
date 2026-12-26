@@ -9,7 +9,12 @@ def check(name, ok):
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1600,'height':1000})
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','tester'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
-    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.hints').wait_for()
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click()
+    # The folder may hold anything: nothing is added before a yes.
+    projects=lambda: p.evaluate("async () => (await (await fetch('/api/projects/')).json()).length")
+    yes=p.locator('text=Mi fido, aggiungi'); yes.wait_for(timeout=5000); check('the question of trust names the folder', SAMPLE in p.locator('dialog').inner_text()); check('nothing is added before the answer', projects()==0)
+    p.locator('dialog header button').click(); p.wait_for_timeout(500); check('closing the question adds nothing', projects()==0)
+    p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); yes.click(); p.locator('.hints').wait_for(); check('a yes adds the project', projects()==1)
     names=['manage.py','Dockerfile']; before={n:Path(SAMPLE,n).read_text() for n in names}
     for n in names: p.locator('.tree [role=treeitem]',has_text=n).first.dblclick(); p.locator('.cm-content').last.wait_for(); p.wait_for_timeout(300)
     active=lambda: p.evaluate("document.activeElement.id || document.activeElement.getAttribute('aria-label') || document.activeElement.className")

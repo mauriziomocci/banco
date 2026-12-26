@@ -86,7 +86,7 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
   const add = (path: string) => void run(async () => onDone((await api<Project>("projects/", "POST", { path })).id), "Progetto aggiunto.");
   const found = listing?.folders.filter((item) => item.name.toLowerCase().includes(filter.trim().toLowerCase())) ?? [];
   const parts = listing?.path.split("/").filter(Boolean) ?? [];
-  if (asked) return <Confirm title="Ti fidi di questo progetto?" text={`Banco esegue gli strumenti che trova in ${asked}: il suo Python, le verifiche, i comandi di avvio. Se non sai chi l'ha scritto, controllalo prima fuori da Banco.`} action="Mi fido, aggiungi" onYes={() => add(asked)} onClose={() => setAsked("")} />;
+  if (asked) return <Confirm title="Ti fidi di questo progetto?" text={`Banco esegue gli strumenti che trova in ${asked}: il suo Python, le verifiche, i comandi di avvio. Se non sai chi l'ha scritto, controllalo prima fuori da Banco.`} action="Mi fido, aggiungi" onYes={() => { setAsked(""); add(asked); }} onClose={() => setAsked("")} />;
   return (
     <Dialog title="Aggiungi progetto" onClose={onClose}>
       <div className="row"><p className="muted grow">Apri le cartelle fino al tuo repository git e premi Aggiungi.</p>
