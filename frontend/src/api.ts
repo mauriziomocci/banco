@@ -14,7 +14,7 @@ export type Project = {
   debug_attach: string; debug_remote_root: string;
 };
 export type AgentSpec = { name: string; description: string; source: "banco" | "user" | "project" };
-export type TaskItem = { id: number; project: number; title: string; state: string; in_place: boolean };
+export type TaskItem = { id: number; project: number; title: string; state: string; in_place: boolean; lead: number | null; parent: number | null; archived: boolean };
 /** The connection every Banco starts with, under the name of its first version too: nobody typed it. */
 const FIRST = /^(Claude subscription|Abbonamento Claude)$/;
 export const nameOf = (item: Pick<Provider, "name">) => FIRST.test(item.name) ? t("Claude subscription") : item.name;

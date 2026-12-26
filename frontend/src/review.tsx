@@ -49,7 +49,7 @@ function Questions({ approval, decide }: { approval: Approval; decide: (body: ob
   );
 }
 
-function Request({ approval }: { approval: Approval }) {
+export function Request({ approval }: { approval: Approval }) {
   const { busy, run } = useAction();
   const [reason, setReason] = useState("");
   const { payload, tool } = approval;

@@ -5,7 +5,8 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Icon } from "./icons";
-import { type Commands, Ide, MODES, TaskList } from "./ide";
+import { type Commands, Ide, MODES } from "./ide";
+import { TaskTree } from "./tree";
 import { submitKey } from "./review";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
@@ -109,8 +110,8 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
   );
 }
 
-function NewTask({ project, providers, agents, onClose, onDone }: {
-  project: Project; providers: Provider[]; agents: AgentSpec[]; onClose: () => void; onDone: (id: number) => void;
+function NewTask({ project, origin, providers, agents, onClose, onDone }: {
+  project: Project; origin: TaskItem | null; providers: Provider[]; agents: AgentSpec[]; onClose: () => void; onDone: (id: number) => void;
 }) {
   const { busy, run } = useAction();
   const draft = `banco-new-task-${project.id}`;
@@ -122,13 +123,14 @@ function NewTask({ project, providers, agents, onClose, onDone }: {
   const [planning, setPlanning] = useState(false);
   const chosen = providers.find((item) => item.id === provider);
   const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => {
-    const { id } = await api<{ id: number }>("tasks/", "POST", { project: project.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" });
+    const { id } = await api<{ id: number }>("tasks/", "POST", { project: project.id, parent: origin?.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" });
     if (withAgent) localStorage.removeItem(draft);
     onDone(id);
   });
   return (
     <Dialog title={t("New task in {0}", project.name)} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
+        {origin && <p className="muted">{t("It comes from “{0}” and stays under it. It starts from the main branch, with a conversation of its own.", origin.title)}</p>}
         <Field label={t("What needs to be done?")}><textarea id="prompt" autoFocus required rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={submitKey(() => void create())} /></Field>
         <div className="cols">
           <Field label={t("Who does the work")}><select id="provider" value={provider} onChange={(e) => { setProvider(Number(e.target.value)); setModel(""); }}>{providers.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}</select></Field>
@@ -157,6 +159,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const [projectId, setProjectId] = useState<number | null>(() => Number(localStorage.getItem("banco-project")) || null);
   const [taskId, setTaskId] = useState<number | null>(() => Number(location.hash.match(/^#task-(\d+)$/)?.[1] ?? localStorage.getItem("banco-task")) || null);
   const [dialog, setDialog] = useState<"task" | "project" | "settings" | "providers" | null>(null);
+  const [origin, setOrigin] = useState<TaskItem | null>(null);
 
   useEffect(() => connect(setOnline), []);
   useEffect(() => { if (notice.text && !notice.bad) { const timer = setTimeout(() => setNotice({ text: "", bad: false }), 4000); return () => clearTimeout(timer); } }, [notice]);
@@ -194,6 +197,10 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   };
   const choose = (id: number) => { setProjectId(id); localStorage.setItem("banco-project", String(id)); void openFolder(id); };
   const close = () => setDialog(null);
+  // A task from another one is made in the project of that one.
+  const startTask = (from?: TaskItem) => { setOrigin(from ?? null); if (from) pick(from.id); setDialog("task"); };
+  const held = useRef(false);
+  const tree = <TaskTree held={held} projects={list} tasks={tasks.data ?? []} current={selected?.id ?? null} onPick={pick} onNew={startTask} />;
 
   const picker = (
     <select id="project" aria-label={t("Project")} value={project?.id ?? ""} onChange={(e) => e.target.value === "add" ? setDialog("project") : choose(Number(e.target.value))}>
@@ -210,14 +217,14 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   return (
     <Notice.Provider value={notify}>
       {selected && project && providers.data
-        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine}
-          onPick={pick} onNew={() => setDialog("task")} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
+        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine} tree={tree} waiting={waiting}
+          onPick={pick} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu(null)}</header>{banner}
           <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
             ? <><h1>{t("Choose your first repository")}</h1><p>{t("It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.")}</p><button className="primary" onClick={() => setDialog("project")}>{t("Add project")}</button></>
-            : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><TaskList tasks={mine} current={null} onPick={pick} onNew={() => setDialog("task")} /></>}</main></div>}
+            : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p>{tree}</>}</main></div>}
       {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
-      {dialog === "task" && project && providers.data && <NewTask project={project} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
+      {dialog === "task" && project && providers.data && <NewTask project={project} origin={origin} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
       {dialog === "settings" && project && <ProjectSettings project={project} onClose={close} onChange={() => void projects.reload()} />}
       {dialog === "providers" && providers.data && <Providers providers={providers.data} system={system.data} onClose={close} onChange={() => void providers.reload()} />}
     </Notice.Provider>

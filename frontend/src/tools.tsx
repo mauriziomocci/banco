@@ -3,7 +3,7 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
 import { FileIcon, Icon, type IconName } from "./icons";
-import { Dialog, useAction } from "./ui";
+import { Dialog, useAction, moveInTree } from "./ui";
 
 // --- project files --------------------------------------------------------------------
 type Node = { name: string; path: string; children: Node[] | null };
@@ -60,9 +60,9 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
     window.addEventListener("blur", close);
     return () => { window.removeEventListener("click", close); window.removeEventListener("blur", close); };
   }, [menu]);
-  const rows: { node: Node; depth: number }[] = [];
+  const rows: { node: Node; depth: number; open?: boolean }[] = [];
   const walk = (nodes: Node[], depth: number) => nodes.forEach((node) => {
-    rows.push({ node, depth });
+    rows.push({ node, depth, open: node.children ? open.has(node.path) : undefined });
     if (node.children && open.has(node.path)) walk(node.children, depth + 1);
   });
   walk(tree, 0);
@@ -71,18 +71,10 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
   const activate = (node: Node) => node.children ? toggle(node.path) : onOpen(node.path);
   const parentOf = (path: string) => { const node = rows.find((row) => row.node.path === path)?.node; return node?.children ? `${path}/` : path.includes("/") ? `${path.slice(0, path.lastIndexOf("/"))}/` : ""; };
   const key = (event: React.KeyboardEvent) => {
-    const index = rows.findIndex((row) => row.node.path === selected);
-    const node = rows[index]?.node;
-    const actions: Record<string, () => void> = {
-      ArrowDown: () => setSelected(rows[Math.min(index + 1, rows.length - 1)]?.node.path ?? ""),
-      ArrowUp: () => setSelected(rows[Math.max(index - 1, 0)]?.node.path ?? ""),
-      ArrowRight: () => node?.children && toggle(node.path, true),
-      ArrowLeft: () => node?.children && open.has(node.path) ? toggle(node.path, false) : selected.includes("/") && setSelected(selected.slice(0, selected.lastIndexOf("/"))),
-      Enter: () => node && activate(node), F4: () => node && activate(node),
-      F6: () => event.shiftKey && node && !node.children && onAction("rename", node.path),
-      Delete: () => node && !node.children && onAction("delete", node.path),
-    };
-    if (actions[event.key]) { event.preventDefault(); actions[event.key](); }
+    const row = rows.find((item) => item.node.path === selected);
+    const file = row && !row.node.children ? row.node.path : "";
+    if (file && (event.key === "Delete" || event.key === "F6" && event.shiftKey)) { event.preventDefault(); onAction(event.key === "Delete" ? "delete" : "rename", file); return; }
+    moveInTree(event, rows, row, { select: ({ node }) => setSelected(node.path), toggle: ({ node }) => toggle(node.path), activate: ({ node }) => activate(node) });
   };
   return (
     <>

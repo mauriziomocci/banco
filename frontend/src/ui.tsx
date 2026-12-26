@@ -1,6 +1,6 @@
 import { type Language, LANGUAGES, choose, language, t } from "./i18n";
 import { Icon } from "./icons";
-import { useCallback, type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 
 export const Notice = createContext<(text: string, bad?: boolean) => void>(() => {});
 
@@ -135,4 +135,16 @@ export function useStored<T>(key: string, initial: T) {
     setValue(latest.current);
   }, [key]);
   return [value, store] as const;
+}
+
+/** The arrows and Enter in a tree, given the rows in sight. */
+export function moveInTree<R extends { depth: number; open?: boolean }>(event: KeyboardEvent, rows: R[], row: R | undefined, act: { select: (row: R) => void; toggle: (row: R) => void; activate: (row: R) => void }) {
+  const index = row ? rows.indexOf(row) : -1;
+  const above = row && rows.slice(0, index).findLast((item) => item.depth < row.depth);
+  const next: Record<string, R | undefined> = { ArrowDown: rows[Math.min(index + 1, rows.length - 1)], ArrowUp: rows[Math.max(index - 1, 0)], Home: rows[0], End: rows[rows.length - 1], ArrowLeft: row?.open ? undefined : above };
+  if (event.key === "Enter" || event.key === "F4") { if (row) act.activate(row); }
+  else if (row && (event.key === "ArrowRight" ? row.open === false : event.key === "ArrowLeft" && row.open)) act.toggle(row);
+  else if (event.key in next) { const target = next[event.key]; if (target) act.select(target); }
+  else if (event.key !== "ArrowRight") return;
+  event.preventDefault();
 }
