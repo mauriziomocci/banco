@@ -5,6 +5,7 @@ import json
 import pytest
 
 from workbench.models import Provider, Task
+from workbench.services import vault
 from workbench.services.engines import claude
 from workbench.services.sessions import manager
 
@@ -30,9 +31,12 @@ def starts(log) -> list[list[str]]:
 
 
 def test_claude_says_its_versions_and_levels(api, subscription) -> None:
-    """They come from the CLI in use: written here they would be false at its next release."""
+    """They come from the CLI in use: written here they would be false at its next release.
+
+    The first is nobody's choice: the settings of Claude Code may name a model, so it has no name.
+    """
     assert models(api, subscription).json() == [
-        {"id": "", "name": "Opus 5.6", "efforts": LEVELS},
+        {"id": "", "name": "", "efforts": LEVELS},
         {"id": "opus", "name": "Opus 5.6", "efforts": LEVELS},
         {"id": "old", "name": "Haiku 4.5", "efforts": []},
         {"id": "odd", "name": "Something else", "efforts": ["low"]},
@@ -48,6 +52,32 @@ def test_a_cli_that_does_not_answer_is_told(api, subscription, settings) -> None
     settings.BANCO_CLAUDE_CLI = "/nowhere/claude"
     answer = models(api, subscription)
     assert (answer.status_code, "Cannot read the models" in answer.json()["detail"]) == (409, True)
+
+
+def test_a_cli_that_refuses_to_start_is_told(api, subscription, monkeypatch) -> None:
+    """The SDK raises a bare Exception when the CLI answers with an error."""
+    monkeypatch.setenv("FAKE_CLAUDE_REFUSES", "1")
+    answer = models(api, subscription)
+    assert (answer.status_code, "not today" in answer.json()["detail"]) == (409, True)
+
+
+def test_a_cli_that_says_nothing_is_told(api, subscription, monkeypatch) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE_SILENT", "1")
+    monkeypatch.setattr(claude, "MODELS_WAIT", 0.5)
+    answer = models(api, subscription)
+    assert (answer.status_code, "no answer" in answer.json()["detail"]) == (409, True)
+
+
+def test_the_key_of_a_connection_asks_for_its_models(api, fake_claude) -> None:
+    """Without one, Claude Code would answer for the login of this machine."""
+    provider = Provider.objects.create(name="API", kind="anthropic")
+    answer = models(api, provider)
+    assert (answer.status_code, "API key is missing" in answer.json()["detail"]) == (409, True)
+    assert not fake_claude.exists()
+    vault.put(provider.pk, "test-key")
+    assert models(api, provider).status_code == 200
+    [start] = [json.loads(line) for line in fake_claude.read_text().splitlines()]
+    assert start["env"]["ANTHROPIC_API_KEY"] == "test-key"
 
 
 def test_the_level_reaches_claude(api, make_task, subscription, fake_claude) -> None:

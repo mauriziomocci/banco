@@ -52,6 +52,13 @@ DELEGATION_TOOLS = {"Agent", "Task"}
 FINAL_STATUS = {"completed": "completed", "failed": "failed"}
 
 
+def _console_key(api_key: str) -> dict[str, str]:
+    """Without a key Claude Code would answer with the login of this machine."""
+    if not api_key:
+        raise EngineError(_("The Anthropic API key is missing: add it in Model connections."))
+    return {"ANTHROPIC_API_KEY": api_key}
+
+
 def provider_env(job: Job) -> dict[str, str]:
     """Credentials for the CLI.
 
@@ -59,9 +66,7 @@ def provider_env(job: Job) -> dict[str, str]:
     saved claude.ai login to that server.
     """
     if job.kind == Provider.Kind.ANTHROPIC:
-        if not job.api_key:
-            raise EngineError(_("The Anthropic API key is missing: add it in Model connections."))
-        return {"ANTHROPIC_API_KEY": job.api_key}
+        return _console_key(job.api_key)
     if job.kind == Provider.Kind.ANTHROPIC_COMPATIBLE:
         if not (job.base_url and job.model):
             raise EngineError(_("A compatible endpoint requires an address and a model."))
@@ -90,6 +95,7 @@ def claude_cli() -> str:
 
 # The CLI takes a second to start, and its list changes with its release or with the account.
 MODELS_LAST = 600
+MODELS_WAIT = 20
 _models: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
 
 
@@ -104,9 +110,11 @@ def _model(entry: dict[str, Any]) -> dict[str, Any]:
     name = entry.get("displayName") or entry["value"]
     if known:
         name = f"{known[1].title()} {'.'.join(filter(None, known.group(2, 3)))}"
+    default = entry["value"] == "default"
     return {
-        "id": "" if entry["value"] == "default" else entry["value"],
-        "name": name,
+        "id": "" if default else entry["value"],
+        # When nobody chooses, a turn follows the settings of Claude Code: this list ignores them.
+        "name": "" if default else name,
         "efforts": entry.get("supportedEffortLevels") or [],
     }
 
@@ -119,15 +127,18 @@ async def list_models(kind: str, api_key: str) -> list[dict[str, Any]]:
     client = ClaudeSDKClient(
         ClaudeAgentOptions(
             cwd=settings.BANCO_HOME,
-            env={"ANTHROPIC_API_KEY": api_key} if api_key else {},
+            env=_console_key(api_key) if kind == Provider.Kind.ANTHROPIC else {},
             cli_path=settings.BANCO_CLAUDE_CLI,
             setting_sources=[],
         )
     )
     try:
-        await asyncio.wait_for(client.connect(), 20)
+        await asyncio.wait_for(client.connect(), MODELS_WAIT)
         found = [_model(entry) for entry in (await client.get_server_info() or {})["models"]]
-    except (ClaudeSDKError, OSError, TimeoutError, KeyError) as error:
+    except TimeoutError as error:
+        reason = _("no answer in {seconds} seconds").format(seconds=MODELS_WAIT)
+        raise EngineError(_("Cannot read the models: {error}").format(error=reason)) from error
+    except Exception as error:  # the SDK raises a bare one when the CLI refuses to start
         raise EngineError(_("Cannot read the models: {error}").format(error=error)) from error
     finally:
         with contextlib.suppress(Exception):

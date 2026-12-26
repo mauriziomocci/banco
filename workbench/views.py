@@ -86,7 +86,7 @@ from workbench.services.engines.claude import claude_cli
 from workbench.services.engines.openai import list_models
 from workbench.services.review import reviews
 from workbench.services.runtime import hub, runtime
-from workbench.services.sessions import comments_prompt, manager, restore
+from workbench.services.sessions import check_effort, comments_prompt, manager, restore
 from workbench.services.shell import capture, project_env
 from workbench.services.terminal import terminals
 from workbench.services.typing_server import type_servers
@@ -388,9 +388,10 @@ class TaskViewSet(
         old = serializer.instance
         if serializer.validated_data.get("archived"):
             tree.check_put_away(old)
-        provider = serializer.validated_data.get("provider", old.provider)
-        if serializer.validated_data.get("effort") and not provider.has_levels:
-            raise WorkbenchError(_("This connection does not say which levels it accepts."))
+        check_effort(
+            serializer.validated_data.get("provider", old.provider),
+            serializer.validated_data.get("effort", ""),
+        )
         engine_changed = "provider" in serializer.validated_data and (
             serializer.validated_data["provider"] != old.provider
         )

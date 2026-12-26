@@ -1,36 +1,24 @@
-import { useEffect, useRef, useState } from "react";
-import { type Model, type Provider, type Task, api, nameOf } from "./api";
+import { useRef, useState } from "react";
+import { type Provider, type Task, nameOf } from "./api";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { ContextMenu, type MenuItem } from "./menubar";
-import { ModelInput } from "./settings";
+import { ModelInput, useModels } from "./settings";
 import { Dialog, Field } from "./ui";
 
 const LEVELS: Record<string, string> = { low: t("Low"), medium: t("Medium"), high: t("High"), xhigh: t("Extra high"), max: t("Maximum") };
 type Choice = { provider?: number; model?: string; effort?: string };
-
-/** The models of a connection, read at once for their version, and again when the menu opens. */
-function useModels(provider: Provider | undefined, open: boolean) {
-  const [models, setModels] = useState<Model[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!provider) return;
-    let live = true;
-    api<Model[]>(`providers/${provider.id}/models/`).then((found) => { if (live) { setModels(found); setError(""); } }, (reason: Error) => { if (live) setError(reason.message); });
-    return () => { live = false; };
-  }, [open, provider?.id]);
-  return { models, error };
-}
 
 /** Who answers in this conversation, and how hard it thinks: one button and its menu. */
 export function ModelMenu({ task, providers, busy, onSave, onConnections }: {
   task: Task; providers: Provider[]; busy: boolean; onSave: (choice: Choice) => void; onConnections: () => void;
 }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const [asked, setAsked] = useState(0);
   const [typed, setTyped] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const provider = providers.find((item) => item.id === task.provider);
-  const { models, error } = useModels(provider, !!at);
+  const { models, error } = useModels(provider, asked);
   const find = (id: string) => models?.find((item) => item.id === id);
   const usual = provider?.model ?? "";
   const nameOfUsual = find(usual)?.name ?? usual;
@@ -55,7 +43,7 @@ export function ModelMenu({ task, providers, busy, onSave, onConnections }: {
   ];
   return (
     <>
-      <button id="task-model" ref={button} aria-haspopup="menu" aria-expanded={!!at} title={provider && `${label}, ${nameOf(provider)}`} onClick={() => { const { left, top } = button.current!.getBoundingClientRect(); setAt({ x: left, y: top }); }}><span>{label}</span><Icon name="chevron" /></button>
+      <button id="task-model" ref={button} aria-haspopup="menu" aria-expanded={!!at} title={provider && `${label}, ${nameOf(provider)}`} onClick={() => { const { left, top } = button.current!.getBoundingClientRect(); setAt({ x: left, y: top }); setAsked(asked + 1); }}><span>{label}</span><Icon name="chevron" /></button>
       {at && <ContextMenu at={at} items={items} onClose={() => setAt(null)} />}
       {typed !== null && <Dialog title={t("Other model")} onClose={() => setTyped(null)}>
         <form onSubmit={(e) => { e.preventDefault(); setTyped(null); use(typed.trim()); }}>

@@ -936,7 +936,7 @@ msgstr "Ce branch est déjà ouvert dans une tâche ou dans un autre worktree"
 msgid "This cannot be done here: {error}"
 msgstr "Impossible de faire cela ici : {error}"
 
-#: workbench/views.py
+#: workbench/services/sessions.py
 msgid "This connection does not say which levels it accepts."
 msgstr "Cette connexion n'indique pas les niveaux qu'elle accepte."
 
@@ -1180,6 +1180,10 @@ msgstr "elle est utilisée sans être appelée"
 #: workbench/services/kubernetes.py
 msgid "name"
 msgstr "nom"
+
+#: workbench/services/engines/claude.py
+msgid "no answer in {seconds} seconds"
+msgstr "aucune réponse en {seconds} secondes"
 
 #: workbench/services/refactoring.py
 msgid "not sure it is this function"

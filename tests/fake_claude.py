@@ -177,6 +177,16 @@ def main():
     for line in sys.stdin:
         message = json.loads(line)
         if message.get("type") == "control_request":
+            if os.environ.get("FAKE_CLAUDE_SILENT"):
+                continue
+            if os.environ.get("FAKE_CLAUDE_REFUSES"):
+                refusal = {
+                    "subtype": "error",
+                    "request_id": message["request_id"],
+                    "error": "not today",
+                }
+                print(json.dumps({"type": "control_response", "response": refusal}), flush=True)
+                continue
             print(
                 json.dumps(
                     {

@@ -13,7 +13,7 @@ from django.utils import translation
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
-from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Task
+from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Provider, Task
 from workbench.services import agent_tools, agents, git, language, plans, vault
 from workbench.services.engines import engine_for
 from workbench.services.engines.base import (
@@ -161,6 +161,11 @@ def _expire(approvals: QuerySet[Approval]) -> None:
             why = _("Not run, because the agent stopped before your answer:")
             _note(approval, [why, _quoted(approval)])
     waiting.update(status=Approval.Status.EXPIRED)
+
+
+def check_effort(provider: Provider, effort: str) -> None:
+    if effort and not provider.has_levels:
+        raise WorkbenchError(_("This connection does not say which levels it accepts."))
 
 
 class SessionManager:
