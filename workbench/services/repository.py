@@ -226,8 +226,9 @@ def refuse_markers(task: Task) -> None:
     if waiting:
         names = shlex.join(waiting)
         raise WorkbenchError(
-            f"Di questi file git ha lasciato una sola versione: {', '.join(waiting)}. Per tenerla"
-            f" scrivi nel terminale «git add -- {names}», altrimenti modifica il file o eliminalo."
+            f"Di questi file git ha lasciato una sola versione: {', '.join(waiting)}. Se va"
+            " bene, o dopo averla corretta, scrivi nel terminale"
+            f" «git add -- {names}». Se il file non serve più, eliminalo."
         )
 
 
