@@ -103,6 +103,17 @@ def test_commands_wait_for_the_user(api, task, fake_claude, allow, expected) -> 
     assert api.post(url, {"allow": True}, format="json").status_code == 404
 
 
+def test_what_was_denied_stays_written(api, task, fake_claude) -> None:
+    """Among the operations of the turn a denied command looks like one that ran."""
+    manager.send(task, "run a command")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    body = {"allow": False, "message": "No deploy."}
+    api.post(f"/api/approvals/{approval.pk}/", body, format="json")
+    settled(task)
+    [denied] = task.messages.filter(role="system")
+    assert denied.text == "Denied: make deploy\nNo deploy."
+
+
 def test_questions_return_the_chosen_answers(api, task, fake_claude) -> None:
     manager.send(task, "ask a question")
     approval = wait_for(lambda: Approval.objects.filter(status="pending").first())

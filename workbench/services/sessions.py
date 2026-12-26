@@ -114,6 +114,19 @@ class TaskSink:
             self._waiting.pop(approval.pk, None)
 
 
+def _note_denial(approval: Approval, reason: str) -> None:
+    """Among the operations of the turn, a denied command looks like one that ran."""
+    if approval.payload.keys() & {"plan", "questions"}:
+        return
+    what = approval.payload.get("command") or approval.tool
+    Message.objects.create(
+        task_id=approval.task_id,
+        role=Message.Role.SYSTEM,
+        author="Banco",
+        text="\n".join(filter(None, [_("Denied: {what}").format(what=what), reason.strip()])),
+    )
+
+
 class SessionManager:
     def __init__(self) -> None:
         self._runs: dict[int, asyncio.Task[None]] = {}
@@ -178,6 +191,8 @@ class SessionManager:
             raise WorkbenchError(_("This request is no longer active."))
         status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
         Approval.objects.filter(pk=approval.pk).update(status=status)
+        if not decision.allowed:
+            _note_denial(approval, decision.message)
         hub.task_changed(approval.task_id)
 
     def recover(self) -> None:

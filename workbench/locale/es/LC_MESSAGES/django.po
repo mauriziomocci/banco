@@ -220,6 +220,10 @@ msgstr "Creada aquí: nadie la usa."
 msgid "Definition not found in the project."
 msgstr "Definición no encontrada en el proyecto."
 
+#: workbench/services/sessions.py
+msgid "Denied: {what}"
+msgstr "Denegado: {what}"
+
 #: workbench/services/speckit.py
 msgid "Describe what you want to achieve and why."
 msgstr "Describe qué quieres conseguir y por qué."
