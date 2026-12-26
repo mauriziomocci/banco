@@ -728,6 +728,7 @@ const it = {
   "You are working in your own folder, on the current branch. A new feature is better off in a task, with its own branch.": "Lavori nella tua cartella, sul branch corrente. Per una funzione nuova conviene un task, con il suo branch.",
   "yours": "tuo",
   "{\"field\": \"value\"}": "{\"campo\": \"valore\"}",
+  "{0} (container)": "{0} (container)",
   "{0} (copy)": "{0} (copia)",
   "{0} aborted.": "{0} annullato.",
   "{0} and its key are removed from Banco.": "{0} e la sua chiave vengono rimossi da Banco.",

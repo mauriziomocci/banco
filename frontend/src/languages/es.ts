@@ -729,6 +729,7 @@ const es: Record<Phrase, string> = {
   "You are working in your own folder, on the current branch. A new feature is better off in a task, with its own branch.": "Trabajas en tu propia carpeta, en la rama actual. Para una función nueva conviene una tarea, con su propia rama.",
   "yours": "tuyo",
   "{\"field\": \"value\"}": "{\"campo\": \"valor\"}",
+  "{0} (container)": "{0} (contenedor)",
   "{0} (copy)": "{0} (copia)",
   "{0} aborted.": "{0} cancelado.",
   "{0} and its key are removed from Banco.": "{0} y su clave se eliminarán de Banco.",

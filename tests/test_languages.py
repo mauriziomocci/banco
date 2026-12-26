@@ -211,6 +211,18 @@ def test_errors_for_people_can_be_translated() -> None:
     assert not problems, "\n".join(problems)
 
 
+def test_the_history_keeps_its_labels_in_english() -> None:
+    """The reader translates them: a label that is already translated stays in that language."""
+    labels = [
+        node.args[2]
+        for __, tree in sources()
+        for node in ast.walk(tree)
+        if called(node) == "remember" and len(node.args) > 2
+    ]
+    assert len(labels) > 5
+    assert {called(label) for label in labels} == {"noop"}
+
+
 ITALIAN = re.compile(
     r"[àèéìòù«»]|\b(il|gli|della?|che|nel|sul|più|questo|questa|scegli|scrivi"
     r"|modifiche|rinomina|rilascio|servizio|\w+zion[ei])\b",
