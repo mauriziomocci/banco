@@ -7,6 +7,7 @@ import pytest
 
 from tests.conftest import run
 from workbench.models import Project, Task
+from workbench.services import git, repository
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -209,6 +210,17 @@ def test_rollback_one_file(repo, folder, call) -> None:
     assert not (repo / "new.txt").exists()
     assert (repo / "keep.txt").exists()
     call("rollback", 409, paths=["../outside"])
+
+
+def test_the_history_shows_only_the_first_line_of_a_message(api, task) -> None:
+    Path(task.worktree, "note.txt").write_text("x\n")
+    git.git(task.worktree, "add", "-A")
+    git.git(task.worktree, "commit", "-qm", "feat: note\nCHANGE: right under the subject.")
+    row = api.get(f"/api/tasks/{task.pk}/log/").json()[0]
+    assert row["subject"] == "feat: note"
+    assert repository.blame(task, "note.txt")[0]["summary"] == "feat: note"
+    shown = api.get(f"/api/tasks/{task.pk}/log/{row['sha']}/").json()
+    assert shown["message"] == "feat: note\nCHANGE: right under the subject."
 
 
 def test_history_and_blame(api, repo, folder) -> None:

@@ -284,7 +284,8 @@ def act(task: Task, action: str, data: dict[str, Any]) -> None:
 def log(
     task: Task, *, ref: str = "", path: str = "", text: str = "", skip: int = 0, limit: int = 100
 ) -> list[dict[str, Any]]:
-    form = FIELD.join(["%H", "%P", "%an", "%aI", "%D", "%s"]) + RECORD
+    # Not %s: without a blank line under it, git joins the subject and the body.
+    form = FIELD.join(["%H", "%P", "%an", "%aI", "%D", "%B"]) + RECORD
     args = ["log", f"-n{limit}", f"--skip={skip}", f"--format={form}", "--date-order"]
     if text:
         args += ["-i", "-F", f"--grep={text}"]
@@ -299,7 +300,7 @@ def log(
     for record in core.git(task.worktree, *args, timeout=120).split(RECORD):
         if not record.strip():
             continue
-        sha, parents, author, date, refs, subject = record.strip("\n").split(FIELD)
+        sha, parents, author, date, refs, message = record.strip("\n").split(FIELD, 5)
         rows.append(
             {
                 "sha": sha,
@@ -307,7 +308,7 @@ def log(
                 "author": author,
                 "date": date,
                 "refs": [item.removeprefix("HEAD -> ") for item in refs.split(", ") if item],
-                "subject": subject,
+                "subject": message.partition("\n")[0],
             }
         )
     return rows
