@@ -45,10 +45,11 @@ Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il 
 | `./banco` | Avvia il server nel Terminale |
 | `./banco open` | Avvia il server in background, se serve, e apre la finestra |
 | `./banco stop` | Ferma il server. Le sessioni riprendono al prossimo avvio |
+| `./banco update [FILE]` | Aggiorna Banco, dal remoto o da un file `.bundle` |
 | `./banco login` | Collega il tuo abbonamento Claude, se `claude` non è già collegato su questa macchina |
 | `./banco password UTENTE` | Cambia la password |
 
-Per aggiornare: `./banco stop`, `git pull`, poi riapri Banco. Se cambi il `PATH` o sposti la cartella, riesegui `./banco app`.
+Per aggiornare: `./banco update`, oppure `./banco update FILE.bundle` se la versione nuova ti arriva come file. Banco si ferma, scarica il codice, aggiorna dipendenze e dati, ricrea l'app se l'avevi e riparte; le sessioni riprendono. Se un passaggio fallisce, o lo interrompi, torna in funzione la versione di prima con i suoi dati. L'aggiornamento non parte se la cartella di Banco ha modifiche non committate o non è sul branch `main`. Se cambi il `PATH` o sposti la cartella, riesegui `./banco app`.
 
 ## Come si usa
 

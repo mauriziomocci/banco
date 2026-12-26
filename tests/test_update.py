@@ -1,0 +1,254 @@
+"""`./banco update` on a stand-in: the real launcher, with a tiny server behind it."""
+
+import os
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from urllib.request import urlopen
+
+import pytest
+
+from tests.conftest import run, wait_for
+
+LAUNCHER = Path(__file__).parent.parent / "banco"
+MANAGE = """\
+import os, pathlib, sqlite3, sys, time
+home = pathlib.Path(os.environ["BANCO_HOME"])
+version = pathlib.Path("version.txt").read_text()
+if sys.argv[1] == "migrate":
+    with sqlite3.connect(home / "banco.sqlite3") as connection:
+        connection.execute("create table if not exists seen (version text)")
+        connection.execute("insert into seen values (?)", [version])
+if sys.argv[1] == "check":
+    (home / "checking").touch()
+    time.sleep(60 if "slow" in version else 0)
+    sys.exit("check failed" if "broken" in version else 0)
+"""
+DAPHNE = """\
+import pathlib, sys
+from http.server import BaseHTTPRequestHandler
+from socketserver import TCPServer
+version = pathlib.Path("version.txt").read_text().encode()
+if b"mute" in version:
+    sys.exit("this version does not start")
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(version)
+TCPServer.allow_reuse_address = True
+TCPServer(("127.0.0.1", int(sys.argv[sys.argv.index("-p") + 1])), Handler).serve_forever()
+"""
+
+
+class Installation:
+    def __init__(self, folder: Path, virtualenv: Path) -> None:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.root, self.home, self.user = folder / "banco", folder / "data", folder / "user"
+        self.bundle = folder / "new.bundle"
+        self.root.mkdir()
+        self.user.mkdir()
+        shutil.copy(LAUNCHER, self.root / "banco")
+        files = {
+            "manage.py": MANAGE,
+            "daphne.py": DAPHNE,
+            "version.txt": "one",
+            "requirements.txt": "",
+            ".gitignore": ".venv/\n.venv.old/\n",
+        }
+        for name, content in files.items():
+            (self.root / name).write_text(content)
+        run(self.root, "git", "init", "-q", "-b", "main")
+        run(self.root, "git", "config", "user.email", "dev@example.com")
+        run(self.root, "git", "config", "user.name", "Dev")
+        run(self.root, "git", "add", "-A")
+        run(self.root, "git", "commit", "-qm", "one")
+        shutil.copytree(virtualenv, self.root / ".venv", symlinks=True)
+
+    @property
+    def env(self) -> dict[str, str]:
+        return {
+            "PATH": os.environ["PATH"],
+            "HOME": str(self.user),
+            "BANCO_HOME": str(self.home),
+            "BANCO_PORT": str(self.port),
+            # A package that is not there must fail at once, without asking the network.
+            "PIP_NO_INDEX": "1",
+        }
+
+    def banco(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(self.root / "banco"), *args],
+            cwd=self.root.parent,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def publish(self, version: str, requirements: str = "") -> str:
+        """Put a newer version in a bundle, and leave the installation where it was."""
+        old = self.head
+        (self.root / "version.txt").write_text(version)
+        (self.root / "requirements.txt").write_text(requirements)
+        run(self.root, "git", "commit", "-qam", version)
+        new = self.head
+        run(self.root, "git", "bundle", "create", "-q", str(self.bundle), "main")
+        run(self.root, "git", "reset", "-q", "--hard", old)
+        return new
+
+    @property
+    def head(self) -> str:
+        return run(self.root, "git", "rev-parse", "HEAD").strip()
+
+    @property
+    def answer(self) -> str:
+        with urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as response:
+            return response.read().decode()
+
+    @property
+    def pid(self) -> str:
+        return (self.home / "banco.pid").read_text().strip()
+
+    @property
+    def migrated(self) -> set[str]:
+        with sqlite3.connect(self.home / "banco.sqlite3") as connection:
+            return {row[0] for row in connection.execute("select version from seen")}
+
+
+@pytest.fixture(scope="module")
+def virtualenv(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("update") / "venv"
+    subprocess.run([sys.executable, "-m", "venv", str(folder)], check=True)
+    daphne = folder / "bin" / "daphne"
+    daphne.write_text('#!/bin/sh\nexec python daphne.py "$@"\n')
+    daphne.chmod(0o755)
+    return folder
+
+
+@pytest.fixture
+def installed(tmp_path: Path, virtualenv: Path) -> Iterator[Installation]:
+    installation = Installation(tmp_path, virtualenv)
+    started = installation.banco("serve")
+    assert started.returncode == 0, started.stderr
+    yield installation
+    installation.banco("stop")
+
+
+def test_update_from_a_bundle(installed: Installation) -> None:
+    new = installed.publish("two")
+    result = installed.banco("update", "new.bundle")  # relative to where the user is
+    assert result.returncode == 0, result.stderr
+    assert (installed.head, installed.answer) == (new, "two")
+    assert installed.migrated == {"one", "two"}
+    left = {path.name for path in [*installed.root.iterdir(), *installed.home.iterdir()]}
+    assert not left & {".venv.old", "before-update.sqlite3", "updating"}
+
+
+def test_update_from_the_remote(installed: Installation) -> None:
+    new = installed.publish("two")
+    run(installed.root, "git", "remote", "add", "origin", str(installed.bundle))
+    result = installed.banco("update")
+    assert result.returncode == 0, result.stderr
+    assert (installed.head, installed.answer) == (new, "two")
+
+
+def test_nothing_new_leaves_the_server_alone(installed: Installation) -> None:
+    run(installed.root, "git", "bundle", "create", "-q", str(installed.bundle), "main")
+    before = installed.pid
+    result = installed.banco("update", str(installed.bundle))
+    assert result.returncode == 0 and "già aggiornato" in result.stdout
+    assert installed.pid == before and installed.answer == "one"
+
+
+@pytest.mark.parametrize(
+    ("version", "requirements"),
+    [("two", "no-such-package-of-banco==1\n"), ("broken", ""), ("mute", "")],
+    ids=["dependencies", "check", "start"],
+)
+def test_a_failure_brings_the_old_version_back(
+    installed: Installation, version: str, requirements: str
+) -> None:
+    old = installed.head
+    marker = installed.root / ".venv" / "of-the-old-version"
+    marker.touch()
+    installed.publish(version, requirements)
+    result = installed.banco("update", str(installed.bundle))
+    assert result.returncode != 0 and "versione precedente" in result.stderr
+    assert (installed.head, installed.answer) == (old, "one")
+    assert installed.migrated == {"one"}
+    assert marker.exists() and not (installed.root / ".venv.old").exists()
+
+
+def test_an_interruption_brings_the_old_version_back(installed: Installation) -> None:
+    old = installed.head
+    installed.publish("slow")
+    command = [str(installed.root / "banco"), "update", str(installed.bundle)]
+    update = subprocess.Popen(command, env=installed.env, start_new_session=True)
+    wait_for((installed.home / "checking").exists)
+    os.killpg(update.pid, signal.SIGTERM)
+    assert update.wait(30) != 0
+    assert (installed.head, installed.answer) == (old, "one")
+    assert installed.migrated == {"one"}
+
+
+@pytest.mark.parametrize(
+    ("problem", "message"),
+    [
+        ("changes", "modifiche non committate"),
+        ("branch", "branch main"),
+        ("diverged", "commit che la nuova versione non ha"),
+        ("file", "missing.bundle"),
+    ],
+)
+def test_what_cannot_be_updated_is_refused_before_stopping(
+    installed: Installation, problem: str, message: str
+) -> None:
+    installed.publish("two")
+    source = str(installed.bundle)
+    if problem == "changes":
+        (installed.root / "version.txt").write_text("mine")
+    elif problem == "branch":
+        run(installed.root, "git", "switch", "-qc", "work")
+    elif problem == "diverged":
+        run(installed.root, "git", "commit", "-q", "--allow-empty", "-m", "mine")
+    else:
+        source = "missing.bundle"
+    head, before = installed.head, installed.pid
+    result = installed.banco("update", source)
+    assert result.returncode != 0 and message in result.stderr
+    assert (installed.head, installed.pid, installed.answer) == (head, before, "one")
+    if problem == "changes":
+        assert (installed.root / "version.txt").read_text() == "mine"
+
+
+def test_nobody_starts_banco_in_the_middle(installed: Installation) -> None:
+    """The window asks for the server whenever it gets the focus."""
+    installed.banco("stop")
+    lock = installed.home / "updating"
+    lock.write_text(str(os.getpid()))
+    result = installed.banco("serve")
+    assert result.returncode != 0 and "aggiornando" in result.stderr
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    lock.write_text(str(gone.pid))  # left by an update that was killed
+    assert installed.banco("serve").returncode == 0
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the application is only for the Mac")
+def test_an_old_application_does_not_undo_the_update(installed: Installation) -> None:
+    application = installed.user / "Applications" / "Banco.app"
+    application.mkdir(parents=True)
+    new = installed.publish("two")  # without desktop/, so the application cannot be made
+    result = installed.banco("update", str(installed.bundle))
+    assert result.returncode != 0 and "./banco app" in result.stderr
+    assert application.is_dir()
+    assert (installed.head, installed.answer) == (new, "two")

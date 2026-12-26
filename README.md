@@ -45,10 +45,11 @@ The first start installs the dependencies. Then open http://localhost:8765 and c
 | `./banco open` | Starts the server in the background, if needed, and opens the window |
 | `./banco stop` | Stops the server. Sessions resume at the next start |
 | `./banco` | Starts the server |
+| `./banco update [FILE]` | Updates Banco, from the remote or from a `.bundle` file |
 | `./banco login` | Connects your Claude subscription, if `claude` is not already signed in on this machine |
 | `./banco password USER` | Changes the password |
 
-To update: `./banco stop`, `git pull`, then open Banco again. If you change your `PATH` or move the folder, run `./banco app` again.
+To update: `./banco update`, or `./banco update FILE.bundle` when the new version reaches you as a file. Banco stops, takes the new code, updates dependencies and data, rebuilds the app if you had it and starts again; sessions resume. If a step fails, or you interrupt it, the previous version comes back with its data. The update does not start when Banco's folder has uncommitted changes or is not on the `main` branch. If you change your `PATH` or move the folder, run `./banco app` again.
 
 ## How to use it
 
