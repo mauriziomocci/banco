@@ -14,7 +14,7 @@ with sync_playwright() as pw:
         expect(p.locator('#run-config')).to_have_value('Server Django'); p.keyboard.press('Shift+F9'); expect(p.locator('.debug .console')).to_contain_text(re.compile('Starting|Quit the server'),timeout=150000)
         p.click('.gear summary'); p.click('text=Client HTTP'); p.fill('#http-url','http://localhost:8010/tickets/T-4812/validations/'); p.click('.split .primary')
         expect(p.locator('.cm-line.stopped')).to_contain_text('return JsonResponse'); p.wait_for_timeout(500); p.screenshot(path='c-debug.png'); print('request stopped in container')
-        p.keyboard.press('F9'); p.wait_for_timeout(2500); p.keyboard.press('Control+F2'); expect(p.locator('.cm-line.stopped')).to_have_count(0); p.wait_for_timeout(2500)
+        p.keyboard.press('F9'); p.wait_for_timeout(2500); p.keyboard.press('ControlOrMeta+F2'); expect(p.locator('.cm-line.stopped')).to_have_count(0); p.wait_for_timeout(2500)
         p.click('.stripe [aria-label^=Docker]'); p.click('text=Avvia tutto'); expect(p.locator('.under li',has_text='web').first).to_contain_text('Attivo',timeout=90000); expect(p.locator('.under li',has_text='worker')).to_contain_text('Attivo')
         p.locator('.under li',has_text='worker').locator('text=Log').click(); expect(p.locator('.under .log')).to_contain_text('worker pronto'); p.screenshot(path='c-docker.png')
         p.locator('.under li',has_text='web').first.locator('text=Terminale').click(); p.wait_for_timeout(2500); p.locator('.shell').click(); p.keyboard.type('pwd; ls\n'); expect(p.locator('.xterm-rows')).to_contain_text('manage.py'); p.screenshot(path='c-shell.png'); print('shell in container')
