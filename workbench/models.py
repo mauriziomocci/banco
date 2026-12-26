@@ -33,6 +33,11 @@ class Provider(TimeStampedModel):
     def __str__(self) -> str:
         return self.name
 
+    @property
+    def has_levels(self) -> bool:
+        """Only Claude says which levels of effort its models accept."""
+        return self.kind in {self.Kind.SUBSCRIPTION, self.Kind.ANTHROPIC}
+
 
 class Project(TimeStampedModel):
     name = models.CharField(max_length=120)
@@ -141,6 +146,13 @@ class Task(TimeStampedModel):
         DEFAULT = "default", "Always asks"
         PLAN = "plan", "Plan only, no changes"
 
+    class Effort(models.TextChoices):
+        LOW = "low", "Low"
+        MEDIUM = "medium", "Medium"
+        HIGH = "high", "High"
+        EXTRA = "xhigh", "Extra high"
+        MAX = "max", "Maximum"
+
     class PlanState(models.TextChoices):
         WRITING = "writing", "In preparation"
         DRAFT = "draft", "To approve"
@@ -149,6 +161,8 @@ class Task(TimeStampedModel):
     project = models.ForeignKey(Project, models.CASCADE, related_name="tasks")
     provider = models.ForeignKey(Provider, models.PROTECT, related_name="tasks")
     model = models.CharField(max_length=160, blank=True)
+    # Empty: the level the model has by itself.
+    effort = models.CharField(max_length=8, choices=Effort.choices, blank=True)
     title = models.CharField(max_length=200)
     branch = models.CharField(max_length=255)
     worktree = models.CharField(max_length=1024)

@@ -10,6 +10,13 @@ import sys
 import time
 from pathlib import Path
 
+LEVELS = ["low", "medium", "high", "xhigh", "max"]
+MODELS = [
+    {"value": "default", "resolvedModel": "claude-opus-5-6", "supportedEffortLevels": LEVELS},
+    {"value": "opus", "resolvedModel": "claude-opus-5-6", "supportedEffortLevels": LEVELS},
+    {"value": "old", "resolvedModel": "claude-haiku-4-5-20251001", "displayName": "Haiku"},
+    {"value": "odd", "displayName": "Something else", "supportedEffortLevels": ["low"]},
+]
 SESSION = "11111111-2222-4333-8444-555555555555"
 FIXED = """\
 from shop.models import Ticket
@@ -177,7 +184,7 @@ def main():
                         "response": {
                             "subtype": "success",
                             "request_id": message["request_id"],
-                            "response": {},
+                            "response": {"models": MODELS},
                         },
                     }
                 ),

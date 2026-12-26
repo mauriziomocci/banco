@@ -315,6 +315,7 @@ class SessionManager:
             base_url=provider.base_url,
             api_key=vault.get(provider.pk),
             model=task.model or provider.model,
+            effort=task.effort,
             context_tokens=provider.context_tokens,
             permission_mode="plan" if planning else task.permission_mode,
             planning=planning,

@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 import { InterpreterSelect, LOCAL } from "./run";
 import { useEffect, useState } from "react";
-import { type Project, type Provider, type System, api, nameOf } from "./api";
+import { type Project, type Provider, type System, api, nameOf, type Model } from "./api";
 import { Confirm, Dialog, Field, useAction } from "./ui";
 
 const KINDS: Record<Provider["kind"], [string, string]> = {
@@ -12,12 +12,12 @@ const KINDS: Record<Provider["kind"], [string, string]> = {
 };
 
 export function ModelInput({ provider, value, onChange, id, label }: { provider?: Provider; value: string; onChange: (value: string) => void; id: string; label?: string }) {
-  const [models, setModels] = useState<string[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
     let live = true;
     setModels([]); setError("");
-    if (provider) api<string[]>(`providers/${provider.id}/models/`)
+    if (provider) api<Model[]>(`providers/${provider.id}/models/`)
       .then((found) => { if (live) setModels(found); }, (reason: Error) => { if (live) setError(reason.message); });
     return () => { live = false; };
   }, [provider?.id, provider?.base_url, provider?.has_key]);
@@ -25,7 +25,7 @@ export function ModelInput({ provider, value, onChange, id, label }: { provider?
     <>
       <input id={id} aria-label={label} list={`${id}-list`} value={value} onChange={(e) => onChange(e.target.value)}
         placeholder={provider?.model || (provider?.kind === "openai" ? t("Choose or type a model") : t("Default model"))} />
-      <datalist id={`${id}-list`}>{models.map((model) => <option key={model} value={model} />)}</datalist>
+      <datalist id={`${id}-list`}>{models.filter((model) => model.id).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</datalist>
       {error && <small className="warn">{error}</small>}
     </>
   );

@@ -577,7 +577,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               {right === "agent" ? <div className="window-body"><Conversation start={alone && hints} quick={
                 <select id="quick-actions" aria-label={t("Quick actions")} title={t("Quick actions")} value="" onChange={(e) => askFor(e.target.value.replaceAll("{file}", open.active || t("the project")))}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} controls={<>
                 <select id="task-mode" aria-label={t("Permissions")} title={t("Permissions")} value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
-                <ModelMenu task={task} providers={providers} busy={busy || working} onSave={update} onConnections={general.models} /></>} task={task} text={message} setText={setMessage} /></div> : right === "spec" ? <div className="window-body"><SpecKit task={task} onOpen={(path) => go(path)} onNew={onNew} /></div>
+                <ModelMenu key={task.provider} task={task} providers={providers} busy={busy || working} onSave={update} onConnections={general.models} /></>} task={task} text={message} setText={setMessage} /></div> : right === "spec" ? <div className="window-body"><SpecKit task={task} onOpen={(path) => go(path)} onNew={onNew} /></div>
                 : right === "plan" ? <div className="window-body"><Plan key={task.plan_state} task={task} dark={dark} onOpen={(path) => go(path)} /></div> : <div className="window-body"><Agents task={task} available={agents} /></div>}
             </Window></div></>}
           </div>

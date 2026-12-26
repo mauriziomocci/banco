@@ -3,6 +3,8 @@
 import asyncio
 import base64
 import contextlib
+import re
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -36,7 +38,13 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Provider
 from workbench.services import agent_tools
-from workbench.services.engines.base import Engine, EngineError, Job, Sink, describe_tool
+from workbench.services.engines.base import (
+    Engine,
+    EngineError,
+    Job,
+    Sink,
+    describe_tool,
+)
 from workbench.services.runtime import in_thread
 from workbench.services.shell import project_env
 
@@ -78,6 +86,54 @@ def claude_cli() -> str:
         return settings.BANCO_CLAUDE_CLI
     bundled = Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude"
     return str(bundled) if bundled.is_file() else "claude"
+
+
+# The CLI takes a second to start, and its list changes with its release or with the account.
+MODELS_LAST = 600
+_models: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
+
+
+def forget_models() -> None:
+    _models.clear()
+
+
+def _model(entry: dict[str, Any]) -> dict[str, Any]:
+    known = re.fullmatch(
+        r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?", entry.get("resolvedModel") or ""
+    )
+    name = entry.get("displayName") or entry["value"]
+    if known:
+        name = f"{known[1].title()} {'.'.join(filter(None, known.group(2, 3)))}"
+    return {
+        "id": "" if entry["value"] == "default" else entry["value"],
+        "name": name,
+        "efforts": entry.get("supportedEffortLevels") or [],
+    }
+
+
+async def list_models(kind: str, api_key: str) -> list[dict[str, Any]]:
+    """The models of the CLI in use, with version and levels: it says them without a turn."""
+    at, found = _models.get((kind, api_key), (0.0, []))
+    if found and time.monotonic() - at < MODELS_LAST:
+        return found
+    client = ClaudeSDKClient(
+        ClaudeAgentOptions(
+            cwd=settings.BANCO_HOME,
+            env={"ANTHROPIC_API_KEY": api_key} if api_key else {},
+            cli_path=settings.BANCO_CLAUDE_CLI,
+            setting_sources=[],
+        )
+    )
+    try:
+        await asyncio.wait_for(client.connect(), 20)
+        found = [_model(entry) for entry in (await client.get_server_info() or {})["models"]]
+    except (ClaudeSDKError, OSError, TimeoutError, KeyError) as error:
+        raise EngineError(_("Cannot read the models: {error}").format(error=error)) from error
+    finally:
+        with contextlib.suppress(Exception):
+            await asyncio.shield(client.disconnect())
+    _models[kind, api_key] = time.monotonic(), found
+    return found
 
 
 def banco_server(job: Job) -> Any:
@@ -155,6 +211,7 @@ class ClaudeEngine(Engine):
             cwd=job.worktree,
             resume=resume or None,
             model=job.model or None,
+            effort=job.effort or None,  # type: ignore[arg-type]
             permission_mode=job.permission_mode,  # type: ignore[arg-type]
             can_use_tool=can_use_tool,
             system_prompt={

@@ -124,6 +124,7 @@ msgstr "Non riesco a crearlo: {error}"
 msgid "Cannot read DATABASES:\n{error}"
 msgstr "Non riesco a leggere DATABASES:\n{error}"
 
+#: workbench/services/engines/claude.py
 #: workbench/services/engines/openai.py
 msgid "Cannot read the models: {error}"
 msgstr "Non riesco a leggere i modelli: {error}"
@@ -629,6 +630,10 @@ msgstr "Il browser è chiuso."
 msgid "The browser is not responding."
 msgstr "Il browser non risponde."
 
+#: workbench/services/tree.py
+msgid "The checks are running: wait for them to end."
+msgstr "Le verifiche sono in corso: aspetta che finiscano."
+
 #: workbench/services/signatures.py
 msgid "The code has a syntax error: {error}"
 msgstr "Il codice ha un errore di sintassi: {error}"
@@ -930,6 +935,10 @@ msgstr "Questo branch è già aperto in un task o in un altro worktree"
 #: workbench/services/refactoring.py
 msgid "This cannot be done here: {error}"
 msgstr "Non si può fare qui: {error}"
+
+#: workbench/views.py
+msgid "This connection does not say which levels it accepts."
+msgstr "Questa connessione non dice quali livelli accetta."
 
 #: workbench/services/modules.py
 msgid "This file has no preview."

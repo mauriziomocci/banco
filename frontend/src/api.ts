@@ -17,6 +17,8 @@ export type AgentSpec = { name: string; description: string; source: "banco" | "
 export type TaskItem = { id: number; project: number; title: string; state: string; in_place: boolean; lead: number | null; parent: number | null; archived: boolean };
 /** The connection every Banco starts with, under the name of its first version too: nobody typed it. */
 const FIRST = /^(Claude subscription|Abbonamento Claude)$/;
+/** Its version is in the name. `id` is empty for the one that answers when nothing is chosen. */
+export type Model = { id: string; name: string; efforts: string[] };
 export const nameOf = (item: Pick<Provider, "name">) => FIRST.test(item.name) ? t("Claude subscription") : item.name;
 /** The folder of the project is not a task somebody named: its title follows the language. */
 export const titleOf = (item: Pick<TaskItem, "title" | "in_place">) => item.in_place ? t("Project folder") : item.title;
@@ -43,7 +45,7 @@ export type Gate = {
   ready: boolean;
 };
 export type Task = {
-  id: number; project: number; provider: number; model: string; title: string; branch: string;
+  id: number; project: number; provider: number; model: string; effort: string; title: string; branch: string;
   base_commit: string; in_place: boolean; repository: { operation: string; conflicts: string[]; remote: boolean; upstream: boolean; ahead: number; behind: number } | null;
   worktree: string; status: "idle" | "queued" | "working" | "failed"; error: string;
   permission_mode: string; team: string[]; commit_message: string; commit_sha: string;

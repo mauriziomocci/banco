@@ -508,12 +508,14 @@ class OpenAIEngine(Engine):
             ) from error
 
 
-async def list_models(base_url: str, api_key: str) -> list[str]:
+async def list_models(base_url: str, api_key: str) -> list[dict[str, Any]]:
+    """The names a server gives. It does not say which levels of effort each one accepts."""
     headers = {"Authorization": f"Bearer {api_key or 'local'}"}
     try:
         async with httpx.AsyncClient(headers=headers, timeout=10) as client:
             response = await client.get(f"{base_url.rstrip('/')}/models")
             response.raise_for_status()
-            return sorted(item["id"] for item in response.json()["data"])
+            names = sorted(item["id"] for item in response.json()["data"])
+            return [{"id": name, "name": name, "efforts": []} for name in names]
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
         raise EngineError(_("Cannot read the models: {error}").format(error=error)) from error

@@ -208,7 +208,10 @@ def test_server_down_is_explained(make_task, transactional_db) -> None:
 
 
 def test_models_are_listed(api, local) -> None:
-    assert api.get(f"/api/providers/{local.pk}/models/").json() == ["gemma", "qwen3-coder"]
+    assert api.get(f"/api/providers/{local.pk}/models/").json() == [
+        {"id": "gemma", "name": "gemma", "efforts": []},
+        {"id": "qwen3-coder", "name": "qwen3-coder", "efforts": []},
+    ]
 
 
 def test_history_helpers() -> None:

@@ -80,6 +80,7 @@ from workbench.services import (
 )
 from workbench.services.containers import containers
 from workbench.services.debug import STEPS, debugger
+from workbench.services.engines import claude
 from workbench.services.engines.base import Decision, EngineError
 from workbench.services.engines.claude import claude_cli
 from workbench.services.engines.openai import list_models
@@ -212,15 +213,14 @@ class ProviderViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["get"])
     def models(self, request: Request, pk: str) -> Response:
         provider = self.get_object()
-        if provider.kind == Provider.Kind.SUBSCRIPTION:
-            return Response(["opus", "sonnet", "haiku"])
+        key = vault.get(provider.pk)
         base = provider.base_url.rstrip("/")
-        if provider.kind == Provider.Kind.ANTHROPIC:
-            return Response(["opus", "sonnet", "haiku"])
         if provider.kind == Provider.Kind.ANTHROPIC_COMPATIBLE and not base.endswith("/v1"):
             base = f"{base}/v1"
         try:
-            return Response(runtime.run(list_models(base, vault.get(provider.pk))))
+            if provider.has_levels:
+                return Response(runtime.run(claude.list_models(provider.kind, key)))
+            return Response(runtime.run(list_models(base, key)))
         except EngineError as error:
             raise WorkbenchError(str(error)) from error
 
@@ -388,6 +388,9 @@ class TaskViewSet(
         old = serializer.instance
         if serializer.validated_data.get("archived"):
             tree.check_put_away(old)
+        provider = serializer.validated_data.get("provider", old.provider)
+        if serializer.validated_data.get("effort") and not provider.has_levels:
+            raise WorkbenchError(_("This connection does not say which levels it accepts."))
         engine_changed = "provider" in serializer.validated_data and (
             serializer.validated_data["provider"] != old.provider
         )
@@ -395,7 +398,10 @@ class TaskViewSet(
             self._idle(old)
             # Sessions belong to one engine and account: the next turn starts a fresh one.
             serializer.save(
-                session_id="", history=[], model=serializer.validated_data.get("model", "")
+                session_id="",
+                history=[],
+                model=serializer.validated_data.get("model", ""),
+                effort=serializer.validated_data.get("effort", ""),
             )
         else:
             serializer.save()
