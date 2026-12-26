@@ -306,6 +306,7 @@ const de: Record<Phrase, string> = {
   "If it is a Django field or model, run makemigrations afterwards.": "Falls es ein Django-Feld oder -Modell ist, führe danach makemigrations aus.",
   "If you deny: what to do instead (optional)": "Falls du ablehnst: was stattdessen zu tun ist (optional)",
   "Implement": "Umsetzen",
+  "In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.": "Im Editor rückt Tab ein. Um ihn mit der Tastatur zu verlassen: Esc, dann Tab.",
   "In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.": "Im Terminal geht Strg mit einem Buchstaben an die Shell: Um diese Tastenkürzel zu nutzen, wechsle zuerst zurück in den Editor.",
   "Include {0}": "{0} einbeziehen",
   "index {0}": "Index {0}",

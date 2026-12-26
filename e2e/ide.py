@@ -78,7 +78,7 @@ with sync_playwright() as pw:
         # documents
         def show(name):
             p.keyboard.press('Shift');p.keyboard.press('Shift'); p.fill('#quick',name); p.keyboard.press('Enter')
-        show('architettura.md'); expect(p.locator('.page figure svg')).to_be_visible(timeout=30000); expect(p.locator('.page table')).to_contain_text('409'); assert p.evaluate('window.HACKED')is None; p.locator('.cm-line:visible').first.click(); p.keyboard.press('End'); p.keyboard.type(' viva'); expect(p.locator('.page h1')).to_have_text('Architettura viva'); shot('10-markdown')
+        show('architettura.md'); expect(p.locator('.page figure svg')).to_be_visible(timeout=30000); expect(p.locator('.page figure svg')).to_have_attribute('aria-label','Diagramma'); expect(p.locator('.page table')).to_contain_text('409'); assert p.evaluate('window.HACKED')is None; p.locator('.cm-line:visible').first.click(); p.keyboard.press('End'); p.keyboard.type(' viva'); expect(p.locator('.page h1')).to_have_text('Architettura viva'); shot('10-markdown')
         p.evaluate("window.print=()=>{window.PRINTED=document.querySelector('#print').innerText};0"); p.click('text=Esporta PDF'); until('window.PRINTED'); p.emulate_media(media='print'); p.pdf(path='stampa.pdf',format='A4'); p.emulate_media(media='screen'); p.evaluate("window.dispatchEvent(new Event('afterprint'))")
         for _ in range(5): p.keyboard.press('Backspace') if False else None
         p.locator('.page a').click(); expect(p.locator('.crumbs > .grow')).to_contain_text('models.py'); step('markdown, diagram, print')

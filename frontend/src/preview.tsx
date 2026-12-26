@@ -15,7 +15,8 @@ async function drawDiagram(source: string, dark: boolean): Promise<string> {
   mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default", fontFamily: "Inter Tight Variable, sans-serif" });
   const id = `diagram-${++drawn}`;
   try {
-    return (await mermaid.render(id, source)).svg;
+    // A picture without a name is skipped by who listens to the page.
+    return (await mermaid.render(id, source)).svg.replace("<svg ", (tag) => `${tag}aria-label="${t("Diagram")}" `);
   } finally {
     document.getElementById(`d${id}`)?.remove();
   }
@@ -40,6 +41,7 @@ function Page({ html, taskId, path, dark, onOpen }: { html: string; taskId: numb
       page.innerHTML = purify.sanitize(html, { FORBID_TAGS: ["style", "form", "input", "iframe"], FORBID_ATTR: ["style"] });
       page.querySelectorAll("img").forEach((image) => {
         const source = image.getAttribute("src") ?? "";
+        if (!image.hasAttribute("alt")) image.alt = source.startsWith("data:") ? "" : source.split("/").pop()!;
         if (source && !/^(data:|https?:)/.test(source)) image.src = mediaUrl(taskId, resolve(path, decodeURI(source)));
       });
       page.querySelectorAll("a").forEach((link) => { if (/^https?:/.test(link.getAttribute("href") ?? "")) { link.target = "_blank"; link.rel = "noreferrer"; } });

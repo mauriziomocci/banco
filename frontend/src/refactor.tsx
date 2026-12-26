@@ -55,8 +55,8 @@ export function RefactorDialog({ taskId, action, place, files, onDone, onClose }
     return [...result];
   }, [found]);
   const list = (sure: boolean) => groups.filter(([key]) => key.startsWith(sure ? "1" : "0")).map(([key, indexes]) => (
-    <details key={key} open={sure || groups.length < 12} className="hits"><summary><input type="checkbox" aria-label={t("All in {0}", key.slice(1))} checked={indexes.every((index) => chosen.has(index))} onChange={(e) => set(indexes, e.target.checked)} onClick={(e) => e.stopPropagation()} /> <FileIcon path={key.slice(1)} /> {key.slice(1)}</summary>
-      {indexes.map((index) => <label key={index}><input type="checkbox" checked={chosen.has(index)} onChange={(e) => set([index], e.target.checked)} /><i>{found!.edits[index].line}</i><code>{found!.edits[index].before.trim()}</code></label>)}</details>));
+    <div key={key} className="place"><input type="checkbox" aria-label={t("All in {0}", key.slice(1))} checked={indexes.every((index) => chosen.has(index))} onChange={(e) => set(indexes, e.target.checked)} /><details open={sure || groups.length < 12} className="hits"><summary><FileIcon path={key.slice(1)} /> {key.slice(1)}</summary>
+      {indexes.map((index) => <label key={index}><input type="checkbox" checked={chosen.has(index)} onChange={(e) => set([index], e.target.checked)} /><i>{found!.edits[index].line}</i><code>{found!.edits[index].before.trim()}</code></label>)}</details></div>));
   const loose = found?.edits.some((edit) => !edit.sure);
   const ready = found && chosen.size > 0;
   return (

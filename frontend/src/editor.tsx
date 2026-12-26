@@ -295,7 +295,7 @@ export function Editor(props: Props) {
               latest.current.onCursor(line.number, update.state.selection.main.head - line.from + 1);
             }
           }),
-          EditorView.contentAttributes.of({ "aria-label": t("Code of {0}", path) }),
+          EditorView.contentAttributes.of({ "aria-label": t("Code of {0}", path), tabindex: "0" }),
         ],
       }),
     });

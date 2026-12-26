@@ -24,6 +24,7 @@ with sync_playwright() as pw:
     message=p.locator('#message'); grow=p.locator('[aria-label="Allarga la conversazione"]'); editors=p.locator('.editors')
     for theme in ['light','dark']:
         p.evaluate("(t) => localStorage.setItem('banco-theme', t)",theme); p.reload(); message.wait_for(); p.locator('.cm-content').first.wait_for(state='attached')
+        edge=contrast('#message','borderTopColor'); check(f'{theme}: a field has an edge that is seen', edge>=3, edge)
         # The keyboard shows where it is, on the page and on a button of its own colour.
         p.keyboard.press('Shift'); p.locator('.right .icon[title="Nascondi"]').focus(); ring=contrast('.right .icon[title="Nascondi"]:focus-visible','outlineColor'); check(f'{theme}: the ring of the keyboard is seen', ring>=3, ring)
         p.click('.menubar >> text=File'); p.locator('.menubar .menu button',has_text='Chiudi la cartella').click(); red=p.locator('dialog .danger'); still=contrast('dialog .danger','color'); red.hover(); p.wait_for_timeout(200); over=contrast('dialog .danger','color')
@@ -36,6 +37,7 @@ with sync_playwright() as pw:
         grow.click(); expect(editors).to_be_hidden(); p.wait_for_timeout(300); check(f'{theme}: a wide conversation has a readable column', 560<=message.bounding_box()['width']<=600, round(message.bounding_box()['width'])); p.screenshot(path=f'{OUT}/looks-wide-{theme}.png')
         p.reload(); message.wait_for(); expect(editors).to_be_hidden(); check(f'{theme}: the room chosen is kept, and the text too', 'Riga 17' in message.input_value())
         p.locator('.tree [role=treeitem]',has_text='Dockerfile').first.dblclick(); expect(editors).to_be_visible(); check(f'{theme}: a file takes its place back', 'Riga 17' in message.input_value()); message.fill('')
+    p.click('.menubar >> text=Aiuto'); p.locator('.menubar .menu button',has_text='Scorciatoie').click(); check('how to leave the editor with the keyboard is written', 'Esc, poi Tab' in p.locator('dialog').inner_text()); p.locator('dialog header button').click()
     # What works on a file waits until the file is seen, and the file is still there afterwards.
     def off(menu, item):
         p.click(f'.menubar >> text={menu}'); found=p.locator('.menubar .menu button',has_text=item).first.is_disabled(); p.keyboard.press('Escape'); return found

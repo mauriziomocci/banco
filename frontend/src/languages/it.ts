@@ -305,6 +305,7 @@ const it = {
   "If it is a Django field or model, run makemigrations afterwards.": "Se è un campo o un modello Django, dopo esegui makemigrations.",
   "If you deny: what to do instead (optional)": "Se neghi: cosa fare invece (facoltativo)",
   "Implement": "Realizza",
+  "In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.": "Nell'editor Tab fa rientrare il testo. Per uscirne con la tastiera: Esc, poi Tab.",
   "In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.": "Nel terminale Ctrl con una lettera resta alla shell: per usare queste scorciatoie torna prima nell'editor.",
   "Include {0}": "Includi {0}",
   "index {0}": "indice {0}",
