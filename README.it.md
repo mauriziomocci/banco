@@ -34,17 +34,20 @@ Il primo avvio installa le dipendenze e ti fa creare l'utente. Poi apri http://l
 
 | Comando | Cosa fa |
 | --- | --- |
-| `./banco` | Avvia il server |
+| `./banco app` | Crea l'app per il Mac in `~/Applications`: un clic avvia Banco e apre la finestra |
+| `./banco` | Avvia il server nel Terminale |
+| `./banco open` | Avvia il server in background, se serve, e apre la finestra |
+| `./banco stop` | Ferma il server. Le sessioni riprendono al prossimo avvio |
 | `./banco login` | Collega il tuo abbonamento Claude, se `claude` non è già collegato su questa macchina |
 | `./banco password UTENTE` | Cambia la password |
 
-Per aggiornare, esegui `git pull` e riavvia.
+Per aggiornare: `./banco stop`, `git pull`, poi riapri Banco. Se cambi il `PATH` o sposti la cartella, riesegui `./banco app`.
 
 ## Come si usa
 
 ### 1. Aggiungi un progetto
 
-Scegli **Aggiungi progetto** e scrivi la cartella di un repository git con almeno un commit. Banco riconosce verifiche e configurazioni di avvio per Python, Django, Node, React e Java.
+Scegli **Aggiungi progetto**, apri le cartelle fino a un repository git con almeno un commit e premi **Aggiungi**. Banco riconosce verifiche e configurazioni di avvio per Python, Django, Node, React e Java.
 
 ### 2. Apri un task
 
@@ -151,7 +154,7 @@ I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usan
 
 ## Stato
 
-La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, un debugger vero e container veri. Kubernetes è stato provato con un `kubectl` simulato. macOS, modelli reali, un cluster vero e l'immagine Docker di Banco vanno ancora provati sul campo.
+La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, un debugger vero e container veri. Kubernetes è stato provato con un `kubectl` simulato. Modelli reali, un cluster vero e l'immagine Docker di Banco vanno ancora provati sul campo.
 
 ## Sviluppo
 

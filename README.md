@@ -34,11 +34,14 @@ The first start installs the dependencies and asks you to create a user. Then op
 
 | Command | What it does |
 | --- | --- |
+| `./banco app` | Creates the Mac app in `~/Applications`: one click starts Banco and opens its window |
+| `./banco open` | Starts the server in the background, if needed, and opens the window |
+| `./banco stop` | Stops the server. Sessions resume at the next start |
 | `./banco` | Starts the server |
 | `./banco login` | Connects your Claude subscription, if `claude` is not already signed in on this machine |
 | `./banco password USER` | Changes the password |
 
-To update, run `git pull` and start it again.
+To update: `./banco stop`, `git pull`, then open Banco again. If you change your `PATH` or move the folder, run `./banco app` again.
 
 ## How to use it
 
@@ -46,7 +49,7 @@ Button names below are the Italian ones you see on screen.
 
 ### 1. Add a project
 
-Choose **Aggiungi progetto** and type the folder of a git repository with at least one commit. Banco detects checks and run configurations for Python, Django, Node, React and Java.
+Choose **Aggiungi progetto**, open folders until you reach a git repository with at least one commit, and press **Aggiungi**. Banco detects checks and run configurations for Python, Django, Node, React and Java.
 
 ### 2. Open a task
 
@@ -153,7 +156,7 @@ New worktrees receive the project's `.env` and `node_modules`, and commands use 
 
 ## Status
 
-Version 1.0 is new. The automated tests cover Linux with scripted models, a real debugger and real containers. Kubernetes was tested against a simulated `kubectl`. macOS, live models, a real cluster and the Docker image of Banco still need testing in the field.
+Version 1.0 is new. The automated tests cover Linux with scripted models, a real debugger and real containers. Kubernetes was tested against a simulated `kubectl`. Live models, a real cluster and the Docker image of Banco still need testing in the field.
 
 ## Development
 

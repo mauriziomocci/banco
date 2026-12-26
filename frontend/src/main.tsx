@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource } from "./api";
 import { Icon } from "./icons";
-import { Ide, MODES, TaskList } from "./ide";
+import { Ide, MODES, TaskList, useStored } from "./ide";
 import { submitKey } from "./review";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
@@ -48,16 +48,47 @@ function Login({ onDone }: { onDone: () => void }) {
   );
 }
 
+type Folder = { name: string; path: string; repository: boolean; added: boolean };
+type Listing = { path: string; parent: string; home: string; repository: boolean; folders: Folder[] };
+
 function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: number) => void }) {
   const { busy, run } = useAction();
-  const [path, setPath] = useState("");
+  const [last, setLast] = useStored("banco-folder", "");
+  const [listing, setListing] = useState<Listing | null>(null);
+  const [error, setError] = useState("");
+  const [filter, setFilter] = useState("");
+  const [typed, setTyped] = useState("");
+  const latest = useRef(0);
+  const open = async (path: string, fallback = false) => {
+    const turn = ++latest.current;
+    try {
+      const next = await api<Listing>(`projects/folders/?path=${encodeURIComponent(path)}`);
+      if (turn !== latest.current) return;
+      setListing(next); setLast(next.path); setFilter(""); setError("");
+    } catch (reason) {
+      if (turn !== latest.current) return;
+      if (fallback && path) await open(""); else setError((reason as Error).message);
+    }
+  };
+  useEffect(() => { void open(last, true); }, []);
+  const add = (path: string) => void run(async () => onDone((await api<Project>("projects/", "POST", { path })).id), "Progetto aggiunto.");
+  const found = listing?.folders.filter((item) => item.name.toLowerCase().includes(filter.trim().toLowerCase())) ?? [];
+  const parts = listing?.path.split("/").filter(Boolean) ?? [];
   return (
     <Dialog title="Aggiungi progetto" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); void run(async () => onDone((await api<Project>("projects/", "POST", { path })).id), "Progetto aggiunto."); }}>
-        <Field label="Cartella del repository git" hint="Sulla macchina dove gira Banco. Verifiche e debug vengono riconosciuti da soli.">
-          <input id="path" className="mono" autoFocus required placeholder="~/Projects/ticketing-api" value={path} onChange={(e) => setPath(e.target.value)} /></Field>
-        <button className="primary" disabled={busy}>Aggiungi</button>
-      </form>
+      <p className="muted">Apri le cartelle fino al tuo repository git e premi Aggiungi.</p>
+      {listing && <>
+        <nav className="path" aria-label="Percorso"><button className="text" onClick={() => void open(listing.home)}>Inizio</button><button className="text" aria-label="Disco" onClick={() => void open("/")}>/</button>
+          {parts.map((part, index) => <button key={index} className="text" aria-current={index === parts.length - 1 || undefined} onClick={() => void open(`/${parts.slice(0, index + 1).join("/")}`)}>{part}</button>)}</nav>
+        <div className="row"><button disabled={!listing.parent} onClick={() => void open(listing.parent)}>Su</button><input id="folder-filter" className="grow" autoFocus aria-label="Filtra le cartelle" placeholder="Filtra" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          {listing.repository && <button className="primary" disabled={busy} onClick={() => add(listing.path)}>Aggiungi questa</button>}</div>
+        <ul className="folders">{found.map((item) => (
+          <li key={item.path}><button className="name" onClick={() => void open(item.path)}><Icon name="files" /><span>{item.name}</span>{item.repository && <em>git</em>}</button>
+            {item.added ? <span className="muted">Già presente</span> : item.repository && <button className="primary" aria-label={`Aggiungi ${item.name}`} disabled={busy} onClick={() => add(item.path)}>Aggiungi</button>}</li>))}
+          {!found.length && <li className="empty">Nessuna cartella</li>}</ul></>}
+      {error && <p className="warn" role="alert">{error}</p>}
+      <details><summary>Scrivi il percorso</summary>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); add(typed); }}><input id="path" className="mono grow" required aria-label="Percorso del repository" placeholder="~/Projects/ticketing-api" value={typed} onChange={(e) => setTyped(e.target.value)} /><button disabled={busy}>Aggiungi</button></form></details>
     </Dialog>
   );
 }

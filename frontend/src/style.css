@@ -87,3 +87,5 @@ form { display: flex; flex-direction: column; gap: 12px; } form > .primary { ali
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 .editor .cm-deletedChunk .cm-chunkButtons .revert, .editor .cm-chunkButtons .revert { background: var(--panel); color: var(--ink); border: 1px solid var(--line); }
+.path { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 8px 0; } .path [aria-current] { font-weight: 600; color: var(--ink); }
+.folders { height: min(340px, 45vh); overflow: auto; margin: 10px 0; border: 1px solid var(--edge); border-radius: 6px; } .folders li { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 2px; min-height: 34px; } .folders li:hover { background: var(--hover); } .folders .name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: none; text-align: left; } .folders .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .folders em { font-size: 11px; font-style: normal; color: var(--green); }

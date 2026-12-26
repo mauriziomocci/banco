@@ -39,6 +39,7 @@ from workbench.services import (
     agents,
     checks,
     django_tools,
+    folders,
     git,
     interpreters,
     kubernetes,
@@ -157,6 +158,10 @@ class ProjectViewSet(viewsets.ModelViewSet):
                 "Prima elimina i task del progetto. I tuoi file non vengono toccati."
             )
         project.delete()
+
+    @action(detail=False, methods=["get"])
+    def folders(self, request: Request) -> Response:
+        return Response(folders.browse(request.query_params.get("path", "")))
 
     @action(detail=True, methods=["get"])
     def interpreters(self, request: Request, pk: str) -> Response:

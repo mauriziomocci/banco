@@ -12,6 +12,45 @@ find_python() {
   done
 }
 
+host=${BANCO_HOST:-127.0.0.1}
+port=${BANCO_PORT:-8765}
+home=${BANCO_HOME:-$HOME/.banco}
+url=http://localhost:$port
+pid_file=$home/banco.pid
+log=$home/banco.log
+
+running() { curl -fs -o /dev/null --max-time 3 "$url/"; }
+
+stop() {
+  pid=$(cat "$pid_file" 2>/dev/null) || pid=
+  # The number may have been reused by another program after a crash.
+  if [ -n "$pid" ] && ps -p "$pid" -o command= 2>/dev/null | grep -q "config.asgi"; then
+    kill "$pid"
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.5
+    done
+    if kill -0 "$pid" 2>/dev/null; then fail "Banco non si è ancora fermato, riprova tra poco."; fi
+    echo "Banco fermato."
+  elif running; then fail "Banco è in esecuzione in un Terminale: premi lì Ctrl+C."
+  else echo "Banco non è in esecuzione."; fi
+  rm -f "$pid_file"
+}
+
+show() {
+  if [ "$(uname)" = Darwin ]; then
+    # Chrome opens it in a window of its own, like an application.
+    open -na "Google Chrome" --args "--app=$url" 2>/dev/null || open "$url"
+  elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1
+  else echo "Banco: $url"; fi
+}
+
+case "${1:-start}" in
+  stop) stop; exit ;;
+  start) if running; then echo "Banco è già avviato: $url  (./banco stop per fermarlo)"; exit; fi ;;
+  open) if running; then show; exit; fi ;;
+esac
+
 command -v git >/dev/null 2>&1 || fail "serve git."
 if [ ! -x .venv/bin/python ]; then
   python=$(find_python)
@@ -27,17 +66,52 @@ fi
 
 VIRTUAL_ENV="$PWD/.venv"; export VIRTUAL_ENV
 PATH="$VIRTUAL_ENV/bin:$PATH"; export PATH
-host=${BANCO_HOST:-127.0.0.1}
-port=${BANCO_PORT:-8765}
+mkdir -p "$home"
 python manage.py migrate --verbosity 0
+
+# A Mac application that starts Banco if needed and opens its window.
+make_app() {
+  [ "$(uname)" = Darwin ] || fail "l'app si crea solo su Mac. Altrove usa ./banco open."
+  app="$HOME/Applications/Banco.app"
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+  cp assets/Info.plist "$app/Contents/Info.plist"
+  cp assets/Banco.icns "$app/Contents/Resources/Banco.icns"
+  # Applications do not read the shell profile: keep the PATH that finds docker, kubectl and claude.
+  python - "$app/Contents/MacOS/Banco" "$PWD/banco" <<'PYTHON'
+import os, pathlib, shlex, sys
+target, launcher = pathlib.Path(sys.argv[1]), sys.argv[2]
+names = ("PATH", "BANCO_HOME", "BANCO_HOST", "BANCO_PORT", "BANCO_MAX_SESSIONS",
+         "BANCO_AUTO_RESUME", "BANCO_IDE_COMMAND", "BANCO_CLAUDE_CLI", "BANCO_CHECK_TIMEOUT",
+         "KUBECONFIG", "DOCKER_HOST", "LANG")
+lines = [f"export {n}={shlex.quote(os.environ[n])}" for n in names if os.environ.get(n)]
+message = 'display alert "Banco non parte" message "Apri il Terminale ed esegui ./banco nella sua cartella."'
+target.write_text("\n".join([
+    "#!/bin/sh", *lines, f"{shlex.quote(launcher)} open || osascript -e {shlex.quote(message)}", ""]))
+target.chmod(0o755)
+PYTHON
+  echo "Creata $app"
+  echo "Trascinala nel Dock: da ora basta un clic."
+  open -R "$app"
+}
 
 case "${1:-start}" in
   start)
     python manage.py ensure_user
-    echo "Banco: http://localhost:$port  (Ctrl+C per fermarlo)"
+    echo "Banco: $url  (Ctrl+C per fermarlo)"
+    echo $$ > "$pid_file"
     exec daphne -b "$host" -p "$port" config.asgi:application ;;
+  open)
+    # In the background: it stays on after this window is closed.
+    nohup daphne -b "$host" -p "$port" config.asgi:application >"$log" 2>&1 </dev/null &
+    echo $! > "$pid_file"
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+      if running; then show; exit; fi
+      sleep 0.5
+    done
+    fail "non risponde. Il motivo è in $log" ;;
+  app) python manage.py ensure_user; make_app ;;
   password) exec python manage.py changepassword "${2:?indica il nome utente}" ;;
   login) shift; exec python manage.py claude_login ;;
   manage) shift; exec python manage.py "$@" ;;
-  *) fail "comandi: start, password UTENTE, login, manage ..." ;;
+  *) fail "comandi: start, open, stop, app, password UTENTE, login, manage ..." ;;
 esac
