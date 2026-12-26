@@ -226,7 +226,7 @@ I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usan
 
 ## Stato
 
-La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, un debugger vero e container veri. Kubernetes è stato provato con un `kubectl` simulato. Modelli reali, un cluster vero e l'immagine Docker di Banco vanno ancora provati sul campo.
+La versione 1.0 è nuova. I test automatici girano su Linux e macOS con modelli simulati, un debugger vero, container veri e PostgreSQL. Sul Mac ho provato davvero l'app, con chiusura e riapertura mentre un agente aspetta, e un turno con Claude: piano, debugger, browser, prove e il primo passo di Spec Kit. Kubernetes è stato provato con un `kubectl` simulato. LM Studio, un cluster vero e l'immagine Docker di Banco vanno ancora provati.
 
 Nel server ci sono già, senza ancora una finestra: Jira, merge request GitLab, rilasci guidati, analisi delle migrazioni, Celery e RabbitMQ, mappa, Markdown in Word, tentativi a confronto, task su più repository.
 

@@ -228,7 +228,7 @@ New worktrees receive the project's `.env` and `node_modules`, and commands use 
 
 ## Status
 
-Version 1.0 is new. The automated tests cover Linux with scripted models, a real debugger and real containers. Kubernetes was tested against a simulated `kubectl`. Live models, a real cluster and the Docker image of Banco still need testing in the field.
+Version 1.0 is new. The automated tests run on Linux and macOS with scripted models, a real debugger, real containers and PostgreSQL. On a Mac the app was tried for real, closed and reopened while an agent was waiting, and so was a turn with Claude: plan, debugger, browser, evidence and the first Spec Kit step. Kubernetes was tested against a simulated `kubectl`. LM Studio, a real cluster and the Docker image of Banco still need testing.
 
 The server already has these, still without a window: Jira, GitLab merge requests, guided releases, migration analysis, Celery and RabbitMQ, map, Markdown to Word, compared attempts, tasks over several repositories.
 
