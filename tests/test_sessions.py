@@ -1,5 +1,6 @@
 """Turns through the real Agent SDK, with a scripted CLI on the other side."""
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -8,9 +9,10 @@ import pytest
 from tests.conftest import wait_for
 from workbench.models import Approval, Message, Provider, Task
 from workbench.services import vault
-from workbench.services.engines.base import EngineError
+from workbench.services.engines.base import Decision, EngineError
 from workbench.services.engines.claude import ClaudeEngine
-from workbench.services.sessions import RESUME, extract_commit, manager
+from workbench.services.runtime import runtime
+from workbench.services.sessions import RESUME, TaskSink, extract_commit, manager
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -111,7 +113,31 @@ def test_what_was_denied_stays_written(api, task, fake_claude) -> None:
     api.post(f"/api/approvals/{approval.pk}/", body, format="json")
     settled(task)
     [denied] = task.messages.filter(role="system")
-    assert denied.text == "Denied: make deploy\nNo deploy."
+    assert denied.text == (
+        "Not run, because you denied it:\n\n```\nBash: make deploy\n```\n\n"
+        "You told the agent: “No deploy.”"
+    )
+
+
+def test_a_command_nobody_answered_is_not_left_as_if_it_ran(api, task, fake_claude) -> None:
+    manager.send(task, "run a command")
+    wait_for(lambda: Approval.objects.filter(status="pending").first())
+    manager.stop(task.pk)
+    settled(task)
+    [stopped] = task.messages.filter(role="system")
+    assert stopped.text == (
+        "Not run, because the agent stopped before your answer:\n\n```\nBash: make deploy\n```"
+    )
+
+
+def test_a_plan_that_was_refused_is_written_without_the_plan(task) -> None:
+    class Refused(dict[int, asyncio.Future[Decision]]):
+        def __setitem__(self, key: int, value: asyncio.Future[Decision]) -> None:
+            value.set_result(Decision(False, message="Too long."))
+            super().__setitem__(key, value)
+
+    runtime.run(TaskSink(task.pk, Refused()).ask("ExitPlanMode", {"plan": "# Long plan"}))
+    assert task.messages.get().text == "Plan not approved.\n\nYou told the agent: “Too long.”"
 
 
 def test_questions_return_the_chosen_answers(api, task, fake_claude) -> None:
@@ -152,6 +178,7 @@ def test_recovery_resumes_an_interrupted_turn(make_task, fake_claude: Path) -> N
     manager.recover()
     settled(task)
     assert Approval.objects.get().status == "expired"
+    assert task.messages.filter(text__startswith="Not run, because the agent stopped").exists()
     assert "--resume=old-session" in json.loads(fake_claude.read_text())["args"]
     assert task.messages.filter(text__contains="Resumed automatically").exists()
     assert task.commit_message

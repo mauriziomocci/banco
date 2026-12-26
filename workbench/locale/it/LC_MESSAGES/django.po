@@ -220,10 +220,6 @@ msgstr "Creata qui: nessuno la usa."
 msgid "Definition not found in the project."
 msgstr "Definizione non trovata nel progetto."
 
-#: workbench/services/sessions.py
-msgid "Denied: {what}"
-msgstr "Negato: {what}"
-
 #: workbench/services/speckit.py
 msgid "Describe what you want to achieve and why."
 msgstr "Descrivi cosa vuoi ottenere e perché."
@@ -433,6 +429,14 @@ msgstr "Il debug di Node e Java per ora gira solo su questa macchina: nella conf
 msgid "Node must be installed."
 msgstr "Serve Node installato."
 
+#: workbench/services/sessions.py
+msgid "Not run, because the agent stopped before your answer:"
+msgstr "Non eseguito, perché l'agente si è fermato prima della tua risposta:"
+
+#: workbench/services/sessions.py
+msgid "Not run, because you denied it:"
+msgstr "Non eseguito, perché l'hai negato:"
+
 #: workbench/services/migrations.py
 msgid "Nothing uses it."
 msgstr "Nessuno la usa."
@@ -464,6 +468,10 @@ msgstr "Metti il cursore sul nome di una funzione, dove è definita."
 #: workbench/views.py
 msgid "Plan approved: go ahead."
 msgstr "Piano approvato: procedi."
+
+#: workbench/services/sessions.py
+msgid "Plan not approved."
+msgstr "Piano non approvato."
 
 #: workbench/services/migrations.py
 msgid "Postgres reads the whole table to check that there are no NULLs."
@@ -1110,6 +1118,10 @@ msgstr "Hai modifiche non committate"
 #: workbench/services/repository.py
 msgid "You have uncommitted changes to files that would change"
 msgstr "Hai modifiche non committate su file che cambierebbero"
+
+#: workbench/services/sessions.py
+msgid "You told the agent: “{reason}”"
+msgstr "Hai scritto all'agente: «{reason}»"
 
 #: workbench/services/refactoring.py
 msgid "another definition with the same name"

@@ -107,6 +107,16 @@ def conflicts(task: Task) -> list[str]:
     return sorted(filter(None, raw.split("\0")))
 
 
+def brought(task: Task) -> list[str]:
+    """The files of the merge under way: in conflict, or already in the index.
+
+    Whoever corrects one of them does it for the merge. Other changes in the folder
+    are not part of it.
+    """
+    raw = core.git(task.worktree, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")
+    return sorted({*conflicts(task), *filter(None, raw.split("\0"))})
+
+
 def upstream(task: Task) -> dict[str, Any]:
     command = ["git", "rev-list", "--left-right", "--count", "HEAD...@{upstream}"]
     counts = capture(command, task.worktree)
@@ -205,9 +215,7 @@ def _resume(task: Task) -> None:
     current = operation(task)
     if not current:
         raise WorkbenchError(_("There is nothing to continue."))
-    # Only what the merge touched: other changes in the folder are not part of it.
-    if paths := conflicts(task):
-        core.git(task.worktree, "--literal-pathspecs", "add", "-A", "--", *paths)
+    core.stage(task, brought(task))
     if current == "merge":
         # Without an editor git would keep its own notes on the conflicts in the message.
         run(task, "commit", "--no-edit", "--cleanup=strip", timeout=300)

@@ -8,7 +8,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import translation
 from django.utils.translation import gettext as _
 
@@ -16,7 +16,14 @@ from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Task
 from workbench.services import agent_tools, agents, git, language, plans, vault
 from workbench.services.engines import engine_for
-from workbench.services.engines.base import PLANNING, Decision, Engine, EngineError, Job
+from workbench.services.engines.base import (
+    PLANNING,
+    Decision,
+    Engine,
+    EngineError,
+    Job,
+    describe_tool,
+)
 from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import hub, in_thread, runtime
 
@@ -109,22 +116,38 @@ class TaskSink:
         self._waiting[approval.pk] = future
         hub.publish({"type": "attention", "task": self.task_id})
         try:
-            return await future
+            decision = await future
         finally:
             self._waiting.pop(approval.pk, None)
+        if not decision.allowed:
+            # Written before the agent goes on, so that its answer comes after.
+            why = _("Not run, because you denied it:")
+            await self._write(_note_not_run, approval, why, decision.message)
+        return decision
 
 
-def _note_denial(approval: Approval, reason: str) -> None:
-    """Among the operations of the turn, a denied command looks like one that ran."""
-    if approval.payload.keys() & {"plan", "questions"}:
+def _note_not_run(approval: Approval, why: str, reason: str = "") -> None:
+    """Among the operations of the turn, a command that was refused looks like one that ran."""
+    if "questions" in approval.payload:
         return
-    what = approval.payload.get("command") or approval.tool
+    line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
+    parts = [_("Plan not approved.")] if "plan" in approval.payload else [why, f"```\n{line}\n```"]
+    if reason.strip():
+        parts.append(_("You told the agent: “{reason}”").format(reason=reason.strip()))
     Message.objects.create(
         task_id=approval.task_id,
         role=Message.Role.SYSTEM,
         author="Banco",
-        text="\n".join(filter(None, [_("Denied: {what}").format(what=what), reason.strip()])),
+        text="\n\n".join(parts),
     )
+
+
+def _expire(approvals: QuerySet[Approval]) -> None:
+    """A stop, an error or a restart: nobody can answer these questions any more."""
+    waiting = approvals.filter(status=Approval.Status.PENDING)
+    for approval in waiting.select_related("task"):
+        _note_not_run(approval, _("Not run, because the agent stopped before your answer:"))
+    waiting.update(status=Approval.Status.EXPIRED)
 
 
 class SessionManager:
@@ -191,8 +214,6 @@ class SessionManager:
             raise WorkbenchError(_("This request is no longer active."))
         status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
         Approval.objects.filter(pk=approval.pk).update(status=status)
-        if not decision.allowed:
-            _note_denial(approval, decision.message)
         hub.task_changed(approval.task_id)
 
     def recover(self) -> None:
@@ -215,9 +236,7 @@ class SessionManager:
 
     async def _recover(self) -> None:
         def interrupted() -> list[int]:
-            Approval.objects.filter(status=Approval.Status.PENDING).update(
-                status=Approval.Status.EXPIRED
-            )
+            _expire(Approval.objects.all())
             AgentRun.objects.filter(status=AgentRun.Status.RUNNING).update(
                 status=AgentRun.Status.STOPPED
             )
@@ -292,9 +311,7 @@ class SessionManager:
 
         What the user asked for next is dropped only by the user's own stop.
         """
-        Approval.objects.filter(task_id=task_id, status=Approval.Status.PENDING).update(
-            status=Approval.Status.EXPIRED
-        )
+        _expire(Approval.objects.filter(task_id=task_id))
         AgentRun.objects.filter(task_id=task_id, status=AgentRun.Status.RUNNING).update(
             status=AgentRun.Status.COMPLETED
             if status == Task.Status.WORKING

@@ -265,6 +265,20 @@ def parse_diff(raw: str) -> list[dict[str, Any]]:
     return files
 
 
+def stage(task: Task, paths: list[str] | None) -> None:
+    """Bring the index to what is on disk, for these files or for all of them.
+
+    A file that a merge deleted is neither on disk nor in the index: git refuses its name.
+    """
+    if paths is None:
+        git(task.worktree, "add", "-A")
+        return
+    literal = ("--literal-pathspecs",)
+    listed = git(task.worktree, *literal, "ls-files", "-zco", "--", *paths) if paths else ""
+    if known := sorted({*listed.split("\0")} - {""}):
+        git(task.worktree, *literal, "add", "-A", "--", *known)
+
+
 def commit(
     task: Task,
     message: str,
@@ -279,8 +293,7 @@ def commit(
     """
     options = ["--amend"] if amend else []
     if paths is None or unfinished:
-        chosen = ["--", *paths] if paths else []
-        git(task.worktree, "--literal-pathspecs", "add", "-A", *chosen)
+        stage(task, paths)
         git(task.worktree, "commit", *options, "-F", "-", stdin=message, timeout=300)
         return head(task)[0]
     with tempfile.TemporaryDirectory() as folder:

@@ -220,6 +220,62 @@ def test_a_merge_can_be_closed_from_the_commit_window(api, repo, folder, call, d
     assert sh(repo, "status", "--porcelain") == "?? private.txt"
 
 
+@pytest.fixture
+def merging(repo, folder, call):
+    """A merge that stopped on pytest.ini and brings theirs.txt, with work of one's own around."""
+    add(repo, "mine.txt", "mine\n", "test: mine")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "theirs.txt", "theirs\n", "test: theirs")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    (repo / "mine.txt").write_text("not ready\n")
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("both\n")
+    (repo / "theirs.txt").write_text("theirs, made to work here\n")
+    return repo
+
+
+def test_a_merge_takes_the_corrections_to_what_it_brings_and_nothing_else(
+    api, merging, folder, detail
+) -> None:
+    commit(api, folder, detail, message="merge: other", paths=["pytest.ini"])
+    assert sh(merging, "show", "HEAD:theirs.txt") == "theirs, made to work here"
+    assert sh(merging, "status", "--porcelain") == "M mine.txt"
+
+
+def test_continue_takes_the_corrections_to_what_the_merge_brings(merging, call) -> None:
+    call("continue")
+    assert sh(merging, "show", "HEAD:theirs.txt") == "theirs, made to work here"
+    assert sh(merging, "status", "--porcelain") == "M mine.txt"
+
+
+def test_a_merge_needs_no_choice_of_files(api, merging, folder, detail) -> None:
+    commit(api, folder, detail, message="merge: other", paths=[])
+    assert len(sh(merging, "log", "-1", "--format=%P").split()) == 2
+    assert sh(merging, "status", "--porcelain") == "M mine.txt"
+
+
+@pytest.mark.parametrize("change", ["delete", "rename"])
+def test_a_merge_that_drops_a_file_is_closed_without_the_private_ones(
+    api, repo, folder, call, detail, change
+) -> None:
+    add(repo, "gone.txt", "same\n" * 20, "test: gone")
+    run(repo, "git", "switch", "-qc", "other")
+    move = ["mv", "gone.txt", "moved.txt"] if change == "rename" else ["rm", "-q", "gone.txt"]
+    run(repo, "git", *move)
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("both\n")
+    (repo / "private.txt").write_text("mine")
+    chosen = ["pytest.ini", "gone.txt", *(["moved.txt"] if change == "rename" else [])]
+    commit(api, folder, detail, message="merge: other", paths=chosen)
+    assert not (repo / "gone.txt").exists()
+    assert sh(repo, "status", "--porcelain") == "?? private.txt"
+
+
 def test_rebase_with_a_conflict(repo, folder, call) -> None:
     run(repo, "git", "switch", "-qc", "other")
     add(repo, "pytest.ini", "other\n", "test: other")

@@ -676,7 +676,7 @@ class TaskViewSet(
             unfinished = bool(repository.operation(task))
             amend = amend and not unfinished
             if unfinished and paths is not None:
-                paths = sorted({*paths, *repository.conflicts(task)})
+                paths = sorted({*paths, *repository.brought(task)})
             if amend and git.is_pushed(task):
                 raise WorkbenchError(_("The last commit is already on the remote: make a new one."))
         else:
