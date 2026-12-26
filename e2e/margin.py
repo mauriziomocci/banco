@@ -21,10 +21,11 @@ with sync_playwright() as pw:
     check('Esc gives the keyboard back to the code', 'cm-content' in p.evaluate('document.activeElement.className'))
     number(3).click(button='right'); p.keyboard.press('Enter'); author=p.locator('.author').nth(2); author.wait_for()
     who,when,sha=g('log','-1','--format=%an|%ad|%H','--date=format:%d/%m/%y, %H:%M','--','manage.py').split('|')
-    check('author, day and time on the line', when in author.inner_text() and who.split()[-1] in author.inner_text())
+    check('a choice gives the keyboard back to the code', 'cm-content' in p.evaluate('document.activeElement.className')); check('author, day and time on the line', when in author.inner_text() and who.split()[-1] in author.inner_text())
     title=author.get_attribute('title'); check('the commit in the hint', sha[:10] in title and who in title)
     p.screenshot(path=OUT/'margin-blame-dark.png')
     number(3).click(button='right'); p.click(f'text=Apri il commit {sha[:7]}'); expect(p.locator('.log-detail')).to_contain_text(sha[:10]); check('the commit of the line opens', True)
+    p.click('[aria-label^="Git ("]'); expect(p.locator('.log-detail')).to_have_count(0); p.click('[aria-label^="Git ("]'); p.locator('.log-rows button').first.wait_for(); check('the Git window opens again without the old commit', 'Scegli un commit' in p.locator('.log-detail').inner_text())
     number(4).click(button='right'); p.click('text=Metti il breakpoint'); expect(p.locator('.dot:visible')).to_have_count(1)
     number(4).click(button='right'); p.click('text=Togli il breakpoint'); expect(p.locator('.dot:visible')).to_have_count(0); check('the breakpoint goes on and off', True)
     wide=lambda: p.locator('.cm-lineWrapping').count()>0

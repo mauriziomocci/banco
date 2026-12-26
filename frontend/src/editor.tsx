@@ -18,6 +18,7 @@ import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef, u
 import { createPortal } from "react-dom";
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
+import { MAC } from "./keys";
 import { moment } from "./ui";
 
 const LANGUAGES: [RegExp, () => ReturnType<typeof python>][] = [
@@ -44,7 +45,7 @@ class Mark extends GutterMarker {
 const press = (action: (line: number, view: EditorView, event: MouseEvent) => void) => ({
   mousedown(view: EditorView, block: { from: number }, event: Event) {
     const mouse = event as MouseEvent;
-    if (mouse.button || mouse.ctrlKey) return false;
+    if (mouse.button || (MAC && mouse.ctrlKey)) return false;
     action(view.state.doc.lineAt(block.from).number, view, mouse);
     return true;
   },

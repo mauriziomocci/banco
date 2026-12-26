@@ -567,7 +567,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
             {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}
-            {bottom === "git" && <History task={task} path={past} chosen={commit} onPath={setPast} onOpen={(path) => go(path)} onAct={git} />}
+            {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} />}
             {bottom === "debug" && <Debugger taskId={task.id} project={project} command={config ? `${config.type === "python" ? "python " : ""}${config.command}` : ""} view={view} frame={frame} onAction={act} onFrame={pickFrame} />}
             {bottom === "run" && <div className="window-body"><Docker task={task} onShell={shell} /></div>}
             {bottom === "kubernetes" && <div className="window-body"><Kubernetes task={task} onOpen={(path) => go(path)} /></div>}

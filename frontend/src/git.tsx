@@ -86,15 +86,17 @@ export function DiffText({ file }: { file: DiffFile }) {
   return <pre className="history-diff">{file.lines.map((line, index) => <span key={index} className={line.kind}>{line.kind === "hunk" ? `⋯ ${line.text}` : `${{ add: "+", del: "-", ctx: " " }[line.kind]}${line.text}`}{"\n"}</span>)}{file.truncated && "…"}</pre>;
 }
 
-export function History({ task, path, chosen, onPath, onOpen, onAct }: { task: Task; path: string; chosen: LogRow | null; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction }) {
+export function History({ task, path, chosen, onTaken, onPath, onOpen, onAct }: { task: Task; path: string; chosen: LogRow | null; onTaken: () => void; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction }) {
   const { busy, run } = useAction();
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
   const [ref, setRef] = useState("");
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [more, setMore] = useState(false);
-  const [sha, setSha] = useState(chosen?.sha ?? "");
-  useEffect(() => { if (chosen) setSha(chosen.sha); }, [chosen]);
+  const [sha, setSha] = useState("");
+  // Opened from a line of code: it is shown once, and may be older than the rows read so far.
+  const [opened, setOpened] = useState<LogRow | null>(null);
+  useEffect(() => { if (chosen) { setOpened(chosen); setSha(chosen.sha); onTaken(); } }, [chosen]);
   const [detail, setDetail] = useState<{ message: string; files: DiffFile[] } | null>(null);
   const [asking, setAsking] = useState<"cherry-pick" | "revert" | null>(null);
   const url = (skip: number) => `tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String(skip) })}`;
@@ -110,8 +112,7 @@ export function History({ task, path, chosen, onPath, onOpen, onAct }: { task: T
     if (sha) void api<{ message: string; files: DiffFile[] }>(`tasks/${task.id}/log/${sha}/`).then((found) => { if (current) setDetail(found); });
     return () => { current = false; };
   }, [sha]);
-  // A commit opened from its line may be older than the rows read so far.
-  const row = useMemo(() => rows?.find((item) => item.sha === sha) ?? (chosen?.sha === sha ? chosen : undefined), [rows, sha, chosen]);
+  const row = useMemo(() => rows?.find((item) => item.sha === sha) ?? (opened?.sha === sha ? opened : undefined), [rows, sha, opened]);
   return (
     <div className="fill history">
       <div className="window-tools">

@@ -29,15 +29,16 @@ export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number
     return () => { window.removeEventListener("pointerdown", shut); window.removeEventListener("blur", shut); };
   }, [onClose]);
   const before = useRef(document.activeElement as HTMLElement | null);
+  const leave = () => { onClose(); before.current?.focus(); };
   const press = (event: KeyboardEvent) => {
-    if (event.key === "Escape" || event.key === "Tab") { onClose(); before.current?.focus(); }
+    if (event.key === "Escape" || event.key === "Tab") leave();
     else if (event.key === "ArrowDown") step(inside(menu.current!), 1);
     else if (event.key === "ArrowUp") step(inside(menu.current!), -1);
     else return;
     event.preventDefault();
     event.stopPropagation();
   };
-  return <div className="menu" role="menu" ref={menu} style={place} onKeyDown={press}><Items items={items} onDone={onClose} /></div>;
+  return <div className="menu" role="menu" ref={menu} style={place} onKeyDown={press}><Items items={items} onDone={leave} /></div>;
 }
 
 /** The menus of a desktop program: click to open, then move with the mouse or the arrows. */
