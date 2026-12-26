@@ -190,6 +190,18 @@ def test_an_answer_that_comes_with_the_stop_is_not_kept(task, monkeypatch) -> No
         manager.decide(approval, Decision(True))
     approval.refresh_from_db()
     assert approval.status == "expired"
+    assert task.messages.get().text.startswith("Not run, because the agent stopped")
+
+
+def test_an_answer_to_an_expired_question_goes_nowhere(task, monkeypatch) -> None:
+    approval = Approval.objects.create(task=task, tool="Bash", payload={}, status="expired")
+    given: list[Decision] = []
+    waiting = SimpleNamespace(done=lambda: False, set_result=given.append)
+    monkeypatch.setitem(manager._waiting, approval.pk, waiting)
+    with pytest.raises(WorkbenchError, match="no longer active"):
+        manager.decide(approval, Decision(True))
+    approval.refresh_from_db()
+    assert (approval.status, given) == ("expired", [])
 
 
 def test_a_plan_that_was_refused_is_written_without_the_plan(task) -> None:

@@ -222,14 +222,17 @@ class SessionManager:
             if future is None or future.done():
                 return False
             # Written before the agent goes on: a stop would call it a question nobody answered.
-            await in_thread(answered.update)(status=status)
-            if future.done():
+            waiting = answered.filter(status=Approval.Status.PENDING)
+            if not await in_thread(waiting.update)(status=status):
+                return False
+            if future.done():  # The stop came meanwhile: the answer reached nobody.
+                await in_thread(answered.update)(status=Approval.Status.PENDING)
                 return False
             future.set_result(decision)
             return True
 
         if not runtime.run(resolve()):
-            answered.update(status=Approval.Status.EXPIRED)
+            _expire(answered)
             hub.task_changed(approval.task_id)
             raise WorkbenchError(_("This request is no longer active."))
         hub.task_changed(approval.task_id)

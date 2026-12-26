@@ -235,7 +235,7 @@ function useDraft(task: Task, files: DiffFile[]) {
   return {
     ticked, chosen: files.filter(ticked),
     // Forgets the files no longer listed: one that comes back there is new again.
-    settle: () => setTicks(Object.fromEntries(files.map((file) => [file.path, ticked(file)]))),
+    settle: () => setTicks((old) => Object.fromEntries(files.map((file) => [file.path, old[file.path] ?? file.status !== "added"]))),
     tick: (some: DiffFile[], on: boolean) => setTicks((old) => ({ ...old, ...Object.fromEntries(some.map((file) => [file.path, on])) })),
     // A new proposal of the agent takes the place of what was written for the one before.
     message: draft.proposal === task.commit_message ? draft.text : task.commit_message,
@@ -311,7 +311,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
           {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
       </> : <p className="empty">{gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>}
       <div className="row">
-        {gate.can_push && <button className={next === "push" ? "primary" : ""} disabled={busy} onClick={() => call("push", undefined, t("Branch pushed to the remote.") + named(files, (names) => t("Not committed: {0}.", names)))}>{t("Push")}</button>}
+        {gate.can_push && <button className={next === "push" ? "primary" : ""} disabled={busy} onClick={() => call("push", undefined, t("Branch pushed to the remote.") + named(pick ? files : [], (names) => t("Not committed: {0}.", names)))}>{t("Push")}</button>}
         {gate.can_undo && <button disabled={busy} onClick={() => call("uncommit", undefined, t("Commit undone, changes kept."))}>{t("Undo commit")}</button>}
         {undoing && <Confirm title={t("Discard the changes?")} text={t("{0} goes back to how it was in the last commit. If it is a new file, it is deleted.", undoing)} action={t("Discard changes")} onClose={() => setUndoing("")}
           onYes={() => { const file = files.find((item) => item.path === undoing)!; setUndoing(""); void call("git", { action: "rollback", paths: [...new Set([file.path, file.old_path])] }); }} />}
