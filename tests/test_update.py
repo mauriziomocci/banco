@@ -219,7 +219,7 @@ def test_a_way_back_that_fails_says_so_and_keeps_the_data(installed: Installatio
     run(installed.root, "git", "reset", "-q", "--hard", old)
     again = installed.banco("update", str(installed.bundle))
     assert again.returncode != 0 and "before-update.sqlite3" in again.stderr
-    assert installed.head == old
+    assert "mv " in again.stderr and installed.head == old
     run(installed.root, "git", "reset", "-q", "--hard", new)
     # What it says to do brings everything back.
     commands = [line.strip() for line in result.stderr.splitlines() if line.startswith("  ")]
