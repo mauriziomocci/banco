@@ -242,6 +242,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   // How wide the conversation was made by hand; until then the style sheet shares the room with the editor.
   const [talkWidth, setTalkWidth] = useStored<number | null>("banco-talk-width", null);
   const [wide, setWide] = useStored(`banco-wide-${task.id}`, false);
+  // Hidden, it comes back on the side: an approval must not cover the file being written.
+  useEffect(() => { if (right !== "agent") setWide(false); }, [right, setWide]);
   const [size, setSize] = useStored("banco-size", SIZES);
   const leftTitle = !left ? "" : left !== "files" ? TITLES[left] : task.in_place ? project.name : t("Task copy");
   const diff = useResource<DiffFile[]>(`tasks/${task.id}/diff/`, () => false);

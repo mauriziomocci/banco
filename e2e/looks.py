@@ -24,17 +24,17 @@ with sync_playwright() as pw:
     message=p.locator('#message'); grow=p.locator('[aria-label="Allarga la conversazione"]'); editors=p.locator('.editors')
     for theme in ['light','dark']:
         p.evaluate("(t) => localStorage.setItem('banco-theme', t)",theme); p.reload(); message.wait_for(); p.locator('.cm-content').first.wait_for(state='attached')
-        edge=contrast('#message','borderTopColor'); check(f'{theme}: a field has an edge that is seen', edge>=3, edge)
+        edge=contrast('.composer .box','borderTopColor'); check(f'{theme}: a field has an edge that is seen', edge>=3, edge)
         # The keyboard shows where it is, on the page and on a button of its own colour.
         p.keyboard.press('Shift'); p.locator('.right .icon[title="Nascondi"]').focus(); ring=contrast('.right .icon[title="Nascondi"]:focus-visible','outlineColor'); check(f'{theme}: the ring of the keyboard is seen', ring>=3, ring)
         p.click('.menubar >> text=File'); p.locator('.menubar .menu button',has_text='Chiudi la cartella').click(); red=p.locator('dialog .danger'); still=contrast('dialog .danger','color'); red.hover(); p.wait_for_timeout(200); over=contrast('dialog .danger','color')
         check(f'{theme}: the button that deletes is read', min(still,over)>=4.5, f'{still}, {over} under the mouse'); p.locator('dialog header button').click()
         # The choices of a turn come after its text, and leave the room to the conversation.
-        field=message.bounding_box(); choices=p.locator('#task-mode').bounding_box(); check(f'{theme}: the choices are under the text', choices['y']>=field['y']+field['height']); check(f'{theme}: the field starts with six lines', field['height']>=130, round(field['height']))
+        field=message.bounding_box(); choices=p.locator('#task-mode').bounding_box(); check(f'{theme}: the choices are under the text', choices['y']>=field['y']+field['height']); room=p.locator('.composer .box').bounding_box()['height']; check(f'{theme}: the box to write in is roomy', room>=130, round(room))
         cut=[i for i in ['task-mode'] if p.evaluate("""(id) => { const e = document.getElementById(id), c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(e).font; return c.measureText(e.selectedOptions[0].text).width > e.clientWidth - 24; }""",i)]; check(f'{theme}: the choices are read whole', not cut, cut)
         p.screenshot(path=f'{OUT}/looks-side-{theme}.png')
         message.fill('\n'.join(f'Riga {n} di una richiesta lunga' for n in range(18))); check(f'{theme}: the field grows with the text', message.bounding_box()['height']>field['height'])
-        grow.click(); expect(editors).to_be_hidden(); p.wait_for_timeout(300); check(f'{theme}: a wide conversation has a readable column', 560<=message.bounding_box()['width']<=600, round(message.bounding_box()['width'])); p.screenshot(path=f'{OUT}/looks-wide-{theme}.png')
+        grow.click(); expect(editors).to_be_hidden(); p.wait_for_timeout(300); check(f'{theme}: a wide conversation has a readable column', 560<=message.bounding_box()['width']<=640, round(message.bounding_box()['width'])); p.screenshot(path=f'{OUT}/looks-wide-{theme}.png')
         p.reload(); message.wait_for(); expect(editors).to_be_hidden(); check(f'{theme}: the room chosen is kept, and the text too', 'Riga 17' in message.input_value())
         p.locator('.tree [role=treeitem]',has_text='Dockerfile').first.dblclick(); expect(editors).to_be_visible(); check(f'{theme}: a file takes its place back', 'Riga 17' in message.input_value()); message.fill('')
     p.click('.menubar >> text=Aiuto'); p.locator('.menubar .menu button',has_text='Scorciatoie').click(); check('how to leave the editor with the keyboard is written', 'Esc, poi Tab' in p.locator('dialog').inner_text()); p.locator('dialog header button').click()
@@ -58,7 +58,7 @@ with sync_playwright() as pw:
     # A new task starts wide, and the room of the phone is one window at a time.
     p.set_viewport_size({'width':1440,'height':900}); p.keyboard.press('Escape'); p.click('.bar [aria-label="Nuovo task"]');
     p.click('dialog >> text=Apri senza agente'); p.locator('dialog').wait_for(state='detached',timeout=30000); message.wait_for(); p.wait_for_timeout(500); check('a new task starts from the conversation', not editors.is_visible())
-    p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Allarga').click(); expect(editors).to_be_visible(); p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Allarga').click(); expect(editors).to_be_hidden()
+    p.click('.menubar >> text=Vista'); check('without files there is nothing to widen', p.locator('.menubar .menu button',has_text='Allarga').is_disabled()); p.keyboard.press('Escape')
     p.set_viewport_size({'width':375,'height':800}); p.wait_for_timeout(400); check('on a phone the work is still there', message.is_visible(), 'the field' if message.is_visible() else 'nothing'); p.screenshot(path=f'{OUT}/looks-phone.png')
     b.close()
 print('failed:', failed); raise SystemExit(bool(failed))

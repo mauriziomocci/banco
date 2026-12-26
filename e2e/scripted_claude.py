@@ -58,4 +58,5 @@ class H(BaseHTTPRequestHandler):
         p=''.join(f'event: {n}\ndata: {json.dumps({"type":n}|d)}\n\n' for n,d in ev).encode()
         self.send_response(200);self.send_header('Content-Type','text/event-stream');self.send_header('Content-Length',str(len(p)));self.end_headers();self.wfile.write(p)
     def log_message(s,*a):pass
+ThreadingTCPServer.allow_reuse_address=True
 ThreadingTCPServer(('127.0.0.1',1298),H).serve_forever()
