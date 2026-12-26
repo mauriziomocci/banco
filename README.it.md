@@ -44,7 +44,7 @@ Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il 
 | `./banco app` | Crea l'app per il Mac in `~/Applications` (scarica Electron, circa 120 MB, solo la prima volta). Un clic avvia Banco e apre la finestra |
 | `./banco` | Avvia il server nel Terminale |
 | `./banco open` | Avvia il server in background, se serve, e apre la finestra |
-| `./banco stop` | Ferma il server e i programmi che stava eseguendo. Le sessioni riprendono al prossimo avvio |
+| `./banco stop` | Ferma il server e i programmi che stava eseguendo, anche nei container. I container avviati dalla loro finestra restano. Le sessioni riprendono al prossimo avvio |
 | `./banco update [FILE]` | Aggiorna Banco, dal remoto o da un file `.bundle` |
 | `./banco login` | Collega il tuo abbonamento Claude, se `claude` non è già collegato su questa macchina |
 | `./banco password UTENTE` | Cambia la password |

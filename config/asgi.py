@@ -1,6 +1,8 @@
 """ASGI entry point: HTTP, WebSocket and the background runtime share one process."""
 
 import os
+import signal
+import threading
 
 from django.core.asgi import get_asgi_application
 
@@ -22,5 +24,11 @@ application = ProtocolTypeRouter(
         ),
     }
 )
+
+if threading.current_thread() is threading.main_thread() and (
+    signal.getsignal(signal.SIGHUP) == signal.SIG_DFL
+):
+    # Closing the terminal that runs Banco is a stop like the others, not a sudden death.
+    signal.signal(signal.SIGHUP, lambda *_: os.kill(os.getpid(), signal.SIGTERM))
 
 manager.recover()

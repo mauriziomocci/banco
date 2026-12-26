@@ -8,6 +8,7 @@ import signal
 import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from django.utils.translation import gettext as _
 
@@ -81,21 +82,43 @@ def kill_group(process: asyncio.subprocess.Process) -> None:
         os.killpg(process.pid, signal.SIGKILL)
 
 
-_started: set[asyncio.subprocess.Process] = set()
+# Every run in a container carries this label, with a value of its own: see Interpreter.wrap.
+RUN_LABEL = "banco.run"
+_started: dict[asyncio.subprocess.Process, Sequence[str]] = {}
+_streaming: set[asyncio.subprocess.Process] = set()
 
 
-def ends_with_banco(process: asyncio.subprocess.Process) -> asyncio.subprocess.Process:
-    """A program has a group of its own: left running, it keeps its port and nobody can stop it."""
-    _started.difference_update([old for old in _started if old.returncode is not None])
-    _started.add(process)
+async def start(command: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
+    """Start a program in a group of its own, that ends with Banco at the latest.
+
+    Left running it would keep its port, and nothing in the interface could stop it.
+    """
+    process = await asyncio.create_subprocess_exec(*command, start_new_session=True, **options)
+    for old in [old for old in _started if old.returncode is not None and old not in _streaming]:
+        del _started[old]
+    _started[process] = command
     return process
+
+
+def end(process: asyncio.subprocess.Process, command: Sequence[str]) -> None:
+    """Kill a program and its container: without its client, that one would go on."""
+    kill_group(process)
+    label = next((word for word in command if word.startswith(f"{RUN_LABEL}=")), "")
+    if not label:
+        return
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
+        names = subprocess.run(found, capture_output=True, text=True, timeout=10).stdout.split()
+        if names:
+            subprocess.run(["docker", "rm", "-f", *names], capture_output=True, timeout=30)
 
 
 @atexit.register
 def _end_started() -> None:
-    for process in _started:
-        if process.returncode is None:
-            kill_group(process)
+    for process, command in list(_started.items()):
+        # A finished shell may have left a program behind, that still writes to us.
+        if process.returncode is None or process in _streaming:
+            end(process, command)
 
 
 async def stream(
@@ -108,19 +131,16 @@ async def stream(
     limit: int = 200_000,
 ) -> tuple[int, str]:
     """Run a command in its own process group. Returns exit code and the last output."""
-    options = {
-        "cwd": cwd,
-        "env": env,
-        "stdin": asyncio.subprocess.DEVNULL,
-        "stdout": asyncio.subprocess.PIPE,
-        "stderr": asyncio.subprocess.STDOUT,
-        "start_new_session": True,
-    }
-    if isinstance(command, str):
-        process = await asyncio.create_subprocess_shell(command, **options)
-    else:
-        process = await asyncio.create_subprocess_exec(*command, **options)
-    ends_with_banco(process)
+    words = ["/bin/sh", "-c", command] if isinstance(command, str) else command
+    process = await start(
+        words,
+        cwd=cwd,
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    _streaming.add(process)
     chunks = ""
 
     async def pump() -> None:
@@ -136,11 +156,13 @@ async def stream(
     try:
         await asyncio.wait_for(pump(), timeout)
     except TimeoutError:
-        kill_group(process)
+        await asyncio.to_thread(end, process, words)
         await process.wait()
         return 124, chunks + _("\nStopped after {timeout} seconds.").format(timeout=round(timeout))
     except asyncio.CancelledError:
-        kill_group(process)
+        await asyncio.to_thread(end, process, words)
         await process.wait()
         raise
+    finally:
+        _streaming.discard(process)
     return process.returncode or 0, chunks

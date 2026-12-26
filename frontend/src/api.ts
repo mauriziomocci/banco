@@ -17,7 +17,7 @@ export type AgentSpec = { name: string; description: string; source: "banco" | "
 export type TaskItem = { id: number; project: number; title: string; state: string; in_place: boolean; lead: number | null; parent: number | null; archived: boolean };
 /** The connection every Banco starts with, under the name of its first version too: nobody typed it. */
 const FIRST = /^(Claude subscription|Abbonamento Claude)$/;
-/** Its version is in the name. `id` is empty for the one that answers when nothing is chosen. */
+/** Its version is in the name. When nothing is chosen `id` and `name` are empty: the settings of Claude Code decide. */
 export type Model = { id: string; name: string; efforts: string[] };
 export const nameOf = (item: Pick<Provider, "name">) => FIRST.test(item.name) ? t("Claude subscription") : item.name;
 /** The folder of the project is not a task somebody named: its title follows the language. */

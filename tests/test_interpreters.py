@@ -12,6 +12,8 @@ from workbench.errors import WorkbenchError
 from workbench.models import Project
 from workbench.services.checks import detect_run_configs
 from workbench.services.interpreters import Interpreter, Options, run_line
+from workbench.services.runtime import runtime
+from workbench.services.shell import stream
 
 pytestmark = pytest.mark.django_db(transaction=True)
 IMAGE = os.environ.get("BANCO_TEST_IMAGE", "python:3.13-slim")
@@ -110,3 +112,13 @@ def test_checks_run_in_the_container(api, task) -> None:
     first, second = wait_for(done, 60)
     assert (first["status"], first["exit_code"], first["output"].strip()) == ("failed", 3, "/app")
     assert second["status"] == "passed"
+
+
+@needs_image
+def test_a_stopped_command_leaves_no_container(task) -> None:
+    command = Interpreter(task, f"image:{IMAGE}").shell("echo up; sleep 300")
+    label = command[command.index("--label") + 1]
+    code, output = runtime.run(stream(command, task.worktree, dict(os.environ), timeout=4))
+    assert (code, output.split()[0]) == (124, "up")
+    found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
+    assert subprocess.run(found, capture_output=True, text=True, check=True).stdout == ""

@@ -43,7 +43,7 @@ The first start installs the dependencies. Then open http://localhost:8765 and c
 | --- | --- |
 | `./banco app` | Creates the Mac app in `~/Applications` (downloads Electron, about 120 MB, the first time only). One click starts Banco and opens its window |
 | `./banco open` | Starts the server in the background, if needed, and opens the window |
-| `./banco stop` | Stops the server and the programs it was running. Sessions resume at the next start |
+| `./banco stop` | Stops the server and the programs it was running, in containers too. Containers started from their window stay. Sessions resume at the next start |
 | `./banco` | Starts the server |
 | `./banco update [FILE]` | Updates Banco, from the remote or from a `.bundle` file |
 | `./banco login` | Connects your Claude subscription, if `claude` is not already signed in on this machine |

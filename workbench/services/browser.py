@@ -18,7 +18,7 @@ from websockets.exceptions import ConnectionClosed
 
 from workbench.errors import WorkbenchError
 from workbench.services.integrations import LOCAL_HOSTS
-from workbench.services.shell import ends_with_banco, kill_group
+from workbench.services.shell import kill_group, start
 
 MAC_BROWSERS = (
     "Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -96,27 +96,27 @@ class Page:
 
     async def start(self) -> None:
         self._profile = tempfile.mkdtemp(prefix="banco-browser-")
-        self._process = await asyncio.create_subprocess_exec(
-            executable(),
-            "--headless=new",
-            "--remote-debugging-port=0",
-            f"--user-data-dir={self._profile}",
-            f"--host-resolver-rules={ONLY_LOCAL}",
-            # A proxy would resolve names on its own, around the rule above.
-            "--no-proxy-server",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-background-networking",
-            "--disable-extensions",
-            "--window-size=1280,900",
-            *settings.BANCO_BROWSER_FLAGS,
-            "about:blank",
+        self._process = await start(
+            [
+                executable(),
+                "--headless=new",
+                "--remote-debugging-port=0",
+                f"--user-data-dir={self._profile}",
+                f"--host-resolver-rules={ONLY_LOCAL}",
+                # A proxy would resolve names on its own, around the rule above.
+                "--no-proxy-server",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-background-networking",
+                "--disable-extensions",
+                "--window-size=1280,900",
+                *settings.BANCO_BROWSER_FLAGS,
+                "about:blank",
+            ],
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True,
         )
-        ends_with_banco(self._process)
         try:
             await self._open(await self._endpoint())
         except BaseException:

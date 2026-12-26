@@ -14,7 +14,7 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.runtime import in_thread, runtime
-from workbench.services.shell import capture, ends_with_banco, kill_group, project_env
+from workbench.services.shell import capture, kill_group, project_env, start
 
 MAX_SERVERS = 3
 # Seconds: on a very large project it is better to show late problems than none.
@@ -45,17 +45,17 @@ class TypeServer:
 
     async def start(self) -> None:
         self._files = await in_thread(self._stamps)()
-        self._process = await asyncio.create_subprocess_exec(
-            str(Path(sys.executable).parent / "pyrefly"),
-            "lsp",
+        self._process = await start(
+            [
+                str(Path(sys.executable).parent / "pyrefly"),
+                "lsp",
+            ],
             cwd=self.root,
             env=self._env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True,
         )
-        ends_with_banco(self._process)
         self._reading = asyncio.create_task(self._read())
         uri = self.root.as_uri()
         await self._request(
