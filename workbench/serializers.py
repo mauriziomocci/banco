@@ -15,7 +15,7 @@ from workbench.models import (
     Provider,
     Task,
 )
-from workbench.services import checks, git, gitlab, repository, vault
+from workbench.services import checks, git, gitlab, repository, tree, vault
 from workbench.services.review import reviews
 
 
@@ -169,7 +169,17 @@ class TaskListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Task
-        fields = ["id", "project", "title", "state", "in_place", "group", "lead"]
+        fields = [
+            "id",
+            "project",
+            "title",
+            "state",
+            "in_place",
+            "group",
+            "lead",
+            "parent",
+            "archived",
+        ]
 
     def get_state(self, task: Task) -> str:
         if task.approvals.filter(status=Approval.Status.PENDING).exists():
@@ -213,9 +223,11 @@ class TaskCreateSerializer(serializers.ModelSerializer):
             "prompt",
             "planning",
             "ticket",
+            "parent",
         ]
 
     def create(self, data: dict[str, Any]) -> Task:
+        tree.check_origin(data.get("parent"), data["project"])
         prompt = data.pop("prompt").strip()
         first_line = prompt.splitlines()[0] if prompt else _("Manual work")
         title = first_line if len(first_line) <= 90 else f"{first_line[:87]}..."
@@ -267,6 +279,8 @@ class TaskDetailSerializer(serializers.ModelSerializer):
             "group",
             "lead",
             "leader",
+            "parent",
+            "archived",
             "companions",
             "gitlab",
             "messages",
@@ -283,7 +297,15 @@ class TaskDetailSerializer(serializers.ModelSerializer):
             field
             for field in fields
             if field
-            not in {"title", "provider", "model", "permission_mode", "team", "commit_message"}
+            not in {
+                "title",
+                "provider",
+                "model",
+                "permission_mode",
+                "team",
+                "commit_message",
+                "archived",
+            }
         ]
 
     def get_companions(self, task: Task) -> list[dict[str, Any]]:

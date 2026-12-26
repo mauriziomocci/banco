@@ -60,6 +60,10 @@ msgstr "Ya hay una revisión en curso."
 msgid "A short change, but it must wait for the queries already running."
 msgstr "Es un cambio breve, pero tiene que esperar a las consultas en curso."
 
+#: workbench/services/tree.py
+msgid "A task and the one it comes from are in the same project."
+msgstr "Una tarea y aquella de la que viene están en el mismo proyecto."
+
 #: workbench/views.py
 msgid "A task's branch belongs to it: open the project folder."
 msgstr "El branch de una tarea es solo suyo: abre la carpeta del proyecto."
@@ -517,7 +521,7 @@ msgstr "Revisor"
 msgid "Select at least one change."
 msgstr "Elige al menos un cambio."
 
-#: workbench/views.py
+#: workbench/services/repository.py
 msgid "Select at least one file."
 msgstr "Elige al menos un archivo."
 
@@ -726,7 +730,7 @@ msgstr "La carpeta {folder} no se puede abrir."
 msgid "The index is built while the table stays in use."
 msgstr "El índice se construye mientras la tabla sigue en uso."
 
-#: workbench/views.py
+#: workbench/services/repository.py
 msgid "The last commit is already on the remote: make a new one."
 msgstr "El último commit ya está en el remoto: haz uno nuevo."
 
@@ -754,6 +758,7 @@ msgstr "El mapa solo lee bases de datos PostgreSQL con PostGIS."
 msgid "The model did not finish within {steps} steps."
 msgstr "El modelo no ha terminado en {steps} pasos."
 
+#: workbench/services/tree.py
 #: workbench/views.py
 msgid "The model is working: wait or stop it."
 msgstr "El modelo está trabajando: espera o detenlo."
@@ -785,6 +790,10 @@ msgstr "El programa ha terminado enseguida:\n"
 #: workbench/services/debug.py
 msgid "The program is not paused."
 msgstr "El programa no está detenido."
+
+#: workbench/services/tree.py
+msgid "The project folder is not a task to put away."
+msgstr "La carpeta del proyecto no es una tarea para archivar."
 
 #: workbench/services/checks.py
 msgid "The project has no checks: add them in the settings."
@@ -977,6 +986,10 @@ msgstr "Esta tarea no viene de un ticket."
 #: workbench/services/plans.py
 msgid "This task has no plan."
 msgstr "Esta tarea no tiene un plan."
+
+#: workbench/services/tree.py
+msgid "This task waits for your answer."
+msgstr "Esta tarea espera tu respuesta."
 
 #: workbench/views.py
 msgid "This username already exists."

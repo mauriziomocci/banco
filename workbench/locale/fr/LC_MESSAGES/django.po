@@ -60,6 +60,10 @@ msgstr "Une relecture est déjà en cours."
 msgid "A short change, but it must wait for the queries already running."
 msgstr "Modification rapide, mais elle doit attendre les requêtes déjà en cours."
 
+#: workbench/services/tree.py
+msgid "A task and the one it comes from are in the same project."
+msgstr "Une tâche et celle dont elle vient sont dans le même projet."
+
 #: workbench/views.py
 msgid "A task's branch belongs to it: open the project folder."
 msgstr "Le branch d'une tâche lui est réservé : ouvrez le dossier du projet."
@@ -517,7 +521,7 @@ msgstr "Relecteur"
 msgid "Select at least one change."
 msgstr "Choisissez au moins une modification."
 
-#: workbench/views.py
+#: workbench/services/repository.py
 msgid "Select at least one file."
 msgstr "Choisissez au moins un fichier."
 
@@ -726,7 +730,7 @@ msgstr "Impossible d'ouvrir le dossier {folder}."
 msgid "The index is built while the table stays in use."
 msgstr "L'index se construit pendant que la table reste utilisable."
 
-#: workbench/views.py
+#: workbench/services/repository.py
 msgid "The last commit is already on the remote: make a new one."
 msgstr "Le dernier commit est déjà sur le dépôt distant : faites-en un nouveau."
 
@@ -754,6 +758,7 @@ msgstr "La carte ne lit que les bases PostgreSQL avec PostGIS."
 msgid "The model did not finish within {steps} steps."
 msgstr "Le modèle n'a pas terminé en {steps} étapes."
 
+#: workbench/services/tree.py
 #: workbench/views.py
 msgid "The model is working: wait or stop it."
 msgstr "Le modèle travaille : attendez ou arrêtez-le."
@@ -785,6 +790,10 @@ msgstr "Le programme s'est terminé immédiatement :\n"
 #: workbench/services/debug.py
 msgid "The program is not paused."
 msgstr "Le programme n'est pas arrêté."
+
+#: workbench/services/tree.py
+msgid "The project folder is not a task to put away."
+msgstr "Le dossier du projet n'est pas une tâche à archiver."
 
 #: workbench/services/checks.py
 msgid "The project has no checks: add them in the settings."
@@ -977,6 +986,10 @@ msgstr "Cette tâche ne vient pas d'un ticket."
 #: workbench/services/plans.py
 msgid "This task has no plan."
 msgstr "Cette tâche n'a pas de plan."
+
+#: workbench/services/tree.py
+msgid "This task waits for your answer."
+msgstr "Cette tâche attend votre réponse."
 
 #: workbench/views.py
 msgid "This username already exists."

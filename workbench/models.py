@@ -181,6 +181,11 @@ class Task(TimeStampedModel):
     lead = models.ForeignKey(
         "self", models.SET_NULL, null=True, blank=True, related_name="companions"
     )
+    # The task it came from, and whether the user put it away: the tree of the conversations.
+    parent = models.ForeignKey(
+        "self", models.SET_NULL, null=True, blank=True, related_name="children"
+    )
+    archived = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["-in_place", "-created_at"]

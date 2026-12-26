@@ -75,6 +75,7 @@ from workbench.services import (
     releases,
     repository,
     speckit,
+    tree,
     vault,
 )
 from workbench.services.containers import containers
@@ -232,6 +233,7 @@ def discard(task: Task) -> None:
     type_servers.forget(task)
     containers.forget(task)
     git.remove_worktree(task)
+    tree.close_gap(task)
     task.delete()
 
 
@@ -345,6 +347,7 @@ class TaskViewSet(
                 made.append(task)
             for project in others:
                 body = {**data, "project": project, "prompt": prompt, "planning": False}
+                body.pop("parent", None)  # The tree shows it under the task that leads it.
                 task = self._new(body)[0]
                 made.append(task)
                 task.lead = made[0]
@@ -383,6 +386,8 @@ class TaskViewSet(
 
     def perform_update(self, serializer: Any) -> None:
         old = serializer.instance
+        if serializer.validated_data.get("archived"):
+            tree.check_put_away(old)
         engine_changed = "provider" in serializer.validated_data and (
             serializer.validated_data["provider"] != old.provider
         )

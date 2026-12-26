@@ -201,7 +201,8 @@ class SessionManager:
             start = not locked.is_busy
             if start:
                 locked.status, locked.error = Task.Status.QUEUED, ""
-            locked.save(update_fields=["queue", "status", "error", "updated_at"])
+            locked.archived = False
+            locked.save(update_fields=["queue", "status", "error", "archived", "updated_at"])
         if start:
             runtime.run(self._launch(task.pk))
         hub.task_changed(task.pk)
