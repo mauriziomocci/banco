@@ -8,6 +8,8 @@ import pytest
 from tests.conftest import wait_for
 from workbench.models import Approval, Message, Provider, Task
 from workbench.services import vault
+from workbench.services.engines.base import EngineError
+from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.sessions import RESUME, extract_commit, manager
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -63,6 +65,29 @@ def test_message_sent_during_a_turn_waits_its_turn(api, task, fake_claude) -> No
     api.post(f"/api/approvals/{approval.pk}/", {"allow": True}, format="json")
     settled(task)
     assert task.commit_message
+
+
+def test_a_failed_turn_keeps_the_messages_behind_it(api, task, fake_claude, monkeypatch) -> None:
+    """A limit reached or a lost network must not throw away what the user asked for next."""
+
+    async def fail(engine, job, sink) -> str:
+        await sink.ask("Bash", {"command": "make deploy"})
+        raise EngineError("limit reached")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ClaudeEngine, "run", fail)
+        manager.send(task, "run a command")
+        approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+        manager.send(task, "Fix the bug")
+        api.post(f"/api/approvals/{approval.pk}/", {"allow": True}, format="json")
+        settled(task, "failed")
+    assert task.queue == ["Fix the bug"]
+    assert api.get(f"/api/tasks/{task.pk}/").json()["queued"] == 1
+    manager.send(task, "Again")
+    settled(task)
+    assert task.queue == []
+    prompts = [json.loads(line) for line in fake_claude.read_text().splitlines()]
+    assert len(prompts) == 2
 
 
 @pytest.mark.parametrize(("allow", "expected"), [(True, "allowed"), (False, "denied")])

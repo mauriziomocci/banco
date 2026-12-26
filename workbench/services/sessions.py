@@ -266,6 +266,7 @@ class SessionManager:
 
     @staticmethod
     def _close(task_id: int, status: str, error: str, stopped: bool) -> None:
+        """End a turn. What the user asked for next is dropped only when the user says stop."""
         Approval.objects.filter(task_id=task_id, status=Approval.Status.PENDING).update(
             status=Approval.Status.EXPIRED
         )
@@ -275,7 +276,7 @@ class SessionManager:
         fields: dict[str, Any] = {"status": status, "error": error}
         if status != Task.Status.WORKING:
             fields["active_prompt"] = ""
-        if stopped:
+        if stopped and not error:
             fields["queue"] = []
         Task.objects.filter(pk=task_id).update(**fields)
         hub.task_changed(task_id)
