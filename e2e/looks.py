@@ -36,6 +36,19 @@ with sync_playwright() as pw:
         grow.click(); expect(editors).to_be_hidden(); p.wait_for_timeout(300); check(f'{theme}: a wide conversation has a readable column', 560<=message.bounding_box()['width']<=600, round(message.bounding_box()['width'])); p.screenshot(path=f'{OUT}/looks-wide-{theme}.png')
         p.reload(); message.wait_for(); expect(editors).to_be_hidden(); check(f'{theme}: the room chosen is kept, and the text too', 'Riga 17' in message.input_value())
         p.locator('.tree [role=treeitem]',has_text='Dockerfile').first.dblclick(); expect(editors).to_be_visible(); check(f'{theme}: a file takes its place back', 'Riga 17' in message.input_value()); message.fill('')
+    # What works on a file waits until the file is seen, and the file is still there afterwards.
+    def off(menu, item):
+        p.click(f'.menubar >> text={menu}'); found=p.locator('.menubar .menu button',has_text=item).first.is_disabled(); p.keyboard.press('Escape'); return found
+    commands=[('Modifica','Trova e sostituisci'),('File','Chiudi la scheda'),('Git','Annulla le modifiche del file')]
+    p.locator('.file-tabs .tab > .name',has_text='manage.py').click(); p.locator('.cm-content:visible').click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('# changed'); p.wait_for_timeout(2500); tabs=p.locator('.file-tabs .tab').count()
+    seen=[off(*command) for command in commands]; grow.click(); expect(editors).to_be_hidden(); hidden=[off(*command) for command in commands]; p.keyboard.press('ControlOrMeta+w'); p.wait_for_timeout(300)
+    check('what works on a file waits until it is seen', not any(seen) and all(hidden), f'{seen}, {hidden}'); check('the file is still open', p.locator('.file-tabs .tab').count()==tabs, tabs)
+    # The debugger stops on a line: the editor comes back to show it.
+    p.keyboard.press('Shift'); p.keyboard.press('Shift'); p.fill('#quick','validations/services'); p.keyboard.press('Enter'); expect(editors).to_be_visible(); line=p.locator('.cm-line:visible',has_text='ticket.validations.append'); expect(line).to_be_visible(); box=line.bounding_box(); points=p.locator('.points:visible').bounding_box(); p.mouse.click(points['x']+6,box['y']+8); expect(p.locator('.points:visible .dot:visible')).to_have_count(1)
+    p.select_option('#run-config','Test'); grow.click(); expect(editors).to_be_hidden(); p.keyboard.press('Shift+F9'); stopped=p.locator('.cm-line.stopped').first; stopped.wait_for(state='attached',timeout=60000); p.wait_for_timeout(500)
+    check('the line where the debugger stops is seen', stopped.is_visible()); p.click('.debug [aria-label^=Ferma]')
+    # A field keeps the name written next to it.
+    p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.locator('dialog li',has_text='LM Studio').get_by_role('button',name='Modifica').click(); check('the default model has its own name', p.get_by_role('combobox',name='Modello predefinito').count()==1); p.locator('dialog header button').click()
     # Hidden, the conversation comes back on the side: an approval must not cover the file being written.
     grow.click(); p.locator('[aria-label="Nascondi Agente"]').click(); expect(editors).to_be_visible(); p.keyboard.press('ControlOrMeta+3'); message.wait_for(); check('it comes back on the side', editors.is_visible())
     p.keyboard.press('Alt+F12'); p.locator('.shell-tabs .tab').wait_for(); inside=p.evaluate("[...document.querySelectorAll('[role=tablist] > :not([role=tab]), [role=tab] button')].length"); check('no tab holds another control', inside==0, inside)
@@ -43,8 +56,7 @@ with sync_playwright() as pw:
     # A new task starts wide, and the room of the phone is one window at a time.
     p.set_viewport_size({'width':1440,'height':900}); p.keyboard.press('Escape'); p.click('.bar [aria-label="Nuovo task"]');
     p.click('dialog >> text=Apri senza agente'); p.locator('dialog').wait_for(state='detached',timeout=30000); message.wait_for(); p.wait_for_timeout(500); check('a new task starts from the conversation', not editors.is_visible())
-    p.click('.menubar >> text=Modifica'); check('what works on a file waits for the file', p.locator('.menubar .menu button',has_text='Trova e sostituisci').is_disabled()); p.keyboard.press('Escape')
-    p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Allarga').click(); expect(editors).to_be_visible(); p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Allarga').click(); expect(editors).to_be_hidden(); check('the menu widens it too', True)
+    p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Allarga').click(); expect(editors).to_be_visible(); p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Allarga').click(); expect(editors).to_be_hidden()
     p.set_viewport_size({'width':375,'height':800}); p.wait_for_timeout(400); check('on a phone the work is still there', message.is_visible(), 'the field' if message.is_visible() else 'nothing'); p.screenshot(path=f'{OUT}/looks-phone.png')
     b.close()
 print('failed:', failed); raise SystemExit(bool(failed))
