@@ -238,6 +238,7 @@ class SessionManager:
             worktree=task.worktree,
             project_path=task.project.path,
             branch=task.branch,
+            in_place=task.in_place,
             kind=provider.kind,
             base_url=provider.base_url,
             api_key=vault.get(provider.pk),

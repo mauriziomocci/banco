@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api } from "./api";
-import { FileIcon } from "./icons";
+import { FileIcon, Icon } from "./icons";
 import { Confirm, Rich, useAction } from "./ui";
 
 export const submitKey = (action: () => void) => (event: KeyboardEvent) => {
@@ -208,6 +208,18 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const { gate } = task;
   const [message, setMessage] = useState(task.commit_message);
   const [reviewer, setReviewer] = useState(0);
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [amend, setAmend] = useState(false);
+  const [undoing, setUndoing] = useState("");
+  const pick = task.in_place;
+  const chosenFiles = files.filter((file) => !skipped.has(file.path));
+  const commit = (push: boolean) => run(async () => {
+    const paths = pick && chosenFiles.length < files.length ? chosenFiles.flatMap((file) => [...new Set([file.path, file.old_path])]) : undefined;
+    await api(`tasks/${task.id}/commit/`, "POST", { message, tree: gate.tree, amend, paths });
+    setAmend(false);
+    if (task.in_place) setMessage("");
+    if (push) await api(`tasks/${task.id}/push/`, "POST", {});
+  }, push ? "Commit creato e inviato." : "Commit creato.");
   useEffect(() => { setMessage(task.commit_message); }, [task.commit_message]);
   const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
   const working = task.status === "working" || task.status === "queued";
@@ -220,10 +232,10 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
         {files.map((file) => {
           const notes = task.comments.filter((c) => c.path === file.path && c.state !== "resolved").length;
           return (
-            <li key={file.path}><button onClick={() => onOpen(file.path)} title={file.path}>
+            <li key={file.path}>{pick && <input type="checkbox" aria-label={`Includi ${file.path}`} checked={!skipped.has(file.path)} onChange={(e) => { const next = new Set(skipped); if (e.target.checked) next.delete(file.path); else next.add(file.path); setSkipped(next); }} />}<button onClick={() => onOpen(file.path)} title={file.path}>
               <FileIcon path={file.path} /><span className={`name ${file.status}`}>{file.path.split("/").pop()}</span>
               <span className="where">{file.path.split("/").slice(0, -1).join("/")}</span>
-              {notes > 0 && <span className="badge">{notes}</span>}<span className="count">+{file.added} −{file.removed}</span></button></li>
+              {notes > 0 && <span className="badge">{notes}</span>}<span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title="Annulla le modifiche" aria-label={`Annulla le modifiche di ${file.path}`} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
           );
         })}
         {!files.length && <li className="empty">Nessuna modifica</li>}
@@ -240,11 +252,15 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
           <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? "1 commento aperto" : `${gate.open_comments} commenti aperti` : "Nessun commento aperto"}</li>
           {unsaved && <li className="warn">Salvataggio in corso</li>}
         </ul>
-        <button className="primary" disabled={busy || unsaved || !gate.ready || !message.trim()} onClick={() => call("commit", { message, tree: gate.tree }, "Commit creato.")}>Commit</button>
+        <button className="primary" disabled={busy || unsaved || !gate.ready || !message.trim() || (pick && !chosenFiles.length)} onClick={() => void commit(false)}>Commit</button>
+        {task.in_place && <div className="row"><button disabled={busy || unsaved || !gate.ready || !message.trim() || !chosenFiles.length || !task.repository?.remote} onClick={() => void commit(true)}>Commit e push</button>
+          {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> Aggiungi all'ultimo commit</label>}</div>}
       </> : <p className="empty">{gate.committed ? <>Commit eseguito su <code>{task.branch}</code></> : "Il commit si apre quando c'è una modifica."}</p>}
       <div className="row">
         {gate.can_push && <button className="primary" disabled={busy} onClick={() => call("push", undefined, "Branch inviato al remoto.")}>Push</button>}
         {gate.can_undo && <button disabled={busy} onClick={() => call("uncommit", undefined, "Commit annullato, modifiche conservate.")}>Annulla commit</button>}
+        {undoing && <Confirm title="Annullare le modifiche?" text={`${undoing} torna com'era nell'ultimo commit. Se è un file nuovo viene eliminato.`} action="Annulla le modifiche" onClose={() => setUndoing("")}
+          onYes={() => { const file = files.find((item) => item.path === undoing)!; setUndoing(""); void call("git", { action: "rollback", paths: [...new Set([file.path, file.old_path])] }); }} />}
         {task.request_url && <a href={task.request_url} target="_blank" rel="noreferrer">Apri la richiesta di merge</a>}
       </div>
     </div>

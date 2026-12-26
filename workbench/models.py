@@ -76,6 +76,8 @@ class Task(TimeStampedModel):
     branch = models.CharField(max_length=255)
     worktree = models.CharField(max_length=1024)
     base_commit = models.CharField(max_length=64)
+    # Works in the project folder itself, on its current branch, instead of a worktree.
+    in_place = models.BooleanField(default=False)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.IDLE)
     error = models.TextField(blank=True)
     permission_mode = models.CharField(
@@ -92,7 +94,14 @@ class Task(TimeStampedModel):
     breakpoints = models.JSONField(default=dict, blank=True)
 
     class Meta:
-        ordering = ["-created_at"]
+        ordering = ["-in_place", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project"],
+                condition=models.Q(in_place=True),
+                name="one_in_place_task_per_project",
+            )
+        ]
 
     def __str__(self) -> str:
         return self.title

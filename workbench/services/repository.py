@@ -1,0 +1,343 @@
+"""Everyday git on the project's own folder: branches, sync, merge, stash, history and blame."""
+
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from workbench.errors import WorkbenchError
+from workbench.models import Project, Provider, Task
+from workbench.services import git as core
+from workbench.services.modules import safe_path
+from workbench.services.shell import capture
+
+FIELD, RECORD = "\x1f", "\x1e"
+SHA = re.compile(r"[0-9a-f]{7,64}")
+OPERATIONS = {
+    "MERGE_HEAD": "merge",
+    "rebase-merge": "rebase",
+    "rebase-apply": "rebase",
+    "CHERRY_PICK_HEAD": "cherry-pick",
+    "REVERT_HEAD": "revert",
+}
+HINTS = (
+    ("would be overwritten", "Hai modifiche non committate su file che cambierebbero"),
+    ("commit or stash", "Hai modifiche non committate"),
+    ("unstaged changes", "Hai modifiche non committate"),
+    (
+        "Not possible to fast-forward",
+        "Il branch locale e quello remoto sono andati avanti entrambi",
+    ),
+    ("already used by worktree", "Questo branch è già aperto in un task o in un altro worktree"),
+    ("already checked out", "Questo branch è già aperto in un task o in un altro worktree"),
+    ("not fully merged", "Il branch ha commit che non sono in quello attuale"),
+    ("Could not read from remote", "Il remoto non risponde o rifiuta le credenziali"),
+    (
+        "could not read Username",
+        "Il remoto chiede le credenziali: fai un pull dal Terminale una volta",
+    ),
+)
+
+
+def run(task: Task, *args: str, timeout: float = 60) -> str:
+    """Run git without ever waiting for a password or an editor."""
+    env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"}
+    try:
+        return core.git(task.worktree, *args, env=env, timeout=timeout)
+    except WorkbenchError as error:
+        text = str(error)
+        hint = next((message for needle, message in HINTS if needle in text), "")
+        raise WorkbenchError(f"{hint}.\n{text}" if hint else text) from error
+
+
+# --- the project's own folder ------------------------------------------------------------
+def open_folder(project: Project) -> Task:
+    """The session that works directly in the project folder, on whatever branch it is on."""
+    if task := project.tasks.filter(in_place=True).first():
+        return task
+    provider = Provider.objects.order_by("-is_default", "pk").first()
+    if not provider:
+        raise WorkbenchError("Aggiungi prima un modello.")
+    root, branch = core.inspect_repository(project.path)
+    return Task.objects.create(
+        project=project,
+        provider=provider,
+        title="Cartella del progetto",
+        in_place=True,
+        worktree=root,
+        branch=branch,
+        base_commit=core.git(root, "rev-parse", "HEAD").strip(),
+    )
+
+
+def sync(task: Task) -> None:
+    """Follow the branch and the commit the folder is on: they may change outside Banco."""
+    if not task.in_place:
+        return
+    head = capture(["git", "rev-parse", "HEAD"], task.worktree)
+    if head.returncode:
+        return
+    commit = head.stdout.strip()
+    name = capture(["git", "symbolic-ref", "--short", "-q", "HEAD"], task.worktree).stdout.strip()
+    values = {"branch": name or f"HEAD {commit[:8]}", "base_commit": commit}
+    if values["branch"] != task.branch:
+        values |= {"commit_sha": "", "pushed_sha": ""}
+    if any(getattr(task, field) != value for field, value in values.items()):
+        Task.objects.filter(pk=task.pk).update(**values)
+        for field, value in values.items():
+            setattr(task, field, value)
+
+
+def operation(task: Task) -> str:
+    """The merge, rebase, cherry-pick or revert left halfway, if any."""
+    folder = Path(task.worktree, core.git(task.worktree, "rev-parse", "--git-dir").strip())
+    return next((name for file, name in OPERATIONS.items() if (folder / file).exists()), "")
+
+
+def conflicts(task: Task) -> list[str]:
+    raw = core.git(task.worktree, "diff", "--name-only", "--diff-filter=U", "-z")
+    return sorted(filter(None, raw.split("\0")))
+
+
+def upstream(task: Task) -> dict[str, Any]:
+    command = ["git", "rev-list", "--left-right", "--count", "HEAD...@{upstream}"]
+    counts = capture(command, task.worktree)
+    if counts.returncode:
+        return {"upstream": False, "ahead": 0, "behind": 0}
+    ahead, behind = map(int, counts.stdout.split())
+    return {"upstream": True, "ahead": ahead, "behind": behind}
+
+
+def state(task: Task) -> dict[str, Any]:
+    return {
+        "operation": operation(task),
+        "conflicts": conflicts(task),
+        "remote": bool(core.git(task.worktree, "remote").strip()),
+        **upstream(task),
+    }
+
+
+# --- branches --------------------------------------------------------------------------------
+def branches(task: Task) -> dict[str, Any]:
+    form = FIELD.join(
+        [
+            "%(refname)",
+            "%(upstream:short)",
+            "%(upstream:track,nobracket)",
+            "%(committerdate:iso-strict)",
+        ]
+    )
+    raw = core.git(
+        task.worktree,
+        "for-each-ref",
+        "--sort=-committerdate",
+        f"--format={form}",
+        "refs/heads",
+        "refs/remotes",
+    )
+    local, remote = [], []
+    for line in raw.splitlines():
+        ref, follows, track, date = line.split(FIELD)
+        item = {"upstream": follows, "track": track, "date": date}
+        if ref.startswith("refs/heads/"):
+            local.append(item | {"name": ref.removeprefix("refs/heads/")})
+        elif not ref.endswith("/HEAD"):
+            remote.append(item | {"name": ref.removeprefix("refs/remotes/")})
+    stashes = []
+    listed = core.git(task.worktree, "stash", "list", f"--format=%gd{FIELD}%gs{FIELD}%cI")
+    for line in listed.splitlines():
+        ref, text, date = line.split(FIELD)
+        stashes.append({"ref": ref, "text": text, "date": date})
+    return {"current": task.branch, "local": local, "remote": remote, "stashes": stashes}
+
+
+def valid_name(task: Task, name: str) -> str:
+    check = capture(["git", "check-ref-format", "--branch", name], task.worktree)
+    if not name or name.startswith("-") or check.returncode:
+        raise WorkbenchError("Il nome del branch non è valido.")
+    return name
+
+
+def valid_revision(task: Task, name: str) -> str:
+    """A branch or a commit that exists, never an option."""
+    if name.startswith("-") or not name.strip():
+        raise WorkbenchError("Branch o commit non valido.")
+    found = capture(["git", "rev-parse", "--verify", "-q", f"{name}^{{commit}}"], task.worktree)
+    if found.returncode:
+        raise WorkbenchError(f"{name} non esiste in questo repository.")
+    return name
+
+
+def switch(task: Task, name: str) -> None:
+    """Go to a local branch, or create the local copy of a remote one."""
+    valid_revision(task, name)
+    local = capture(["git", "show-ref", "--verify", "-q", f"refs/heads/{name}"], task.worktree)
+    if local.returncode == 0:
+        run(task, "switch", name, timeout=180)
+        return
+    short = name.partition("/")[2]
+    known = capture(["git", "show-ref", "--verify", "-q", f"refs/heads/{short}"], task.worktree)
+    if known.returncode == 0:
+        run(task, "switch", short, timeout=180)
+    else:
+        run(task, "switch", "--track", name, timeout=180)
+
+
+def _interruptible(task: Task, *args: str) -> None:
+    """Run a command that may stop on conflicts: then the page shows them, it is no error."""
+    try:
+        run(task, *args, timeout=300)
+    except WorkbenchError:
+        if not conflicts(task):
+            raise
+
+
+def _resume(task: Task) -> None:
+    refuse_markers(task)
+    current = operation(task)
+    if not current:
+        raise WorkbenchError("Non c'è niente da continuare.")
+    # Only what the merge touched: other changes in the folder are not part of it.
+    if paths := conflicts(task):
+        core.git(task.worktree, "--literal-pathspecs", "add", "-A", "--", *paths)
+    if current == "merge":
+        run(task, "commit", "--no-edit", timeout=300)
+    else:
+        _interruptible(task, current, "--continue")
+
+
+def refuse_markers(task: Task) -> None:
+    """Committing a file with conflict markers inside is never what one wants."""
+    left = [
+        path
+        for path in conflicts(task)
+        if (file := Path(task.worktree, path)).is_file()
+        and re.search(rb"^(<{7}|>{7}) ", file.read_bytes(), re.MULTILINE)
+    ]
+    if left:
+        raise WorkbenchError("Ci sono ancora conflitti da risolvere in: " + ", ".join(left))
+
+
+def rollback(task: Task, path: str) -> None:
+    """Throw away the uncommitted changes of one file."""
+    target = safe_path(task.worktree, path)
+    known = capture(["git", "cat-file", "-e", f"HEAD:{path}"], task.worktree)
+    literal = ("--literal-pathspecs",)
+    if known.returncode == 0:
+        run(task, *literal, "checkout", "HEAD", "--", path)
+    else:
+        run(task, *literal, "rm", "-q", "--cached", "--ignore-unmatch", "--", path)
+        Path(target).unlink(missing_ok=True)
+
+
+def act(task: Task, action: str, data: dict[str, Any]) -> None:
+    name = str(data.get("name", "")).strip()
+    match action:
+        case "switch":
+            switch(task, name)
+        case "create":
+            base = str(data.get("base", "")).strip()
+            start = [valid_revision(task, base)] if base else []
+            run(task, "switch", "--no-track", "-c", valid_name(task, name), *start, timeout=180)
+        case "delete":
+            force = "-D" if data.get("force") is True else "-d"
+            run(task, "branch", force, valid_name(task, name))
+        case "fetch":
+            run(task, "fetch", "--all", "--prune", timeout=180)
+        case "pull":
+            modes = {"merge": "--no-rebase", "rebase": "--rebase"}
+            mode = modes.get(str(data.get("mode", "")), "--ff-only")
+            _interruptible(task, "pull", "--no-edit", mode)
+        case "merge":
+            _interruptible(task, "merge", "--no-edit", valid_revision(task, name))
+        case "rebase":
+            _interruptible(task, "rebase", valid_revision(task, name))
+        case "cherry-pick":
+            _interruptible(task, "cherry-pick", valid_revision(task, name))
+        case "revert":
+            _interruptible(task, "revert", "--no-edit", valid_revision(task, name))
+        case "continue":
+            _resume(task)
+        case "abort":
+            if not (current := operation(task)):
+                raise WorkbenchError("Non c'è niente da annullare.")
+            run(task, current, "--abort", timeout=180)
+        case "stash":
+            run(task, "stash", "push", "-u", "-m", name or "Banco", timeout=180)
+        case "unstash" | "drop":
+            if not re.fullmatch(r"stash@\{\d+\}", name):
+                raise WorkbenchError("Stash non valido.")
+            if action == "drop":
+                run(task, "stash", "drop", name)
+            else:
+                _interruptible(task, "stash", "pop", name)
+        case "rollback":
+            for path in data.get("paths", []):
+                rollback(task, str(path))
+        case _:
+            raise WorkbenchError("Operazione git sconosciuta.")
+
+
+# --- history -----------------------------------------------------------------------------------
+def log(
+    task: Task, *, ref: str = "", path: str = "", text: str = "", skip: int = 0, limit: int = 100
+) -> list[dict[str, Any]]:
+    form = FIELD.join(["%H", "%P", "%an", "%aI", "%D", "%s"]) + RECORD
+    args = ["log", f"-n{limit}", f"--skip={skip}", f"--format={form}", "--date-order"]
+    if text:
+        args += ["-i", "-F", f"--grep={text}"]
+    if ref == "*":
+        args += ["--branches", "--remotes", "HEAD"]
+    elif ref:
+        args.append(valid_revision(task, ref))
+    if path:
+        safe_path(task.worktree, path)
+        args += ["--follow", "--", path]
+    rows = []
+    for record in core.git(task.worktree, *args, timeout=120).split(RECORD):
+        if not record.strip():
+            continue
+        sha, parents, author, date, refs, subject = record.strip("\n").split(FIELD)
+        rows.append(
+            {
+                "sha": sha,
+                "merge": " " in parents,
+                "author": author,
+                "date": date,
+                "refs": [item.removeprefix("HEAD -> ") for item in refs.split(", ") if item],
+                "subject": subject,
+            }
+        )
+    return rows
+
+
+def show(task: Task, sha: str) -> dict[str, Any]:
+    """Message and changes of a commit. For a merge, what it brought to the first parent."""
+    if not SHA.fullmatch(sha):
+        raise WorkbenchError("Commit non valido.")
+    message = core.git(task.worktree, "show", "-s", "--format=%B", sha)
+    options = ("--format=", "--no-color", "--no-ext-diff", "-M", "-m", "--first-parent")
+    raw = core.git(task.worktree, "-c", "core.quotepath=off", "show", *options, sha, timeout=120)
+    return {"message": message.strip(), "files": core.parse_diff(raw)}
+
+
+def blame(task: Task, path: str) -> list[dict[str, str]]:
+    """Author, date and commit of every line. Lines not committed yet have no commit."""
+    safe_path(task.worktree, path)
+    raw = core.git(task.worktree, "blame", "--line-porcelain", "--", path, timeout=120)
+    rows: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    for line in raw.split("\n"):
+        if line.startswith("\t"):
+            fresh = set(current["sha"]) == {"0"}
+            rows.append({"sha": "", "author": "", "time": "", "summary": ""} if fresh else current)
+            current = {}
+        elif not current:
+            current = {"sha": line.split(" ", 1)[0]} if line else {}
+        elif line.startswith("author "):
+            current["author"] = line[7:]
+        elif line.startswith("author-time "):
+            current["time"] = line[12:]
+        elif line.startswith("summary "):
+            current["summary"] = line[8:]
+    return rows

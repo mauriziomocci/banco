@@ -1,0 +1,234 @@
+"""Work in the project folder itself, with everyday git."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import run
+from workbench.models import Project, Task
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def sh(root, *args: str) -> str:
+    return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+
+@pytest.fixture
+def folder(api, project, subscription) -> Task:
+    data = api.post(f"/api/projects/{project.pk}/open/").json()
+    return Task.objects.get(pk=data["id"])
+
+
+@pytest.fixture
+def call(api, folder):
+    def send(action: str, expected: int = 200, **data):
+        body = {"action": action, **data}
+        response = api.post(f"/api/tasks/{folder.pk}/git/", body, format="json")
+        assert response.status_code == expected, response.json()
+        return response.json()
+
+    return send
+
+
+@pytest.fixture
+def detail(api, folder):
+    return lambda: api.get(f"/api/tasks/{folder.pk}/").json()
+
+
+@pytest.fixture
+def remote(repo, tmp_path) -> Path:
+    """A bare remote and a colleague's clone."""
+    run(tmp_path, "git", "clone", "-q", "--bare", str(repo), "remote.git")
+    run(repo, "git", "remote", "add", "origin", str(tmp_path / "remote.git"))
+    run(repo, "git", "push", "-qu", "origin", "main")
+    run(tmp_path, "git", "clone", "-q", "remote.git", "colleague")
+    other = tmp_path / "colleague"
+    run(other, "git", "config", "user.email", "ada@example.com")
+    run(other, "git", "config", "user.name", "Ada")
+    return other
+
+
+def add(root: Path, name: str, text: str, message: str) -> None:
+    (root / name).write_text(text)
+    run(root, "git", "add", "-A")
+    run(root, "git", "commit", "-qm", message)
+
+
+def test_opens_the_folder_on_its_current_branch(api, repo, project, folder, detail) -> None:
+    run(repo, "git", "switch", "-qc", "feature/x")
+    data = detail()
+    assert (data["worktree"], data["branch"], data["in_place"]) == (str(repo), "feature/x", True)
+    again = api.post(f"/api/projects/{project.pk}/open/").json()
+    assert again["id"] == folder.pk
+
+
+def test_removing_it_never_touches_the_folder(api, repo, project, folder) -> None:
+    (repo / "draft.txt").write_text("mine")
+    assert api.delete(f"/api/tasks/{folder.pk}/").status_code == 204
+    assert (repo / "draft.txt").read_text() == "mine"
+    assert sh(repo, "branch", "--show-current") == "main"
+    api.post(f"/api/projects/{project.pk}/open/")
+    assert api.delete(f"/api/projects/{project.pk}/").status_code == 204
+    assert (repo / "draft.txt").exists()
+    assert not Project.objects.exists()
+
+
+def test_create_switch_and_delete_branches(repo, folder, call, detail) -> None:
+    assert call("create", name="feature/a")["branch"] == "feature/a"
+    add(repo, "a.txt", "a", "feat: a")
+    assert call("switch", name="main")["branch"] == "main"
+    assert not (repo / "a.txt").exists()
+    assert "commit che non sono" in str(call("delete", 409, name="feature/a"))
+    call("delete", name="feature/a", force=True)
+    call("create", 409, name="bad name")
+    call("create", 409, name="-f")
+    call("switch", 409, name="--detach")
+
+
+def test_dirty_files_that_would_be_lost_stop_a_switch(repo, folder, call) -> None:
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "[pytest]\n", "test: ini")
+    run(repo, "git", "switch", "-q", "main")
+    (repo / "pytest.ini").write_text("mine")
+    assert "non committate" in str(call("switch", 409, name="other"))
+    assert (repo / "pytest.ini").read_text() == "mine"
+    call("stash", name="provvisorio")
+    call("switch", name="other")
+    call("switch", name="main")
+    call("unstash", name="stash@{0}")
+    assert (repo / "pytest.ini").read_text() == "mine"
+
+
+def test_pull_push_and_remote_branches(api, repo, remote, folder, call, detail) -> None:
+    add(remote, "b.txt", "b", "feat: b")
+    run(remote, "git", "push", "-q")
+    run(remote, "git", "switch", "-qc", "feature/remote")
+    run(remote, "git", "push", "-qu", "origin", "feature/remote")
+    assert call("fetch")["repository"]["behind"] == 1
+    call("pull")
+    assert (repo / "b.txt").exists()
+    names = [b["name"] for b in api.get(f"/api/tasks/{folder.pk}/git/").json()["remote"]]
+    assert "origin/feature/remote" in names
+    assert call("switch", name="origin/feature/remote")["branch"] == "feature/remote"
+    add(repo, "c.txt", "c", "feat: c")
+    data = detail()
+    assert (data["repository"]["ahead"], data["gate"]["can_push"]) == (1, True)
+    assert api.post(f"/api/tasks/{folder.pk}/push/").status_code == 200
+    data = detail()
+    assert (data["repository"]["ahead"], data["gate"]["can_push"]) == (0, False)
+
+
+def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, detail) -> None:
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    state = call("merge", name="other")["repository"]
+    assert (state["operation"], state["conflicts"]) == ("merge", ["pytest.ini"])
+    assert "conflitti da risolvere" in str(call("continue", 409))
+    body = {"message": "x", "tree": detail()["gate"]["tree"]}
+    refused = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert refused.status_code == 409
+    call("abort")
+    assert (repo / "pytest.ini").read_text() == "main\n"
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("both\n")
+    (repo / "private.txt").write_text("not part of the merge")
+    state = call("continue")["repository"]
+    assert (state["operation"], state["conflicts"]) == ("", [])
+    assert sh(repo, "status", "--porcelain") == "?? private.txt"
+    assert len(sh(repo, "log", "-1", "--format=%P").split()) == 2
+
+
+def test_a_merge_can_be_closed_from_the_commit_window(api, repo, folder, call, detail) -> None:
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("both\n")
+    (repo / "private.txt").write_text("mine")
+    commit(api, folder, detail, message="merge: other", paths=["pytest.ini"])
+    assert len(sh(repo, "log", "-1", "--format=%P").split()) == 2
+    assert sh(repo, "status", "--porcelain") == "?? private.txt"
+
+
+def test_rebase_with_a_conflict(repo, folder, call) -> None:
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("switch", name="other")
+    assert call("rebase", name="main")["repository"]["operation"] == "rebase"
+    (repo / "pytest.ini").write_text("both\n")
+    data = call("continue")
+    assert (data["branch"], data["repository"]["operation"]) == ("other", "")
+
+
+def commit(api, folder, detail, expected=200, **data):
+    body = {"tree": detail()["gate"]["tree"], **data}
+    response = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert response.status_code == expected, response.json()
+    return response.json()
+
+
+def test_commit_some_files_and_amend(api, repo, remote, folder, detail) -> None:
+    (repo / "one.txt").write_text("1")
+    (repo / "two [x].txt").write_text("2")
+    (repo / "shop/models.py").unlink()
+    run(repo, "git", "add", "one.txt")
+    data = commit(api, folder, detail, message="feat: two", paths=["two [x].txt", "shop/models.py"])
+    assert set(sh(repo, "show", "--format=", "--name-only").split("\n")) == {
+        "two [x].txt",
+        "shop/models.py",
+    }
+    assert sh(repo, "status", "--porcelain") == "A  one.txt"
+    assert data["gate"]["changed"]
+    commit(api, folder, detail, message="feat: both", amend=True)
+    assert sh(repo, "log", "--format=%s", "-2").split("\n") == ["feat: both", "chore: start"]
+    api.post(f"/api/tasks/{folder.pk}/push/")
+    (repo / "three.txt").write_text("3")
+    commit(api, folder, detail, 409, message="x", amend=True)
+
+
+def test_checks_warn_but_do_not_block_here(api, repo, folder, detail) -> None:
+    (repo / "x.txt").write_text("x")
+    data = detail()
+    assert data["gate"]["checks"]["state"] != "passed"
+    assert data["gate"]["ready"]
+
+
+def test_rollback_one_file(repo, folder, call) -> None:
+    (repo / "pytest.ini").write_text("oops")
+    (repo / "new.txt").write_text("new")
+    (repo / "keep.txt").write_text("keep")
+    call("rollback", paths=["pytest.ini", "new.txt"])
+    assert "pythonpath" in (repo / "pytest.ini").read_text()
+    assert not (repo / "new.txt").exists()
+    assert (repo / "keep.txt").exists()
+    call("rollback", 409, paths=["../outside"])
+
+
+def test_history_and_blame(api, repo, folder) -> None:
+    add(repo, "shop/services.py", "def validate(ticket):\n    return None\n", "fix: né sì né no")
+    (repo / "shop/services.py").write_text("import os\ndef validate(ticket):\n    return None\n")
+    base = f"/api/tasks/{folder.pk}"
+    rows = api.get(f"{base}/log/").json()
+    assert [row["subject"] for row in rows] == ["fix: né sì né no", "chore: start"]
+    assert rows[0]["refs"] == ["main"]
+    assert len(api.get(f"{base}/log/", {"text": "START"}).json()) == 1
+    assert len(api.get(f"{base}/log/", {"path": "pytest.ini"}).json()) == 1
+    assert api.get(f"{base}/log/", {"ref": "--output=/tmp/x"}).status_code == 409
+    shown = api.get(f"{base}/log/{rows[0]['sha']}/").json()
+    assert (shown["message"], shown["files"][0]["path"]) == ("fix: né sì né no", "shop/services.py")
+    lines = api.get(f"{base}/blame/", {"path": "shop/services.py"}).json()
+    assert len(lines) == 3
+    assert (lines[0]["sha"], lines[1]["author"]) == ("", "Dev")
+
+
+def test_task_worktrees_keep_their_branch(api, task) -> None:
+    body = {"action": "switch", "name": "main"}
+    assert api.post(f"/api/tasks/{task.pk}/git/", body, format="json").status_code == 409
+    assert api.get(f"/api/tasks/{task.pk}/log/").status_code == 200

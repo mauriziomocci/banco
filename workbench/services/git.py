@@ -86,6 +86,10 @@ def share_untracked_files(project: Project, folder: Path) -> None:
 def remove_worktree(task: Task) -> None:
     """Remove the folder. The branch stays when it holds commits."""
     root = task.project.path
+    if task.in_place or Path(task.worktree).resolve() == Path(root).resolve():
+        # The user's own folder and branch: only Banco's private refs go away.
+        forget_checkpoints(task)
+        return
     if Path(task.worktree).exists():
         git(root, "worktree", "remove", "--force", task.worktree, timeout=300)
     capture(["git", "worktree", "prune"], root)
@@ -252,17 +256,43 @@ def parse_diff(raw: str) -> list[dict[str, Any]]:
     return files
 
 
-def commit(task: Task, message: str) -> str:
-    git(task.worktree, "add", "-A")
-    git(task.worktree, "commit", "-F", "-", stdin=message, timeout=300)
+def commit(
+    task: Task,
+    message: str,
+    paths: list[str] | None = None,
+    *,
+    amend: bool = False,
+    unfinished: bool = False,
+) -> str:
+    """Commit everything, or only some files, leaving the others as they are.
+
+    An unfinished merge already has its files in the index, and git closes it from there.
+    """
+    options = ["--amend"] if amend else []
+    if paths is None or unfinished:
+        chosen = ["--", *paths] if paths else []
+        git(task.worktree, "--literal-pathspecs", "add", "-A", *chosen)
+        git(task.worktree, "commit", *options, "-F", "-", stdin=message, timeout=300)
+        return head(task)[0]
+    with tempfile.TemporaryDirectory() as folder:
+        env = os.environ | {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+        git(task.worktree, "read-tree", "HEAD", env=env)
+        git(task.worktree, "--literal-pathspecs", "add", "-A", "--", *paths, env=env)
+        git(task.worktree, "commit", *options, "-F", "-", env=env, stdin=message, timeout=300)
+    git(task.worktree, "--literal-pathspecs", "reset", "-q", "--", *paths)
     return head(task)[0]
+
+
+def is_pushed(task: Task) -> bool:
+    command = ["git", "merge-base", "--is-ancestor", "HEAD", "@{upstream}"]
+    return capture(command, task.worktree).returncode == 0
 
 
 def undo_commit(task: Task) -> None:
     current, _ = head(task)
     if not task.commit_sha or current != task.commit_sha:
         raise WorkbenchError("L'ultimo commit del branch non è quello creato da Banco.")
-    if task.pushed_sha == current:
+    if task.pushed_sha == current or is_pushed(task):
         raise WorkbenchError("Il commit è già stato inviato al remoto: annullalo con un revert.")
     git(task.worktree, "reset", "--soft", "HEAD~1")
 
@@ -273,5 +303,7 @@ def push(task: Task) -> str:
         raise WorkbenchError("Il repository non ha un remoto configurato.")
     remote = "origin" if "origin" in remotes else remotes[0]
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
+    if task.branch.startswith("HEAD "):
+        raise WorkbenchError("Non sei su un branch: creane uno prima di inviare.")
     git(task.worktree, "push", "-u", remote, task.branch, env=env, timeout=180)
     return remote

@@ -49,6 +49,7 @@ case "${1:-start}" in
   stop) stop; exit ;;
   start) if running; then echo "Banco è già avviato: $url  (./banco stop per fermarlo)"; exit; fi ;;
   open) if running; then show; exit; fi ;;
+  serve) if running; then exit; fi ;;
 esac
 
 command -v git >/dev/null 2>&1 || fail "serve git."
@@ -69,26 +70,66 @@ PATH="$VIRTUAL_ENV/bin:$PATH"; export PATH
 mkdir -p "$home"
 python manage.py migrate --verbosity 0
 
-# A Mac application that starts Banco if needed and opens its window.
-make_app() {
-  [ "$(uname)" = Darwin ] || fail "l'app si crea solo su Mac. Altrove usa ./banco open."
-  app="$HOME/Applications/Banco.app"
-  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-  cp assets/Info.plist "$app/Contents/Info.plist"
-  cp assets/Banco.icns "$app/Contents/Resources/Banco.icns"
-  # Applications do not read the shell profile: keep the PATH that finds docker, kubectl and claude.
-  python - "$app/Contents/MacOS/Banco" "$PWD/banco" <<'PYTHON'
-import os, pathlib, shlex, sys
-target, launcher = pathlib.Path(sys.argv[1]), sys.argv[2]
+# Where an application finds Banco. It does not read the shell profile, so this keeps the PATH
+# that finds docker, kubectl and claude.
+write_launch() {
+  python - "$1" "$PWD/banco" <<'PYTHON'
+import json, os, pathlib, sys
 names = ("PATH", "BANCO_HOME", "BANCO_HOST", "BANCO_PORT", "BANCO_MAX_SESSIONS",
          "BANCO_AUTO_RESUME", "BANCO_IDE_COMMAND", "BANCO_CLAUDE_CLI", "BANCO_CHECK_TIMEOUT",
          "KUBECONFIG", "DOCKER_HOST", "LANG")
-lines = [f"export {n}={shlex.quote(os.environ[n])}" for n in names if os.environ.get(n)]
-message = 'display alert "Banco non parte" message "Apri il Terminale ed esegui ./banco nella sua cartella."'
-target.write_text("\n".join([
-    "#!/bin/sh", *lines, f"{shlex.quote(launcher)} open || osascript -e {shlex.quote(message)}", ""]))
-target.chmod(0o755)
+env = {name: os.environ[name] for name in names if os.environ.get(name)}
+pathlib.Path(sys.argv[1]).write_text(json.dumps({"launcher": sys.argv[2], "env": env}, indent=2))
 PYTHON
+}
+
+# The Mac application: Electron, checked against a known fingerprint, with Banco's window inside.
+make_app() {
+  [ "$(uname)" = Darwin ] || fail "l'app si crea solo su Mac. Altrove usa ./banco open."
+  case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=x64 ;; esac
+  # An Intel shell on Apple silicon would pick the slower build.
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then arch=arm64; fi
+  read -r version sum <<LINE
+$(awk -v arch="$arch" '$2 == arch { print $1, $3 }' desktop/electron.txt)
+LINE
+  cache=$home/electron
+  zip=$cache/electron-v$version-darwin-$arch.zip
+  mkdir -p "$cache" "$HOME/Applications"
+  if ! echo "$sum  $zip" | shasum -a 256 -c - >/dev/null 2>&1; then
+    echo "Scarico Electron $version, circa 120 MB..."
+    curl -fL --progress-bar -o "$zip" \
+      "https://github.com/electron/electron/releases/download/v$version/$(basename "$zip")" \
+      || fail "Electron non si scarica. Controlla la rete e riprova: intanto c'è ./banco open."
+    echo "$sum  $zip" | shasum -a 256 -c - >/dev/null 2>&1 \
+      || { rm -f "$zip"; fail "il file di Electron non è quello atteso: l'ho eliminato."; }
+  fi
+  work=$(mktemp -d)
+  ditto -x -k "$zip" "$work"
+  new=$work/Electron.app
+  resources=$new/Contents/Resources
+  mkdir -p "$resources/app"
+  cp desktop/main.js desktop/preload.js desktop/package.json "$resources/app/"
+  cp assets/Banco.icns "$resources/Banco.icns"
+  rm -f "$resources/default_app.asar"
+  write_launch "$resources/app/launch.json"
+  python - "$new/Contents/Info.plist" <<'PYTHON'
+import plistlib, sys
+with open(sys.argv[1], "rb") as file:
+    info = plistlib.load(file)
+info |= {"CFBundleName": "Banco", "CFBundleDisplayName": "Banco", "CFBundleIconFile": "Banco.icns",
+         "CFBundleIdentifier": "dev.mocci.banco", "CFBundleShortVersionString": "1.0.0",
+         "CFBundleVersion": "1.0.0"}
+info.pop("ElectronAsarIntegrity", None)
+info.pop("CFBundleIconName", None)
+with open(sys.argv[1], "wb") as file:
+    plistlib.dump(info, file)
+PYTHON
+  # Changing the bundle breaks its signature, and Apple silicon runs only signed programs.
+  codesign --force --deep --sign - "$new" 2>/dev/null || fail "non riesco a firmare l'app."
+  app=$HOME/Applications/Banco.app
+  rm -rf "$app"
+  mv "$new" "$app"
+  rm -rf "$work"
   echo "Creata $app"
   echo "Trascinala nel Dock: da ora basta un clic."
   open -R "$app"
@@ -100,7 +141,7 @@ case "${1:-start}" in
     echo "Banco: $url  (Ctrl+C per fermarlo)"
     echo $$ > "$pid_file"
     exec daphne -b "$host" -p "$port" config.asgi:application ;;
-  open)
+  open | serve)
     # In a session of its own: macOS ends whatever an application leaves in its process group.
     python - "$log" daphne -b "$host" -p "$port" config.asgi:application >"$pid_file" <<'PYTHON'
 import subprocess, sys
@@ -109,7 +150,7 @@ with open(sys.argv[1], "wb") as log:
                            start_new_session=True).pid)
 PYTHON
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
-      if running; then show; exit; fi
+      if running; then [ "$1" = serve ] || show; exit; fi
       sleep 0.5
     done
     fail "non risponde. Il motivo è in $log" ;;

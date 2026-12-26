@@ -173,7 +173,7 @@ async def test_terminal_survives_a_closed_tab(task, django_user_model) -> None:
         socket = WebsocketCommunicator(WorkbenchConsumer.as_asgi(), "/ws/")
         socket.scope["user"] = user
         assert (await socket.connect())[0]
-        await socket.send_json_to({"type": "terminal.open", "task": task.pk})
+        await socket.send_json_to({"type": "terminal.open", "task": task.pk, "name": "Terminale 1"})
         return socket
 
     async def read_until(socket, text: str) -> str:
@@ -183,13 +183,42 @@ async def test_terminal_survives_a_closed_tab(task, django_user_model) -> None:
         return seen
 
     first = await connect()
-    command = {"type": "terminal.input", "task": task.pk, "data": "echo $((40+2))-$PWD\n"}
+    shell = {"task": task.pk, "name": "Terminale 1"}
+    command = shell | {"type": "terminal.input", "data": "echo $((40+2))-$PWD\n"}
     await first.send_json_to(command)
     await read_until(first, f"42-{task.worktree}")
     await first.disconnect()
     second = await connect()
     assert f"42-{task.worktree}" in await read_until(second, "42-")
     await second.disconnect()
+
+
+async def test_several_terminals_are_independent(task, django_user_model) -> None:
+    user = await sync_to_async(django_user_model.objects.create_user)("t", password="x")
+    socket = WebsocketCommunicator(WorkbenchConsumer.as_asgi(), "/ws/")
+    socket.scope["user"] = user
+    assert (await socket.connect())[0]
+
+    async def send(kind: str, name: str = "", **values) -> None:
+        await socket.send_json_to(
+            {"type": f"terminal.{kind}", "task": task.pk, "name": name, **values}
+        )
+
+    async def until(check) -> dict:
+        while not check(event := await socket.receive_json_from(timeout=10)):
+            pass
+        return event
+
+    await send("open", "Server")
+    await send("open", "Test")
+    await send("input", "Test", data="echo only-$((1+1))\n")
+    event = await until(lambda e: "only-2" in e.get("data", ""))
+    assert event["name"] == "Test"
+    await send("close", "Server")
+    await until(lambda e: e["type"] == "terminals" and e["names"] == ["Test"])
+    await send("input", "Test", data="exit\n")
+    await until(lambda e: e["type"] == "terminals" and e["names"] == [])
+    await socket.disconnect()
 
 
 async def test_socket_needs_a_login() -> None:

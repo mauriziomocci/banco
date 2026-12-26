@@ -14,7 +14,7 @@ from workbench.models import (
     Provider,
     Task,
 )
-from workbench.services import checks, git, vault
+from workbench.services import checks, git, repository, vault
 from workbench.services.review import reviews
 
 
@@ -166,7 +166,7 @@ class TaskListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Task
-        fields = ["id", "project", "title", "state"]
+        fields = ["id", "project", "title", "state", "in_place"]
 
     def get_state(self, task: Task) -> str:
         if task.approvals.filter(status=Approval.Status.PENDING).exists():
@@ -181,7 +181,7 @@ class TaskListSerializer(serializers.ModelSerializer):
         except WorkbenchError:
             return "missing"
         if not dirty:
-            return "committed" if task.commit_sha else "empty"
+            return "committed" if task.commit_sha and not task.in_place else "empty"
         if CheckRun.Status.FAILED in runs:
             return "checks_failed"
         if task.comments.exclude(state=Comment.State.RESOLVED).exists():
@@ -215,6 +215,7 @@ class TaskDetailSerializer(serializers.ModelSerializer):
     queued = serializers.SerializerMethodField()
     reviewing = serializers.SerializerMethodField()
     request_url = serializers.SerializerMethodField()
+    repository = serializers.SerializerMethodField()
 
     class Meta:
         model = Task
@@ -225,6 +226,9 @@ class TaskDetailSerializer(serializers.ModelSerializer):
             "model",
             "title",
             "branch",
+            "base_commit",
+            "in_place",
+            "repository",
             "worktree",
             "status",
             "error",
@@ -258,7 +262,11 @@ class TaskDetailSerializer(serializers.ModelSerializer):
         return task.pk in reviews.running
 
     def get_request_url(self, task: Task) -> str:
-        return git.merge_request_url(task) if task.pushed_sha else ""
+        own_base = task.branch == task.project.base_branch
+        return git.merge_request_url(task) if task.pushed_sha and not own_base else ""
+
+    def get_repository(self, task: Task) -> dict[str, Any] | None:
+        return repository.state(task) if task.in_place else None
 
     def get_messages(self, task: Task) -> list[dict[str, Any]]:
         recent = list(task.messages.order_by("-id")[:500])[::-1]
@@ -279,6 +287,20 @@ def gate(task: Task) -> dict[str, Any]:
     result = checks.summary(task, tree)
     open_comments = task.comments.exclude(state=Comment.State.RESOLVED).count()
     changed = tree != committed_tree
+    if task.in_place:
+        # The user's folder works like any IDE: checks and comments warn, they do not block.
+        pushed = git.is_pushed(task)
+        remote = bool(git.git(task.worktree, "remote").strip())
+        return {
+            "checks": result,
+            "open_comments": open_comments,
+            "changed": changed,
+            "tree": tree,
+            "committed": not changed and commit == task.commit_sha,
+            "can_undo": commit == task.commit_sha and not pushed,
+            "can_push": remote and not pushed and not task.branch.startswith("HEAD "),
+            "ready": changed and not task.is_busy,
+        }
     return {
         "checks": result,
         "open_comments": open_comments,

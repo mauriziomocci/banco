@@ -5,8 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 INSTRUCTIONS = """\
-You are working inside Banco, a review workbench. Your working directory is a dedicated git \
-worktree on branch {branch}. Rules:
+You are working inside Banco, a review workbench. Your working directory is {place}. Rules:
 - Work only inside this directory. Do not commit, push, switch branch or touch other worktrees: \
 the user reviews the diff and commits from Banco.
 - Tests, linters and type checks also run automatically when you finish. Run the relevant ones \
@@ -16,6 +15,13 @@ yourself before finishing when you can.
 whose language is `commit`: a `type(scope): summary` line, then a line starting with `CHANGE:` \
 that explains the change. Never mention AI tools or co-authors in it.
 """
+
+
+WORKTREE = "a dedicated git worktree on branch {branch}"
+OWN_FOLDER = (
+    "the user's own project folder, on branch {branch}. It may hold uncommitted work of theirs: "
+    "build on it, never discard or stash it"
+)
 
 
 @dataclass(frozen=True)
@@ -45,10 +51,12 @@ class Job:
     instructions: str
     team: list[AgentSpec] = field(default_factory=list)
     history: list[dict[str, Any]] = field(default_factory=list)
+    in_place: bool = False
 
     @property
     def system_prompt(self) -> str:
-        parts = [INSTRUCTIONS.format(branch=self.branch)]
+        place = OWN_FOLDER if self.in_place else WORKTREE
+        parts = [INSTRUCTIONS.format(place=place.format(branch=self.branch))]
         if self.instructions:
             parts.append(f"Project instructions:\n{self.instructions}")
         if self.team:

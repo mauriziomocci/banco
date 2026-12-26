@@ -16,6 +16,8 @@ It runs in the browser, on your computer or on your own server, with a Claude su
 - **Django.** Endpoints with their views, an HTTP client, `manage.py` commands, tests you start from the gutter.
 - **Docker and Kubernetes.** Services, logs, a terminal in the containers, pods, and manifests compared before they are applied.
 - **Documents.** Preview of Markdown, Mermaid diagrams, PDF, Word, CSV and images, with PDF export.
+- **Git.** Work in your own folder, on the branch it is on. Switch branch, fetch, pull, push, merge, rebase, stash, conflicts, history, line authors, partial commits.
+- **Terminals.** As many as you need, in tabs that stay alive when you close the window.
 - **Isolated tasks.** Each one has its own git worktree, branch and conversation. Your working folder is not touched.
 - **Control over the agents' work.** Automatic checks, review by a second model, restore points. A failed or stale check blocks the commit.
 - **Durable sessions.** Turns interrupted by a shutdown resume when you restart Banco.
@@ -34,7 +36,7 @@ The first start installs the dependencies and asks you to create a user. Then op
 
 | Command | What it does |
 | --- | --- |
-| `./banco app` | Creates the Mac app in `~/Applications`: one click starts Banco and opens its window |
+| `./banco app` | Creates the Mac app in `~/Applications` (downloads Electron, about 120 MB, the first time only). One click starts Banco and opens its window |
 | `./banco open` | Starts the server in the background, if needed, and opens the window |
 | `./banco stop` | Stops the server. Sessions resume at the next start |
 | `./banco` | Starts the server |
@@ -51,7 +53,23 @@ Button names below are the Italian ones you see on screen.
 
 Choose **Aggiungi progetto**, open folders until you reach a git repository with at least one commit, and press **Aggiungi**. Banco detects checks and run configurations for Python, Django, Node, React and Java.
 
+The project opens on your own folder, like in any IDE: you see and edit the real files, on the current branch, uncommitted changes included.
+
+### Git
+
+The **branch** name at the top opens the list of local and remote branches. From there you switch, create, fetch, pull, push, merge, rebase and stash. If a merge finds conflicts, a bar lists the files: fix them in the editor, or ask the agent, and press **Continua** (continue).
+
+- **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it is not on the remote yet.
+- **Git** (Cmd/Ctrl + 9): history, what each commit changed, cherry-pick and revert. For a single file: right click, **Cronologia** (history).
+- **Autori** (authors), above the editor, shows who wrote each line.
+
+In your own folder checks warn but do not block the commit. In tasks they do.
+
+![Git history](docs/git.png)
+
 ### 2. Open a task
+
+Use a task to let an agent work without touching your folder: it has its own branch and a copy of the files, starting from the last commit of the base branch.
 
 Press **+** and write what has to be done, or choose **Apri senza agente** (open without an agent) to work by hand. Pick the model, the permissions (edits files and asks for commands, always asks, plan only) and the subagents, including the ones you have in `~/.claude/agents`.
 
@@ -70,6 +88,8 @@ Files are on the left: double click to open, right click to create, rename or de
 | Shift + F10, Shift + F9 | Run, debug |
 | F8, F7, Shift + F8, F9 | Step over, step into, step out, resume |
 | Cmd/Ctrl + K | Commit |
+| Cmd/Ctrl + 9 | Git history |
+| Cmd/Ctrl + W | Close the file (in the app) |
 | Alt + F12 | Terminal |
 | Cmd/Ctrl + Alt + R | `manage.py` commands |
 | Cmd/Ctrl + 1, 2, 3, 5 | Project, tasks, agent, debug |
@@ -156,7 +176,7 @@ New worktrees receive the project's `.env` and `node_modules`, and commands use 
 
 ## Status
 
-Version 1.0 is new. The automated tests cover Linux with scripted models, a real debugger and real containers. Kubernetes was tested against a simulated `kubectl`. Live models, a real cluster and the Docker image of Banco still need testing in the field.
+Version 1.0 is new. The automated tests cover Linux with scripted models, a real debugger and real containers. Kubernetes was tested against a simulated `kubectl`. Live models, a real cluster, the app on macOS and the Docker image of Banco still need testing in the field.
 
 ## Development
 

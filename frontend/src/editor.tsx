@@ -15,7 +15,7 @@ import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { type Comment, api } from "./api";
+import { type BlameLine, type Comment, api } from "./api";
 
 const LANGUAGES: [RegExp, () => ReturnType<typeof python>][] = [
   [/\.pyi?$/, python], [/\.tsx?$/, () => javascript({ typescript: true, jsx: true })],
@@ -53,6 +53,19 @@ const points = StateField.define<RangeSet<GutterMarker>>({
     return value;
   },
 });
+
+class Author extends GutterMarker {
+  constructor(readonly line: BlameLine) { super(); }
+  eq(other: Author) { return other.line.sha === this.line.sha; }
+  toDOM() {
+    const node = document.createElement("span");
+    node.className = "author";
+    const date = this.line.time ? new Date(Number(this.line.time) * 1000).toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit", year: "2-digit" }) : "";
+    node.textContent = this.line.sha ? `${date} ${this.line.author.split(" ").at(-1)}` : "";
+    node.title = this.line.sha ? `${this.line.summary}\n${this.line.author}, ${date}\n${this.line.sha.slice(0, 10)}` : "Non ancora committata";
+    return node;
+  }
+}
 
 const setStopped = StateEffect.define<number | null>();
 const stopped = StateField.define<DecorationSet>({
@@ -118,7 +131,7 @@ const diffView = (original: string) => unifiedMergeView({
 export type EditorHandle = { focus: () => void; selection: () => { text: string; from: number; to: number } };
 type Props = {
   taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean;
-  target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[];
+  target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null;
   renderComment: (comment: Comment) => ReactNode; renderDraft: (line: number, text: string, close: () => void) => ReactNode;
   onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
   onDefinition: (line: number, column: number) => void; onCursor: (line: number, column: number) => void;
@@ -130,7 +143,7 @@ export function Editor(props: Props) {
   const view = useRef<EditorView>(null);
   const latest = useRef(props);
   latest.current = props;
-  const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment() });
+  const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment(), blame: new Compartment() });
   const slots = useRef(new Map<string, HTMLElement>());
   const [draft, setDraft] = useState<{ line: number; text: string } | null>(null);
   const theme = (dark: boolean) => [syntaxHighlighting(dark ? oneDarkHighlightStyle : defaultHighlightStyle), EditorView.theme({}, { dark })];
@@ -181,7 +194,7 @@ export function Editor(props: Props) {
       state: EditorState.create({
         doc: props.loaded.text,
         extensions: [
-          points, stopped, notes,
+          parts.current.blame.of([]), points, stopped, notes,
           gutter({
             class: "points", markers: (v) => v.state.field(points), initialSpacer: () => dot,
             domEventHandlers: { mousedown(v, block) { latest.current.onToggle(v.state.doc.lineAt(block.from).number); return true; } },
@@ -259,6 +272,12 @@ export function Editor(props: Props) {
   useEffect(() => { view.current!.dispatch({ effects: parts.current.locked.reconfigure(EditorState.readOnly.of(props.readOnly)) }); }, [props.readOnly]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.theme.reconfigure(theme(props.dark)) }); }, [props.dark]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.diff.reconfigure(diff(props.original)) }); if (props.original === null) setDraft(null); }, [props.original]);
+  useEffect(() => {
+    const { blame } = props;
+    view.current!.dispatch({ effects: parts.current.blame.reconfigure(!blame ? [] : gutter({
+      class: "blame", lineMarker: (v, block) => { const line = blame[v.state.doc.lineAt(block.from).number - 1]; return line ? new Author(line) : null; },
+    })) });
+  }, [props.blame]);
   const marks = props.breakpoints.join();
   useEffect(() => { view.current!.dispatch({ effects: setPoints.of(marks ? marks.split(",").map(Number) : []) }); }, [marks, props.loaded]);
   useEffect(() => {

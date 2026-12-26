@@ -16,6 +16,8 @@ Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude,
 - **Django.** Endpoint con la loro view, client HTTP, comandi `manage.py`, test avviabili dal margine.
 - **Docker e Kubernetes.** Servizi, log, terminale nei container, pod, manifest confrontati prima di applicarli.
 - **Documenti.** Anteprima di Markdown, diagrammi Mermaid, PDF, Word, CSV e immagini, con esportazione in PDF.
+- **Git.** Lavori nella tua cartella, sul branch in cui si trova. Cambio branch, fetch, pull, push, merge, rebase, stash, conflitti, cronologia, autori delle righe, commit parziale.
+- **Terminali.** Quanti ne servono, in schede che restano vive quando chiudi la finestra.
 - **Task isolati.** Ognuno ha il suo worktree git, il suo branch e la sua conversazione. La tua cartella di lavoro non viene toccata.
 - **Controllo sul lavoro degli agenti.** Verifiche automatiche, revisione da parte di un secondo modello, punti di ripristino. Una verifica fallita o non aggiornata blocca il commit.
 - **Sessioni persistenti.** I turni interrotti da uno spegnimento riprendono quando riavvii Banco.
@@ -34,7 +36,7 @@ Il primo avvio installa le dipendenze e ti fa creare l'utente. Poi apri http://l
 
 | Comando | Cosa fa |
 | --- | --- |
-| `./banco app` | Crea l'app per il Mac in `~/Applications`: un clic avvia Banco e apre la finestra |
+| `./banco app` | Crea l'app per il Mac in `~/Applications` (scarica Electron, circa 120 MB, solo la prima volta). Un clic avvia Banco e apre la finestra |
 | `./banco` | Avvia il server nel Terminale |
 | `./banco open` | Avvia il server in background, se serve, e apre la finestra |
 | `./banco stop` | Ferma il server. Le sessioni riprendono al prossimo avvio |
@@ -49,7 +51,23 @@ Per aggiornare: `./banco stop`, `git pull`, poi riapri Banco. Se cambi il `PATH`
 
 Scegli **Aggiungi progetto**, apri le cartelle fino a un repository git con almeno un commit e premi **Aggiungi**. Banco riconosce verifiche e configurazioni di avvio per Python, Django, Node, React e Java.
 
+Il progetto si apre sulla tua cartella, come in ogni IDE: vedi e modifichi i file veri, sul branch attuale, comprese le modifiche non committate.
+
+### Git
+
+Il nome del **branch**, in alto, apre l'elenco dei branch locali e remoti. Da lì cambi branch, ne crei uno, fai fetch, pull, push, merge, rebase e stash. Se un merge trova conflitti, una barra elenca i file: li correggi nell'editor, o chiedi all'agente, e premi **Continua**.
+
+- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è ancora sul remoto.
+- **Git** (Cmd/Ctrl + 9): cronologia, contenuto dei commit, cherry-pick e revert. Per un solo file: tasto destro, **Cronologia**.
+- **Autori**, sopra l'editor, mostra chi ha scritto ogni riga.
+
+Nella tua cartella le verifiche avvisano ma non bloccano il commit. Nei task lo bloccano.
+
+![La cronologia git](docs/git.png)
+
 ### 2. Apri un task
+
+Un task serve quando vuoi far lavorare un agente senza toccare la tua cartella: ha un branch suo e una copia dei file, che parte dall'ultimo commit del branch di partenza.
 
 Premi **+** e scrivi cosa va fatto, oppure scegli **Apri senza agente** per lavorare a mano. Scegli il modello, i permessi (modifica i file e chiede per i comandi, chiede sempre, solo piano) e i subagenti, compresi quelli che hai in `~/.claude/agents`.
 
@@ -68,6 +86,8 @@ I file stanno a sinistra: doppio clic per aprire, tasto destro per creare, rinom
 | Maiusc + F10, Maiusc + F9 | Esegui, avvia il debug |
 | F8, F7, Maiusc + F8, F9 | Riga successiva, entra, esci, riprendi |
 | Cmd/Ctrl + K | Commit |
+| Cmd/Ctrl + 9 | Cronologia git |
+| Cmd/Ctrl + W | Chiudi il file (nell'app) |
 | Alt + F12 | Terminale |
 | Cmd/Ctrl + Alt + R | Comandi `manage.py` |
 | Cmd/Ctrl + 1, 2, 3, 5 | Progetto, task, agente, debug |
@@ -154,7 +174,7 @@ I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usan
 
 ## Stato
 
-La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, un debugger vero e container veri. Kubernetes è stato provato con un `kubectl` simulato. Modelli reali, un cluster vero e l'immagine Docker di Banco vanno ancora provati sul campo.
+La versione 1.0 è nuova. I test automatici coprono Linux con modelli simulati, un debugger vero e container veri. Kubernetes è stato provato con un `kubectl` simulato. Modelli reali, un cluster vero, l'app su macOS e l'immagine Docker di Banco vanno ancora provati sul campo.
 
 ## Sviluppo
 

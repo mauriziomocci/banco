@@ -1,4 +1,4 @@
-"""One persistent shell per task. It survives closed tabs, not a server restart."""
+"""Named shells for each task. They survive closed browser tabs, not a server restart."""
 
 import asyncio
 import contextlib
@@ -10,15 +10,18 @@ import struct
 import subprocess
 import termios
 
+from workbench.errors import WorkbenchError
 from workbench.services.runtime import hub, runtime
 from workbench.services.shell import project_env
 
 SCROLLBACK = 200_000
+MAX_SHELLS = 20
 
 
 class Terminal:
-    def __init__(self, task_id: int, cwd: str, project_path: str) -> None:
+    def __init__(self, task_id: int, name: str, cwd: str, project_path: str) -> None:
         self.task_id = task_id
+        self.name = name
         self.buffer = b""
         self._master, slave = pty.openpty()
         env = project_env(project_path, {"TERM": "xterm-256color", "COLORTERM": "truecolor"})
@@ -55,13 +58,13 @@ class Terminal:
         if data:
             self.buffer = (self.buffer + data)[-SCROLLBACK:]
             text = data.decode("latin-1")
-            hub.publish({"type": "terminal", "task": self.task_id, "data": text})
+            hub.publish({"type": "terminal", "task": self.task_id, "name": self.name, "data": text})
             return
         loop.remove_reader(self._master)
         self.alive = False
         os.close(self._master)
         self.process.poll()
-        hub.publish({"type": "terminal_closed", "task": self.task_id})
+        terminals.forget(self)
 
     async def write(self, data: bytes) -> None:
         while data and self.alive:
@@ -85,21 +88,37 @@ class Terminal:
 
 class Terminals:
     def __init__(self) -> None:
-        self._open: dict[int, Terminal] = {}
+        self._open: dict[int, dict[str, Terminal]] = {}
 
-    async def open(self, task_id: int, cwd: str, project_path: str) -> Terminal:
-        terminal = self._open.get(task_id)
-        if terminal is None or not terminal.alive:
-            terminal = self._open[task_id] = Terminal(task_id, cwd, project_path)
-            terminal.listen(runtime.loop)
-        return terminal
+    async def open(self, task_id: int, name: str, cwd: str, project_path: str) -> Terminal:
+        shells = self._open.setdefault(task_id, {})
+        if name not in shells:
+            if len(shells) >= MAX_SHELLS:
+                raise WorkbenchError("Troppi terminali aperti: chiudine uno.")
+            shells[name] = Terminal(task_id, name, cwd, project_path)
+            shells[name].listen(runtime.loop)
+            self._announce(task_id)
+        return shells[name]
 
-    def get(self, task_id: int) -> Terminal | None:
-        return self._open.get(task_id)
+    def names(self, task_id: int) -> list[str]:
+        return list(self._open.get(task_id, {}))
+
+    def get(self, task_id: int, name: str) -> Terminal | None:
+        return self._open.get(task_id, {}).get(name)
+
+    def forget(self, terminal: Terminal) -> None:
+        """Drop a shell that has ended."""
+        shells = self._open.get(terminal.task_id, {})
+        if shells.get(terminal.name) is terminal:
+            del shells[terminal.name]
+            self._announce(terminal.task_id)
 
     def close(self, task_id: int) -> None:
-        if terminal := self._open.pop(task_id, None):
+        for terminal in self._open.pop(task_id, {}).values():
             terminal.kill()
+
+    def _announce(self, task_id: int) -> None:
+        hub.publish({"type": "terminals", "task": task_id, "names": self.names(task_id)})
 
 
 terminals = Terminals()

@@ -48,6 +48,7 @@ function Login({ onDone }: { onDone: () => void }) {
   );
 }
 
+declare global { interface Window { banco?: { pickFolder: () => Promise<string> } } }
 type Folder = { name: string; path: string; repository: boolean; added: boolean };
 type Listing = { path: string; parent: string; home: string; repository: boolean; folders: Folder[] };
 
@@ -76,7 +77,8 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
   const parts = listing?.path.split("/").filter(Boolean) ?? [];
   return (
     <Dialog title="Aggiungi progetto" onClose={onClose}>
-      <p className="muted">Apri le cartelle fino al tuo repository git e premi Aggiungi.</p>
+      <div className="row"><p className="muted grow">Apri le cartelle fino al tuo repository git e premi Aggiungi.</p>
+        {window.banco && <button disabled={busy} onClick={() => void window.banco!.pickFolder().then((path) => { if (path) add(path); })}>Scegli dal Finder…</button>}</div>
       {listing && <>
         <nav className="path" aria-label="Percorso"><button className="text" onClick={() => void open(listing.home)}>Inizio</button><button className="text" aria-label="Disco" onClick={() => void open("/")}>/</button>
           {parts.map((part, index) => <button key={index} className="text" aria-current={index === parts.length - 1 || undefined} onClick={() => void open(`/${parts.slice(0, index + 1).join("/")}`)}>{part}</button>)}</nav>
@@ -133,7 +135,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const system = useResource<System>("system/", never);
   const tasks = useResource<TaskItem[]>("tasks/", (e) => e.type === "task" || e.type === "tasks");
   const [projectId, setProjectId] = useState<number | null>(() => Number(localStorage.getItem("banco-project")) || null);
-  const [taskId, setTaskId] = useState<number | null>(() => Number(location.hash.slice(6)) || null);
+  const [taskId, setTaskId] = useState<number | null>(() => Number(location.hash.match(/^#task-(\d+)$/)?.[1] ?? localStorage.getItem("banco-task")) || null);
   const [dialog, setDialog] = useState<"task" | "project" | "settings" | "providers" | null>(null);
 
   useEffect(() => connect(setOnline), []);
@@ -160,8 +162,17 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       if (text) { const note = new Notification(item.title, { body: text, tag: `task-${item.id}` }); note.onclick = () => { window.focus(); pick(item.id); }; }
     }
   }, [tasks.data]);
-  const pick = (id: number | null) => { setTaskId(id); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
-  const choose = (id: number) => { setProjectId(id); localStorage.setItem("banco-project", String(id)); pick(null); };
+  const pick = (id: number | null) => { setTaskId(id); localStorage.setItem("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
+  // Like any IDE: opening a project shows its folder, on the branch it is on.
+  const openFolder = async (id: number) => {
+    pick(null);
+    try {
+      const { id: task } = await api<{ id: number }>(`projects/${id}/open/`, "POST");
+      await tasks.reload();
+      pick(task);
+    } catch (reason) { setNotice({ text: (reason as Error).message, bad: true }); }
+  };
+  const choose = (id: number) => { setProjectId(id); localStorage.setItem("banco-project", String(id)); void openFolder(id); };
   const close = () => setDialog(null);
 
   const picker = (
@@ -181,9 +192,9 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
           onPick={pick} onNew={() => setDialog("task")} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu(null)}</header>{banner}
           <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
-            ? <><h1>Scegli il primo repository</h1><p>Banco lavora su copie isolate: la tua cartella non viene toccata finché non fai merge.</p><button className="primary" onClick={() => setDialog("project")}>Aggiungi progetto</button></>
-            : <><h1>{project?.name}</h1><p>Ogni task ha il suo branch, i suoi file e la sua conversazione.</p><TaskList tasks={mine} current={null} onPick={pick} onNew={() => setDialog("task")} /></>}</main></div>}
-      {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload(); choose(id); }} />}
+            ? <><h1>Scegli il primo repository</h1><p>Si apre sul branch in cui si trova, come in ogni IDE. Per far lavorare un agente a parte, poi, crei un task.</p><button className="primary" onClick={() => setDialog("project")}>Aggiungi progetto</button></>
+            : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>Apri la cartella</button></p><p>Oppure lavora in un task, che ha il suo branch, i suoi file e la sua conversazione.</p><TaskList tasks={mine} current={null} onPick={pick} onNew={() => setDialog("task")} /></>}</main></div>}
+      {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
       {dialog === "task" && project && providers.data && <NewTask project={project} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
       {dialog === "settings" && project && <ProjectSettings project={project} onClose={close} onChange={() => void projects.reload()} />}
       {dialog === "providers" && providers.data && <Providers providers={providers.data} system={system.data} onClose={close} onChange={() => void providers.reload()} />}

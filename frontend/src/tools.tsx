@@ -1,9 +1,6 @@
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal as XTerm } from "@xterm/xterm";
-import "@xterm/xterm/css/xterm.css";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, emit, useLive, useResource } from "./api";
+import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
 import { FileIcon, Icon, type IconName } from "./icons";
 import { Dialog, useAction } from "./ui";
 
@@ -36,10 +33,10 @@ function buildTree(files: string[]): Node[] {
   return top;
 }
 
-export type FileAction = "create" | "rename" | "delete";
+export type FileAction = "create" | "rename" | "delete" | "history" | "rollback";
 
-export function Files({ name, files, status, active, locked, onOpen, onAction }: {
-  name: string; files: string[]; status: Map<string, string>; active: string; locked: boolean;
+export function Files({ name, files, status, active, locked, revertible, onOpen, onAction }: {
+  name: string; files: string[]; status: Map<string, string>; active: string; locked: boolean; revertible: boolean;
   onOpen: (path: string) => void; onAction: (action: FileAction, path: string) => void;
 }) {
   const tree = useMemo(() => buildTree(files), [files]);
@@ -110,6 +107,8 @@ export function Files({ name, files, status, active, locked, onOpen, onAction }:
         <button role="menuitem" disabled={locked} onClick={() => onAction("create", parentOf(menu.node.path))}>Nuovo file</button>
         {!menu.node.children && <><button role="menuitem" disabled={locked} onClick={() => onAction("rename", menu.node.path)}>Rinomina o sposta</button>
           <button role="menuitem" disabled={locked} onClick={() => onAction("delete", menu.node.path)}>Elimina</button></>}
+        {!menu.node.children && <button role="menuitem" onClick={() => onAction("history", menu.node.path)}>Cronologia</button>}
+        {revertible && status.has(menu.node.path) && <button role="menuitem" disabled={locked} onClick={() => onAction("rollback", menu.node.path)}>Annulla le modifiche</button>}
         <button role="menuitem" onClick={() => void navigator.clipboard.writeText(menu.node.path)}>Copia percorso</button>
       </div>}
     </>
@@ -285,7 +284,7 @@ export function Debugger({ taskId, project, command, view, frame, onAction, onFr
 // --- docker --------------------------------------------------------------------------
 const SERVICE_STATE: Record<string, string> = { running: "Attivo", exited: "Fermo", absent: "Non creato", created: "Creato", restarting: "Riavvio", paused: "In pausa", dead: "Errore" };
 
-export function Docker({ task, onShell }: { task: Task; onShell: (command: string) => void }) {
+export function Docker({ task, onShell }: { task: Task; onShell: (name: string, command: string) => void }) {
   const { busy, run } = useAction();
   const { data: view, error, reload } = useResource<DockerView>(`tasks/${task.id}/docker/`, (e) => e.type === "docker" && e.task === task.id);
   const [log, setLog] = useState("");
@@ -313,66 +312,17 @@ export function Docker({ task, onShell }: { task: Task; onShell: (command: strin
             <span className={`state ${service.state === "running" ? "passed" : ""}`}>{SERVICE_STATE[service.state] ?? service.state}{service.health && `, ${service.health}`}</span>
             <span className="ports">{service.ports.map(link)}</span>
             <button disabled={busy} onClick={() => act("logs", service.name)}>Log</button>
-            {service.state === "running" && <><button onClick={() => onShell(`docker compose -p banco-${task.id} -f ${view.compose} exec ${service.name} sh`)}>Terminale</button><button disabled={busy} onClick={() => act("restart", service.name)}>Riavvia</button></>}
+            {service.state === "running" && <><button onClick={() => onShell(`${service.name} (container)`, `docker compose -p banco-${task.id} -f ${view.compose} exec ${service.name} sh`)}>Terminale</button><button disabled={busy} onClick={() => act("restart", service.name)}>Riavvia</button></>}
             <button disabled={busy} onClick={() => act(service.state === "running" ? "stop" : "start", service.name)}>{service.state === "running" ? "Ferma" : "Avvia"}</button>
           </li>))}</ul>
       </>}
       {view.dockerfile && <div className="row"><h3 className="grow">Dockerfile</h3>
         {view.container && <><span className="state">{SERVICE_STATE[view.container.state] ?? view.container.state}</span><span className="ports">{view.container.ports.map(link)}</span>
-          {view.container.state === "running" && <button onClick={() => onShell(`docker exec -it banco-${task.id} sh`)}>Terminale</button>}
+          {view.container.state === "running" && <button onClick={() => onShell("container", `docker exec -it banco-${task.id} sh`)}>Terminale</button>}
           <button disabled={busy} onClick={() => act("container_logs")}>Log</button>
           <button disabled={busy} onClick={() => act("stop_container")}>Rimuovi</button></>}
         <button className={view.compose ? "" : "primary"} disabled={busy} onClick={() => act("run")}>{view.container ? "Ricostruisci" : "Costruisci e avvia"}</button></div>}
       {(log || view.running) && <><div className="row"><h3 className="grow">Output</h3>{view.running && <button onClick={() => act("cancel")}>Interrompi</button>}</div><pre className="log" ref={output}>{log}</pre></>}
-    </div>
-  );
-}
-
-// --- terminal --------------------------------------------------------------------------
-const bytes = (data: string) => Uint8Array.from(data, (char) => char.charCodeAt(0));
-
-export function Terminal({ task, command, onSent }: { task: Task; command: string; onSent: () => void }) {
-  const host = useRef<HTMLDivElement>(null);
-  const terminal = useRef<XTerm>(null);
-  const [closed, setClosed] = useState(false);
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    if (!ready || !command) return;
-    // Ctrl+U clears a half-typed line before the command goes in.
-    emit({ type: "terminal.input", task: task.id, data: `\u0015${command}\r` });
-    onSent();
-  }, [ready, command]);
-  const start = () => { setClosed(false); terminal.current?.reset(); emit({ type: "terminal.open", task: task.id }); };
-  useEffect(() => {
-    const xterm = new XTerm({ fontFamily: '"JetBrains Mono Variable", monospace', fontSize: 13, cursorBlink: true, theme: { background: "#101114", foreground: "#eeeef0" } });
-    const fit = new FitAddon();
-    xterm.loadAddon(fit);
-    xterm.open(host.current!);
-    terminal.current = xterm;
-    xterm.onData((data) => emit({ type: "terminal.input", task: task.id, data }));
-    xterm.onResize(({ rows, cols }) => emit({ type: "terminal.resize", task: task.id, rows, columns: cols }));
-    const observer = new ResizeObserver(() => fit.fit());
-    observer.observe(host.current!);
-    emit({ type: "terminal.open", task: task.id });
-    xterm.focus();
-    return () => { observer.disconnect(); xterm.dispose(); };
-  }, [task.id]);
-  useLive((event) => {
-    const xterm = terminal.current;
-    if (event.type === "reconnected") start();
-    if (!xterm || event.task !== task.id) return;
-    if (event.type === "terminal_replay") {
-      xterm.reset();
-      xterm.write(bytes(event.data!));
-      emit({ type: "terminal.resize", task: task.id, rows: xterm.rows, columns: xterm.cols });
-      setReady(true);
-    } else if (event.type === "terminal") xterm.write(bytes(event.data!));
-    else if (event.type === "terminal_closed") setClosed(true);
-  });
-  return (
-    <div className="stack fill">
-      {closed && <div className="row"><span>La shell è terminata.</span><button onClick={start}>Riapri</button></div>}
-      <div className="shell" ref={host} />
     </div>
   );
 }

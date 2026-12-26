@@ -44,6 +44,7 @@ from workbench.services import (
     interpreters,
     kubernetes,
     modules,
+    repository,
     vault,
 )
 from workbench.services.containers import containers
@@ -148,16 +149,35 @@ class ProviderViewSet(viewsets.ModelViewSet):
             raise WorkbenchError(str(error)) from error
 
 
+def discard(task: Task) -> None:
+    """Close a task. The project folder and its branches are never removed."""
+    manager.stop(task.pk)
+    debugger.stop(task.pk)
+    terminals.close(task.pk)
+    containers.forget(task)
+    git.remove_worktree(task)
+    task.delete()
+
+
 class ProjectViewSet(viewsets.ModelViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
 
     def perform_destroy(self, project: Project) -> None:
-        if project.tasks.exists():
+        if project.tasks.filter(in_place=False).exists():
             raise WorkbenchError(
                 "Prima elimina i task del progetto. I tuoi file non vengono toccati."
             )
+        for task in project.tasks.all():
+            discard(task)
         project.delete()
+
+    @action(detail=True, methods=["post"])
+    def open(self, request: Request, pk: str) -> Response:
+        """Work in the project folder itself, on its current branch."""
+        task = repository.open_folder(self.get_object())
+        hub.publish({"type": "tasks"})
+        return Response({"id": task.pk})
 
     @action(detail=False, methods=["get"])
     def folders(self, request: Request) -> Response:
@@ -193,8 +213,14 @@ class TaskViewSet(
             self.action, TaskDetailSerializer
         )
 
+    def get_object(self) -> Task:
+        task = super().get_object()
+        repository.sync(task)
+        return task
+
     def _detail(self, task: Task) -> Response:
         task.refresh_from_db()
+        repository.sync(task)
         return Response(TaskDetailSerializer(task).data)
 
     def _idle(self, task: Task) -> None:
@@ -242,12 +268,7 @@ class TaskViewSet(
         hub.task_changed(old.pk)
 
     def perform_destroy(self, task: Task) -> None:
-        manager.stop(task.pk)
-        debugger.stop(task.pk)
-        terminals.close(task.pk)
-        containers.forget(task)
-        git.remove_worktree(task)
-        task.delete()
+        discard(task)
         hub.publish({"type": "tasks"})
 
     # --- conversation ------------------------------------------------------------
@@ -368,8 +389,23 @@ class TaskViewSet(
             raise WorkbenchError("Il task non è approvabile: controlla verifiche e commenti.")
         if request.data.get("tree") != current["tree"]:
             raise WorkbenchError("Il codice è cambiato da quando lo hai letto: rivedi il diff.")
-        task.commit_message = message
-        task.commit_sha = git.commit(task, message)
+        amend = request.data.get("amend") is True
+        paths = request.data.get("paths")
+        if task.in_place:
+            repository.refuse_markers(task)
+            unfinished = bool(repository.operation(task))
+            amend = amend and not unfinished
+            if unfinished and paths is not None:
+                paths = sorted({*paths, *repository.conflicts(task)})
+            if amend and git.is_pushed(task):
+                raise WorkbenchError("L'ultimo commit è già sul remoto: fanne uno nuovo.")
+        else:
+            amend, paths, unfinished = False, None, False
+        if paths is not None and not paths:
+            raise WorkbenchError("Scegli almeno un file.")
+        # An in-place task keeps no draft: the next commit starts from an empty message.
+        task.commit_message = "" if task.in_place else message
+        task.commit_sha = git.commit(task, message, paths, amend=amend, unfinished=unfinished)
         task.save(update_fields=["commit_message", "commit_sha", "updated_at"])
         hub.task_changed(task.pk)
         return self._detail(task)
@@ -393,6 +429,42 @@ class TaskViewSet(
         task.save(update_fields=["pushed_sha", "updated_at"])
         hub.task_changed(task.pk)
         return self._detail(task)
+
+    # --- git ----------------------------------------------------------------------------
+    @action(detail=True, methods=["get", "post"], url_path="git")
+    def git_actions(self, request: Request, pk: str) -> Response:
+        task = self.get_object()
+        if request.method == "GET":
+            return Response(repository.branches(task))
+        if not task.in_place:
+            raise WorkbenchError("Il branch di un task è suo: apri la cartella del progetto.")
+        self._idle(task)
+        data = dict(request.data.items())
+        try:
+            repository.act(task, str(data.get("action", "")), data)
+        finally:
+            hub.task_changed(task.pk)
+        return self._detail(task)
+
+    @action(detail=True, methods=["get"])
+    def log(self, request: Request, pk: str) -> Response:
+        query = request.query_params
+        rows = repository.log(
+            self.get_object(),
+            ref=query.get("ref", ""),
+            path=query.get("path", ""),
+            text=query.get("text", ""),
+            skip=max(int(query.get("skip", 0)), 0),
+        )
+        return Response(rows)
+
+    @action(detail=True, methods=["get"], url_path=r"log/(?P<sha>[0-9a-f]{7,64})")
+    def commit_detail(self, request: Request, pk: str, sha: str) -> Response:
+        return Response(repository.show(self.get_object(), sha))
+
+    @action(detail=True, methods=["get"])
+    def blame(self, request: Request, pk: str) -> Response:
+        return Response(repository.blame(self.get_object(), request.query_params["path"]))
 
     # --- code -------------------------------------------------------------------------
     @action(detail=True, methods=["get", "post"])

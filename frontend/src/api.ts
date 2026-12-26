@@ -13,7 +13,7 @@ export type Project = {
   debug_attach: string; debug_remote_root: string;
 };
 export type AgentSpec = { name: string; description: string; source: "banco" | "user" | "project" };
-export type TaskItem = { id: number; project: number; title: string; state: string };
+export type TaskItem = { id: number; project: number; title: string; state: string; in_place: boolean };
 export type Message = { id: number; role: "user" | "assistant" | "tool" | "system"; author: string; text: string; checkpoint: string };
 export type AgentRun = {
   id: number; name: string; description: string; activity: string; status: string; can_stop: boolean;
@@ -38,6 +38,7 @@ export type Gate = {
 };
 export type Task = {
   id: number; project: number; provider: number; model: string; title: string; branch: string;
+  base_commit: string; in_place: boolean; repository: { operation: string; conflicts: string[]; remote: boolean; upstream: boolean; ahead: number; behind: number } | null;
   worktree: string; status: "idle" | "queued" | "working" | "failed"; error: string;
   permission_mode: string; team: string[]; commit_message: string; commit_sha: string;
   pushed_sha: string; breakpoints: Record<string, number[]>; messages: Message[];
@@ -49,6 +50,10 @@ export type DiffFile = {
   path: string; old_path: string; status: string; binary: boolean; added: number; removed: number;
   truncated: boolean; lines: DiffLine[];
 };
+type Branch = { name: string; upstream: string; track: string; date: string };
+export type Repository = { current: string; local: Branch[]; remote: Branch[]; stashes: { ref: string; text: string; date: string }[] };
+export type LogRow = { sha: string; merge: boolean; author: string; date: string; refs: string[]; subject: string };
+export type BlameLine = { sha: string; author: string; time: string; summary: string };
 export type SourceFile = {
   path: string; content: string; uses: { line: number; path: string }[]; used_by: string[];
 };
@@ -107,7 +112,7 @@ export async function api<T>(path: string, method = "GET", body?: unknown): Prom
 }
 
 // --- live events --------------------------------------------------------------
-export type LiveEvent = { type: string; task?: number; data?: string; text?: string };
+export type LiveEvent = { type: string; task?: number; data?: string; text?: string; name?: string; names?: string[] };
 const listeners = new Set<(event: LiveEvent) => void>();
 let socket: WebSocket | null = null;
 let closing = false;

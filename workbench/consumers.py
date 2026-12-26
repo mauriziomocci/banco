@@ -6,6 +6,7 @@ from typing import Any
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
+from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.runtime import hub, runtime
 from workbench.services.terminal import terminals
@@ -37,24 +38,15 @@ class WorkbenchConsumer(AsyncJsonWebsocketConsumer):
 
     async def receive_json(self, content: dict[str, Any], **kwargs: Any) -> None:
         kind, task_id = content.get("type"), content.get("task")
+        name = str(content.get("name", ""))[:80]
         if not isinstance(task_id, int):
             return
-        if kind == "terminal.open":
-            task = await database_sync_to_async(
-                Task.objects.select_related("project").filter(pk=task_id).first
-            )()
-            if task is None:
-                return
-            opened = runtime.submit(terminals.open(task.pk, task.worktree, task.project.path))
-            terminal = await asyncio.wrap_future(opened)
-            self._outbox.put_nowait(
-                {
-                    "type": "terminal_replay",
-                    "task": task_id,
-                    "data": terminal.buffer.decode("latin-1"),
-                }
-            )
-        elif terminal := terminals.get(task_id):
+        if kind == "terminal.list":
+            names = terminals.names(task_id)
+            self._outbox.put_nowait({"type": "terminals", "task": task_id, "names": names})
+        elif kind == "terminal.open" and name:
+            await self._open_terminal(task_id, name)
+        elif terminal := terminals.get(task_id, name):
             if kind == "terminal.input":
                 await asyncio.wrap_future(
                     runtime.submit(terminal.write(str(content.get("data", "")).encode()))
@@ -62,3 +54,20 @@ class WorkbenchConsumer(AsyncJsonWebsocketConsumer):
             elif kind == "terminal.resize":
                 rows, columns = int(content.get("rows", 24)), int(content.get("columns", 80))
                 terminal.resize(min(max(rows, 2), 500), min(max(columns, 2), 1000))
+            elif kind == "terminal.close":
+                terminal.kill()
+
+    async def _open_terminal(self, task_id: int, name: str) -> None:
+        task = await database_sync_to_async(
+            Task.objects.select_related("project").filter(pk=task_id).first
+        )()
+        if task is None:
+            return
+        opened = runtime.submit(terminals.open(task.pk, name, task.worktree, task.project.path))
+        try:
+            data = (await asyncio.wrap_future(opened)).buffer.decode("latin-1")
+        except WorkbenchError as error:
+            data = str(error).encode().decode("latin-1")
+        self._outbox.put_nowait(
+            {"type": "terminal_replay", "task": task_id, "name": name, "data": data}
+        )
