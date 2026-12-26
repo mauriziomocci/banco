@@ -53,7 +53,7 @@ cryptography==51.0.1
     #   service-identity
 daphne==4.2.3
     # via banco (pyproject.toml)
-debugpy==1.8.23
+debugpy==1.8.21
     # via banco (pyproject.toml)
 defusedxml==0.7.1
     # via banco (pyproject.toml)

@@ -3,11 +3,13 @@
 import json
 import shutil
 import subprocess
+from importlib.metadata import metadata
 from pathlib import Path
 
 import pytest
 from asgiref.sync import sync_to_async
 from channels.testing import WebsocketCommunicator
+from packaging.specifiers import SpecifierSet
 
 from tests.conftest import wait_for
 from workbench.consumers import WorkbenchConsumer
@@ -157,6 +159,12 @@ def test_debugger_shows_why_a_program_did_not_start(task) -> None:
     debugger.start(task, attach=False, command="missing.py")
     view = wait_for(lambda: (v := debugger.view(task.pk))["state"] == "ended" and v)
     assert "missing.py" in view["output"]
+
+
+def test_the_debugger_covers_the_older_projects() -> None:
+    """debugpy runs with the Python of the project, which may be older than the one of Banco."""
+    supported = SpecifierSet(metadata("debugpy")["Requires-Python"])
+    assert [version for version in ("3.8", "3.9", "3.14") if version not in supported] == []
 
 
 def test_project_virtualenv_comes_first(tmp_path) -> None:
