@@ -101,24 +101,29 @@ class TypeServer:
                     if line.startswith("content-length")
                 )
                 message = json.loads(await reader.readexactly(size))
-                if "method" in message:
-                    if "id" in message:
-                        asked = message["method"] == "workspace/configuration"
-                        count = len(message["params"].get("items", [])) if asked else 0
-                        result = [self._options()] * count if asked else None
-                        await self._send({"id": message["id"], "result": result})
-                    elif message["method"] == "textDocument/publishDiagnostics":
-                        if self._open and message["params"]["uri"] == self._open[0]:
-                            self._checked.set()
-                elif (future := self._pending.get(message["id"])) and not future.done():
-                    if "error" in message:
-                        text = message["error"].get("message", "")
-                        future.set_exception(WorkbenchError(text))
-                    else:
-                        future.set_result(message.get("result"))
+                await self._handle(message)
         for future in self._pending.values():
             if not future.done():
                 future.set_exception(WorkbenchError("Il controllo dei tipi si è chiuso."))
+
+    async def _handle(self, message: dict[str, Any]) -> None:
+        match message:
+            case {"method": method, "id": key}:
+                asked = method == "workspace/configuration"
+                count = len(message["params"].get("items", [])) if asked else 0
+                await self._send(
+                    {"id": key, "result": [self._options()] * count if asked else None}
+                )
+            case {"method": "textDocument/publishDiagnostics", "params": {"uri": uri}}:
+                if self._open and uri == self._open[0]:
+                    self._checked.set()
+            case {"method": _}:
+                pass
+            case {"id": key} if (future := self._pending.get(key)) and not future.done():
+                if "error" in message:
+                    future.set_exception(WorkbenchError(message["error"].get("message", "")))
+                else:
+                    future.set_result(message.get("result"))
 
     def _stamps(self) -> dict[str, int]:
         """When each Python file of the project was last written."""
@@ -161,8 +166,7 @@ class TypeServer:
             await asyncio.wait_for(self._checked.wait(), RECHECK)
 
     async def _sync(self, path: str, text: str) -> dict[str, str]:
-        """Tell the server what the editor holds, saved or not, and what changed around it."""
-        await self._follow_disk()
+        """Tell the server what the editor holds, saved or not."""
         place = {"uri": (self.root / path).as_uri()}
         uri, version, known = self._open or ("", 0, "")
         if uri != place["uri"]:
@@ -182,6 +186,7 @@ class TypeServer:
 
     async def problems(self, path: str, text: str) -> list[dict[str, Any]]:
         async with self._lock:
+            await self._follow_disk()
             document = await self._sync(path, text)
             result = await self._request("textDocument/diagnostic", textDocument=document)
         found = []

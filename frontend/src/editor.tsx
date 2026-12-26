@@ -356,7 +356,13 @@ export function Editor(props: Props) {
       class: "blame", lineMarker: (v, block) => { const line = blame[v.state.doc.lineAt(block.from).number - 1]; return line ? new Author(line) : null; },
     })) });
   }, [props.blame]);
-  useEffect(() => { view.current!.dispatch({ effects: filesChanged.of(null) }); }, [props.version]);
+  // Only what is on screen looks again at the files, and a hidden editor does it when it comes back.
+  const seen = useRef(props.version);
+  useEffect(() => {
+    if (!props.visible || seen.current === props.version) return;
+    seen.current = props.version;
+    view.current!.dispatch({ effects: filesChanged.of(null) });
+  }, [props.version, props.visible]);
   const marks = props.breakpoints.join();
   useEffect(() => { view.current!.dispatch({ effects: setPoints.of(marks ? marks.split(",").map(Number) : []) }); }, [marks, props.loaded]);
   useEffect(() => {
