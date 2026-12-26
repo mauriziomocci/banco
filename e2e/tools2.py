@@ -27,7 +27,9 @@ with sync_playwright() as pw:
         with p.expect_download() as d: p.click('.db-tools >> text=CSV')
         assert 'Metro' in pathlib.Path(d.value.path()).read_text(); step('csv')
         # problems, format, local history
-        open_('views.py'); l=p.locator('.cm-line:visible',has_text='from django.views import View'); l.click(); p.keyboard.press('End'); p.keyboard.type('\nimport os'); expect(p.locator('.cm-editor:visible .cm-lintRange-warning').first).to_be_visible(); p.keyboard.press('Escape'); x,y,_=cursor('import os','os'); p.mouse.move(x+4,y); expect(p.locator('.cm-tooltip-hover')).to_contain_text('F401'); shot('problem'); p.locator('.cm-diagnosticAction',has_text='Remove').click(); expect(p.locator('.editor .cm-content:visible')).not_to_contain_text('import os'); step('problem and fix')
+        open_('views.py'); l=p.locator('.cm-line:visible',has_text='from django.views import View'); l.click(); p.keyboard.press('End')
+        with p.expect_response(lambda r:'/inspect/' in r.url and 'import os\\n' in r.request.post_data): p.keyboard.type('\nimport os')
+        expect(p.locator('.cm-editor:visible .cm-lintRange-warning').first).to_be_visible(); p.keyboard.press('Escape'); x,y,_=cursor('import os','os'); p.mouse.move(x+4,y); expect(p.locator('.cm-tooltip-hover')).to_contain_text('F401'); shot('problem'); p.locator('.cm-diagnosticAction',has_text='Remove').click(); expect(p.locator('.editor .cm-content:visible')).not_to_contain_text('import os'); step('problem and fix')
         l=p.locator('.cm-line:visible',has_text='status=201'); l.click(); p.keyboard.press('End'); p.keyboard.type('\nx   =  {  }'); p.keyboard.press('ControlOrMeta+Alt+l'); expect(p.locator('.editor .cm-content:visible')).to_contain_text('x = {}'); step('format')
         p.wait_for_timeout(1500); l.click(button='right'); p.click('.menu >> text=Storia locale'); expect(p.locator('.versions .history-diff')).to_be_visible(); shot('local'); p.click('text=Ripristina questa versione'); expect(p.locator('dialog')).to_have_count(0); expect(p.locator('.editor .cm-content:visible')).not_to_contain_text('x = {}'); step('local history')
         # Node debug

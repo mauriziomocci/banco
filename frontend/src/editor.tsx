@@ -12,7 +12,7 @@ import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentO
 import { unifiedMergeView } from "@codemirror/merge";
 import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror/lint";
 import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
 import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -149,21 +149,25 @@ type Problem = Spot & { message: string; code: string | number; severity: "error
 const filesChanged = StateEffect.define<null>();
 
 /** Problems found by the project's own tools, on the text as it is now. */
-const problems = (taskId: number, path: string) => linter(async (v): Promise<Diagnostic[]> => {
+const problems = (taskId: number, path: string) => { let seen = Text.empty; return linter(async (v): Promise<Diagnostic[]> => {
   const { doc } = v.state;
   const found = await api<Problem[]>(`tasks/${taskId}/inspect/`, "POST", { path, content: doc.toString() }).catch(() => []);
+  seen = doc;
   const at = (line: number, column: number) => { const row = doc.line(Math.min(Math.max(line, 1), doc.lines)); return Math.min(row.from + column - 1, row.to); };
   return found.map((item) => {
     const from = at(item.line, item.column), to = Math.max(from, at(item.end_line, item.end_column));
     return { from, to, severity: item.severity, message: `${item.message}${item.code ? ` (${item.code})` : ""}`, actions: item.fix ? [{ name: item.fix.title, apply: (target: EditorView) => {
       const { doc: now } = target.state;
-      if (now !== doc) return;
+      if (!now.eq(doc)) return;
       const place = (line: number, column: number) => line > now.lines ? now.length : Math.min(now.line(line).from + column - 1, now.line(line).to);
       target.dispatch({ changes: item.fix!.edits.map((edit) => ({ from: place(edit.line, edit.column), to: place(edit.end_line, edit.end_column), insert: edit.text })) });
     } }] : [] };
   }).sort((a, b) => a.from - b.from);
   // A new look at the same text must not close what the reader is reading.
-}, { hideOn: (change) => change.docChanged ? null : false, delay: path.endsWith(".py") ? 600 : 2200, needsRefresh: (update) => update.transactions.some((item) => item.effects.some((effect) => effect.is(filesChanged))) });
+}, { hideOn: (change) => change.docChanged ? null : false,
+  // A fix holds for the text that was looked at: on a newer one its button would do nothing.
+  tooltipFilter: (all, state) => state.doc.eq(seen) ? [...all] : all.map((item) => ({ ...item, actions: [] })),
+  delay: path.endsWith(".py") ? 600 : 2200, needsRefresh: (update) => update.transactions.some((item) => item.effects.some((effect) => effect.is(filesChanged))) }); };
 
 const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic };
 export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
