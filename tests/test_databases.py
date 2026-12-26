@@ -212,3 +212,75 @@ def test_postgres_explains_a_wrong_password(do) -> None:
     body = {"host": host, "port": int(port), "user": user, "password": "wrong"}
     found = do("save", name="Bad", engine="postgres", database=database, **body)["connections"]
     assert "non riuscita" in str(do("schema", 409, connection=found[-1]["key"]))
+
+
+@needs_postgres
+@pytest.mark.parametrize("writable", [False, True])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "commit; begin read write; insert into guard values (2); commit",
+        "set default_transaction_read_only = off; commit; insert into guard values (2); commit",
+        "/* note */ end; insert into guard values (2)",
+        "rollback; begin read write; insert into guard values (2); commit",
+        "do $$ begin insert into guard values (2); commit; end $$",
+        "prepare transaction 'later'",
+        "copy (select 2) to program 'cat > /tmp/banco-guard'",
+    ],
+)
+def test_no_text_writes_in_postgres_before_the_confirmation(do, postgres, writable, text) -> None:
+    do("write", connection=postgres, writable=True)
+    made = do(
+        "run",
+        connection=postgres,
+        sql="drop table if exists guard; create table guard (n int); insert into guard values (1)",
+    )
+    do("commit", token=made["pending"])
+    do("write", connection=postgres, writable=writable)
+    do("run", 409, connection=postgres, sql=text)
+    do("export", 409, connection=postgres, sql=text.split(";")[0])
+    rows = do("run", connection=postgres, sql="select n from guard")["results"][0]["rows"]
+    assert rows == [[1]]
+
+
+@needs_postgres
+@pytest.mark.parametrize(
+    "way", ["set transaction read write", "select set_config('transaction_read_only', 'off', true)"]
+)
+def test_postgres_stays_read_only_until_the_end(do, postgres, way) -> None:
+    problem = do("run", 409, connection=postgres, sql=f"{way}; create table guard2 (n int)")
+    assert "read" in problem["detail"]
+
+
+@needs_postgres
+def test_two_commands_do_not_pass_as_one(do, postgres, monkeypatch) -> None:
+    """The text is cut by a library: Postgres itself must refuse what the library did not see."""
+    monkeypatch.setattr("workbench.services.databases.statements", lambda text: [text])
+    do("run", 409, connection=postgres, sql="select 1; commit; select 2")
+
+
+@pytest.mark.parametrize("writable", [False, True])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "attach database 'file:{path}?mode=rwc' as e; create table e.t (n int)",
+        "commit; insert into line values (9, 'X')",
+        "end; vacuum into '{path}'",
+        "vacuum into '{path}'",
+        "savepoint a; release a",
+    ],
+)
+def test_no_text_writes_in_sqlite_before_the_confirmation(
+    do,
+    sqlite,
+    task,
+    tmp_path,
+    writable,
+    text,
+) -> None:
+    other = tmp_path / "other.db"
+    do("write", connection=sqlite, writable=writable)
+    do("run", 409, connection=sqlite, sql=text.format(path=other))
+    assert not other.exists()
+    with sqlite3.connect(f"{task.worktree}/app.db") as connection:
+        assert connection.execute("select count(*) from line").fetchone() == (2,)

@@ -37,7 +37,7 @@ cd banco
 ./banco
 ```
 
-Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il tuo account. La registrazione resta aperta solo finché Banco serve questa macchina: chi ha un account vede gli stessi progetti e può eseguire comandi.
+Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il tuo account. Dopo il primo account la registrazione si chiude, perché chi ha un account vede gli stessi progetti e può eseguire comandi. Per aggiungerne altri avvia Banco con `BANCO_SIGNUP=1`, sempre da questa macchina.
 
 | Comando | Cosa fa |
 | --- | --- |
@@ -55,7 +55,7 @@ Per aggiornare: `./banco update`, oppure `./banco update FILE.bundle` se la vers
 
 ### 1. Aggiungi un progetto
 
-Scegli **Aggiungi progetto**, apri le cartelle fino a un repository git con almeno un commit e premi **Aggiungi**. Banco riconosce verifiche e configurazioni di avvio per Python, Django, Node, React e Java.
+Scegli **Aggiungi progetto**, apri le cartelle fino a un repository git con almeno un commit e premi **Aggiungi**. Banco ti chiede se ti fidi del progetto, perché da quel momento esegue gli strumenti che trova nella cartella. Riconosce verifiche e configurazioni di avvio per Python, Django, Node, React e Java.
 
 Il progetto si apre sulla tua cartella, come in ogni IDE: vedi e modifichi i file veri, sul branch attuale, comprese le modifiche non committate.
 
@@ -138,7 +138,8 @@ La **storia locale**, nel menu di un file, conserva per 60 giorni la versione pr
 La finestra **Database** trova da sola le connessioni di Django, e quelle verso un servizio Compose passano dalla porta pubblicata. Ne puoi aggiungere altre.
 
 - Ogni connessione è in sola lettura finché non attivi **Scrittura**. Se sembra di produzione devi scriverne il nome.
-- Quello che modifichi resta in sospeso finché non premi **Salva nel database**. Dopo 5 minuti si annulla.
+- Quello che modifichi resta in sospeso finché non premi **Salva nel database**. Dopo 5 minuti si annulla. Per questo `BEGIN`, `COMMIT`, `COPY`, `ATTACH` e simili qui non si possono usare.
+- La sola lettura ferma le scritture nel database, non le funzioni che agiscono fuori, come `dblink` o `lo_export`. Per un database di produzione usa un utente che può solo leggere.
 - Doppio clic su una cella prepara la query di modifica. **Diagramma** disegna le tabelle e i loro legami.
 - **All'agente** passa solo la struttura, mai i dati.
 
@@ -221,7 +222,7 @@ docker compose up -d --build
 | `BANCO_IDE_COMMAND` | `open -a PyCharm` su Mac | Comando di "Apri nell'IDE" |
 | `BANCO_CLAUDE_CLI` | quella inclusa | Un'altra CLI di Claude Code |
 | `BANCO_BROWSER` | quello installato | Il browser degli agenti |
-| `BANCO_SIGNUP` | aperta solo in locale | Registrazione di nuovi account |
+| `BANCO_SIGNUP` | solo il primo account | `1` apre la registrazione di altri account da questa macchina, `0` la chiude del tutto |
 | `BANCO_CHECK_TIMEOUT` | `900` | Secondi per ogni verifica |
 
 I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usano il suo `.venv`. Per il resto c'è il comando di preparazione nelle impostazioni del progetto.

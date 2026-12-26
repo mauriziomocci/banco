@@ -37,7 +37,7 @@ cd banco
 ./banco
 ```
 
-The first start installs the dependencies. Then open http://localhost:8765 and create your account. Sign-up stays open only while Banco serves this machine alone: whoever has an account sees the same projects and can run commands.
+The first start installs the dependencies. Then open http://localhost:8765 and create your account. After the first account sign-up closes, because whoever has an account sees the same projects and can run commands. To add others start Banco with `BANCO_SIGNUP=1`, again from this machine.
 
 | Command | What it does |
 | --- | --- |
@@ -57,7 +57,7 @@ Button names below are the Italian ones you see on screen.
 
 ### 1. Add a project
 
-Choose **Aggiungi progetto**, open folders until you reach a git repository with at least one commit, and press **Aggiungi**. Banco detects checks and run configurations for Python, Django, Node, React and Java.
+Choose **Aggiungi progetto**, open folders until you reach a git repository with at least one commit, and press **Aggiungi**. Banco asks whether you trust the project, because from then on it runs the tools it finds in the folder. It detects checks and run configurations for Python, Django, Node, React and Java.
 
 The project opens on your own folder, like in any IDE: you see and edit the real files, on the current branch, uncommitted changes included.
 
@@ -140,7 +140,8 @@ When renaming, the certain occurrences are already ticked. Those in strings, tem
 The **Database** window finds Django's connections by itself, and those to a Compose service go through its published port. You can add others.
 
 - Every connection is read-only until you turn on **Scrittura** (write). If it looks like production you have to type its name.
-- What you change stays pending until you press **Salva nel database** (save). After 5 minutes it is undone.
+- What you change stays pending until you press **Salva nel database** (save). After 5 minutes it is undone. For this reason `BEGIN`, `COMMIT`, `COPY`, `ATTACH` and the like cannot be used here.
+- Read-only stops what writes in the database, not the functions that act outside of it, such as `dblink` or `lo_export`. For a production database use a user that can only read.
 - Double click a cell to prepare its update query. **Diagramma** draws the tables and their links.
 - **All'agente** sends the agent only the structure, never the data.
 
@@ -223,7 +224,7 @@ docker compose up -d --build
 | `BANCO_IDE_COMMAND` | `open -a PyCharm` on a Mac | Command behind "Apri nell'IDE" (open in the external IDE) |
 | `BANCO_CLAUDE_CLI` | the bundled one | Another Claude Code CLI |
 | `BANCO_BROWSER` | the installed one | Browser for the agents |
-| `BANCO_SIGNUP` | open only locally | Sign-up of new accounts |
+| `BANCO_SIGNUP` | first account only | `1` opens sign-up of other accounts from this machine, `0` closes it altogether |
 | `BANCO_CHECK_TIMEOUT` | `900` | Seconds allowed for each check |
 
 New worktrees receive the project's `.env` and `node_modules`, and commands use its `.venv`. For anything else, set a preparation command in the project settings.
