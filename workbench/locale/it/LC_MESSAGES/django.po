@@ -1277,6 +1277,10 @@ msgstr "modifiche nel backlog"
 msgid "Only who wrote a comment can delete it."
 msgstr "Un commento lo elimina solo chi l'ha scritto."
 
+#: workbench/services/board.py
+msgid "The agent of “{task}” is working on another item."
+msgstr "L'agente di «{task}» sta lavorando a un'altra voce."
+
 #: workbench/views.py
 msgid "edits in the editor"
 msgstr "modifiche nell'editor"

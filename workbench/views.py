@@ -52,6 +52,7 @@ from workbench.serializers import (
     TaskDetailSerializer,
     TaskListSerializer,
     WorkCommentSerializer,
+    WorkItemSerializer,
     gate,
 )
 from workbench.services import (
@@ -309,10 +310,31 @@ class ProjectViewSet(viewsets.ModelViewSet):
 class BacklogViewSet(viewsets.GenericViewSet):
     """The board of one project. An item of another project is not found."""
 
+    serializer_class = WorkItemSerializer
     lookup_value_regex = r"\d+"
 
     def get_queryset(self) -> QuerySet[WorkItem]:
-        return WorkItem.objects.filter(project=self.kwargs["project"])
+        return board.items(get_object_or_404(Project, pk=self.kwargs["project"]))
+
+    def create(self, request: Request, project: str) -> Response:
+        found = get_object_or_404(Project, pk=project)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        made = board.add(found, request.user, serializer.validated_data)
+        return Response({"items": [self._card(made)]}, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request: Request, project: str, pk: str) -> Response:
+        serializer = self.get_serializer(self.get_object(), data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        return Response(self._card(board.change(serializer.instance, serializer.validated_data)))
+
+    def destroy(self, request: Request, project: str, pk: str) -> Response:
+        board.delete(self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def _card(self, item: WorkItem) -> dict[str, Any]:
+        """Read again: the count of the comments is not in what was just written."""
+        return self.get_serializer(self.get_queryset().get(pk=item.pk)).data
 
     @action(detail=True, methods=["get", "post"], serializer_class=WorkCommentSerializer)
     def comments(self, request: Request, project: str, pk: str) -> Response:

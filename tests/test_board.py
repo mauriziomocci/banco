@@ -8,7 +8,8 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from rest_framework.test import APIClient
 
-from workbench.models import Evidence, Project, WorkComment, WorkItem
+from workbench.models import Evidence, Project, Task, WorkComment, WorkItem
+from workbench.services import board as cards
 from workbench.services.runtime import hub
 
 CARD = {"epic": "specs/001-refunds", "key": "Reject a used ticket", "state": "todo"}
@@ -167,3 +168,176 @@ def test_comments_are_only_for_who_signed_in(project, board) -> None:
     url = f"{board}{project.work_items.create(title='Export').pk}/comments/"
     assert APIClient().get(url).status_code == 403
     assert APIClient().post(url, {"body": "a"}, format="json").status_code == 403
+
+
+# --- items by hand ---------------------------------------------------------------------------
+SHAPE = {
+    "id",
+    "epic",
+    "key",
+    "number",
+    "title",
+    "description",
+    "state",
+    "priority",
+    "author",
+    "task",
+    "attached",
+    "comments",
+    "created_at",
+    "updated_at",
+}
+
+
+def titles(project: Project) -> list[str]:
+    return [item.title for item in project.work_items.all()]
+
+
+def test_a_new_item_is_the_first_of_the_board(api, project, board, told) -> None:
+    api.post(board, {"title": "Import"}, format="json")
+    told.clear()
+    body = {
+        "title": " Export ",
+        "description": "As *CSV*",
+        "state": "todo",
+        "priority": "P1",
+        "author": "boss",
+    }
+    made = api.post(board, body, format="json")
+    assert (made.status_code, made.data.keys(), len(made.data["items"])) == (201, {"items"}, 1)
+    item = made.data["items"][0]
+    assert item.keys() == SHAPE
+    wanted = body | {"title": "Export", "author": "dev", "task": None, "attached": True}
+    assert {name: item[name] for name in wanted} == wanted
+    assert (item["epic"], item["key"], item["number"], item["comments"]) == ("", "", "", 0)
+    assert (titles(project), told) == (["Export", "Import"], [{"type": "tasks"}])
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"title": ""},
+        {"title": "x" * 201},
+        {"title": "a", "description": "x" * 20_001},
+        {"title": "a", "state": "later"},
+        {"title": "a", "priority": "P4"},
+        {"description": "a"},
+    ],
+)
+def test_an_item_that_makes_no_sense_is_not_written(api, project, board, values) -> None:
+    assert api.post(board, values, format="json").status_code == 400
+    assert not project.work_items.exists()
+
+
+def test_items_are_written_only_in_a_project_that_exists(api, project) -> None:
+    url = f"/api/projects/{project.pk + 1}/backlog/"
+    assert api.post(url, {"title": "Export"}, format="json").status_code == 404
+
+
+def test_changing_an_item_touches_only_what_was_sent(api, project, board, told) -> None:
+    item = project.work_items.create(title="Export", description="As CSV", state="review")
+    item.comments.create(body="Also the daily ones")
+    changed = api.patch(f"{board}{item.pk}/", {"title": "Export sales"}, format="json")
+    assert (changed.status_code, changed.data.keys(), told) == (200, SHAPE, [{"type": "tasks"}])
+    names = ("title", "description", "state", "comments")
+    assert [changed.data[name] for name in names] == ["Export sales", "As CSV", "review", 1]
+    assert api.patch(f"{board}{item.pk}/", {"title": ""}, format="json").status_code == 400
+
+
+def test_a_new_title_does_not_undo_what_the_agent_wrote_meanwhile(project) -> None:
+    stale = project.work_items.create(title="Export", state="doing")
+    WorkItem.objects.filter(pk=stale.pk).update(state="review")
+    cards.change(stale, {"title": "Export sales"})
+    stale.refresh_from_db()
+    assert (stale.title, stale.state) == ("Export sales", "review")
+
+
+def test_an_item_goes_right_after_the_one_it_was_dropped_under(api, project, board, other) -> None:
+    for title in "dcba":
+        api.post(board, {"title": title}, format="json")
+    pk = {item.title: item.pk for item in project.work_items.all()}
+
+    def drop(title: str, after: int | None) -> int:
+        return api.patch(f"{board}{pk[title]}/", {"after": after}, format="json").status_code
+
+    assert (titles(project), drop("a", pk["c"]), titles(project)) == ([*"abcd"], 200, [*"bcad"])
+    assert (drop("d", None), titles(project)) == (200, [*"dbca"])
+    assert (drop("b", pk["b"]), titles(project)) == (200, [*"dbca"])
+    foreign = other.work_items.create(title="Export").pk
+    assert (drop("b", foreign), titles(project)) == (404, [*"dbca"])
+
+
+def test_an_item_is_deleted_only_from_its_own_project(api, project, board, other, told) -> None:
+    item = project.work_items.create(title="Export")
+    foreign = f"/api/projects/{other.pk}/backlog/{item.pk}/"
+    assert api.delete(foreign).status_code == 404
+    assert api.patch(foreign, {"title": "a"}, format="json").status_code == 404
+    assert (titles(project), told) == (["Export"], [])
+    assert api.delete(f"{board}{item.pk}/").status_code == 204
+    assert (titles(project), told) == ([], [{"type": "tasks"}])
+
+
+# --- who has an item in its hands ------------------------------------------------------------
+def in_hands(task: Task) -> WorkItem | None:
+    task.refresh_from_db()
+    return task.doing
+
+
+def test_an_item_in_progress_is_in_the_hands_of_its_conversation(api, project, board, task) -> None:
+    item = project.work_items.create(title="Export")
+    url = f"{board}{item.pk}/"
+    assert api.patch(url, {"state": "doing"}, format="json").status_code == 200
+    assert in_hands(task) is None
+    sent = api.patch(url, {"task": task.pk, "state": "doing"}, format="json")
+    assert (sent.data["task"], in_hands(task)) == (task.pk, item)
+    api.patch(url, {"title": "Export sales"}, format="json")
+    assert in_hands(task) == item
+    api.patch(url, {"state": "review"}, format="json")
+    assert in_hands(task) is None
+    api.patch(url, {"state": "doing"}, format="json")
+    assert in_hands(task) == item
+
+
+def test_an_item_moves_from_a_conversation_to_another(project, make_task) -> None:
+    first, second = make_task(title="First"), make_task(title="Second")
+    item = project.work_items.create(title="Export")
+    cards.change(item, {"task": first, "state": "doing"})
+    cards.change(item, {"task": second})
+    assert (in_hands(first), in_hands(second)) == (None, item)
+
+
+def test_a_new_title_does_not_take_the_conversation_back(project, task) -> None:
+    left, held = (project.work_items.create(title=title) for title in ("Export", "Import"))
+    for item in (left, held):
+        cards.change(item, {"task": task, "state": "doing"})
+    cards.change(left, {"title": "Export sales"})
+    assert in_hands(task) == held
+
+
+def test_an_agent_at_work_does_not_change_item(api, project, board, task) -> None:
+    held, item = (project.work_items.create(title=title) for title in ("Export", "Import"))
+    cards.change(held, {"task": task, "state": "doing"})
+    values = {"task": task.pk, "state": "doing"}
+    Task.objects.filter(pk=task.pk).update(status="working")
+    refused = api.patch(f"{board}{item.pk}/", values, format="json")
+    assert refused.status_code == 409
+    assert refused.data["detail"] == "The agent of “Fix validation” is working on another item."
+    item.refresh_from_db()
+    assert (item.state, item.task, in_hands(task)) == ("backlog", None, held)
+    Task.objects.filter(pk=task.pk).update(status="idle")
+    assert api.patch(f"{board}{item.pk}/", values, format="json").status_code == 200
+    assert in_hands(task) == item
+
+
+def test_an_agent_that_just_started_takes_its_first_item(project, task) -> None:
+    Task.objects.filter(pk=task.pk).update(status="working")
+    item = project.work_items.create(title="Export")
+    cards.change(item, {"task": task, "state": "doing"})
+    assert in_hands(task) == item
+
+
+def test_a_conversation_of_another_project_is_not_found(api, project, board, other, task) -> None:
+    item = other.work_items.create(title="Export")
+    url = f"/api/projects/{other.pk}/backlog/{item.pk}/"
+    assert api.patch(url, {"task": task.pk}, format="json").status_code == 404
+    assert api.patch(url, {"task": None}, format="json").status_code == 200
