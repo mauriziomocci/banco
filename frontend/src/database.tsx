@@ -2,12 +2,12 @@ import { language, t } from "./i18n";
 import { autocompletion, closeBrackets, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
-import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching } from "@codemirror/language";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
-import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import { codeColours } from "./highlight";
 import { Icon } from "./icons";
 import { keys } from "./keys";
 import { Diagram } from "./preview";
@@ -33,7 +33,7 @@ function Console({ value, dark, tables, engine, onRun, onChange }: { value: { te
   const parts = useRef({ language: new Compartment(), theme: new Compartment() });
   const language = () => sql({ dialect: engine === "sqlite" ? SQLite : PostgreSQL, upperCaseKeywords: false,
     schema: Object.fromEntries(tables.map((table) => [table.schema === "main" || table.schema === "public" ? table.name : `${table.schema}.${table.name}`, table.columns.map((column) => column.name)])) });
-  const theme = () => [syntaxHighlighting(dark ? oneDarkHighlightStyle : defaultHighlightStyle), EditorView.theme({}, { dark })];
+  const theme = () => EditorView.theme({}, { dark });
   useEffect(() => {
     const run = (editor: EditorView) => {
       const { from, to } = editor.state.selection.main;
@@ -42,7 +42,7 @@ function Console({ value, dark, tables, engine, onRun, onChange }: { value: { te
     };
     view.current = new EditorView({ parent: host.current!, state: EditorState.create({ doc: value.text, extensions: [
       lineNumbers(), history(), drawSelection(), bracketMatching(), closeBrackets(), highlightActiveLine(), autocompletion(), EditorView.lineWrapping,
-      parts.current.language.of(language()), parts.current.theme.of(theme()),
+      parts.current.language.of(language()), codeColours, parts.current.theme.of(theme()),
       Prec.highest(keymap.of([{ key: "Mod-Enter", run }])), keymap.of([indentWithTab, ...completionKeymap, ...defaultKeymap, ...historyKeymap]),
       EditorView.updateListener.of((update) => { if (update.docChanged) latest.current.onChange(update.state.doc.toString()); }),
       EditorView.contentAttributes.of({ "aria-label": t("SQL query") }),

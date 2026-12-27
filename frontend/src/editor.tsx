@@ -6,27 +6,33 @@ import { html } from "@codemirror/lang-html";
 import { java } from "@codemirror/lang-java";
 import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
+import { sql } from "@codemirror/lang-sql";
 import { yaml } from "@codemirror/lang-yaml";
-import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
 import { unifiedMergeView } from "@codemirror/merge";
 import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror/lint";
 import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
-import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
 import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
+import { codeColours } from "./highlight";
 import { MAC } from "./keys";
 import { moment } from "./ui";
 
 const LANGUAGES: [RegExp, () => ReturnType<typeof python>][] = [
   [/\.pyi?$/, python], [/\.tsx?$/, () => javascript({ typescript: true, jsx: true })],
   [/\.[mc]?jsx?$/, () => javascript({ jsx: true })], [/\.java$/, java], [/\.json$/, json],
-  [/\.(html|vue|svg|xml)$/, html], [/\.s?css$/, css], [/\.ya?ml$/, yaml],
+  [/\.(html|vue|svg|xml)$/, html], [/\.s?css$/, css], [/\.ya?ml$/, yaml], [/\.sql$/, () => sql()],
+  [/\.(md|markdown)$/, () => markdown({ base: markdownLanguage, codeLanguages })],
 ];
+// The fences of a document name their language as a person would.
+const FENCES: Record<string, string> = { python: "py", typescript: "ts", javascript: "js", yaml: "yml" };
+const codeLanguages = (name: string) => LANGUAGES.find(([kind]) => !kind.test(".md") && kind.test(`.${FENCES[name] ?? name}`))?.[1]().language ?? null;
 const TEST_LINE = /^(\s*)(?:async\s+)?(?:def\s+(test\w*)|class\s+(Test\w*|\w+Tests?))\b/;
 const external = Annotation.define<boolean>();
 
@@ -190,7 +196,7 @@ export function Editor(props: Props) {
   const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment(), blame: new Compartment(), wrap: new Compartment() });
   const slots = useRef(new Map<string, HTMLElement>());
   const [draft, setDraft] = useState<{ line: number; text: string } | null>(null);
-  const theme = (dark: boolean) => [syntaxHighlighting(dark ? oneDarkHighlightStyle : defaultHighlightStyle), EditorView.theme({}, { dark })];
+  const theme = (dark: boolean) => EditorView.theme({}, { dark });
   const diff = (original: string | null) => original === null ? [] : [
     diffView(original),
     gutter({
@@ -253,7 +259,7 @@ export function Editor(props: Props) {
           rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(), search({ top: true }), indentUnit.of(isPython || path.endsWith(".java") ? "    " : "  "),
           EditorState.allowMultipleSelections.of(true),
           autocompletion(isPython ? { override: [complete] } : {}),
-          parts.current.theme.of(theme(props.dark)),
+          codeColours, parts.current.theme.of(theme(props.dark)),
           language ? language[1]() : [],
           parts.current.locked.of(EditorState.readOnly.of(props.readOnly)),
           parts.current.diff.of(diff(props.original)),
