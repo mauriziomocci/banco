@@ -186,6 +186,10 @@ with sync_playwright() as pw:
     p.keyboard.press('Escape'); expect(box).to_have_count(0); g('stash','clear'); g('checkout','-q','--','.'); reopen(); quiet()
     # What waits for the user is a part of the page with a name: who moves from one part to the next finds it.
     branch('feature/coupons').locator('.icon').click(); menu.get_by_text('Unisci in main').click(); band.wait_for(); check('the band is a part of the page', p.get_by_role('region',name='Merge in corso').count()==1, band.evaluate('e => e.tagName')); g('merge','--abort'); reopen(); quiet()
+    # The field says whole what it looks for.
+    for width in (1440,1024,375):
+        p.set_viewport_size({'width':width,'height':900}); p.wait_for_timeout(300); field=p.locator('#log-text'); check(f'{width}: the search field is wide enough for its words', field.evaluate("e => { const c = document.createElement('canvas').getContext('2d'), s = getComputedStyle(e); c.font = s.font; return c.measureText(e.placeholder).width <= e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }"), field.bounding_box())
+    p.set_viewport_size({'width':1440,'height':900})
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)
