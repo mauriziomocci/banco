@@ -184,6 +184,8 @@ with sync_playwright() as pw:
     box.locator('.branches .name',has_text='feature/coupons').first.dblclick(); refused=box.locator('[role=alert]'); refused.wait_for(); aside=refused.get_by_role('button',name='Stash…'); check('a refusal for what is not committed offers it', within(lambda: aside.count()==1), refused.inner_text()); p.screenshot(path=OUT/'gitactions-refused.png')
     if aside.count(): aside.click(); check('and it opens the stash', within(lambda: box.locator('#stash-note').count()==1 and 'for later' in box.inner_text()), box.all_inner_texts()); box.get_by_role('button',name='Metti da parte le modifiche').click(); check('that puts them aside', within(lambda: not g('status','--porcelain')), (g('status','--porcelain'), g('stash','list'), box.all_inner_texts()))
     p.keyboard.press('Escape'); expect(box).to_have_count(0); g('stash','clear'); g('checkout','-q','--','.'); reopen(); quiet()
+    # What waits for the user is a part of the page with a name: who moves from one part to the next finds it.
+    branch('feature/coupons').locator('.icon').click(); menu.get_by_text('Unisci in main').click(); band.wait_for(); check('the band is a part of the page', p.get_by_role('region',name='Merge in corso').count()==1, band.evaluate('e => e.tagName')); g('merge','--abort'); reopen(); quiet()
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)
