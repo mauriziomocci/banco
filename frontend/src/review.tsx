@@ -278,7 +278,7 @@ export function Conversation({ task, files, onOpen, text, setText, aside, quick,
         </div></div>
       </div>
       {undoing && <Confirm title={t("Go back to before this point?")} action={t("Restore files")} onClose={() => setUndoing(null)}
-        text={t("The task's files go back to how they were. The conversation and the commits stay, and you can undo this restore too.")}
+        text={t("Every file goes back to how it was before this message, also what you changed by hand since then. The conversation and the commits stay, and you can undo this restore too.")}
         onYes={() => { const { id } = undoing; setUndoing(null); void run(() => api(`tasks/${task.id}/messages/${id}/restore/`, "POST"), t("Files restored.")); }} />}
     </>
   );

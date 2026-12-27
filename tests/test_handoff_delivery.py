@@ -462,23 +462,24 @@ def test_nothing_is_missing_after_a_turn_resumed(make_task, local, endpoint, wor
 def test_a_resumed_request_that_the_memory_has_is_one_of_the_past(
     api, task, local, endpoint, prompts, words
 ) -> None:
-    prompts("First is done.")
+    prompts("First is done.", "Second is done.")
     ask(task, "First")
+    ask(task, "Second")
     api.patch(f"/api/tasks/{task.pk}/", {"provider": local.pk}, format="json")
     [note] = rows(task)
-    task.messages.create(role="user", text="Second", checkpoint="abc")
-    said = f"{around(task, words)}Second"
+    task.messages.create(role="user", text="Third", checkpoint="abc")
+    said = f"{around(task, words)}Third"
     memory = [
         {"role": "user", "content": handoff.read(note), HANDOFF: note.pk},
         {"role": "user", "content": said},
     ]
-    Task.objects.filter(pk=task.pk).update(history=memory, status="working", active_prompt="Second")
+    Task.objects.filter(pk=task.pk).update(history=memory, status="working", active_prompt="Third")
     endpoint.requests.clear()
     manager.recover()
     settled(task)
     told = [item["content"] for item in endpoint.requests[-1]["messages"][1:]]
-    assert "First is done." in told[0] and "Second" not in told[0]
-    assert told[1] == said and told[2].endswith("Second")
+    assert "First is done." in told[0] and "Second is done." in told[0]
+    assert "Third" not in told[0] and told[1] == said and told[2].endswith("Third")
 
 
 @WORDS

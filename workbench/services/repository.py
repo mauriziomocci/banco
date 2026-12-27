@@ -19,8 +19,8 @@ from workbench.services.shell import capture
 
 FIELD, RECORD = "\x1f", "\x1e"
 SHA = re.compile(r"[0-9a-f]{7,64}")
-# How git calls the sides of a conflict that no operation explains: the branch, and a stash.
-LEFT = {b"HEAD", b"Updated upstream", b"Stashed changes"}
+# How git calls a side of a conflict that no operation explains: the branch, or a stash.
+SIDES = {b"HEAD", b"Updated upstream", b"Stashed changes"}
 OPERATIONS = {
     "MERGE_HEAD": "merge",
     "rebase-merge": "rebase",
@@ -328,7 +328,7 @@ def _has_markers(task: Task, path: str, stages: dict[str, str], over: bool = Fal
     for blob in stages.values() if found else ():
         found -= _markers(core.git(task.worktree, "cat-file", "blob", blob).encode())
     if over and len({line[:1] for line in found}) < 2:
-        return any(line.partition(b" ")[2] in LEFT for line in found)
+        return any(line.partition(b" ")[2] in SIDES for line in found)
     return bool(found)
 
 

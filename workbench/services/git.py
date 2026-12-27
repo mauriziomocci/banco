@@ -17,6 +17,7 @@ from workbench.models import Project, Task
 from workbench.services.shell import capture
 
 MAX_LINES_PER_FILE = 3000
+READS = 5
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$")
 
 
@@ -108,8 +109,19 @@ def snapshot(task: Task) -> str:
     with tempfile.TemporaryDirectory() as folder:
         env = os.environ | {"GIT_INDEX_FILE": str(Path(folder) / "index")}
         git(task.worktree, "read-tree", "HEAD", env=env)
-        git(task.worktree, "add", "-A", env=env, timeout=120)
+        _add_all(task.worktree, env)
         return git(task.worktree, "write-tree", env=env).strip()
+
+
+def _add_all(folder: str, env: dict[str, str]) -> None:
+    """Git gives up when a file it has listed is gone before it reads it: then it lists again."""
+    for left in reversed(range(READS)):
+        try:
+            git(folder, "add", "-A", env=env, timeout=120)
+            return
+        except WorkbenchError as error:
+            if not left or "No such file or directory" not in str(error):
+                raise
 
 
 def checkpoint(task: Task) -> str:

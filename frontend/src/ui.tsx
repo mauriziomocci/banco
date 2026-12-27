@@ -107,12 +107,12 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 
 /** Copies a text, and says that it did in its own place. */
 export function Copy({ text, label }: { text: string; label: string }) {
-  const { run } = useAction();
+  const notify = useContext(Notice);
   const [done, setDone] = useState(false);
-  const copy = () => navigator.clipboard.writeText(text).then(() => setDone(true), () => { throw new Error(t("The browser did not let Banco copy.")); });
+  const copy = () => navigator.clipboard.writeText(text).then(() => setDone(true), () => notify(t("The browser did not let Banco copy."), true));
   useEffect(() => { const timer = done ? window.setTimeout(() => setDone(false), 2000) : undefined; return () => clearTimeout(timer); }, [done]);
   if (!navigator.clipboard) return null; // Without https the browser gives none.
-  return <><button className="icon copy" title={label} aria-label={label} onClick={() => void run(copy)}><Icon name={done ? "check" : "copy"} /></button><span className="said" role="status">{done && t("Copied")}</span></>;
+  return <><button className="icon copy" title={label} aria-label={label} onClick={() => void copy()}><Icon name={done ? "check" : "copy"} /></button><span className="said" role="status">{done && t("Copied")}</span></>;
 }
 
 /** What opens a file named in a text, or nothing when there is no such file. */

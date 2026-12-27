@@ -3,6 +3,7 @@ import os, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 SAMPLE='/tmp/banco-e2e/ticketing-api'; OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out')); AXE=os.environ.get('AXE'); failed=[]
+if not AXE: print('skip axe: AXE is not set')
 def check(name, ok, seen=''):
     print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''),flush=True)
     if not ok: failed.append(name)
@@ -69,8 +70,7 @@ with sync_playwright() as pw:
         inside=q.evaluate("(() => { const a = document.querySelector('.talk .code').getBoundingClientRect(), z = document.querySelector('.talk .code .copy').getBoundingClientRect(); return [a.bottom - z.bottom, a.right - z.right]; })()"); check(f'{width}: the copy button stays in its box', min(inside)>=0, inside)
         check(f'{width}: the count is read whole', q.locator('.talk .tools summary span').first.evaluate('e => e.scrollWidth <= e.clientWidth + 1'))
         if touch: low=q.locator('.talk .file').first.bounding_box()['height']; check(f'{width}: the name of a file stays in its line', low<=46, low); size=q.locator('.talk .thumb').bounding_box(); check(f'{width}: the small picture is big enough for a finger', min(size['width'],size['height'])>=44, size)
-        if not AXE: print('skip axe: AXE is not set')
-        else:
+        if AXE:
             for theme in ('light','dark'): q.emulate_media(color_scheme=theme); q.wait_for_timeout(150); q.evaluate(Path(AXE).read_text()); bad=q.evaluate("axe.run('.talk').then(r => r.violations.map(v => v.id + ': ' + v.nodes[0].target))"); check(f'{width} {theme}: axe finds nothing in the conversation', not bad, bad)
         if width in (720,375,320): q.locator('.talk').evaluate('e => { e.parentElement.scrollTop = 0; }'); q.screenshot(path=OUT/f'talk-{width}.png')
         q.context.close()
@@ -79,6 +79,8 @@ with sync_playwright() as pw:
     grey=lambda s: p.locator(s).evaluate('e => getComputedStyle(e).color'); check('at work is said quietly', grey('.pulse')==p.locator('.talk .tools').first.evaluate('e => getComputedStyle(e).color'), grey('.pulse')); p.emulate_media(reduced_motion='reduce'); check('and stands still for who asked it', p.locator('.pulse *').evaluate_all("l => l.every(e => getComputedStyle(e).animationName === 'none')"))
     # Without a page among the operations the list of the evidence is not read.
     state='idle'; said=[m for m in said if 'browser_open' not in m['text']]; asked.clear(); p.reload(); expect(p.locator('.talk')).to_contain_text('Prego.'); p.wait_for_timeout(600); check('without a page nobody reads the evidence', not asked, len(asked))
+    # The browser may refuse: then it is said, and the button does not claim it.
+    p.evaluate("() => { navigator.clipboard.writeText = () => Promise.reject(new Error('no')); }"); code.locator('button').click(); refused=p.locator('.notice.bad'); expect(refused).to_contain_text('non ha permesso a Banco di copiare'); check('a refused copy is not called done', code.locator('[role=status]').inner_text()=='')
     # Served without https the browser gives no clipboard: a button that does nothing is not offered.
     p.add_init_script("Object.defineProperty(navigator, 'clipboard', { value: undefined })"); p.reload(); expect(p.locator('.talk')).to_contain_text('Prego.'); check('without a clipboard nothing offers to copy, and the time stays', p.locator('.talk .copy').count()==0 and p.locator('.talk .after').count()==2, (p.locator('.talk .copy').count(),p.locator('.talk .after').count()))
     check('no error in the page', not broken, broken[:2]); b.close()
