@@ -29,6 +29,7 @@ from workbench.services.engines import engine_for
 from workbench.services.engines.base import (
     HANDOFF,
     PLANNING,
+    RESTORED,
     Decision,
     Engine,
     EngineError,
@@ -42,7 +43,6 @@ from workbench.services.runtime import hub, in_thread, runtime
 logger = logging.getLogger(__name__)
 COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
 ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
-RESTORED = "Note: I restored the files to an earlier state. Read them again."
 
 
 def extract_commit(text: str) -> tuple[str, str]:

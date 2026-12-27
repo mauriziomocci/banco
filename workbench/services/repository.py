@@ -19,8 +19,8 @@ from workbench.services.shell import capture
 
 FIELD, RECORD = "\x1f", "\x1e"
 SHA = re.compile(r"[0-9a-f]{7,64}")
-# How git calls the two sides when it puts a stash back.
-STASH = {b"Updated upstream", b"Stashed changes"}
+# How git calls the sides of a conflict that no operation explains: the branch, and a stash.
+LEFT = {b"HEAD", b"Updated upstream", b"Stashed changes"}
 OPERATIONS = {
     "MERGE_HEAD": "merge",
     "rebase-merge": "rebase",
@@ -304,10 +304,9 @@ def _unresolved(task: Task) -> tuple[list[str], list[str]]:
     """
     # A file added to git may still have its markers: an agent adds too early, an undo brings them.
     added = _stages(task, "--resolve-undo")
-    # Git keeps these records after the commit too, when the same signs are text. A stash is no
-    # operation, and what it left halfway has names of its own.
-    names = None if operation(task) else STASH
-    left = [path for path, stages in added.items() if _has_markers(task, path, stages, names)]
+    # Git keeps these records after the commit too, when the same signs may be text.
+    over = not operation(task)
+    left = [path for path, stages in added.items() if _has_markers(task, path, stages, over)]
     waiting = []
     for path, stages in _stages(task).items():
         file = Path(task.worktree, path)
@@ -318,17 +317,18 @@ def _unresolved(task: Task) -> tuple[list[str], list[str]]:
     return left, waiting
 
 
-def _has_markers(
-    task: Task, path: str, stages: dict[str, str], names: set[bytes] | None = None
-) -> bool:
-    """Whether git wrote markers in the file, with these names if some are given: one that was in
-    a version already is its text."""
+def _has_markers(task: Task, path: str, stages: dict[str, str], over: bool = False) -> bool:
+    """Whether git wrote markers in the file: one that was in a version already is its text.
+
+    With the operation `over`, or never there as after `merge --squash`, one line alone may be text
+    too: it takes both sides of a conflict, or a name that git gives.
+    """
     file = Path(task.worktree, path)
     found = _markers(file.read_bytes()) if file.is_file() else set()
-    if names is not None:
-        found = {line for line in found if line.split(b" ", 1)[1] in names}
     for blob in stages.values() if found else ():
         found -= _markers(core.git(task.worktree, "cat-file", "blob", blob).encode())
+    if over and len({line[:1] for line in found}) < 2:
+        return any(line.partition(b" ")[2] in LEFT for line in found)
     return bool(found)
 
 

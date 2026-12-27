@@ -16,7 +16,13 @@ from tests.test_openai_engine import call, sequence
 from tests.test_sessions import settled
 from workbench.models import Message, Provider, Task
 from workbench.services import handoff
-from workbench.services.engines.base import CHARS_PER_TOKEN, HANDOFF, EngineError
+from workbench.services.engines.base import (
+    CHARS_PER_TOKEN,
+    HANDOFF,
+    PLANNING,
+    RESTORED,
+    EngineError,
+)
 from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.engines.openai import OpenAIEngine
 from workbench.services.review import ReviewSink
@@ -411,7 +417,22 @@ def split(body: dict[str, Any]) -> tuple[str, list[str], list[str]]:
     return first["content"], said["user"], [text.split(" word")[0] for text in said["assistant"]]
 
 
-def test_nothing_is_missing_after_a_turn_resumed(make_task, local, endpoint) -> None:
+def around(task: Task, words: str) -> str:
+    """Put the task where Banco adds words of its own to a request: what it writes before them."""
+    if words == "plan":
+        Task.objects.filter(pk=task.pk).update(plan_state="writing")
+        return f"{PLANNING}\n"
+    if words == "restored":
+        task.messages.create(role="system", author="Banco", text="Restored.", checkpoint="abc")
+        return f"{RESTORED}\n\n"
+    return ""
+
+
+WORDS = pytest.mark.parametrize("words", ["", "plan", "restored"])
+
+
+@WORDS
+def test_nothing_is_missing_after_a_turn_resumed(make_task, local, endpoint, words) -> None:
     """A turn resumed after a shutdown repeats its request, which the user wrote once."""
     local.context_tokens = 8_000
     local.save()
@@ -421,7 +442,9 @@ def test_nothing_is_missing_after_a_turn_resumed(make_task, local, endpoint) -> 
         ask(task, f"Request {number}")
     # The server stops while the agent works on the last request.
     task.messages.create(role="user", text="Request 9", checkpoint="abc")
-    history = [*Task.objects.get(pk=task.pk).history, {"role": "user", "content": "Request 9"}]
+    before = around(task, words)
+    said = {"role": "user", "content": f"{before}Request 9"}
+    history = [*Task.objects.get(pk=task.pk).history, said]
     Task.objects.filter(pk=task.pk).update(
         history=history, status="working", active_prompt="Request 9"
     )
@@ -429,15 +452,39 @@ def test_nothing_is_missing_after_a_turn_resumed(make_task, local, endpoint) -> 
     manager.recover()
     settled(task)
     handed, asked, _answers = split(endpoint.requests[-1])
-    assert asked[-1].endswith("Request 9") and asked[-2] == "Request 9"
-    before = int(asked[0].split()[1]) - 1
-    assert f"Request {before}\n" in handed
-    assert f"Answer {before}." in handed
+    assert asked[-1].endswith("Request 9") and asked[-2] == f"{before}Request 9"
+    last = int(asked[0].split()[1]) - 1
+    assert f"Request {last}\n" in handed
+    assert f"Answer {last}." in handed
 
 
+@WORDS
+def test_a_resumed_request_that_the_memory_has_is_one_of_the_past(
+    api, task, local, endpoint, prompts, words
+) -> None:
+    prompts("First is done.")
+    ask(task, "First")
+    api.patch(f"/api/tasks/{task.pk}/", {"provider": local.pk}, format="json")
+    [note] = rows(task)
+    task.messages.create(role="user", text="Second", checkpoint="abc")
+    said = f"{around(task, words)}Second"
+    memory = [
+        {"role": "user", "content": handoff.read(note), HANDOFF: note.pk},
+        {"role": "user", "content": said},
+    ]
+    Task.objects.filter(pk=task.pk).update(history=memory, status="working", active_prompt="Second")
+    endpoint.requests.clear()
+    manager.recover()
+    settled(task)
+    told = [item["content"] for item in endpoint.requests[-1]["messages"][1:]]
+    assert "First is done." in told[0] and "Second" not in told[0]
+    assert told[1] == said and told[2].endswith("Second")
+
+
+@WORDS
 @pytest.mark.parametrize("claude", [True, False])
 def test_a_request_that_died_at_once_is_asked_once(
-    make_task, local, subscription, prompts, endpoint, claude
+    make_task, local, subscription, prompts, endpoint, claude, words
 ) -> None:
     """The server stopped before the engine gave a sign: the memory is empty, and the request that
     the resumed turn repeats is not one of the past."""
@@ -446,6 +493,7 @@ def test_a_request_that_died_at_once_is_asked_once(
     task.messages.create(role="user", text="First")
     task.messages.create(role="assistant", text="First is done.")
     task.messages.create(role="user", text="Second", checkpoint="abc")
+    around(task, words)
     Task.objects.filter(pk=task.pk).update(status="working", active_prompt="Second")
     manager.recover()
     settled(task)

@@ -39,6 +39,7 @@ in the language of the user: goal, what you found in the code with file paths, t
 data and API changes, tests, risks and what stays out. Add a Mermaid diagram only where it helps. \
 After save_plan end your turn with one sentence. Do not change any file.
 """
+RESTORED = "Note: I restored the files to an earlier state. Read them again."
 WORKTREE = "a dedicated git worktree on branch {branch}"
 OWN_FOLDER = (
     "the user's own project folder, on branch {branch}. It may hold uncommitted work of theirs: "
