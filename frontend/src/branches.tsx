@@ -31,12 +31,19 @@ function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate
     return true;
   };
   /** To another branch. What was not committed comes along or git refuses: the first is told here, the second by the refusal. */
-  const move = async (to: string, start: () => Promise<boolean>) => { if (await start()) notify(now.current.gate.changed ? t("Now on {0}. The uncommitted changes came along.", to) : ""); };
+  const move = async (to: string, start: () => Promise<boolean>, follows = "") => {
+    if (await start()) notify([follows && t("Created {0}, which follows {1}.", to, follows), now.current.gate.changed && t("Now on {0}. The uncommitted changes came along.", to)].filter(Boolean).join(" "));
+  };
   // On no branch, the commits left behind are on none: git says it only in the terminal.
-  const asked = (start: () => void) => task.branch.startsWith("HEAD ") ? setLeaving(() => start) : start();
+  const only = task.branch.startsWith("HEAD ") ? task.repository!.ahead : 0;
+  const asked = (start: () => void) => only ? setLeaving(() => start) : start();
   const switchTo = (name: string) => {
-    const here = data?.local.some((item) => item.name === name);
-    asked(() => void move(here ? name : name.slice(name.indexOf("/") + 1), () => go("switch", { name }, t("Switching branch…"), true)));
+    const start = () => go("switch", { name }, t("Switching branch…"), true);
+    if (data?.local.some((item) => item.name === name)) return asked(() => void move(name, start));
+    // A remote branch: its local copy is made now. Another branch with that name is not its copy.
+    const copy = name.slice(name.indexOf("/") + 1), other = data?.local.find((item) => item.name === copy);
+    if (!other) return asked(() => void move(copy, start, name));
+    setProblem(other.upstream ? t("There is already a branch {0}, which follows {1} and not {2}. Nothing has changed.", copy, other.upstream, name) : t("There is already a branch {0}, which does not follow {1}. Nothing has changed.", copy, name));
   };
   const create = (name: string, base: string) => {
     const start = () => void move(name, () => go("create", { name, base }, t("Creating the branch…"), true));
@@ -53,7 +60,10 @@ function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate
       ...kind === "local" ? [{ label: t("Delete"), run: () => void go("delete", { name }) }] : []];
   };
   const tracked = new Set(data?.local.map((item) => item.upstream));
-  const asks = leaving ? <Confirm title={t("Leave the commits made here?")} text={t("You are not on a branch. The commits made here that are on no branch disappear from the history. To keep them, create a new branch first.")} action={t("Switch anyway")} onClose={() => setLeaving(null)} onYes={() => { setLeaving(null); leaving(); }} />
+  const answer = (next: () => void) => { setLeaving(null); next(); };
+  const asks = leaving ? <Dialog title={t("Leave the commits made here?")} onClose={() => setLeaving(null)}>
+      <p>{only === 1 ? t("1 commit is on no branch, and disappears from the history if you leave now.") : t("{0} commits are on no branch, and disappear from the history if you leave now.", only)}</p>
+      <div className="row"><button className="primary" onClick={() => answer(() => onCreate(""))}>{t("New branch from here")}</button><button className="danger" onClick={() => answer(leaving)}>{t("Switch anyway")}</button></div></Dialog>
     : force && <Confirm title={force.startsWith("stash@") ? t("Delete the stash?") : t("Delete {0}?", force)} text={force.startsWith("stash@") ? t("The changes set aside will be lost.") : t("Its commits are not in the current one and will be lost, unless they are also on another branch or on the remote.")} action={t("Delete")} onClose={() => setForce("")}
     onYes={() => { const name = force; setForce(""); void go(name.startsWith("stash@") ? "drop" : "delete", { name, force: true }); }} />;
   return { data, local: data?.local ?? [], remote: data?.remote.filter((item) => !tracked.has(item.name)) ?? [], error: problem || error, busy, go, switchTo, create, reload, actionsOf, setForce, asks };
@@ -84,7 +94,7 @@ function Sync({ task, branches: { go, busy } }: { task: Task; branches: Found })
   const pull = (label: string, mode?: string) => <button disabled={!!busy || !state.upstream} onClick={() => void go("pull", mode ? { mode } : {}, t("Pull…"))}>{label}</button>;
   return <><button disabled={!!busy} onClick={() => void go("fetch", {}, t("Fetch…"))}>{t("Fetch")}</button>
     {state.ahead > 0 && state.behind > 0 ? <>{pull(t("Pull with merge"), "merge")}{pull(t("Pull with rebase"), "rebase")}</> : pull(`Pull${state.behind > 0 ? ` (${state.behind})` : ""}`)}
-    <button title={t("Send {0} to the remote", task.branch)} disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, t("Push…"))}>Push{state.ahead > 0 && ` (${state.ahead})`}</button></>;
+    <button title={t("Send {0} to the remote", task.branch)} disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, t("Push…"))}>Push{state.upstream && state.ahead > 0 && ` (${state.ahead})`}</button></>;
 }
 
 /** How far a branch is from its remote, in words. */

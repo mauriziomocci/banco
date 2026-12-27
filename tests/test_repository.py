@@ -618,3 +618,25 @@ def test_the_draft_starts_from_the_remote_base(repo, remote, folder) -> None:
     add(repo, "b.txt", "b", "feat: mine")
     repository.sync(folder)
     assert gitlab.draft(folder)["title"] == "feat: mine"
+
+
+def test_commits_on_no_branch_are_counted(repo, folder, detail) -> None:
+    ahead = lambda: detail()["repository"]["ahead"]  # noqa: E731
+    run(repo, "git", "switch", "-q", "--detach")
+    assert ahead() == 0
+    for n in range(2):
+        add(repo, f"{n}.txt", "mine", f"feat: {n}")
+    assert (detail()["branch"][:5], ahead(), detail()["gate"]["can_push"]) == ("HEAD ", 2, False)
+    # A name keeps them: a tag as well as a branch.
+    run(repo, "git", "tag", "kept", "HEAD~1")
+    assert ahead() == 1
+
+
+def test_a_new_branch_keeps_the_commits_made_on_none(repo, folder, call, detail) -> None:
+    run(repo, "git", "switch", "-q", "--detach")
+    add(repo, "mine.txt", "mine", "feat: on no branch")
+    made = run(repo, "git", "rev-parse", "HEAD").strip()
+    call("create", name="kept", base="")
+    call("switch", name="main")
+    assert run(repo, "git", "rev-parse", "kept").strip() == made
+    assert detail()["repository"]["ahead"] == 0
