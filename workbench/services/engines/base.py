@@ -177,7 +177,7 @@ def _from_folder(path: str, root: str) -> str:
 
 
 def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
-    """One readable line for a tool call."""
+    """One readable line for a tool call. The dots say that it goes on."""
     name = name.removeprefix("mcp__banco__")
     for key in (
         "file_path",
@@ -198,5 +198,7 @@ def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
         if value := payload.get(key):
             text = _from_folder(str(value), root) if key.endswith("path") else str(value)
             text = text.replace(f"{root}/", "") if root else text
-            return f"{name}: {text.splitlines()[0][:240]}"
+            first, _, rest = text.strip().partition("\n")
+            more = " …" if rest or len(first) > 240 else ""
+            return f"{name}: {first[:240]}{more}".rstrip()
     return name
