@@ -63,7 +63,7 @@ with sync_playwright() as pw:
     branch('feature/coupons').locator('.icon').click(); menu.get_by_text('Passa a questo').click(); expect(branch('feature/coupons')).to_contain_text('attuale'); check('switching from the window', g('branch','--show-current')=='feature/coupons'); p.screenshot(path=OUT/'gitwindow-switched.png')
     branch('main').first.locator('.icon').click(); menu.get_by_text('Passa a questo').click(); expect(branch('main').first).to_contain_text('attuale')
     # Switching as in any git program: a double click, or the command for the branch that is chosen. What was not committed comes along, and is told.
-    leave=lambda: under.get_by_role('button',name='Passa a questo',exact=True); notice=p.locator('.notice[role=status]')
+    leave=lambda: under.get_by_role('button',name='Passa a questo',exact=True); notice=column.locator('[role=status]')
     still=lambda: expect(column.locator('.pulse')).to_have_count(0); still()
     branch('main').first.locator('.name').click(); check('nothing to switch to on the current branch', leave().count()==1 and leave().is_disabled())
     mine=(R/'plain.txt').read_text(); branch('feature/coupons').locator('.name').dblclick(); expect(branch('feature/coupons')).to_contain_text('attuale'); still(); check('a double click switches', g('branch','--show-current')=='feature/coupons', g('branch','--show-current')); check('what was not committed came along', '# mine' in mine and (R/'plain.txt').read_text()==mine); check('and it is told', notice.count()==1 and 'feature/coupons' in notice.inner_text() and 'non committate' in notice.inner_text(), notice.all_inner_texts())

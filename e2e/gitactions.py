@@ -131,6 +131,18 @@ with sync_playwright() as pw:
         p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(300); check(f'{width}: the branches are read whole', not cut('.branch-column .name span, .log-rows .refs em'), cut('.branch-column .name span, .log-rows .refs em')); p.screenshot(path=OUT/f'gitactions-names-{width}.png')
         p.locator('.status .branch').click(); box.locator('.branches li',has_text=long).first.wait_for(); check(f'{width}: in the dialog too', not cut('.branches .name span') and 'indietro di 2' in box.locator('.branches li',has_text=long).first.inner_text(), cut('.branches .name span')); p.screenshot(path=OUT/f'gitactions-dialog-{width}.png'); p.keyboard.press('Escape'); expect(box).to_have_count(0)
     p.emulate_media(color_scheme='light'); p.set_viewport_size({'width':1440,'height':900}); g('branch','-D',long); g('push','-q','origin',f':refs/heads/{long}'); g('fetch','-qp'); reopen(); quiet()
+    # What git is doing and how it ended are told in one line, that is there before them: only so a screen reader says it.
+    line_of=column.locator('[role=status]'); check('the line is there before git starts', line_of.count()==1 and line_of.first.inner_text().strip()=='' and line_of.first.evaluate("e => getComputedStyle(e).display")!='none', line_of.count())
+    if line_of.count():
+        p.add_init_script("const real = fetch; window.fetch = async (...asked) => { const answer = await real(...asked); if (sessionStorage.slow && asked[1]?.method === 'POST') await new Promise((done) => setTimeout(done, 500)); return answer; }"); p.evaluate('sessionStorage.slow = 1'); told_by=lambda text: within(lambda: line_of.inner_text().strip()==text)
+        def tells(name,doing,ends): column.get_by_role('button',name=name).click(); check(f'{name}: while it goes', told_by(doing), line_of.inner_text()); check(f'{name}: at the end', told_by(ends), line_of.inner_text())
+        base=g('rev-parse','main'); g('reset','-q','--hard','origin/main'); reopen(); quiet(); tells('Fetch','Fetch…','Fetch finito: main non ha niente da prendere.')
+        commit('feat: news from Ada',cwd=A,ada_txt='News.\n'); g('push','-q',cwd=A); tells('Fetch','Fetch…','Fetch finito: main è indietro di 1.'); tells('Pull','Pull…','Branch aggiornato.'); commit('feat: mine',mine_txt='Mine.\n'); reopen(); quiet(); tells('Push','Push…','Push finito: main è sul remoto.')
+        branch('feature/coupons').locator('.name').dblclick(); check('a switch is told', told_by('Ora sei su feature/coupons.'), line_of.inner_text()); branch('main').first.locator('.name').dblclick(); told_by('Ora sei su main.')
+        g('branch','more','HEAD~1'); g('switch','-q','more'); commit('feat: more',more_txt='More.\n'); g('switch','-q','main'); reopen(); quiet(); branch('more').locator('.icon').click(); menu.get_by_text('Unisci in main').click(); check('a merge too', told_by('Merge finito: more è in main.'), line_of.inner_text())
+        p.screenshot(path=OUT/'gitactions-told.png'); p.evaluate('sessionStorage.clear()')
+        p.locator('.status .branch').click(); inside=box.locator('[role=status]').first; check('the dialog has its own line', inside.count()==1); box.get_by_role('button',name='Fetch').click(); check('and tells there', within(lambda: 'Fetch finito' in inside.inner_text())); p.keyboard.press('Escape'); expect(box).to_have_count(0)
+        g('branch','-D','more'); g('reset','-q','--hard',base); reopen(); quiet()
     # --- next
     b.close()
 check('no error in the page', not broken, broken)
