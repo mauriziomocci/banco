@@ -3,7 +3,7 @@ import { t } from "./i18n";
 import { LOCAL, RunConfigs, RunControls, debuggable } from "./run";
 import { type Bottom, type Left, type Right, Strip, TITLES } from "./strip";
 import { Talk } from "./talk";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, api, useResource } from "./api";
 import { type EditAction, Editor, type EditorHandle, placeComment } from "./editor";
 import { beside, closed, Halves, moved, renamed, shown, useOpenFiles, useRoom } from "./halves";
@@ -24,17 +24,23 @@ import { Branches, MergeRequest, StashDialog } from "./branches";
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
-import { Confirm, Dialog, Field, Window, useAction, useStored } from "./ui";
+import { Confirm, Dialog, Field, Notice, useAction, useStored, Window } from "./ui";
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
   disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; conflict: boolean;
-  uses: string[]; usedBy: string[]; saving: boolean;
+  uses: string[]; usedBy: string[];
 };
 
 function useBuffers(task: Task, changes: DiffFile[]) {
   const buffers = useRef(new Map<string, Buffer>());
   const timers = useRef(new Map<string, number>());
+  const saves = useRef(new Map<string, Promise<void>>());
+  // Answers may come out of order: what began before the last news of a file is old.
+  const count = useRef(0);
+  const news = useRef(new Map<string, number>());
+  const settle = (path: string) => { news.current.set(path, ++count.current); };
+  const say = useContext(Notice);
   const [files, setFiles] = useOpenFiles(task.id);
   const { tabs, active } = files;
   const [, redraw] = useState(0);
@@ -49,9 +55,11 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   tip.current = task.base_commit;
 
   const load = async (path: string, wantDiff?: boolean) => {
+    const began = ++count.current;
+    const isOld = () => { const old = began < (news.current.get(path) ?? 0); if (!old) news.current.set(path, began); return old; };
     const old = buffers.current.get(path);
     const change = latestFiles.current.find((item) => item.path === path);
-    const base = { text: "", disk: "", original: "", diff: wantDiff ?? old?.diff ?? false, deleted: false, error: "", conflict: false, uses: [] as string[], usedBy: [] as string[], saving: false };
+    const base = { text: "", disk: "", original: "", diff: wantDiff ?? old?.diff ?? false, deleted: false, error: "", conflict: false, uses: [] as string[], usedBy: [] as string[] };
     if (previewKind(path) === "media") {
       buffers.current.set(path, { ...base, loaded: { text: "" } });
       refresh();
@@ -61,9 +69,11 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       const original = old?.original !== undefined && !old.error && origin.current === tip.current ? old.original
         : (await api<{ content: string }>(`tasks/${task.id}/original/?path=${encodeURIComponent(change?.old_path ?? path)}`)).content;
       if (change?.status === "deleted") {
+        if (isOld()) return;
         buffers.current.set(path, { ...base, original, deleted: true, diff: true, loaded: { text: "" } });
       } else {
         const source = await api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`);
+        if (isOld()) return;
         const now = buffers.current.get(path);
         const links = { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by };
         if (now && now.text !== now.disk) { Object.assign(now, links, { original }); if (source.content !== now.disk) now.conflict = true; }
@@ -71,6 +81,8 @@ function useBuffers(task: Task, changes: DiffFile[]) {
         else buffers.current.set(path, { ...base, ...links, original, disk: source.content, text: source.content, loaded: { text: source.content } });
       }
     } catch (error) {
+      const now = buffers.current.get(path);
+      if (isOld() || (now && now.text !== now.disk)) return;
       buffers.current.set(path, { ...base, loaded: { text: "" }, error: (error as Error).message });
     }
     refresh();
@@ -78,13 +90,22 @@ function useBuffers(task: Task, changes: DiffFile[]) {
 
   const flush = async (path: string): Promise<void> => {
     clearTimeout(timers.current.get(path));
+    while (saves.current.has(path)) await saves.current.get(path);
     const buffer = buffers.current.get(path);
-    if (!buffer || buffer.saving || buffer.conflict || buffer.text === buffer.disk || blocked.current) return;
-    buffer.saving = true;
+    if (!buffer || buffer.conflict || buffer.text === buffer.disk || blocked.current) return;
+    const saving = save(path, buffer);
+    saves.current.set(path, saving);
+    await saving;
+    saves.current.delete(path);
+    refresh();
+    if (buffer.text !== buffer.disk && !buffer.conflict) schedule(path);
+  };
+  const save = async (path: string, buffer: Buffer): Promise<void> => {
     const { text } = buffer;
     try {
       await api(url, "PUT", { path, content: text, expected: buffer.disk });
       buffer.disk = text;
+      settle(path);
     } catch (error) {
       // Either the file changed on disk, or a turn or check has just started: tell them apart.
       const now = await api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`).catch(() => null);
@@ -92,9 +113,6 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       else buffer.error = "";
       void error;
     }
-    buffer.saving = false;
-    refresh();
-    if (buffer.text !== buffer.disk && !buffer.conflict) schedule(path);
   };
   const schedule = (path: string) => {
     clearTimeout(timers.current.get(path));
@@ -114,9 +132,17 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const buffer = buffers.current.get(path);
     if (buffer && !buffer.error) { if (wantDiff !== undefined && !buffer.deleted) { buffer.diff = wantDiff; refresh(); } } else void load(path, wantDiff);
   }, [task.id]);
-  const close = (path: string, save = true) => {
+  const close = async (path: string, keep = true) => {
     clearTimeout(timers.current.get(path));
-    if (save) void flush(path).then(() => buffers.current.delete(path)); else buffers.current.delete(path);
+    if (keep) await flush(path);
+    const buffer = buffers.current.get(path);
+    if (keep && buffer && buffer.text !== buffer.disk) {  // closing would throw away what was written
+      setFiles((old) => shown(old, path));
+      if (!buffer.conflict) say(t("{0} is not saved yet: its tab stays open.", path));
+      return;
+    }
+    settle(path);
+    buffers.current.delete(path);
     setFiles((old) => closed(old, path));
   };
   const resolve = async (path: string, mine: boolean) => {
@@ -129,6 +155,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     refresh();
   };
   const rename = (from: string, to: string) => {
+    settle(from);
     buffers.current.delete(from);
     setFiles((old) => renamed(old, from, to));
   };
@@ -422,7 +449,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       await listing.reload();
       if (action === "create") go(to);
       if (action === "rename") open.rename(path, to);
-      if (action === "delete") open.close(path);
+      if (action === "delete") void open.close(path, false);
     });
   };
 

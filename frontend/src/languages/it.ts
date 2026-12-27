@@ -926,6 +926,7 @@ const it = {
   "{0}. A new commit is created on {1}.": "{0}. Si crea un nuovo commit su {1}.",
   "{0}. With a selection, runs only the selection": "{0}. Con una selezione esegue solo quella",
   "{0}In {1}{2}\n": "{0}In {1}{2}\n",
+  "{0} is not saved yet: its tab stays open.": "{0} non è ancora salvato: la sua scheda resta aperta.",
   "~/Projects/ticketing-api": "~/Projects/ticketing-api",
 };
 

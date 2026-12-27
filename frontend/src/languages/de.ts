@@ -927,6 +927,7 @@ const de: Record<Phrase, string> = {
   "{0}. A new commit is created on {1}.": "{0}. Auf {1} wird ein neuer Commit erstellt.",
   "{0}. With a selection, runs only the selection": "{0}. Bei einer Auswahl wird nur diese ausgeführt",
   "{0}In {1}{2}\n": "{0}In {1}{2}\n",
+  "{0} is not saved yet: its tab stays open.": "{0} ist noch nicht gespeichert: sein Tab bleibt offen.",
   "~/Projects/ticketing-api": "~/Projects/ticketing-api",
 };
 

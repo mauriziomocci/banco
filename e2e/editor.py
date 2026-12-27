@@ -1,0 +1,45 @@
+"""What is written in the editor is never lost, and what it shows is what is on the disk."""
+import os, pathlib, re, shutil, subprocess
+from playwright.sync_api import sync_playwright, expect
+R=pathlib.Path('/tmp/editordemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); shutil.rmtree(R,ignore_errors=True); R.mkdir()
+def g(*a): return subprocess.run(['git',*a],cwd=R,text=True,capture_output=True,check=True).stdout.strip()
+F=R/'prices.txt'; g('init','-q','-b','main'); g('config','user.name','Dev'); g('config','user.email','dev@example.com'); F.write_text('start\n'); g('add','-A'); g('commit','-qm','chore: start')
+failed=[]
+def check(name, ok, seen=''):
+    print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
+    if not ok: failed.append(name)
+with sync_playwright() as pw:
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
+    p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','editor'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.talk .start').wait_for()
+    row=p.locator('.tree [role=treeitem]',has_text='prices.txt'); page=p.locator('.cm-content:visible'); tab=p.locator('.file-tabs .on'); look=lambda: p.evaluate("window.dispatchEvent(new Event('focus'))")
+    def comes(what):
+        for _ in range(80):
+            if what(): return True
+            p.wait_for_timeout(100)
+        return False
+    def begin(text):  # the file open, with this text on the disk and in the page
+        F.write_text(text+'\n'); look()
+        if not tab.count(): row.dblclick()
+        expect(page).to_have_text(text)
+    close=lambda: tab.locator('.icon').first.click()
+    reading=re.compile(r'/file/\?path=prices\.txt'); held=[]; slow=[False]; p.route(reading, lambda route: route.abort() if slow[0]=='down' else hold(route) if slow[0] else route.continue_())
+    def hold(route): held.append((route,route.fetch()))  # the server has read the file, and its answer is still on its way
+    def late(): p.wait_for_timeout(1500); [route.fulfill(response=answer) for route,answer in held]; held.clear(); p.wait_for_timeout(500)
+    # An answer that arrives after a newer one is old news.
+    begin('one'); slow[0]=True; F.write_text('two\n'); look(); check('a reading is on its way', comes(lambda: held)); slow[0]=False; F.write_text('three\n'); look(); expect(page).to_have_text('three'); late(); check('an older reading does not cover a newer one', page.inner_text().strip()=='three', page.inner_text().strip())
+    begin('four'); slow[0]=True; F.write_text('five\n'); look(); comes(lambda: held); slow[0]=False; close(); expect(tab).to_have_count(0); late(); F.write_text('six\n'); look(); p.wait_for_timeout(1500); row.dblclick(); expect(page).to_be_visible(); check('a file opened again is read again', comes(lambda: page.inner_text().strip()=='six'), page.inner_text().strip())
+    begin('seven'); slow[0]=True; (R/'other.txt').write_text('x\n'); look(); comes(lambda: held); slow[0]=False; page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('mine'); comes(lambda: F.read_text()=='seven\nmine'); expect(p.locator('.status')).not_to_contain_text('Salvo'); late(); check('nor what was just saved', page.inner_text().split()==['seven','mine'], page.inner_text().split())
+    # A tab does not close over what could not be saved.
+    begin('eight'); detail=re.compile(r'/api/tasks/\d+/$')
+    def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)
+    p.route(detail,checking); look(); p.wait_for_timeout(1500); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('during the checks'); slow[0]='down'; (R/'more.txt').write_text('x\n'); look(); p.wait_for_timeout(1500); slow[0]=False; check('a reading that fails leaves what was written', 'during the checks' in page.inner_text() if page.count() else False); close(); p.wait_for_timeout(700)
+    check('a tab that cannot be saved stays open', tab.count()==1 and 'during the checks' in page.inner_text(), tab.count()); check('and Banco says why', p.locator('.notice',has_text='prices.txt non è ancora salvato').count()==1); p.screenshot(path=OUT/'editor-unsaved.png')
+    p.unroute(detail,checking); look(); check('it is saved when the checks end', comes(lambda: 'during the checks' in F.read_text()), F.read_text())
+    if not tab.count(): row.dblclick()
+    begin('nine'); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('my line'); F.write_text('another hand\n'); band=p.locator('text=Il file è cambiato su disco'); band.wait_for(); close(); p.wait_for_timeout(700)
+    check('a tab with two versions waits for a choice', tab.count()==1 and band.count()==1 and 'my line' in page.inner_text(), tab.count())
+    if band.count(): p.get_by_role('button',name='Tieni la mia versione').click(); check('the version kept is on the disk', comes(lambda: 'my line' in F.read_text()), F.read_text()); expect(band).to_have_count(0)
+    page.click(); p.keyboard.type('last words'); close(); check('closing saves what was just written', comes(lambda: 'last words' in F.read_text()) , F.read_text()); expect(tab).to_have_count(0)
+    b.close()
+print('failed:', failed); raise SystemExit(bool(failed))
