@@ -306,7 +306,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
     <div className="window-body commit">
       <ul className="changes">
         {files.filter((file) => !added.includes(file)).map(row)}
-        {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("New: tick the ones to commit")}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
+        {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("All new files ({0})", added.length)}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
         {added.map(row)}
         {!files.length && <li className="empty">{t("No changes")}</li>}
       </ul>

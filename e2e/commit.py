@@ -18,13 +18,18 @@ with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
     box=lambda name: p.locator(f'[aria-label="Includi {name}"]'); filled=lambda: [x for x in p.locator('.commit .primary').all_inner_texts()]; window=lambda name: p.locator(f'.stripe [title^="{name}"]').click()
     look=lambda name: [(p.emulate_media(color_scheme=t), p.wait_for_timeout(150), p.screenshot(path=OUT/f'commit-{name}-{t}.png')) for t in ('light','dark')]
+    # A phone shows one window at a time: the conversation makes room, then comes back.
+    narrow=lambda name: (p.locator('[aria-label="Nascondi Agente"]').click(), p.set_viewport_size({'width':375,'height':800}), p.wait_for_timeout(300), look(name+'-375'), p.set_viewport_size({'width':1440,'height':900}), window('Agente'), p.wait_for_timeout(300))
     fresh=lambda: (p.evaluate("window.dispatchEvent(new Event('focus'))"), p.wait_for_timeout(900))
     p.goto('http://localhost:8799/'); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(S)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.bar .branch').wait_for()
     p.keyboard.press('ControlOrMeta+k'); expect(p.locator('.changes')).to_contain_text('notes.txt')
     check('a changed file is ticked, a new one is not', [box(n).is_checked() for n in ('local.txt','feature.py','notes.txt')]==[True,False,False])
-    check('the new files are apart, and one tick takes them all', 'Nuovi: spunta quelli da committare' in p.locator('.changes').inner_text())
-    check('only one button is filled', filled()==['Commit'], filled()); look('new')
+    every=p.get_by_role('checkbox',name='Tutti i file nuovi (3)',exact=True); check('the new files are apart, and one tick takes them all', every.count()==1)
+    if every.count():
+        every.check(); on=[box(n).is_checked() for n in ('feature.py','notes.txt','scratch.py')]; every.uncheck(); check('it ticks them all and unticks them', on==[True,True,True] and not any(box(n).is_checked() for n in ('feature.py','notes.txt','scratch.py')), on)
+    heading=p.evaluate("() => { const e = document.querySelector('.changes .new span'), s = getComputedStyle(e), body = getComputedStyle(document.body); return [s.color === body.color, s.fontSize === body.fontSize]; }"); check('it reads as a box, not as a heading', heading==[True,True], heading)
+    check('only one button is filled', filled()==['Commit'], filled()); look('new'); narrow('new')
     size=p.evaluate("() => { const e = document.querySelector('.changes label'); const r = e?.getBoundingClientRect(); return r ? [r.width, r.height] : []; }"); check('a tick is easy to hit', len(size)==2 and min(size)>=24, size)
     box('scratch.py').check(); (S/'scratch.py').unlink(); fresh(); box('feature.py').check(); p.fill('#commit','feat: add a value'); window('Progetto'); window('Commit'); check('ticks and message survive another window', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value', p.input_value('#commit'))
     p.reload(); p.locator('#commit').wait_for(); expect(p.locator('.changes')).to_contain_text('notes.txt'); check('and a reload', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value')
