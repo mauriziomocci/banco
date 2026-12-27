@@ -14,7 +14,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import CheckRun, Message, Provider, Task
 from workbench.services import evidence, git
 from workbench.services.agent_tools import clip
-from workbench.services.engines.base import CHARS_PER_TOKEN
+from workbench.services.engines.base import CHARS_PER_TOKEN, HANDOFF
 
 MAX_MESSAGE = 8_000
 MAX_FOR_CLAUDE = 60_000
@@ -49,12 +49,12 @@ def pending(task: Task) -> Message | None:
     return next((note for note in notes.reverse() if read(note)), None)
 
 
-def leave(task: Task, sentence: str, waiting: int) -> Message | None:
-    """Show in the conversation what the next turn will receive. One row, however many changes."""
+def leave(task: Task, sentence: str, waiting: int, note: Message | None = None) -> Message | None:
+    """Show in the conversation what the model receives, in the row that is already there."""
     text = write(task, _room(task.provider), waiting)
     if not text:
         return None
-    note = pending(task) or Message(task=task, role=Message.Role.SYSTEM, author="Banco")
+    note = note or Message(task=task, role=Message.Role.SYSTEM, author="Banco")
     note.text = row(sentence, text)
     note.save()
     return note
@@ -66,10 +66,13 @@ def for_turn(task: Task, waiting: int) -> Message | None:
     Written again at every attempt: a request that died in between is in no memory.
     """
     note = pending(task)
-    if note is None and (task.history if task.provider.keeps_history else task.session_id):
+    memory = task.history if task.provider.keeps_history else task.session_id
+    if note and task.provider.keeps_history and memory and memory[0].get(HANDOFF) != note.pk:
+        return None  # the notice of a cut: the whole history is still here
+    if note is None and memory:
         return None
     sentence = note.text.split("\n", 1)[0] if note else _forgotten()
-    return leave(task, sentence, waiting)
+    return leave(task, sentence, waiting, note)
 
 
 def lost(task_id: int) -> str:
@@ -81,10 +84,34 @@ def lost(task_id: int) -> str:
     return read(note) if note else ""
 
 
+def compacted(task_id: int) -> None:
+    """The turn is over, and the next one also receives what Claude Code may have left out."""
+    if task := Task.objects.select_related("provider").filter(pk=task_id).first():
+        sentence = _(
+            "The conversation was long and Claude Code summarized it to make room. The model also "
+            "gets this handoff."
+        )
+        leave(task, sentence, len(task.queue), pending(task))
+
+
+def cut(task_id: int) -> str:
+    """The history of the turn that is running does not fit. One row for all the cuts."""
+    task = Task.objects.select_related("provider").get(pk=task_id)
+    start = next((item[HANDOFF] for item in task.history if HANDOFF in item), 0)
+    rows = task.messages.filter(role=Message.Role.SYSTEM, pk__gt=start)
+    sentence = _(
+        "The conversation is long: the model gets the recent part in full and the rest in this "
+        "handoff, which Banco keeps up to date."
+    )
+    known = next((item for item in rows.reverse() if read(item)), None)
+    note = leave(task, sentence, len(task.queue) + 1, known)
+    return read(note) if note else ""
+
+
 def new_connection(task: Task) -> None:
     """After the change, with the memory of the old one already gone."""
     sentence = _("From here {connection} answers. It starts from this handoff.")
-    leave(task, sentence.format(connection=task.provider), len(task.queue))
+    leave(task, sentence.format(connection=task.provider), len(task.queue), pending(task))
 
 
 def new_kind(provider: Provider) -> None:

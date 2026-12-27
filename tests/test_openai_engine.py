@@ -176,4 +176,20 @@ def test_history_helpers() -> None:
     assert fitted[3]["content"] == OMITTED and fitted[-1]["content"] == "y" * 2000
     tiny = fit(long, 500)
     assert tiny[1]["role"] == "user" and tiny[2]["role"] == "assistant"
+    assert len(tiny) == 4  # the last step alone, with its output
+
+
+def test_the_request_that_is_running_is_never_dropped() -> None:
+    long = [{"role": "system", "content": "s"}, {"role": "user", "content": "first"}]
+    long += [reply("old " * 500), {"role": "user", "content": "now"}]
+    for number in range(9):
+        output = {"role": "tool", "tool_call_id": str(number), "content": "y" * 2000}
+        long += [reply("", call("x", str(number))), output]
+    fitted = fit(long, 500)
+    assert [item["content"] for item in fitted[:3]] == ["s", "first", "now"]
+    called = {item["id"] for message in fitted for item in message.get("tool_calls", [])}
+    assert called == {item["tool_call_id"] for item in fitted if item["role"] == "tool"}
+
+
+def test_reasoning_is_left_out() -> None:
     assert strip_reasoning("<think>a</think>b") == "b" and strip_reasoning("<think>a") == ""

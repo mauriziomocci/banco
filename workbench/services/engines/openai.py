@@ -284,7 +284,10 @@ def repair(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def fit(messages: list[dict[str, Any]], context_tokens: int) -> list[dict[str, Any]]:
-    """Drop the oldest tool outputs, then the oldest turns, until the context has room."""
+    """Drop the oldest tool outputs, then the oldest turns, until the context has room.
+
+    The first message, the request that is running and the last step always stay.
+    """
     budget = int(context_tokens * CHARS_PER_TOKEN * 0.75)
     fitted = [dict(item) for item in messages]
 
@@ -296,10 +299,16 @@ def fit(messages: list[dict[str, Any]], context_tokens: int) -> list[dict[str, A
             return fitted
         if item["role"] == "tool":
             item["content"] = OMITTED
-    while size() > budget and len(fitted) > 8:
-        del fitted[2]
-        while len(fitted) > 8 and fitted[2]["role"] == "tool":
-            del fitted[2]
+    asked = next((item for item in reversed(fitted) if item["role"] == "user"), None)
+    while size() > budget and len(fitted) > 2:
+        start = 3 if fitted[2] is asked else 2
+        end = start + 1
+        # The outputs go with their call: endpoints reject one without the other.
+        while end < len(fitted) and fitted[end]["role"] == "tool":
+            end += 1
+        if end >= len(fitted):
+            break
+        del fitted[start:end]
     return fitted
 
 
@@ -341,10 +350,18 @@ class OpenAIEngine(Engine):
         main = not agent
         toolbox = Toolbox(job, sink, self._always)
         tools = TOOLS + ([self._delegate_tool(job.team)] if main and job.team else [])
+        opening = {"role": "system", "content": system}
+        handoff = ""
         for _step in range(steps):
             if main:
                 await sink.history(history)
-            messages = fit([{"role": "system", "content": system}, *history], job.context_tokens)
+            messages = fit([opening, *history], job.context_tokens)
+            cut = main and len(messages) <= len(history)
+            # Once in a turn: writing it reads the files with git.
+            if cut and (handoff := handoff or await sink.overflow()):
+                # The one the conversation may have started from is the first to leave.
+                first = {"role": "user", "content": handoff}
+                messages = fit([opening, first, *history], job.context_tokens)
             reply = await self._complete(client, job, messages, tools)
             calls = reply.get("tool_calls") or []
             text = strip_reasoning(reply.get("content") or "")

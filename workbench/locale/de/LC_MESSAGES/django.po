@@ -730,6 +730,14 @@ msgstr "Die Verbindung ist schreibgeschützt: Aktiviere zum Schreiben den Schrei
 msgid "The constraint applies only to new rows: the lock lasts a moment."
 msgstr "Der Constraint gilt nur für neue Zeilen: Die Sperre dauert nur einen Moment."
 
+#: workbench/services/handoff.py
+msgid "The conversation is long: the model gets the recent part in full and the rest in this handoff, which Banco keeps up to date."
+msgstr "Die Unterhaltung ist lang: Das Modell erhält den letzten Teil vollständig und den Rest in dieser Übergabe, die Banco aktuell hält."
+
+#: workbench/services/handoff.py
+msgid "The conversation was long and Claude Code summarized it to make room. The model also gets this handoff."
+msgstr "Die Unterhaltung war lang und Claude Code hat sie zusammengefasst, um Platz zu schaffen. Das Modell erhält auch diese Übergabe."
+
 #: workbench/services/migrations.py
 msgid "The data is lost, and pods still running the old code start failing."
 msgstr "Die Daten gehen verloren, und Pods mit dem alten Code laufen in Fehler."

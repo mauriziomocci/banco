@@ -730,6 +730,14 @@ msgstr "La connessione è in sola lettura: per scrivere, attiva la scrittura.\n{
 msgid "The constraint applies only to new rows: the lock lasts a moment."
 msgstr "Il vincolo vale solo per le righe nuove: il blocco dura un attimo."
 
+#: workbench/services/handoff.py
+msgid "The conversation is long: the model gets the recent part in full and the rest in this handoff, which Banco keeps up to date."
+msgstr "La conversazione è lunga: il modello riceve intera la parte recente e il resto in questo riepilogo, che Banco aggiorna."
+
+#: workbench/services/handoff.py
+msgid "The conversation was long and Claude Code summarized it to make room. The model also gets this handoff."
+msgstr "La conversazione era lunga e Claude Code l'ha riassunta per fare spazio. Il modello riceve anche questo riepilogo."
+
 #: workbench/services/migrations.py
 msgid "The data is lost, and pods still running the old code start failing."
 msgstr "I dati si perdono, e i pod ancora con il codice vecchio vanno in errore."

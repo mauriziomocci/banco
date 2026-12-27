@@ -113,6 +113,12 @@ class Sink(Protocol):
     async def lost(self) -> str:
         """The saved session is gone. Returns the handoff the model starts from, if there is one."""
 
+    async def compacted(self) -> None:
+        """The model's own memory was summarized to make room."""
+
+    async def overflow(self) -> str:
+        """Part of the history does not fit any more. Returns the handoff that stands for it."""
+
     async def history(self, history: list[dict[str, Any]]) -> None: ...
     async def say(self, text: str, author: str = "") -> None: ...
     async def activity(self, text: str, author: str = "", call_id: str = "") -> None: ...

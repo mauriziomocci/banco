@@ -308,6 +308,10 @@ class ClaudeEngine(Engine):
                     await sink.agent_finished(call, FINAL_STATUS.get(message.status, "stopped"))
             case SystemMessage(subtype="init"):
                 await sink.session(message.data["session_id"])
+            case SystemMessage(subtype="compact_boundary") if not message.data.get(
+                "parent_tool_use_id"
+            ):
+                await sink.compacted()
         return ""
 
     async def _assistant(self, message: AssistantMessage, job: Job, sink: Sink) -> str:

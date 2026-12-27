@@ -1,21 +1,27 @@
 """When the handoff reaches the model: a new connection, a lost memory, a turn that died."""
 
 import asyncio
+import json
 import shutil
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
+import httpx
 import pytest
 
 from tests.conftest import reply, wait_for
+from tests.test_openai_engine import call, sequence
 from tests.test_sessions import settled
 from workbench.models import Message, Provider, Task
 from workbench.services import handoff
-from workbench.services.engines.base import EngineError
+from workbench.services.engines.base import CHARS_PER_TOKEN, HANDOFF, EngineError
 from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.engines.openai import OpenAIEngine
-from workbench.services.sessions import manager
+from workbench.services.review import ReviewSink
+from workbench.services.runtime import runtime
+from workbench.services.sessions import TaskSink, manager
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -283,3 +289,169 @@ def test_the_api_keeps_its_shape(api, task, local, prompts) -> None:
     after = api.get(f"/api/tasks/{task.pk}/").json()
     assert after.keys() == before.keys()
     assert {tuple(item) for item in after["messages"]} == {tuple(before["messages"][0])}
+
+
+# --- a conversation that is longer than the model can hold ---------------------------
+COMPACTED = "The conversation was long and Claude Code summarized it to make room."
+CUT = "The conversation is long: the model gets the recent part in full"
+
+
+@pytest.mark.parametrize(
+    ("text", "status"),
+    [("compact", "idle"), ("compact not-logged-in", "failed"), ("compact slow job", "stopped")],
+)
+def test_after_a_compaction_the_next_message_brings_the_handoff(
+    task, fake_claude, claude_home, text, status
+) -> None:
+    manager.send(task, text)
+    if status == "stopped":
+        wait_for(lambda: task.messages.filter(text="Working").exists())
+        manager.stop(task.pk)
+    settled(task, "failed" if status == "failed" else "idle")
+    [row] = rows(task)
+    assert row.text.startswith(COMPACTED)
+    ask(task, "Again")
+    ask(task, "Last")
+    [session] = claude_home.rglob("*.jsonl")
+    *_, again, last = [json.loads(line)["content"] for line in session.read_text().splitlines()]
+    assert again.startswith(handoff.read(rows(task)[0]))
+    assert last == "Last"
+    assert len(rows(task)) == 1
+
+
+def test_a_compaction_inside_an_agent_says_nothing(task, fake_claude) -> None:
+    ask(task, "compact inside")
+    assert not rows(task)
+
+
+def test_a_compaction_of_a_conversation_deleted_meanwhile(task) -> None:
+    pk = task.pk
+    task.delete()
+    handoff.compacted(pk)
+    assert not Message.objects.exists()
+
+
+def test_after_a_compaction_what_waits_is_not_told_as_done(task) -> None:
+    for text in ("First", "Second"):
+        Message.objects.create(task=task, role="user", text=text, checkpoint="a")
+    Task.objects.filter(pk=task.pk).update(queue=["Second"])
+    handoff.compacted(task.pk)
+    [row] = rows(task)
+    assert "First" in row.text and "Second" not in row.text
+
+
+def test_a_review_that_compacts_says_nothing(task, fake_claude) -> None:
+    sink = ReviewSink()
+    runtime.run(sink.compacted())
+    assert runtime.run(sink.overflow()) == ""
+    assert not rows(task)
+
+
+def test_a_cut_brings_the_handoff_and_says_it_once(make_task, local, endpoint) -> None:
+    local.context_tokens = 4_000
+    local.save()
+    task = make_task(provider=local)
+    endpoint.script = lambda body: reply("Decided. " + "word " * 3_000)
+    ask(task, "Request 0")
+    endpoint.script = lambda body: reply("Done.")
+    for number in range(1, 6):
+        ask(task, f"Request {number}")
+    [row] = rows(task)
+    assert row.text.startswith(CUT)
+    body = endpoint.requests[-1]["messages"]
+    assert body[1]["content"].startswith("Handoff of the conversation")
+    assert "Request 0" in body[1]["content"] and "Decided. word" in body[1]["content"]
+    assert "Request 5" not in body[1]["content"]
+    assert len(json.dumps(body)) < 4_000 * CHARS_PER_TOKEN * 0.75
+    assert sum("Handoff of" in str(item["content"]) for item in body[1:]) == 1
+    assert body[-1]["content"] == "Request 5"
+    assert all(item.keys() <= {"role", "content", "tool_calls", "tool_call_id"} for item in body)
+    assert not any(HANDOFF in item for item in task.history)
+    # With more room the whole story is sent again, and nothing else.
+    Provider.objects.filter(pk=local.pk).update(context_tokens=200_000)
+    ask(task, "Request 6")
+    body = endpoint.requests[-1]["messages"]
+    assert body[1]["content"] == "Request 0"
+    assert "Handoff of" not in sent(endpoint.requests[-1])
+
+
+def test_the_handoff_of_a_cut_is_written_once_in_a_turn(
+    make_task, local, endpoint, monkeypatch
+) -> None:
+    local.context_tokens = 4_000
+    local.save()
+    task = make_task(provider=local)
+    endpoint.script = lambda body: reply("word " * 3_000)
+    ask(task, "Request 0")
+    written = []
+    original = handoff.cut
+    monkeypatch.setattr(handoff, "cut", lambda pk: (written.append(pk), original(pk))[1])
+    endpoint.script = sequence(
+        reply("", call("list_files", "a", path=".")),
+        reply("", call("list_files", "b", path=".")),
+        reply("Done."),
+    )
+    ask(task, "Look around")
+    assert len(endpoint.requests) == 4
+    assert written == [task.pk]
+
+
+def test_a_cut_followed_by_an_error_leaves_one_copy(make_task, local, endpoint) -> None:
+    local.context_tokens = 4_000
+    local.save()
+    task = make_task(provider=local)
+    endpoint.script = lambda body: reply("word " * 3_000)
+    ask(task, "Request 0")
+    endpoint.script = lambda body: 400
+    ask(task, "Dies", "failed")  # the first cut, and nothing happens after it
+    assert len(rows(task)) == 1
+    endpoint.script = lambda body: reply("ok")
+    ask(task, "Again")
+    body = endpoint.requests[-1]["messages"]
+    assert sum("Handoff of" in str(item["content"]) for item in body[1:]) == 1
+    assert len(rows(task)) == 1
+    Provider.objects.filter(pk=local.pk).update(context_tokens=200_000)
+    ask(task, "Last")
+    assert "Handoff of" not in sent(endpoint.requests[-1])
+
+
+def test_the_handoff_of_a_change_stays_after_a_cut(api, task, local, endpoint, prompts) -> None:
+    prompts("Decided: a 409.")
+    ask(task, "Which error?")
+    local.context_tokens = 4_000
+    local.save()
+    api.patch(f"/api/tasks/{task.pk}/", {"provider": local.pk}, format="json")
+    long = "word " * 700
+    endpoint.script = lambda body: reply(long)
+    for number in range(5):
+        ask(task, f"Request {number}")
+    changed, cut = rows(task)
+    assert changed.text.startswith("From here")
+    assert cut.text.startswith(CUT)
+    assert sent(endpoint.requests[-1]).count("Handoff of") == 1
+    Provider.objects.filter(pk=local.pk).update(context_tokens=200_000)
+    ask(task, "Last")
+    body = endpoint.requests[-1]["messages"]
+    assert body[1]["content"] == handoff.read(changed)
+    assert body[2]["content"] == "Request 0"
+
+
+def test_an_agent_that_is_cut_says_nothing(make_task, local, endpoint, monkeypatch) -> None:
+    task = make_task(provider=local)
+    ask(task, "Request 0")
+    ask(task, "Request 1")
+    long = [{"role": "user", "content": "word " * 700} for _ in range(12)]
+    job = manager_job(task, context_tokens=4_000)
+    runtime.run(loop(job, TaskSink(task.pk, {}), long, agent="reviewer"))
+    assert not rows(task)
+    assert "Handoff of" not in sent(endpoint.requests[-1])
+
+
+def manager_job(task: Task, **change: Any) -> Any:
+    Task.objects.filter(pk=task.pk).update(queue=["x"])
+    return replace(manager._next_job(task.pk), **change)
+
+
+async def loop(job: Any, sink: Any, history: list[dict[str, Any]], agent: str) -> str:
+    async with httpx.AsyncClient() as client:
+        return await OpenAIEngine()._loop(client, job, sink, "System", history, 1, agent, "call")

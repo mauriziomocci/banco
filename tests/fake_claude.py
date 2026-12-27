@@ -112,6 +112,14 @@ def turn(prompt):
     system("init", cwd=os.getcwd(), tools=[], model="fake", agents=[], claude_code_version="9.9.9")
     # A handoff in front repeats the old requests: only the new one counts.
     asked = prompt.rsplit("The user now writes:\n\n", 1)[-1]
+    if "compact" in asked:
+        inside = {"parent_tool_use_id": "agent"} if "inside" in asked else {}
+        emit(
+            type="system",
+            subtype="compact_boundary",
+            compact_metadata={"trigger": "auto"},
+            **inside,
+        )
     if "not-logged-in" in asked:
         result("Not logged in · Please run /login", error=True)
     elif "slow" in asked:

@@ -39,7 +39,11 @@ class ReviewSink:
     """Keeps nothing of the reviewer's work except its report, and allows no action."""
 
     async def session(self, session_id: str) -> None: ...
+    async def compacted(self) -> None: ...
     async def lost(self) -> str:
+        return ""
+
+    async def overflow(self) -> str:
         return ""
 
     async def history(self, history: list[dict[str, Any]]) -> None: ...

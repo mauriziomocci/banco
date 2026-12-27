@@ -63,6 +63,7 @@ class TaskSink:
     def __init__(self, task_id: int, waiting: dict[int, asyncio.Future[Decision]]) -> None:
         self.task_id = task_id
         self._waiting = waiting
+        self.was_compacted = False
 
     async def _write(self, operation: Any, *args: Any, **kwargs: Any) -> Any:
         result = await in_thread(operation)(*args, **kwargs)
@@ -74,6 +75,12 @@ class TaskSink:
 
     async def lost(self) -> str:
         return await self._write(handoff.lost, self.task_id)
+
+    async def compacted(self) -> None:
+        self.was_compacted = True
+
+    async def overflow(self) -> str:
+        return await self._write(handoff.cut, self.task_id)
 
     async def history(self, history: list[dict[str, Any]]) -> None:
         await self._write(Task.objects.filter(pk=self.task_id).update, history=history)
@@ -458,13 +465,16 @@ class SessionManager:
     async def _work(self, job: Job) -> None:
         hub.task_changed(job.task_id)
         engine = self._engines[job.task_id] = engine_for(job.kind)
+        sink = TaskSink(job.task_id, self._waiting)
         try:
             await in_thread(self._put_back)(job)
-            final = await engine.run(job, TaskSink(job.task_id, self._waiting))
+            final = await engine.run(job, sink)
             await in_thread(plans.settle)(job, final)
         finally:
             await agent_tools.release(job.task_id)
             await in_thread(self._keep)(job.task_id)
+            if sink.was_compacted:
+                await in_thread(handoff.compacted)(job.task_id)
 
     async def _run(self, task_id: int) -> None:
         from workbench.services import checks
