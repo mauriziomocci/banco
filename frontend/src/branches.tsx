@@ -61,18 +61,37 @@ function Refusal({ text }: { text: string }) {
   return <div className="notice bad" role="alert"><div className="grow"><p>{said}</p>{words.length > 0 && <details><summary>{t("Details")}</summary><pre>{words.join("\n")}</pre></details>}</div></div>;
 }
 
+/** What was put aside, and what can be. */
+function Stashes({ task, branches: { data, busy, go, setForce } }: { task: Task; branches: Found }) {
+  const [note, setNote] = useState("");
+  return <>
+    <form className="row" onSubmit={(e) => { e.preventDefault(); void go("stash", { name: note.trim() }).then(() => setNote("")); }}><input id="stash-note" className="grow" aria-label={t("Description")} placeholder={t("Description")} value={note} onChange={(e) => setNote(e.target.value)} /><button disabled={!!busy || !task.gate.changed}>{t("Stash the changes")}</button></form>
+    <ul className="rows">{data?.stashes.map((item) => <li key={item.ref}><span className="grow">{item.text}<small className="muted"> {moment(item.date)}</small></span><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref })}>{t("Pop")}</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>{t("Delete")}</button></li>)}</ul></>;
+}
+
+/** The stash alone, for whoever asks for it by name. */
+export function StashDialog({ onClose, ...work }: Work & { onClose: () => void }) {
+  const branches = useBranches(work, onClose, () => undefined);
+  return (
+    <Dialog title={t("Stash: changes put aside{0}", "")} onClose={onClose}>
+      {branches.busy && <p className="pulse">{branches.busy}</p>}{branches.error && <Refusal text={branches.error} />}
+      <Stashes task={work.task} branches={branches} />
+      {branches.asks}
+    </Dialog>
+  );
+}
+
 /** `from` is the branch a new one was asked on, in the window of git. */
-export function Branches({ about, from, onClose, ...work }: Work & { about: "branches" | "merge" | "stash"; from: string | null; onClose: () => void }) {
+export function Branches({ about, from, onClose, ...work }: Work & { about: "branches" | "merge"; from: string | null; onClose: () => void }) {
   const { task } = work;
   const [filter, setFilter] = useState("");
   const [picked, setPicked] = useState("");
   const [creating, setCreating] = useState<string | null>(from);
   const [name, setName] = useState("");
-  const [note, setNote] = useState("");
   const create = (from: string) => { setCreating(from); setName(""); };
   const merging = about === "merge";
   const branches = useBranches(work, onClose, create, merging);
-  const { data, error, busy, go, actionsOf, setForce, asks } = branches;
+  const { data, error, busy, go, actionsOf, asks } = branches;
   const match = (item: Branch) => item.name.toLowerCase().includes(filter.trim().toLowerCase());
   const local = branches.local.filter(match), remote = branches.remote.filter(match);
   const row = (item: Branch, kind: Kind) => {
@@ -91,9 +110,7 @@ export function Branches({ about, from, onClose, ...work }: Work & { about: "bra
       {error && <Refusal text={error} />}
       <input id="branch-filter" aria-label={t("Filter branches")} placeholder={t("Filter branches")} value={filter} onChange={(e) => setFilter(e.target.value)} />
       <ul className="folders branches">{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
-      <details open={about === "stash" || !!data?.stashes.length || /would be overwritten|commit or stash|unstaged/.test(error)}><summary>{t("Stash: changes put aside{0}", data?.stashes.length ? ` (${data.stashes.length})` : "")}</summary>
-        <form className="row" onSubmit={(e) => { e.preventDefault(); void go("stash", { name: note.trim() }).then(() => setNote("")); }}><input id="stash-note" className="grow" aria-label={t("Description")} placeholder={t("Description")} value={note} onChange={(e) => setNote(e.target.value)} /><button disabled={!!busy || !task.gate.changed}>{t("Stash the changes")}</button></form>
-        <ul className="rows">{data?.stashes.map((item) => <li key={item.ref}><span className="grow">{item.text}<small className="muted"> {moment(item.date)}</small></span><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref })}>{t("Pop")}</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>{t("Delete")}</button></li>)}</ul></details>
+      <details open={!!data?.stashes.length || /would be overwritten|commit or stash|unstaged/.test(error)}><summary>{t("Stash: changes put aside{0}", data?.stashes.length ? ` (${data.stashes.length})` : "")}</summary><Stashes task={task} branches={branches} /></details>
       {asks}
     </Dialog>
   );
@@ -120,7 +137,7 @@ export function BranchColumn({ picked, onPick, onManage, onStash, ...work }: Wor
   const row = (item: Branch, kind: Kind) => {
     const current = kind === "local" && item.name === task.branch, open = (x: number, y: number) => setMenu({ x, y, items: actionsOf(item, kind) });
     return (
-      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); open(event.clientX, event.clientY); }}><button className="name" title={item.name} aria-current={picked === item.name || undefined} onClick={() => onPick(item.name)}>
+      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); if (!busy) open(event.clientX, event.clientY); }}><button className="name" title={item.name} aria-current={picked === item.name || undefined} onClick={() => onPick(item.name)}>
         <Icon name="branch" /><span>{current ? <b>{item.name}</b> : item.name}</span>{current ? <em>{t("current")}</em> : <small>{trackOf(item)}</small>}</button>
         <button className="icon" aria-haspopup="menu" title={t("Actions on {0}", item.name)} aria-label={t("Actions on {0}", item.name)} disabled={!!busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); open(left, bottom); }}><Icon name="dots" /></button></li>);
   };

@@ -34,8 +34,8 @@ with sync_playwright() as pw:
     code.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.insert_text('# mine'); strip.click(); rows.first.wait_for(); branch('main').first.wait_for()
     check('the window takes the page', under.bounding_box()['height']>700 and not code.is_visible(), under.bounding_box())
     names=column.locator('li .name span').all_inner_texts(); check('branches, once each, and the remote ones that are not here', names==['Tutti i branch','main','feature/coupons','origin/release/2.0'], names)
-    for button,opened in (('Nuovo branch…',False),('Stash…',True)):
-        column.get_by_role('button',name=button,exact=True).click(); box=p.locator('dialog'); box.wait_for(); stash=box.locator('details',has_text='Stash').evaluate('(e) => e.open'); check(f'{button} opens on what it names', stash==opened and (opened or box.locator('input').first.is_visible()), (stash,box.inner_text()[:120])); p.keyboard.press('Escape'); box.wait_for(state='detached')
+    for button,heading,field in (('Nuovo branch…','Branch: main','new-branch'),('Stash…','Stash: modifiche messe da parte','stash-note')):
+        column.get_by_role('button',name=button,exact=True).click(); box=p.locator('dialog'); box.wait_for(); seen=(box.locator('h2').inner_text(),box.locator('input').first.get_attribute('id')); check(f'{button} opens on what it names', seen==(heading,field), seen); p.keyboard.press('Escape'); box.wait_for(state='detached')
     check('the current branch is told in words', 'attuale' in branch('main').first.inner_text() and '↑' not in branch('main').first.inner_text(), branch('main').first.inner_text())
     branch('feature/coupons').locator('.name').click(); expect(rows).to_have_count(2); check('a click shows the commits of that branch', 'feat: coupons' in rows.first.inner_text()); check('the branch is chosen in one place only', p.locator('#log-ref').count()==0); check('nothing was switched', g('branch','--show-current')=='main')
     rows.first.click(); files=detail.locator('.folders .name'); expect(files).to_have_count(2); expect(detail).to_contain_text('A coupon lowers the price once.')

@@ -576,7 +576,7 @@ const de: Record<Phrase, string> = {
   "Pull with rebase": "Pull mit Rebase",
   "Pull…": "Pull…",
   "Push": "Push",
-  "Push, branches and merges are made from the project folder": "Push, Branches und Merges gehen vom Projektordner aus",
+  "Push, branches, merges and stashes are made from the project folder": "Push, Branches, Merges und Stashes gehen vom Projektordner aus",
   "Push…": "Push…",
   "Put these lines back as they were": "Diese Zeilen auf den früheren Stand zurücksetzen",
   "Python in the container": "Python im Container",

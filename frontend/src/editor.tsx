@@ -394,7 +394,7 @@ export function Editor(props: Props) {
   useEffect(() => {
     const editor = view.current!;
     editor.dispatch({ effects: parts.current.conflict.reconfigure(doing ? conflictBoxes(JSON.parse(doing)) : []) });
-    if (doing && latest.current.working) toConflict(editor, 0);
+    if (doing && latest.current.working) toConflict(editor, -1);
   }, [doing, props.path]);
   const margin = (event: PageMouseEvent) => {
     if (!(event.target as Element).closest(".cm-gutters")) return;

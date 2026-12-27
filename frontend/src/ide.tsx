@@ -20,7 +20,7 @@ import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
 import { ReadAgain } from "./reread";
 import { readConflicts } from "./conflicts";
-import { Branches, MergeRequest } from "./branches";
+import { Branches, MergeRequest, StashDialog } from "./branches";
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
@@ -462,7 +462,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
     return <>{crumbsOf(path, buffer)}
       {buffer.conflict && <div className="notice bad"><span className="grow">{t("The file changed on disk while you were editing it.")}</span><button onClick={() => run(() => open.resolve(path, false))}>{t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
-      {!buffer.deleted && !readConflicts(buffer.text.split("\n")).length && !/^<{7,} /m.test(buffer.text) && version(previewKind(path) !== "media")}
+      {/* As it was read from the disk: a choice made here takes the marks away before the server knows. */}
+      {!buffer.deleted && !readConflicts(buffer.loaded.text.split("\n")).length && !/^<{7,} /m.test(buffer.loaded.text) && version(previewKind(path) !== "media")}
       {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}</>;
   };
   const previewOf = (path: string) => {
@@ -510,9 +511,9 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       flow("continue", t("Resume"), "F9"), flow("next", t("Step over"), "F8"), flow("step_in", t("Step into"), "F7"), flow("step_out", t("Step out"), "⇧F8"), { label: t("Toggle breakpoint"), off: !text, run: () => { const place = here(); if (place) togglePoint(open.active, place.line); } }, "-",
       { label: t("Run checks"), off: working || task.gate.checks.state === "none", run: () => { setBottom("checks"); void run(() => api(`tasks/${task.id}/checks/run/`, "POST")); } }, { label: t("Edit configurations…"), run: () => setDialog("configs") }] },
     { title: t("Git"), items: [
-      ...(task.in_place ? [] : [{ label: t("Push, branches and merges are made from the project folder"), off: true, note: "git-of-a-copy", run: () => undefined }]),
-      { label: t("Commit…"), keys: "⌘K", run: () => setLeft("commit") }, { label: t("Push…"), keys: "⇧⌘K", off: !task.in_place, run: () => setDialog("branches") }, { label: t("Pull"), off: !task.repository?.upstream || working, run: () => void git("pull", {}, t("Branch updated.")) }, "-",
-      { label: t("Branch…"), off: !task.in_place, run: () => setDialog("branches") }, { label: t("Merge…"), off: !task.in_place, run: () => setDialog("merge") }, { label: t("Stash…"), off: !task.in_place, run: () => setDialog("stash") }, ...(task.gitlab && task.branch !== project.base_branch ? [{ label: t("Open merge request…"), run: () => setDialog("request") }] : []), { label: t("Next conflict"), off: !text || !conflictIn(open.active), run: edit("conflict") }, { label: t("Git window"), run: () => openBottom("git") }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
+      ...(task.in_place ? [] : [{ label: t("Push, branches, merges and stashes are made from the project folder"), off: true, note: "git-of-a-copy", run: () => undefined }]),
+      { label: t("Commit…"), keys: "⌘K", run: () => setLeft("commit") }, ...(task.in_place ? [{ label: t("Push…"), keys: "⇧⌘K", run: () => setDialog("branches") }] : []), { label: t("Pull"), off: !task.repository?.upstream || working, run: () => void git("pull", {}, t("Branch updated.")) }, "-",
+      ...(task.in_place ? [{ label: t("Branch…"), run: () => setDialog("branches") }, { label: t("Merge…"), run: () => setDialog("merge") }, { label: t("Stash…"), run: () => setDialog("stash") }] : []), ...(task.gitlab && task.branch !== project.base_branch ? [{ label: t("Open merge request…"), run: () => setDialog("request") }] : []), { label: t("Next conflict"), off: !text || !conflictIn(open.active), run: edit("conflict") }, { label: t("Git window"), run: () => openBottom("git") }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
     { title: t("Tools"), items: [
       { label: t("manage.py commands…"), keys: "⌥⌘R", run: () => setDialog("manage") }, pane("http", t("HTTP client")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes"))] },
     { title: t("Help"), items: [{ label: t("Keyboard shortcuts"), run: () => setDialog("keys") }] },
@@ -580,7 +581,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {menuAt && <ContextMenu at={menuAt} items={menuAt.items} onClose={closeMenu} />}
       {older && (reviewed ? <ReadAgain task={task} {...olderProps} /> : <LocalHistory taskId={task.id} {...olderProps} />)}
       {dialog === "deleted" && <Deleted taskId={task.id} onClose={() => setDialog(null)} onPick={(path) => { setDialog(null); setOlder(path); }} />}
-      {(dialog === "branches" || dialog === "merge" || dialog === "stash") && task.in_place && <Branches about={dialog} task={task} from={asked} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
+      {dialog === "stash" && task.in_place && <StashDialog task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
+      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches about={dialog} task={task} from={asked} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
       {dialog === "request" && <MergeRequest task={task} onClose={() => setDialog(null)} />}
       {dialog === "quick" && <QuickOpen files={files} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
       {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}

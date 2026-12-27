@@ -575,7 +575,7 @@ const it = {
   "Pull with rebase": "Pull con rebase",
   "Pull…": "Pull…",
   "Push": "Push",
-  "Push, branches and merges are made from the project folder": "Push, branch e merge si fanno dalla cartella del progetto",
+  "Push, branches, merges and stashes are made from the project folder": "Push, branch, merge e stash si fanno dalla cartella del progetto",
   "Push…": "Push…",
   "Put these lines back as they were": "Riporta queste righe a com'erano",
   "Python in the container": "Python nel container",
