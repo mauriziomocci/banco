@@ -13,6 +13,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
+from workbench.services import backlog
 from workbench.services.git import exclude_locally
 
 KIT = Path(__file__).resolve().parent.parent / "speckit"
@@ -30,8 +31,6 @@ STEPS: dict[str, tuple[str, str]] = {
     "converge": ("tasks.md", "optional"),
 }
 FRONT_MATTER = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
-DONE = re.compile(r"^\s*[-*] \[[xX]\]", re.MULTILINE)
-ITEM = re.compile(r"^\s*[-*] \[[ xX]\]", re.MULTILINE)
 
 
 def feature_folder(root: Path) -> Path | None:
@@ -58,14 +57,15 @@ def view(task: Task) -> dict[str, Any]:
         ]
     names = {Path(path).name for path in documents if Path(path).parent == Path(_name(root))}
     tasks = (folder / "tasks.md").read_text(errors="replace") if "tasks.md" in names else ""
+    items = [item for group in backlog.read(tasks) for item in group.items]
     return {
         "own": own(root),
         "feature": _name(root),
         "features": features(root),
         "constitution": CONSTITUTION if (root / CONSTITUTION).is_file() else "",
         "documents": documents,
-        "done": len(DONE.findall(tasks)),
-        "total": len(ITEM.findall(tasks)),
+        "done": sum(item.done for item in items),
+        "total": len(items),
         "steps": [
             {"name": name, "ready": not needs or needs in names, "input": text}
             for name, (needs, text) in STEPS.items()
