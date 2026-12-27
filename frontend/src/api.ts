@@ -13,6 +13,16 @@ export type Project = {
   interpreter: string; interpreter_python: string;
   debug_attach: string; debug_remote_root: string;
 };
+export type WorkState = "backlog" | "todo" | "doing" | "blocked" | "review" | "done";
+/** A card. The column of one that has a line in tasks.md is null: it is in the line. */
+export type WorkItem = {
+  id: number; epic: string; number: string; title: string; description: string; state: WorkState | null; task: number | null; attached: boolean;
+};
+export type EpicLine = { line: number; number: string; title: string; details: string; state: WorkState; done: boolean; proven: boolean; waits: string[]; card: number | null };
+/** An epic in one copy. Its column is null once the board shows its items. */
+export type Epic = {
+  path: string; title: string; task: number | null; copy: string; busy: boolean; error: string; state: WorkState | null; groups: { items: EpicLine[] }[];
+};
 export type AgentSpec = { name: string; description: string; source: "banco" | "user" | "project" };
 export type TaskItem = { id: number; project: number; title: string; state: string; in_place: boolean; lead: number | null; parent: number | null; archived: boolean };
 /** The connection every Banco starts with, under the name of its first version too: nobody typed it. */

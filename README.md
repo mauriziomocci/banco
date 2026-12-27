@@ -91,6 +91,10 @@ The **Spec Kit** window (Cmd/Ctrl + 4) leads one step at a time: specify, clarif
 
 ![The steps of Spec Kit](docs/speckit.png)
 
+### Backlog
+
+The **Backlog** window (Cmd/Ctrl + 7, or **Backlog** in the first page of a project) shows the work of the project in six columns: backlog, to do, in progress, blocked, to review, done. An epic of Spec Kit, that is a folder of `specs/`, is one card until its items are at work; then each item has its own. An item says its number, what it waits for, and whether it has a proof. When an epic was changed in a task and in the project folder too, each card says in which copy it is. For now the window is only to read: items cannot be written or moved from here.
+
 ### Evidence
 
 The **Evidence** window collects commands, requests, screenshots and debugger stops. Banco ties each one to a version of the code: before the change, current, or outdated. The agents' browser reaches only `localhost` and needs Chrome, Chromium, Edge or Brave.
@@ -108,6 +112,7 @@ Files are on the left: double click to open, right click to create, rename or de
 | Shift + F10, Shift + F9 | Run, debug |
 | F8, F7, Shift + F8, F9 | Step over, step into, step out, resume |
 | Cmd/Ctrl + K | Commit |
+| Cmd/Ctrl + 7 | Backlog |
 | Cmd/Ctrl + 9 | Git history |
 | Cmd/Ctrl + W | Close the file (in the app) |
 | Alt + F12 | Terminal |
@@ -116,7 +121,7 @@ Files are on the left: double click to open, right click to create, rename or de
 
 Banco shows the shortcuts as your keyboard has them. In the terminal, outside the Mac, Ctrl with a letter belongs to the shell: Ctrl + K cuts the line there.
 
-The strip on the left has the windows used most; the three dots at its bottom open the others: endpoints, database, Docker, Kubernetes, evidence. A file changed since the last commit has the letter of git next to its name: M, A or R.
+The strip on the left has the windows used most; the three dots at its bottom open the others: endpoints, backlog, database, Docker, Kubernetes, evidence. A file changed since the last commit has the letter of git next to its name: M, A or R.
 
 Everything is also in the menus at the top, with its shortcut. **Help** lists them.
 
