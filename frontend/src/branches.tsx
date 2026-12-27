@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Repository, type Task, api, useResource } from "./api";
+import { Stashed } from "./changes";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { ContextMenu } from "./menubar";
@@ -147,9 +148,10 @@ export function Refusal({ text }: { text: string }) {
 /** What was put aside, and what can be. */
 function Stashes({ task, branches: { data, busy, go, setForce } }: { task: Task; branches: Found }) {
   const [note, setNote] = useState("");
+  const [open, setOpen] = useState("");
   return <>
     <form className="row" onSubmit={(e) => { e.preventDefault(); void go("stash", { name: note.trim() }).then(() => setNote("")); }}><input id="stash-note" className="grow" aria-label={t("Description")} placeholder={t("Description")} value={note} onChange={(e) => setNote(e.target.value)} /><button disabled={!!busy || !task.gate.changed}>{t("Stash the changes")}</button></form>
-    <ul className="rows">{data?.stashes.map((item) => <li key={item.ref}><span className="grow">{item.text}<small className="muted"> {moment(item.date)}</small></span><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref })}>{t("Pop")}</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>{t("Delete")}</button></li>)}</ul></>;
+    <ul className="rows">{data?.stashes.map((item) => { const key = `${item.ref} ${item.date}`; return <li key={key}><button className="link grow" aria-expanded={open === key} onClick={() => setOpen(open === key ? "" : key)}>{item.text}<small className="muted"> {moment(item.date)}</small></button><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref })}>{t("Pop")}</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>{t("Delete")}</button>{open === key && <Stashed task={task} name={item.ref} />}</li>; })}</ul></>;
 }
 
 /** The stash alone, for whoever asks for it by name. */

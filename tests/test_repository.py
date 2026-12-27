@@ -671,6 +671,23 @@ def test_a_commit_is_found_by_its_hash(api, repo, folder) -> None:
     assert find(text=made, skip=100) == []
 
 
+def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, call) -> None:
+    """The new files are in a commit of their own: the window finds it by its name."""
+    add(repo, "old.txt", "one\n", "untracked: not that one")
+    (repo / "old.txt").write_text("two\n")
+    (repo / "new.txt").write_text("new\n")
+    call("stash", name="half done")
+    log = f"/api/tasks/{folder.pk}/log/"
+    first = api.get(log, {"ref": "stash@{0}"}).json()[0]
+    (added,) = api.get(log, {"ref": "stash@{0}", "text": "untracked files on "}).json()
+    paths = [
+        [file["path"] for file in api.get(f"{log}{row['sha']}/").json()["files"]]
+        for row in (first, added)
+    ]
+    assert paths == [["old.txt"], ["new.txt"]]
+    assert not (repo / "new.txt").exists()
+
+
 def test_a_word_that_is_no_hash_is_searched_in_the_messages(api, repo, folder) -> None:
     add(repo, "a.txt", "one", "feat: added c0ffee1 to the menu")
     made = sh(repo, "rev-parse", "HEAD")

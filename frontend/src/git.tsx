@@ -2,11 +2,13 @@ import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { type DiffFile, type LogRow, type Task, api } from "./api";
 import { type Operation, oursOf } from "./boxes";
+import { DiffText } from "./changes";
 import { FileIcon, Icon } from "./icons";
 import { type Action, BranchColumn, BranchPick, type Found, type Menu, Refusal, arrows, useShown, useTurn } from "./branches";
 import { ContextMenu } from "./menubar";
 import { Confirm, Letter, moment, useNarrow, useStored } from "./ui";
 
+export { DiffText };
 export type GitAction = (action: string, values?: object, done?: string) => Promise<boolean>;
 const OPERATIONS: Record<string, string> = { merge: t("Merge"), rebase: t("Rebase"), "cherry-pick": t("Cherry-pick"), revert: t("Revert") };
 
@@ -39,11 +41,6 @@ export function OneVersion({ doing, path, text, onAct, onDelete }: { doing: Oper
   return <div className="notice waits"><span className="grow">{text ? t("git left only one of the two versions of this file: choose which one to keep.") : t("The conflict of this file cannot be resolved here: choose one version.")}{" "}
     {t("To take the version of the other branch, if it has one, run in the terminal:")} <code>{`git checkout --theirs -- ${quoted} && git add -- ${quoted}`}</code></span>
     <button onClick={() => void onAct("rollback", { paths: [path] }, t("Version chosen."))}>{t("Use the version of {0}", oursOf(doing))}</button><button onClick={onDelete}>{t("Delete the file")}</button></div>;
-}
-
-export function DiffText({ file }: { file: DiffFile }) {
-  if (file.binary) return <p className="muted">{t("Binary file")}</p>;
-  return <pre className="history-diff">{file.lines.map((line, index) => <span key={index} className={line.kind}>{line.kind === "hunk" ? `⋯ ${line.text}` : `${{ add: "+", del: "-", ctx: " " }[line.kind]}${line.text}`}{"\n"}</span>)}{file.truncated && "…"}</pre>;
 }
 
 type HistoryProps = {
