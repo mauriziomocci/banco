@@ -71,7 +71,7 @@ function Grid({ result, view, onOrder, onEdit }: { result: Result; view: View | 
 
 const BLANK = { connection: "", name: "", engine: "postgres", host: "localhost", port: 5432, user: "", password: "", database: "" };
 
-export function DatabaseWindow({ taskId, dark, onAsk }: { taskId: number; dark: boolean; onAsk: (text: string) => void }) {
+export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: number; dark: boolean; onAsk: (text: string) => void; onMigrate: () => void }) {
   const { busy, run } = useAction();
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [problem, setProblem] = useState("");
@@ -147,7 +147,8 @@ export function DatabaseWindow({ taskId, dark, onAsk }: { taskId: number; dark: 
           <div key={item.name} className="db-table"><details><summary onDoubleClick={() => show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 })}><span className={item.kind === "view" ? "muted" : ""}>{item.name}</span>{item.rows > 0 && <small>{item.rows.toLocaleString(language)}</small>}</summary>
             <ul>{item.columns.map((column) => <li key={column.name} title={column.fk ? t("Reference to {0}", column.fk) : undefined}>{column.pk ? <b>{column.name}</b> : column.name} <small>{column.type}{column.null ? "" : t(" not null")}{column.fk && ` → ${column.fk.split(".").slice(1).join(".")}`}</small></li>)}{item.indexes.map((index) => <li key={index.name} title={index.text}><small>{t("index {0}", index.name)}</small></li>)}</ul></details>
             <button className="link" onClick={() => { show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 }); }}>{t("Data")}</button></div>))}</div>)}
-          {key && !busy && !shown.length && <p className="empty">{t("No tables")}</p>}</div>
+          {key && !busy && !shown.length && (filter ? <p className="empty">{t("No tables with “{0}”", filter)}</p>
+            : <div className="empty stack"><p>{t("{0} has no tables yet.", active?.name ?? "")}</p>{active?.origin === "django" && <button onClick={onMigrate}>{t("Run the migrations…")}</button>}<button onClick={() => setForm(BLANK)}>{t("Add connection")}</button></div>)}</div>
         <div className="row"><button disabled={!shown.length} onClick={draw}>{t("Diagram")}</button><button disabled={!shown.length} title={t("Prepare a request with the schema, without data")} onClick={() => onAsk(describe())}>{t("To agent")}</button></div>
       </div>
       <div className="db-main">

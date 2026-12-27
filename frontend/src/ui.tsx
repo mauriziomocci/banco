@@ -1,6 +1,6 @@
 import { type Language, LANGUAGES, choose, language, t } from "./i18n";
 import { Icon } from "./icons";
-import { useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 export const Notice = createContext<(text: string, bad?: boolean) => void>(() => {});
 
@@ -23,6 +23,19 @@ export function useAction() {
     }
   };
   return { busy, run };
+}
+
+/** Is the page narrower than this? Under 900 pixels, as in the style sheet, one window at a time is open. */
+export function useNarrow(width = 900) {
+  const query = useMemo(() => matchMedia(`(max-width: ${width}px)`), [width]);
+  return useSyncExternalStore((changed) => { query.addEventListener("change", changed); return () => query.removeEventListener("change", changed); }, () => query.matches);
+}
+
+const STATES: Record<string, string> = { added: t("New file"), modified: t("Changed"), renamed: t("Renamed"), deleted: t("Deleted") };
+/** What happened to a file, for who does not tell its colour. */
+export function Letter({ status, since }: { status: string; /** What it is compared with, when it is not the commit in sight. */ since?: Record<string, string> }) {
+  const words = since?.[status] ?? STATES[status];
+  return words ? <><span className="letter" aria-hidden="true" title={words}>{status[0].toUpperCase()}</span><span className="said">{words}</span></> : null;
 }
 
 /** Bare on the page to sign in: who does not read English knows the name of the language, not the word "Language". */

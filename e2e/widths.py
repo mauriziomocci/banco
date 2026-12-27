@@ -1,0 +1,54 @@
+"""Every window and the most used dialogs at every width, and at 200%: no text cut in the middle, no command out of the screen, and what is chosen stands out."""
+import os, pathlib, re, shutil, subprocess, sys
+from playwright.sync_api import sync_playwright, expect
+from measure import CUT, FAINT
+SAMPLE=pathlib.Path('/tmp/banco-e2e/ticketing-api-with-a-long-name'); shutil.copytree('/tmp/banco-e2e/ticketing-api',SAMPLE,symlinks=True); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); failed=[]
+SIZES=((1440,900),(1280,800),(1024,768),(901,768),(768,1024),(720,450),(375,800),(320,800))
+def check(name, ok, seen=''):
+    print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
+    if not ok: failed.append(name)
+subprocess.run(['git','switch','-qc','feature/a-branch-with-quite-a-long-name-to-read'],cwd=SAMPLE,check=True); (SAMPLE/'manage.py').write_text((SAMPLE/'manage.py').read_text()+'# changed\n')
+with sync_playwright() as pw:
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
+    p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','widths'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(SAMPLE)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.talk .start').wait_for()
+    def menu(title, item): p.locator('.menubar [data-menu]',has_text=title).first.click(); p.locator('.menubar .menu button').filter(has=p.locator(f'text="{item}"')).first.click()
+    def measure(name, sizes=SIZES):
+        cut,faint={},{}
+        for width,height in sizes:
+            p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(120)
+            if found:=p.evaluate(CUT): cut[f'{width}x{height}']=found[:6]; p.screenshot(path=OUT/f'widths-{name}-{width}.png'.replace(' ','-'))
+            if width in (1440,375) and (weak:=p.evaluate(FAINT)): faint[width]=weak[:6]
+        p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(120)
+        check(f'{name}: nothing is cut', not cut, cut or ''); check(f'{name}: what is chosen stands out', not faint, faint or '')
+    # Below 900 pixels one window at a time is open: each measure starts with all of them closed.
+    def show(name): p.keyboard.press('ControlOrMeta+Shift+F12'); p.wait_for_timeout(150); menu('Vista',name); p.wait_for_timeout(500)
+    measure('conversation'); show('Progetto'); p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.cm-content').wait_for(); measure('project')
+    p.keyboard.press('ControlOrMeta+Shift+F12'); p.locator('.crumbs >> text=Autori').click(); p.locator('.crumbs >> text=Differenze').click(); p.wait_for_timeout(300); measure('editor')
+    for name in ('Commit','Task','Endpoint','Conversazione','Terminale','Git','Debug','Verifiche','Prove','Database','Docker','Kubernetes'):
+        show(name)
+        if name=='Git': p.locator('.log-rows button').first.click(); p.locator('.log-detail h3').wait_for()
+        measure(name)
+    p.keyboard.press('ControlOrMeta+Shift+F12')
+    for title,item in (('Naviga','Vai al file…'),('Git','Branch…'),('Esegui','Modifica configurazioni…'),('Aiuto','Scorciatoie da tastiera')):
+        menu(title,item); p.locator('dialog').wait_for(); p.wait_for_timeout(400)
+        if item=='Vai al file…': p.fill('#quick','man'); p.wait_for_timeout(200)
+        measure(item.rstrip('…')); p.keyboard.press('Escape'); expect(p.locator('dialog')).to_have_count(0)
+    # Where the bar of the menus has no room, one button opens the same menus.
+    every=p.locator('.menubar > div > [data-menu]').all_inner_texts(); bar=p.locator('.menubar')
+    for width,height in ((720,450),(375,800),(320,800)):
+        p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(150); one=bar.get_by_role('button',name='Menu',exact=True)
+        rows,state=p.evaluate("[document.querySelector('.top').getBoundingClientRect().height, document.querySelectorAll('.status button')[1].getBoundingClientRect().right]"); check(f'{width}: what is above the code takes two rows at most, and the state of the checks is read', rows<=90 and state<=width, (rows,state)); p.screenshot(path=OUT/f'widths-top-{width}.png')
+        if width>700: check(f'{width}: the menus are there', bar.locator('[data-menu="0"]').first.is_visible()); continue
+        check(f'{width}: the menus have a button', one.is_visible())
+        if not one.is_visible(): continue
+        one.click(); entries=bar.get_by_role('menuitem'); check(f'{width}: the same menus', entries.all_inner_texts()==every, entries.all_inner_texts()); entries.filter(has_text='Aiuto').click(); keys=bar.get_by_role('menuitem',name='Scorciatoie da tastiera'); check(f'{width}: with what is inside', keys.is_visible()); p.screenshot(path=OUT/f'widths-menu-{width}.png')
+        bar.get_by_role('menuitem').first.click(); check(f'{width}: and one goes back', entries.all_inner_texts()==every); p.keyboard.press('Escape'); check(f'{width}: Esc goes back to the button', entries.count()==0 and one.evaluate('e => e === document.activeElement'))
+        p.keyboard.press('ArrowDown'); p.keyboard.press('ArrowDown'); p.keyboard.press('Enter'); check(f'{width}: from the keyboard', entries.first.inner_text()=='‹ Modifica', entries.first.inner_text()); p.keyboard.press('Escape')
+        one.click(); entries.filter(has_text='Aiuto').click(); keys.click(); expect(p.locator('dialog')).to_have_count(1); p.keyboard.press('Escape')
+    p.set_viewport_size({'width':1440,'height':900}); p.click('.gear summary'); mine=p.locator('.gear .menu button').all_inner_texts(); others=[]
+    p.keyboard.press('Escape'); p.mouse.click(700,880)
+    for index in range(len(every)): bar.locator(f'[data-menu="{index}"]').first.click(); others+=[x.split('\n')[0].strip('✓ ') for x in bar.locator('.menu button').all_inner_texts()]; p.keyboard.press('Escape')
+    twice=[x for x in mine if x.split('\n')[0].strip() in others and not re.search('Tema|Impostazioni|Esci',x)]; check('the gear does not repeat the menus', not twice, twice); check('one thing has one name', not [x for x in mine+others if 'Vista chiara' in x or 'Vista scura' in x or x=='Impostazioni progetto' or 'Aggiorna dal remoto' in x or x=='Cronologia'], mine)
+    b.close()
+print('failed:',failed); sys.exit(1 if failed else 0)

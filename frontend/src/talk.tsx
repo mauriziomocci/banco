@@ -9,7 +9,8 @@ import { Agents, Conversation } from "./review";
 import { type Right, TITLES } from "./strip";
 import { Window, useAction } from "./ui";
 
-export const MODES: Record<string, string> = { acceptEdits: t("Asks before commands"), default: t("Always asks"), plan: t("Prepares only the plan") };
+export const MODES: Record<string, string> = { acceptEdits: t("Edits the files"), default: t("Always asks"), plan: t("Prepares only the plan") };
+export const MODE_NOTES: Record<string, string> = { acceptEdits: t("Edits the files without asking, and asks before commands"), default: t("Asks before changes and commands"), plan: t("Reads and prepares a plan, and changes nothing") };
 
 const ACTIONS: [string, string][] = [
   [t("Explain this"), t("Explain to me how {file} works: purpose, flow and delicate points. Do not change anything.")],
@@ -61,7 +62,7 @@ export function Talk(props: Props) {
       <Conversation task={task} text={draft} setText={setDraft} aside={<Aside task={task} onShow={onShow} />} quick={
         <select id="quick-actions" aria-label={t("Quick actions")} title={t("Quick actions")} value="" onChange={(e) => onAsk(e.target.value.replaceAll("{file}", file || t("the project")))}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} controls={<>
         <ModelMenu key={task.provider} task={task} providers={providers} busy={busy || task.status === "working" || task.status === "queued"} onSave={update} onConnections={onConnections} />
-        <select id="task-mode" aria-label={t("Permissions")} title={t("Permissions")} value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></>} />
+        <select id="task-mode" aria-label={t("Permissions")} title={MODE_NOTES[task.permission_mode]} value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></>} />
       {at && <ContextMenu at={at} onClose={() => setAt(null)} items={others} />}
     </div></Window>
   );

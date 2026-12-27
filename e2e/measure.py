@@ -1,0 +1,50 @@
+"""What a person sees and axe does not say: a text cut in the middle, a command out of the screen, a choice that does not stand out."""
+
+# A text may be cut only where it says so, with an ellipsis, or where its box scrolls.
+CUT = """() => {
+  const out = [], pen = document.createElement('canvas').getContext('2d');
+  const shown = (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !e.closest('.cm-editor, .xterm, .said, option, svg');
+  const modal = document.querySelector('dialog[open]');
+  for (const e of (modal ?? document).querySelectorAll('*')) {
+    if (!shown(e)) continue;
+    const style = getComputedStyle(e);
+    if (e.matches('select')) {
+      pen.font = style.font;
+      const room = e.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), text = e.selectedOptions[0]?.text ?? '';
+      if (pen.measureText(text).width > room + 1 && (style.textOverflow !== 'ellipsis' || room < 60)) out.push(`${text} (${Math.round(room)} px)`);
+      continue;
+    }
+    const texts = [...e.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
+    if (!texts.length && !e.matches('button, a, input, textarea')) continue;
+    const range = document.createRange();
+    const r = texts.length ? (range.setStartBefore(texts[0]), range.setEndAfter(texts.at(-1)), range.getBoundingClientRect()) : e.getBoundingClientRect();
+    if (!r.width) continue;
+    const name = (texts.map((n) => n.data).join(' ').trim() || e.getAttribute('aria-label') || e.id || e.className).slice(0, 40);
+    let free = { x: false, y: false };
+    for (let p = e; p; p = p.parentElement) {
+      const s = getComputedStyle(p), b = p.getBoundingClientRect(), root = p === document.documentElement;
+      const box = root ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+      const x = root || s.overflowX !== 'visible', y = root || s.overflowY !== 'visible';
+      if (x && !free.x && s.textOverflow === 'ellipsis' && r.right > box.right + 1 && box.right - r.left > 40) break;
+      if (/auto|scroll/.test(s.overflowX) && p.scrollWidth > p.clientWidth + 1) free.x = true;
+      if (/auto|scroll/.test(s.overflowY) && p.scrollHeight > p.clientHeight + 1) free.y = true;
+      if ((x && !free.x && (r.right > box.right + 1 || r.left < box.left - 1)) || (y && !free.y && (r.bottom > box.bottom + 2 || r.top < box.top - 2))) { out.push(`${name} [${p.className || p.tagName}]`); break; }
+      if (s.position === 'fixed') break;
+    }
+  }
+  return [...new Set(out)];
+}"""
+
+# What is chosen or pressed has a mark of its own, that is read against its own ground: 3 to 1.
+FAINT = """() => {
+  const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const px = (...all) => { pen.clearRect(0, 0, 1, 1); for (const x of all) { pen.fillStyle = x; pen.fillRect(0, 0, 1, 1); } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const light = (v) => { const [r, g, b] = v.map((x) => { x /= 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  return [...document.querySelectorAll('[aria-current], [aria-pressed="true"], [aria-selected="true"]')].filter((e) => e.checkVisibility() && !e.closest('.cm-editor, .path')).flatMap((control) => {
+    const e = control.closest('.tab, .shell-tabs > div') ?? control; // The line of a tab goes from its name to its cross.
+    const grounds = []; for (let n = e; n; n = n.parentElement) grounds.unshift(getComputedStyle(n).backgroundColor);
+    const s = getComputedStyle(e), ground = light(px(...grounds)), marks = [s.boxShadow.match(/^(rgb[^)]*\\)|color[^)]*\\)|oklch[^)]*\\))/)?.[1], ...['Top', 'Left', 'Bottom'].filter((side) => parseFloat(s[`border${side}Width`])).map((side) => s[`border${side}Color`])].filter(Boolean);
+    const best = Math.max(0, ...marks.map((m) => { const l = light(px(...grounds, m)); return (Math.max(l, ground) + .05) / (Math.min(l, ground) + .05); }));
+    return best >= 3 ? [] : [`${(e.getAttribute('aria-label') || e.textContent).trim().slice(0, 30)} ${best.toFixed(2)}`];
+  });
+}"""

@@ -1,11 +1,11 @@
 import { t } from "./i18n";
 import "@fontsource-variable/jetbrains-mono";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Icon } from "./icons";
 import { type Commands, Ide } from "./ide";
-import { MODES } from "./talk";
+import { MODES, MODE_NOTES } from "./talk";
 import { TaskTree } from "./tree";
 import { submitKey } from "./review";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
@@ -135,7 +135,7 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
           <Field label={t("Who does the work")}><select id="provider" value={provider} onChange={(e) => { setProvider(Number(e.target.value)); setModel(""); }}>{providers.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}</select></Field>
           <Field label={t("Model")}><ModelInput id="model" provider={chosen} value={model} onChange={setModel} /></Field>
         </div>
-        <Field label={t("Permissions")}><select id="mode" value={mode} onChange={(e) => setMode(e.target.value)}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
+        <Field label={t("Permissions")}><select id="mode" value={mode} onChange={(e) => setMode(e.target.value)}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><small>{MODE_NOTES[mode]}</small></Field>
         <label className="check"><input id="planning" type="checkbox" checked={planning} onChange={(e) => setPlanning(e.target.checked)} /> {t("Plan first: you read it, edit it, and only then is the code touched")}</label>
         <details><summary>{t("Team of subagents{0}", team.length > 0 && `: ${team.join(", ")}`)}</summary>
           <div className="team">{agents.map((agent) => <label key={agent.name}><input type="checkbox" checked={team.includes(agent.name)} onChange={(e) => setTeam(e.target.checked ? [...team, agent.name] : team.filter((n) => n !== agent.name))} /><span><b>{agent.name}</b><small>{agent.description}</small></span></label>)}</div></details>
@@ -209,13 +209,13 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const tree = <TaskTree held={held} projects={list} tasks={tasks.data ?? []} current={selected?.id ?? null} onPick={pick} onNew={startTask} />;
 
   const picker = (
-    <select id="project" aria-label={t("Project")} value={project?.id ?? ""} onChange={(e) => e.target.value === "add" ? setDialog("project") : choose(Number(e.target.value))}>
+    <select id="project" aria-label={t("Project")} title={project?.name} value={project?.id ?? ""} onChange={(e) => e.target.value === "add" ? setDialog("project") : choose(Number(e.target.value))}>
       {!list.length && <option value="">{t("No project")}</option>}{list.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}<option value="add">{t("Add project…")}</option></select>);
-  const menu = (extra: ReactNode) => (
+  const menu = (
     <details className="related gear"><summary className="icon" title={t("Menu")} aria-label={t("Menu")}><Icon name="gear" /></summary><div className="menu" onClick={(e) => (e.currentTarget.parentElement as HTMLDetailsElement).removeAttribute("open")}>
-      {extra}{project && <button onClick={() => setDialog("settings")}>{t("Project settings")}</button>}<button onClick={() => setDialog("providers")}>{t("Model connections")}</button>
+      {project && <button onClick={() => setDialog("settings")}>{t("Project settings…")}</button>}<button onClick={() => setDialog("providers")}>{t("Model connections")}</button>
       {"Notification" in window && Notification.permission === "default" && <button onClick={() => void Notification.requestPermission()}>{t("Turn on notifications")}</button>}
-      <button onClick={toggle}>{dark ? t("Light mode") : t("Dark mode")}</button><button onClick={onLogout}>{t("Sign out")}</button>
+      <button onClick={toggle}>{dark ? t("Light theme") : t("Dark theme")}</button><button onClick={onLogout}>{t("Sign out")}</button>
       <span onClick={(e) => e.stopPropagation()}><LanguageField /></span></div></details>);
   const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), models: () => setDialog("providers"), theme: toggle, logout: onLogout };
   const banner = notice.text ? <div ref={shown} className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label={t("Close notice")} onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
@@ -225,7 +225,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       {selected && project && providers.data
         ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine} tree={tree} waiting={waiting}
           onPick={pick} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
-        : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu(null)}</header>{banner}
+        : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu}</header>{banner}
           <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
             ? <><h1>{t("Choose your first repository")}</h1><p>{t("It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.")}</p><button className="primary" onClick={() => setDialog("project")}>{t("Add project")}</button></>
             : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><p><button onClick={() => startTask()}>{t("New task")}</button></p>{tree}</>}</main></div>}

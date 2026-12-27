@@ -18,6 +18,7 @@ import { type ShellCommand, Terminals } from "./terminal";
 import { type Place, RefactorDialog, type Refactoring, SHORTCUTS, type Usages, UsageList, refactorTitle, refactorings } from "./refactor";
 import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
+import { ReadAgain } from "./reread";
 import { readConflicts } from "./conflicts";
 import { Branches, MergeRequest } from "./branches";
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
@@ -156,7 +157,7 @@ export type Commands = Record<"project" | "settings" | "models" | "theme" | "log
 type Props = {
   general: Commands;
   id: number; project: Project; projects: ReactNode; providers: Provider[]; agents: AgentSpec[]; system: System | null; dark: boolean; online: boolean; tasks: TaskItem[]; tree: ReactNode; waiting: number;
-  onPick: (id: number | null) => void; onNew: () => void; onProject: () => void; onProjectChange: () => void; menu: (extra: ReactNode) => ReactNode; notice: ReactNode;
+  onPick: (id: number | null) => void; onNew: () => void; onProject: () => void; onProjectChange: () => void; menu: ReactNode; notice: ReactNode;
 };
 
 export function Ide(props: Props) {
@@ -216,6 +217,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [message, setMessage] = useStored(`banco-message-${task.id}`, "");
   const [request, setRequest] = useState(EMPTY_REQUEST);
   const [dialog, setDialog] = useState<"deleted" | "branches" | "merge" | "request" | "quick" | "manage" | "delete" | "configs" | "keys" | null>(null);
+  // What another window proposes to a dialog: the branch a new one starts from, the command to run.
+  const [asked, setAsked] = useState<string | null>(null);
   const [fileDialog, setFileDialog] = useState<{ action: FileAction; path: string; to: string } | null>(null);
   const handles = useRef(new Map<string, EditorHandle>());
   const working = task.status === "working" || task.status === "queued";
@@ -506,8 +509,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       flow("continue", t("Resume"), "F9"), flow("next", t("Step over"), "F8"), flow("step_in", t("Step into"), "F7"), flow("step_out", t("Step out"), "⇧F8"), { label: t("Toggle breakpoint"), off: !text, run: () => { const place = here(); if (place) togglePoint(open.active, place.line); } }, "-",
       { label: t("Run checks"), off: working || task.gate.checks.state === "none", run: () => { setBottom("checks"); void run(() => api(`tasks/${task.id}/checks/run/`, "POST")); } }, { label: t("Edit configurations…"), run: () => setDialog("configs") }] },
     { title: t("Git"), items: [
-      { label: t("Commit…"), keys: "⌘K", run: () => setLeft("commit") }, { label: t("Push…"), keys: "⇧⌘K", off: !task.in_place, run: () => setDialog("branches") }, { label: t("Update from remote"), off: !task.repository?.upstream || working, run: () => void git("pull", {}, t("Branch updated.")) }, "-",
-      { label: t("Branch…"), off: !task.in_place, run: () => setDialog("branches") }, { label: t("Merge…"), off: !task.in_place, run: () => setDialog("merge") }, ...(task.gitlab && task.branch !== project.base_branch ? [{ label: t("Open merge request…"), run: () => setDialog("request") }] : []), { label: t("Next conflict"), off: !text || !conflictIn(open.active), run: edit("conflict") }, { label: t("History"), keys: "⌘9", run: () => openBottom("git") }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
+      { label: t("Commit…"), keys: "⌘K", run: () => setLeft("commit") }, { label: t("Push…"), keys: "⇧⌘K", off: !task.in_place, run: () => setDialog("branches") }, { label: t("Pull"), off: !task.repository?.upstream || working, run: () => void git("pull", {}, t("Branch updated.")) }, "-",
+      { label: t("Branch…"), off: !task.in_place, run: () => setDialog("branches") }, { label: t("Merge…"), off: !task.in_place, run: () => setDialog("merge") }, ...(task.gitlab && task.branch !== project.base_branch ? [{ label: t("Open merge request…"), run: () => setDialog("request") }] : []), { label: t("Next conflict"), off: !text || !conflictIn(open.active), run: edit("conflict") }, { label: t("Git window"), run: () => openBottom("git") }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
     { title: t("Tools"), items: [
       { label: t("manage.py commands…"), keys: "⌥⌘R", run: () => setDialog("manage") }, pane("http", t("HTTP client")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes"))] },
     { title: t("Help"), items: [{ label: t("Keyboard shortcuts"), run: () => setDialog("keys") }] },
@@ -515,6 +518,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const commands = menus.flatMap((menu) => menu.items.flatMap((item) => item === "-" || !item.keys ? [] : [{ menu: menu.title, ...item }]));
 
   const hints = <div className="hints"><p>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></p><p>{t("Find in files")} <kbd>{keys("⇧⌘F")}</kbd></p><p>{t("Commit")} <kbd>{keys("⌘K")}</kbd></p><p>{TITLES.agent} <kbd>{keys("⌘3")}</kbd></p><p>{t("Terminal")} <kbd>{keys("⌥F12")}</kbd></p><p className="muted">{t("Double-click a file to open it")}</p></div>;
+  const olderProps = { path: older, locked: working, onClose: () => { setOlder(""); setReviewed(false); }, onRestored: async () => { await onRefresh(); await listing.reload(); } };
   return (
     <div className="ide">
       <div className="top"><MenuBar menus={menus} /><header className="bar">
@@ -523,9 +527,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         {working && beside.right !== "agent" && <span className="pulse">{task.approvals.length ? t("The agent is waiting for you") : t("Agent working")}</span>}
         <RunControls project={project} config={config} busy={busy} debugging={debugging} onPick={setPicked} onEdit={() => setDialog("configs")} onStart={() => start()} onDebug={() => act("launch")} onStop={() => act("stop")} />
         <button className="icon" title={t("Conversation ({0})", keys("⌘3"))} aria-label={task.approvals.length ? `${TITLES.agent}, ${task.approvals.length}` : TITLES.agent} aria-pressed={!!beside.right} onClick={() => setRight(beside.right ? null : "agent")}><Icon name="panel" />{task.approvals.length > 0 && <span className="badge">{task.approvals.length}</span>}</button>
-        {menu(<>
-          <button onClick={() => setDialog("quick")}>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></button><button onClick={() => setDialog("manage")}>{t("manage.py commands")} <kbd>{keys("⌥⌘R")}</kbd></button><button onClick={() => setBottom("http")}>{t("HTTP client")}</button><button onClick={() => setDialog("deleted")}>{t("Recently deleted files")}</button>
-          {system?.ide && <button onClick={() => run(() => api(`tasks/${task.id}/open-ide/`, "POST"))}>{t("Open in external IDE")}</button>}<button onClick={() => setDialog("delete")}>{task.in_place ? t("Delete the conversation…") : t("Delete task")}</button></>)}
+        {menu}
       </header></div>
       {notice}
       {task.in_place && <Unfinished key={task.id} task={task} asking={providers.length > 0} onOpen={(path) => go(path)} onReview={(path) => { setReviewed(true); setOlder(path); }} onAct={git} onAsk={askFor} />}
@@ -555,9 +557,9 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
           {bottom && <>{!tall && <Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} onReset={() => setSize({ ...size, bottom: SIZES.bottom })} />}<div className={`under ${tall ? "tall" : ""}`} style={{ height: tall ? undefined : size.bottom }}><Window title={TITLES[bottom]} onHide={() => openBottom(null)}
             extra={bottom === "git" && <button className="icon expand" title={tall ? t("Move back below") : t("Expand")} aria-label={t("Expand the window of git")} aria-pressed={tall} onClick={() => setLarge(!tall)}><Icon name="expand" /></button>}>
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
-            {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} />}
+            {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}
-            {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} tall={tall} onBranch={(action, values) => gitAction("git", { action, ...values })} onPush={() => gitAction("push", {})} onManage={() => setDialog("branches")} />}
+            {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} tall={tall} onBranch={(action, values) => gitAction("git", { action, ...values })} onPush={() => gitAction("push", {})} onManage={(from) => { setAsked(from ?? null); setDialog("branches"); }} />}
             {bottom === "debug" && <Debugger taskId={task.id} project={project} command={config ? `${config.type === "python" ? "python " : ""}${config.command}` : ""} view={view} frame={frame} onAction={act} onFrame={pickFrame} />}
             {bottom === "run" && <div className="window-body"><Docker task={task} onShell={shell} /></div>}
             {bottom === "kubernetes" && <div className="window-body"><Kubernetes task={task} onOpen={(path) => go(path)} /></div>}
@@ -574,14 +576,14 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       </footer>
       {refactoring && <RefactorDialog taskId={task.id} {...refactoring} files={files} onClose={() => setRefactoring(null)} onDone={async (text) => { setRefactoring(null); await run(onRefresh, text); }} />}
       {menuAt && <ContextMenu at={menuAt} items={menuAt.items} onClose={closeMenu} />}
-      {older && <LocalHistory taskId={task.id} path={older} conflict={reviewed} locked={working} onClose={() => { setOlder(""); setReviewed(false); }} onRestored={async () => { await onRefresh(); await listing.reload(); }} />}
+      {older && (reviewed ? <ReadAgain task={task} {...olderProps} /> : <LocalHistory taskId={task.id} {...olderProps} />)}
       {dialog === "deleted" && <Deleted taskId={task.id} onClose={() => setDialog(null)} onPick={(path) => { setDialog(null); setOlder(path); }} />}
-      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches merging={dialog === "merge"} task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
+      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches merging={dialog === "merge"} task={task} from={asked} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
       {dialog === "request" && <MergeRequest task={task} onClose={() => setDialog(null)} />}
       {dialog === "quick" && <QuickOpen files={files} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
       {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
       {dialog === "keys" && <Dialog title={t("Keyboard shortcuts")} onClose={() => setDialog(null)}><ul className="keys">{commands.map((item) => <li key={`${item.menu}-${item.label}`}><span>{item.label}</span><kbd>{keys(item.keys!)}</kbd></li>)}</ul><p className="muted">{t("In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.")}</p>{!MAC && <p className="muted">{t("In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.")}</p>}</Dialog>}
-      {dialog === "manage" && <ManageDialog taskId={task.id} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={() => setDialog(null)} />}
+      {dialog === "manage" && <ManageDialog taskId={task.id} asked={asked ?? ""} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={() => { setDialog(null); setAsked(null); }} />}
       {dialog === "delete" && <Confirm title={task.in_place ? t("Delete the conversation?") : t("Delete the task?")} action={task.in_place ? t("Delete the conversation") : t("Delete task")} onClose={() => setDialog(null)} text={task.in_place ? t("The conversation with the agent will be lost. Your files and branches stay as they are.") : t("The conversation and the uncommitted changes will be lost.{0}", task.gate.committed || task.commit_sha ? t(" The branch {0} stays in the repository with its commits.", task.branch) : "")}
         onYes={() => run(() => api(`tasks/${task.id}/`, "DELETE"), t("Task deleted.")).then((ok) => { setDialog(null); if (ok) onPick(null); })} />}
       {fileDialog?.action === "delete" && <Confirm title={t("Delete the file?")} text={fileDialog.path} action={t("Delete")} onYes={applyFile} onClose={() => setFileDialog(null)} />}

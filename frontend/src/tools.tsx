@@ -3,7 +3,7 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
 import { FileIcon, Icon, type IconName } from "./icons";
-import { Dialog, Window, useAction, moveInTree } from "./ui";
+import { Dialog, Letter, Window, useAction, moveInTree } from "./ui";
 
 // --- project files --------------------------------------------------------------------
 type Node = { name: string; path: string; children: Node[] | null };
@@ -34,7 +34,6 @@ function buildTree(files: string[]): Node[] {
   return top;
 }
 
-/** What git says of a file, for who does not tell its colour. */
 const CHANGED: Record<string, string> = { added: t("New since the last commit"), modified: t("Changed since the last commit"), renamed: t("Renamed since the last commit") };
 
 export type FileAction = "create" | "rename" | "delete" | "history" | "local" | "rollback";
@@ -92,7 +91,7 @@ export function Files({ title, onHide, name, files, status, active, locked, reve
             onContextMenu={(e) => { e.preventDefault(); setSelected(node.path); setMenu({ x: Math.min(e.clientX, innerWidth - 200), y: Math.min(e.clientY, innerHeight - 180), node }); }}>
             {node.children ? <span className={`arrow ${open.has(node.path) ? "open" : ""}`} onClick={(e) => { e.stopPropagation(); toggle(node.path); }}><Icon name="chevron" /></span> : <span className="arrow" />}
             {node.children ? <Icon name="files" /> : <FileIcon path={node.path} />}<span>{node.name}</span>
-            {!node.children && CHANGED[status.get(node.path) ?? ""] && <><span className="grow" /><span className="letter" aria-hidden="true" title={CHANGED[status.get(node.path)!]}>{status.get(node.path)![0].toUpperCase()}</span><span className="said">{CHANGED[status.get(node.path)!]}</span></>}
+            {!node.children && status.has(node.path) && <><span className="grow" /><Letter status={status.get(node.path)!} since={CHANGED} /></>}
           </div>
         ))}
         {!files.length && <p className="empty">{t("No files")}</p>}
@@ -204,9 +203,10 @@ export function HttpClient({ taskId, draft, setDraft }: { taskId: number; draft:
   );
 }
 
-export function ManageDialog({ taskId, onRun, onClose }: { taskId: number; onRun: (command: string) => void; onClose: () => void }) {
+/** `asked` is the command another window proposes: it is read here before it runs. */
+export function ManageDialog({ taskId, asked, onRun, onClose }: { taskId: number; asked: string; onRun: (command: string) => void; onClose: () => void }) {
   const { data, error } = useResource<DjangoInfo>(`tasks/${taskId}/django/`, () => false);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(asked);
   const word = text.trim().split(/\s+/)[0] ?? "";
   const found = data?.commands.filter((item) => item.name.includes(word)) ?? [];
   const go = (command: string) => { onRun(command); onClose(); };
@@ -269,7 +269,7 @@ export function Debugger({ taskId, project, command, view, frame, onAction, onFr
       </div>
       <div className="columns">
         {halted && <>
-          <ul className="frames" aria-label={t("Stack")}>{view.frames.map((item) => <li key={item.id}><button aria-current={item.id === frame || undefined} onClick={() => onFrame(item.id)}>{item.name}<span className="where">{item.file}:{item.line}</span></button></li>)}</ul>
+          <ul className="frames" aria-label={t("Stack")}>{view.frames.map((item) => <li key={item.id}><button aria-current={item.id === frame || undefined} title={`${item.name}, ${item.file}:${item.line}`} onClick={() => onFrame(item.id)}><span>{item.name}</span><span className="where">{item.file}:{item.line}</span></button></li>)}</ul>
           <div className="vars"><input id="expression" className="mono" aria-label={t("Evaluate an expression")} placeholder={t("Evaluate an expression, then Enter")} value={expression} onChange={(e) => setExpression(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void evaluate(); }} />
             {results.map((item, index) => <code key={index} className="result">{item}</code>)}
             <ul key={`${frame}-${top?.line}`}>{(variables ?? view.variables).map((item) => <VariableRow key={item.name} item={item} taskId={taskId} />)}</ul></div>

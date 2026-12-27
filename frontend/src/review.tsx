@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 
 import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf } from "./api";
 import { FileIcon, Icon } from "./icons";
 import { keys } from "./keys";
-import { Confirm, Rich, useAction, useStored } from "./ui";
+import { Confirm, Letter, Rich, useAction, useStored } from "./ui";
 
 export const submitKey = (action: () => void) => (event: KeyboardEvent) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); action(); }
@@ -56,7 +56,7 @@ const place = (task: Task) => task.in_place ? t("Works in the project folder, on
 const words = (name: string) => name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
 
 /** JSON where also the characters that nobody sees are written out. */
-const exact = (value: unknown) => JSON.stringify(value).replace(/[^\P{C} ]|[^\P{Z} ]/gu, (hidden) => `\\u${hidden.charCodeAt(0).toString(16).padStart(4, "0")}`);
+const exact = (value: unknown) => JSON.stringify(value).replace(/[^\P{C} ]|[^\P{Z} ]/gu, (hidden) => hidden.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
 const isJson = (text: string) => { try { JSON.parse(text); return true; } catch { return false; } };
 /** Whether a text can stand without quotes: nothing hidden, and no other value reads the same. */
 const isPlain = (text: string) => !/^ | $|^$|[^\P{C}]|[^\P{Z} ]/u.test(text) && !isJson(text);
@@ -66,8 +66,8 @@ function entry([key, value]: [string, unknown]): string {
   const name = /^\w+$/.test(key) ? key.replaceAll("_", " ") : exact(key);
   if (typeof value !== "string") return `${name}: ${exact(value)}`;
   const lines = value.split("\n");
-  // The lines of a long text stay whole, and under their name.
-  if (lines.length > 1 && !/[^\P{C}\t]|[^\P{Z} ]/u.test(lines.join(""))) return [`${name}:`, ...lines.map((line) => `    ${line}`)].join("\n");
+  // The lines of a long text stay whole, and under their name. A tab is in sight only where a line starts, a space where it does not end.
+  if (lines.length > 1 && !lines.some((line) => / $|[^\P{C}]|[^\P{Z} ]/u.test(line.replace(/^\t+(?=.)/, "")))) return [`${name}:`, ...lines.map((line) => `    ${line}`)].join("\n");
   return `${name}: ${isPlain(value) ? value : exact(value)}`;
 }
 
@@ -91,6 +91,7 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   }
   const plan = typeof payload.plan === "string" ? payload.plan : "";
   const command = typeof payload.command === "string" ? payload.command : "";
+  const file = /^(Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file)$/.test(tool);
   const why = command && typeof payload.description === "string" ? payload.description : "";
   return (
     <section className="request">
@@ -104,7 +105,7 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
         <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>
           {plan ? t("Approve and proceed") : t("Allow")}
         </button>
-        {!plan && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{t("Always allow in this turn")}</button>}
+        {!plan && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{command ? t("Allow this command for the whole turn") : file ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn")}</button>}
         <button disabled={busy} onClick={() => decide({ allow: false, message: reason })}>{t("Deny")}</button>
       </div>
     </section>
@@ -339,7 +340,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
       <li key={file.path}>{pick && <label className="tick"><input type="checkbox" aria-label={t("Include {0}", file.path)} checked={ticked(file)} onChange={(e) => tick([file], e.target.checked)} /></label>}<button onClick={() => onOpen(file.path)} title={file.path}>
         <FileIcon path={file.path} /><span className={`name ${file.status}`}>{file.path.split("/").pop()}</span>
         <span className="where">{file.path.split("/").slice(0, -1).join("/")}</span>
-        {notes > 0 && <span className="badge">{notes}</span>}<span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title={t("Discard changes")} aria-label={t("Discard changes to {0}", file.path)} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
+        {notes > 0 && <span className="badge">{notes}</span>}<Letter status={file.status} /><span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title={t("Discard changes")} aria-label={t("Discard changes to {0}", file.path)} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
     );
   };
   return (

@@ -13,7 +13,7 @@ export function oursOf({ operation, branch }: Operation): string {
 }
 
 /** The marks speak the language of git: a code, or the subject of a commit. */
-function theirsOf({ operation, branch }: Operation, name: string): string {
+export function theirsOf({ operation, branch }: Operation, name: string): string {
   const subject = /^(?:parent of )?[0-9a-f]{7,40} \((.*)\)$/.exec(name)?.[1] ?? name;
   switch (operation) {
     case "merge": return /^[0-9a-f]{40}$/.test(name) ? t("{0} on the remote", branch) : name;
@@ -72,7 +72,7 @@ class Bar extends WidgetType {
     };
     if (part !== "base") add(t("Use this"), t("Use the version of {0}", name), () => resolve(view, conflict, part));
     if (part === "ours") {
-      add(t("Use both"), t("Use both versions, one after the other"), () => resolve(view, conflict, "both"));
+      add(t("Use both, one after the other"), t("Use both versions, one after the other"), () => resolve(view, conflict, "both"));
       if (many) add(t("Next conflict"), t("Next conflict"), () => toConflict(view, view.state.doc.line(conflict.from).from), false);
     }
     return bar;

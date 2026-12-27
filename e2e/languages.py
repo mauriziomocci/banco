@@ -38,6 +38,10 @@ with sync_playwright() as pw:
         answer=p.evaluate("async () => (await (await fetch('/api/projects/folders/?path=/missing/x')).json()).detail"); check(f'{name}: the server', ('cannot be opened' in answer)==(code=='en'), answer)
         folder=p.locator('#task option').first.inner_text(); check(f'{name}: the folder of the project', folder==say(code,'Project folder'), folder)
         who=p.locator('#task-model').get_attribute('title'); check(f'{name}: the first model connection', who.endswith(say(code,'Claude subscription')), who)
+        if not p.locator('.cm-content').count():
+            if not p.locator('.tree').count(): p.keyboard.press('ControlOrMeta+1')
+            p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick()
+        p.locator('.cm-content').click(); p.keyboard.press('ControlOrMeta+f'); panel=p.locator('.cm-search'); panel.wait_for(); words=' '.join(panel.evaluate("(e) => [...e.querySelectorAll('input, button, label')].map((x) => x.placeholder || x.getAttribute('aria-label') || x.textContent)")); check(f'{name}: find and replace', bool(re.search(r'match case|replace all|by word',words,re.I))==(code=='en'), words); p.keyboard.press('Escape'); p.keyboard.press('ControlOrMeta+w')
         for scheme in ('light','dark'):
             p.emulate_media(color_scheme=scheme)
             for width in (1440,375):

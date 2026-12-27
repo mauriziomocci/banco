@@ -179,6 +179,12 @@ const problems = (taskId: number, path: string, inConflict: () => boolean) => {
     delay: path.endsWith(".py") ? 600 : 2200, needsRefresh: (update) => update.transactions.some((item) => item.effects.some((effect) => effect.is(filesChanged))) });
 };
 
+/** The words that CodeMirror writes by itself. It puts its number in the place of $. */
+const WORDS = {
+  Find: t("Find"), Replace: t("Replace"), next: t("Next|match"), previous: t("Previous|match"), all: t("All|matches"), "match case": t("Match case"), regexp: t("Regular expression"), "by word": t("Whole words"), replace: t("Replace"), "replace all": t("Replace all"), close: t("Close"),
+  "current match": t("current match"), "on line": t("on line"), "replaced match on line $": t("match replaced on line {0}", "$"), "replaced $ matches": t("{0} matches replaced", "$"), "Go to line": t("Go to line"), go: t("Go"),
+  "$ unchanged lines": t("{0} unchanged lines", "$"), "Revert this chunk": t("Restore these lines"), "Selection deleted": t("Selection deleted"), "folded code": t("folded code"), unfold: t("Unfold"), to: t("to|lines"), "Control character": t("Control character"), Diagnostics: t("Problems"), "No diagnostics": t("No problems"), Completions: t("Suggestions"),
+};
 const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic, conflict: (view: EditorView) => toConflict(view) };
 export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
 export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
@@ -260,7 +266,7 @@ export function Editor(props: Props) {
           /\.(pyi?|json|[mc]?jsx?|tsx?)$/.test(path) ? [problems(taskId, path, () => !!latest.current.conflict), lintGutter()] : [],
           foldGutter(), highlightActiveLineGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
           rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(), search({ top: true }), indentUnit.of(isPython || path.endsWith(".java") ? "    " : "  "),
-          EditorState.allowMultipleSelections.of(true),
+          EditorState.allowMultipleSelections.of(true), EditorState.phrases.of(WORDS),
           autocompletion(isPython ? { override: [complete] } : {}),
           codeColours, parts.current.theme.of(theme(props.dark)),
           language ? language[1]() : [],

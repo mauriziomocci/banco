@@ -23,7 +23,7 @@ with sync_playwright() as pw:
         p.locator('.status .branch').wait_for(); p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\nRispondi 409.'); p.select_option('#provider',label='Claude Code locale'); p.click('summary:has-text("Team")'); p.check('.team label:has-text("tester") input'); p.click("text=Avvia l'agente")
         expect(p.locator('.request')).to_contain_text('make deploy-staging'); p.click('.request >> text=Nega'); expect(p.locator('.talk')).to_contain_text('TicketAlreadyValidated',timeout=60000); step('agent')
         # tree + double click + typing directly
-        tree=p.locator('.tree'); row=lambda n:tree.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'[MAR]?$'))
+        tree=p.locator('.tree'); row=lambda n:tree.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'([MAR].*)?$'))
         row('validations').dblclick(); row('services.py').dblclick(); line=p.locator('.cm-line',has_text='return len(ticket.validations)'); expect(line).to_be_visible()
         expect(p.locator('.status')).to_contain_text('Tutte le verifiche superate',timeout=60000)
         line.click(); p.keyboard.press('End'); p.keyboard.type('  # quante'); expect(p.locator('.unsaved')).to_have_count(0); p.wait_for_timeout(1500)
@@ -95,7 +95,7 @@ with sync_playwright() as pw:
         # restore
         p.locator('.talk .user').first.hover(); p.locator('.talk >> text=Torna a prima').first.click(); p.click('dialog .danger'); expect(p.locator('.talk')).to_contain_text('riportati'); assert 'TicketAlreadyValidated' not in open(f).read(); step('restore')
         p.locator('.talk .system').last.hover(); p.locator('.talk >> text=Torna a prima').last.click(); p.click('dialog .danger'); p.wait_for_timeout(1000); assert 'TicketAlreadyValidated' in open(f).read()
-        p.click('.gear summary'); p.click('text=Vista chiara'); p.locator('.file-tabs .tab > .name',has_text=re.compile(r'^[a-z]*services\.py')).first.click(); p.wait_for_timeout(500); shot('08-chiara')
+        p.click('.gear summary'); p.click('.gear >> text=Tema chiaro'); p.locator('.file-tabs .tab > .name',has_text=re.compile(r'^[a-z]*services\.py')).first.click(); p.wait_for_timeout(500); shot('08-chiara')
         p.set_viewport_size({'width':390,'height':844}); p.wait_for_timeout(400); print('overflow',p.evaluate('document.documentElement.scrollWidth')); shot('09-telefono')
     except Exception as e:
         shot('ERR'); print('FAIL',str(e)[:1500])
