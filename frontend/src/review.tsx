@@ -1,9 +1,9 @@
 import { language, t } from "./i18n";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf } from "./api";
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf, useResource } from "./api";
 import { FileIcon, Icon } from "./icons";
 import { keys } from "./keys";
-import { Confirm, Letter, Rich, useAction, useStored } from "./ui";
+import { Confirm, Copy, Letter, Rich, moment, useAction, useStored } from "./ui";
 
 export const submitKey = (action: () => void) => (event: KeyboardEvent) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); action(); }
@@ -114,25 +114,71 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
 
 /** The names that the models give to their tools, in words. The others are read as they are.
  * The line is written when the agent asks: it names the operation, and does not say that it was done. */
+const COMMAND = /^(Bash|run_command|record_command)$/, CHANGE = /^(Write|write_file|Edit|MultiEdit|NotebookEdit|edit_file)$/, PAGE = /^(browser_open|browser_click)$/;
 const OPERATIONS: [RegExp, string][] = [
-  [/^(Bash|run_command|record_command)$/, t("Command|noun")], [/^(Read|read_file)$/, t("Reading")], [/^(Write|write_file)$/, t("Writing")],
-  [/^(Edit|MultiEdit|NotebookEdit|edit_file)$/, t("Change|noun")], [/^(Grep|Glob|WebSearch|ToolSearch|search|list_files)$/, t("Search|noun")], [/^(WebFetch|browser_open)$/, t("Page|noun")],
+  [COMMAND, t("Command|noun")], [/^(Read|read_file)$/, t("Reading")], [/^(Write|write_file)$/, t("Writing")], [CHANGE, t("Change|noun")],
+  [/^(Grep|Glob|WebSearch|ToolSearch|search|list_files)$/, t("Search|noun")], [/^WebFetch$/, t("Page|noun")], [PAGE, t("Page|noun")],
 ];
-function operation(text: string) {
-  const [, name, what] = text.match(/^([\w-]+)(?:: ([^]*))?$/) ?? [];
-  if (!name) return text;
+function parts({ text }: Message) {
+  const [, name = "", what = ""] = text.match(/^(?:mcp__banco__)?([\w-]+)(?:: ([^]*))?$/) ?? [];
+  return { name, what };
+}
+function Operation({ item }: { item: Message }) {
+  const { name, what } = parts(item);
+  if (!name) return item.text;
   const word = OPERATIONS.find(([names]) => names.test(name))?.[1] ?? words(name);
   return what ? <>{word} <code>{what}</code></> : word;
 }
 
-function Tools({ items }: { items: Message[] }) {
-  const last = items[items.length - 1];
+/** A command as a terminal shows it: the programs, what is between quotes and the variables have a colour. */
+function Shell({ text }: { text: string }) {
+  let first = true;
   return (
-    <details className="tools">
-      <summary><span>{items.length > 1 && <>{t("{0} operations, the last one:", items.length)} </>}{last.author && `${last.author}: `}{operation(last.text)}</span><Icon name="chevron" /></summary>
-      <ol>{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{operation(item.text)}</li>)}</ol>
-    </details>
+    <span className="cmd"><i>$</i><code>{text.split(/("(?:[^"\\]|\\.)*"?|'[^']*'?|\$\{[^}]*\}|\$\w+|&&|\|\|?|;|\s+)/).filter(Boolean).map((part, n) => {
+      if (/^(&&|\|\|?|;)$/.test(part)) { first = true; return part; }
+      if (!part.trim()) return part;
+      const kind = /^["']/.test(part) ? "text" : part.startsWith("$") ? "var" : first ? "name" : "";
+      first = false;
+      return kind ? <span key={n} className={`sh-${kind}`}>{part}</span> : part;
+    })}</code></span>
   );
+}
+
+/** Changes first, then commands, then the rest: what one wants to know without opening. */
+function count(items: Message[]) {
+  const names = items.map((item) => parts(item).name), changes = names.filter((name) => CHANGE.test(name)).length, commands = names.filter((name) => COMMAND.test(name)).length;
+  const rest = items.length - changes - commands;
+  return [
+    changes === 1 ? t("1 change") : changes > 1 && t("{0} changes", changes),
+    commands === 1 ? t("1 command") : commands > 1 && t("{0} commands", commands),
+    rest === items.length ? t("{0} operations", rest) : rest === 1 ? t("1 other operation") : rest > 1 && t("{0} other operations", rest),
+  ].filter(Boolean).join(", ");
+}
+
+function Tools({ items, shot }: { items: Message[]; shot?: ReactNode }) {
+  return (
+    <div className="op">
+      <details className="tools">
+        <summary><span>{items.length > 1 ? count(items) : <>{items[0].author && `${items[0].author}: `}<Operation item={items[0]} /></>}</span><Icon name="chevron" /></summary>
+        <ol className="sheet">{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{COMMAND.test(parts(item).name) ? <Shell text={parts(item).what} /> : <Operation item={item} />}</li>)}</ol>
+      </details>{shot}
+    </div>
+  );
+}
+
+type Shot = { id: number; title: string; image: boolean; created_at: string };
+/** The picture a group of operations took: the last one between its first page and what was said after it.
+ * The list is read only when there is a page among the operations: it is long. */
+function useShots(task: Task, groups: Message[][]) {
+  const pages = groups.some((group) => group.some((item) => item.role === "tool" && PAGE.test(parts(item).name)));
+  const { data } = useResource<Shot[]>(pages ? `tasks/${task.id}/evidence/` : null, (e) => e.type === "evidence" && e.task === task.id);
+  return (at: number) => {
+    const first = groups[at].find((item) => PAGE.test(parts(item).name)), next = groups[at + 1]?.[0];
+    const taken = first && data?.filter(({ image, created_at }) => image && created_at >= first.created_at && (!next || created_at < next.created_at)).pop();
+    if (!taken) return undefined;
+    const url = `/api/tasks/${task.id}/evidence/${taken.id}/`;
+    return <a className="thumb" href={url} target="_blank" rel="noreferrer" title={taken.title}><img loading="lazy" src={url} alt={taken.title} /></a>;
+  };
 }
 
 /** The conversation follows whoever is at its end. Who reads above stays there, and is told that something came. */
@@ -163,8 +209,8 @@ function useFollow(task: Task) {
   return { talk, fresh, goDown };
 }
 
-export function Conversation({ task, text, setText, aside, quick, controls }: {
-  task: Task; text: string; setText: (text: string | ((old: string) => string)) => void; aside: ReactNode; quick: ReactNode; controls: ReactNode;
+export function Conversation({ task, files, onOpen, text, setText, aside, quick, controls }: {
+  task: Task; files: string[]; onOpen: (path: string, line?: number) => void; text: string; setText: (text: string | ((old: string) => string)) => void; aside: ReactNode; quick: ReactNode; controls: ReactNode;
 }) {
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState<Message | null>(null);
@@ -176,6 +222,17 @@ export function Conversation({ task, text, setText, aside, quick, controls }: {
     else groups.push([message]);
   }
   const working = task.status === "working" || task.status === "queued";
+  const shot = useShots(task, groups);
+  const known = useMemo(() => new Set(files), [files]);
+  const opener = (name: string) => {
+    const [, path, line] = name.match(/^(.+?)(?::(\d+))?$/) ?? [];
+    return known.has(path) ? () => onOpen(path, line ? Number(line) : undefined) : undefined;
+  };
+  /** The last answer of a turn that is over. */
+  const isLast = (at: number) => {
+    const speaks = ([item]: Message[]) => item.role === "assistant" && !item.author, later = groups.slice(at + 1), next = later.findIndex(([item]) => item.role === "user");
+    return speaks(groups[at]) && (next >= 0 || !working) && !later.slice(0, next < 0 ? undefined : next).some(speaks);
+  };
   const send = async () => {
     if (busy || !text.trim()) return;
     setText(""); // At once: what is written meanwhile is the next message.
@@ -184,19 +241,20 @@ export function Conversation({ task, text, setText, aside, quick, controls }: {
   return (
     <>
       {/* The box where one writes is out of what scrolls: nothing that has the focus can end under it. */}
-      <div className="window-body" tabIndex={0} role="region" aria-label={t("Conversation")}><div className="talk" ref={talk}>
+      <div className="window-body" tabIndex={0} role="region" aria-label={t("Messages")}><div className="talk" ref={talk}>
       {!task.messages.length && <p className="start">{t("What shall we do?")}</p>}
-      {groups.map((group) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} /> : (
+      {groups.map((group, at) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} shot={shot(at)} /> : (
         <article key={group[0].id} className={group[0].role}>
           <h3 className={group[0].role === "user" || !group[0].author ? "said" : ""}>{group[0].role === "user" ? t("You") : group[0].author || t("Agent")}</h3>
-          {group[0].role === "user" ? <p className="plain">{group[0].text}</p> : <Rich text={group[0].text} />}
+          {group[0].role === "user" ? <p className="plain">{group[0].text}</p> : <Rich text={group[0].text} opener={opener} />}
+          {isLast(at) && <div className="after"><Copy text={group[0].text} label={t("Copy the answer")} /><time dateTime={group[0].created_at}>{moment(group[0].created_at)}</time></div>}
           {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>{t("Restore to before")}</button>}
         </article>
       ))}
       {task.approvals.map((approval) => <Request key={approval.id} approval={approval} task={task} />)}
       {task.error && <pre className="bad">{task.error}</pre>}
       {working && !task.approvals.length && (
-        <p className="pulse">{task.status === "queued" ? t("Waiting for a free session") : t("Working")}
+        <p className="pulse"><i className="spin" />{task.status === "queued" ? t("Waiting for a free session") : t("Working")}
           {task.queued > 0 && task.status === "working" && t(", {0} queued", task.queued)}</p>
       )}
       </div></div>

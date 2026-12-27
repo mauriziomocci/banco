@@ -27,7 +27,7 @@ type Props = {
   /** Whether it takes the place of the editor; undefined when there is no editor to take the place of. */
   wide?: boolean; onWide: (wide: boolean) => void;
   draft: string; setDraft: (text: string | ((old: string) => string)) => void; file: string;
-  onAsk: (text: string) => void; onOpen: (path: string) => void; onPick: (id: number) => void; onNew: () => void; onConnections: () => void;
+  files: string[]; onAsk: (text: string) => void; onOpen: (path: string, line?: number) => void; onPick: (id: number) => void; onNew: () => void; onConnections: () => void;
 };
 
 /** What the agent is doing apart from talking: a click opens its window. */
@@ -39,7 +39,7 @@ function Aside({ task, onShow }: Pick<Props, "task" | "onShow">) {
 
 /** The conversation, with its title above and everything it needs around the text one writes. The plan, the subagents and Spec Kit take its place. */
 export function Talk(props: Props) {
-  const { task, tasks, providers, agents, dark, shown, onShow, wide, onWide, draft, setDraft, file, onAsk, onOpen, onPick, onNew, onConnections } = props;
+  const { task, tasks, providers, agents, dark, shown, onShow, wide, onWide, draft, setDraft, file, files, onAsk, onOpen, onPick, onNew, onConnections } = props;
   const { busy, run } = useAction();
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const hide = () => onShow(null);
@@ -59,7 +59,7 @@ export function Talk(props: Props) {
     {wide !== undefined && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => onWide(!wide)}><Icon name="expand" /></button>}</>;
   return (
     <Window title={TITLES.agent} className="right" head={head} extra={extra} onHide={hide}>
-      <Conversation task={task} text={draft} setText={setDraft} aside={<Aside task={task} onShow={onShow} />} quick={
+      <Conversation task={task} files={files} onOpen={onOpen} text={draft} setText={setDraft} aside={<Aside task={task} onShow={onShow} />} quick={
         <select id="quick-actions" aria-label={t("Quick actions")} title={t("Quick actions")} value="" onChange={(e) => onAsk(e.target.value.replaceAll("{file}", file || t("the project")))}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} controls={<>
         <ModelMenu key={task.provider} task={task} providers={providers} busy={busy || task.status === "working" || task.status === "queued"} onSave={update} onConnections={onConnections} />
         <select id="task-mode" aria-label={t("Permissions")} title={MODE_NOTES[task.permission_mode]} value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></>} />
