@@ -96,7 +96,7 @@ function useCommit(task: Task, { local, remote, switchTo }: Found, onNew: (from:
       ...row.merge ? [] : [{ label: t("Cherry-pick"), run: () => setAsking({ action: "cherry-pick", row }) }, { label: t("Revert"), run: () => setAsking({ action: "revert", row }) }]];
   };
   const reverts = asking?.action === "revert";
-  const question = asking && <Confirm title={reverts ? t("Revert this commit?") : t("Bring this commit here?")} text={t("{0}. A new commit is created on {1}.", asking.row.subject, task.branch)} action={reverts ? t("Create the revert") : t("Cherry-pick")} onClose={() => setAsking(null)}
+  const question = asking && <Confirm title={reverts ? t("Revert this commit?") : t("Bring this commit here?")} text={t("{0}. A new commit is created on {1}.", asking.row.subject, task.branch)} action={reverts ? t("Create the revert") : t("Cherry-pick")} look="primary" onClose={() => setAsking(null)}
     onYes={() => { setAsking(null); void onAct(asking.action, { name: asking.row.sha }, t("Commit created.")); }} />;
   return { actionsOf, question };
 }

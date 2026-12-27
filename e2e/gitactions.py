@@ -175,6 +175,10 @@ with sync_playwright() as pw:
     # A command that stops on a conflict says it in the line that is read aloud: silence there sounds like success.
     here=g('rev-parse','HEAD'); branch('feature/coupons').locator('.icon').click(); menu.get_by_text('Unisci in main').click(); band=p.locator('.unfinished'); band.wait_for(); check('a merge that stops is told', within(lambda: line_of.inner_text().strip()=='Merge fermo: 1 file da risolvere.'), line_of.inner_text()); p.screenshot(path=OUT/'gitactions-stopped.png'); g('merge','--abort'); reopen(); quiet()
     line('feat: coupons on the total').locator('button').click(button='right'); menu.get_by_text('Cherry-pick').click(); box.get_by_role('button',name='Cherry-pick').click(); band.wait_for(); check('a cherry-pick too', within(lambda: 'Cherry-pick fermo: 1 file da risolvere.' in told.all_inner_texts()[0] if told.count() else False), told.all_inner_texts()); g('cherry-pick','--abort'); g('reset','-q','--hard',here); reopen(); quiet()
+    # Red is for what loses something: a new commit loses nothing.
+    for item,button in (('Cherry-pick','Cherry-pick'),('Revert','Crea il revert')):
+        line('feat: coupons on the total').locator('button').click(button='right'); menu.get_by_text(item).click(); yes=box.get_by_role('button',name=button); check(f'{item} is not a red button', yes.get_attribute('class')=='primary', yes.get_attribute('class')); p.screenshot(path=OUT/f'gitactions-ask-{item.lower()}.png'); p.keyboard.press('Escape'); expect(box).to_have_count(0)
+    branch('feature/coupons').locator('.icon').click(); menu.get_by_text('Rebase di main su questo').click(); check('a rebase still is', box.get_by_role('button',name='Rebase',exact=True).get_attribute('class')=='danger'); p.keyboard.press('Escape'); expect(box).to_have_count(0)
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)

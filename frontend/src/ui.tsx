@@ -63,13 +63,14 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   );
 }
 
-export function Confirm({ title, text, action, onYes, onClose }: {
-  title: string; text: string; action: string; onYes: () => void; onClose: () => void;
+/** One question before doing something. The button is red, unless a yes loses nothing: a red that is always there warns of nothing. */
+export function Confirm({ title, text, action, look = "danger", onYes, onClose }: {
+  title: string; text: string; action: string; look?: "danger" | "primary"; onYes: () => void; onClose: () => void;
 }) {
   return (
     <Dialog title={title} onClose={onClose}>
       <p>{text}</p>
-      <div className="row"><button className="danger" onClick={onYes}>{action}</button></div>
+      <div className="row"><button className={look} onClick={onYes}>{action}</button></div>
     </Dialog>
   );
 }
