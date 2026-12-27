@@ -727,6 +727,7 @@ const de: Record<Phrase, string> = {
   "Update the README: installation, configuration, commands and environment variables. Check every command against the code.": "Aktualisiere die README: Installation, Konfiguration, Befehle und Umgebungsvariablen. Prüfe jeden Befehl am Code.",
   "Usages": "Verwendungen",
   "Use": "Verwenden",
+  "Use the proposed message": "Vorgeschlagene Nachricht verwenden",
   "Used by": "Verwendet von",
   "User": "Benutzer",
   "Username": "Benutzername",

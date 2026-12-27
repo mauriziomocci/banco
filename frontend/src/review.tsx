@@ -55,25 +55,30 @@ const place = (task: Task) => task.in_place ? t("Works in the project folder, on
 /** `file_path` reads "file path", `WebFetch` reads "Web Fetch". */
 const words = (name: string) => name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
 
-/** A value as a person writes it: no braces, and quotes only where the text could pass for something else. */
-const plain = (value: unknown): string => Array.isArray(value) ? value.map(plain).join("; ")
-  : value && typeof value === "object" ? Object.entries(value).map(([key, inner]) => `${key}: ${plain(inner)}`).join(", ")
-  : typeof value === "string" && /^\s|\s$|^$|[;,:"]\s|[^\S ]|^"/.test(value) ? JSON.stringify(value) : String(value);
+/** JSON where also the characters that nobody sees are written out. */
+const exact = (value: unknown) => JSON.stringify(value).replace(/[^\P{C} ]|[^\P{Z} ]/gu, (hidden) => `\\u${hidden.charCodeAt(0).toString(16).padStart(4, "0")}`);
+const isJson = (text: string) => { try { JSON.parse(text); return true; } catch { return false; } };
+/** Whether a text can stand without quotes: nothing hidden, and no other value reads the same. */
+const isPlain = (text: string) => !/^ | $|^$|[^\P{C}]|[^\P{Z} ]/u.test(text) && !isJson(text);
 
-/** One entry of what a tool receives. The lines of a long text stay whole, and under their name. */
-const entry = ([key, value]: [string, unknown]) => typeof value === "string" && value.includes("\n")
-  ? `${words(key)}:\n${value.replace(/^/gm, "    ")}` : `${words(key)}: ${plain(value)}`;
+/** One entry of what a tool receives. Two that differ never look the same: this is what the user grants. */
+function entry([key, value]: [string, unknown]): string {
+  const name = /^\w+$/.test(key) ? key.replaceAll("_", " ") : exact(key);
+  if (typeof value !== "string") return `${name}: ${exact(value)}`;
+  const lines = value.split("\n");
+  // The lines of a long text stay whole, and under their name.
+  if (lines.length > 1 && !/[^\P{C}\t]|[^\P{Z} ]/u.test(lines.join(""))) return [`${name}:`, ...lines.map((line) => `    ${line}`)].join("\n");
+  return `${name}: ${isPlain(value) ? value : exact(value)}`;
+}
 
 /** What a tool that is not a command asks to do. Banco's engine names its own tools without the prefix. */
 function question(tool: string, payload: Approval["payload"]) {
   const name = tool.replace(/^mcp__banco__/, "");
-  const ask = (sentence: (value: string) => string, value: string) => {
-    const [before, after] = sentence("\n").split("\n");
-    return <>{before}<code>{value.split("\n")[0]}</code>{after}</>;
-  };
-  if (name === "debug_start") return ask((value) => t("May I start the debugger on {0}?", value), String(payload.program));
-  if (name === "http_request") return ask((value) => t("May I send this request to {0}?", value), String(payload.url).replace(/^\w+:\/\//, "").split(/[/?#]/)[0]);
-  return ask((value) => t("May I use the tool {0}?", value), words(name.replace(/^mcp__(.+?)__(.+)$/, "$2 ($1)")));
+  const [sentence, what] = name === "debug_start" ? [t("May I start the debugger on {0}?", "{0}"), String(payload.program)]
+    : name === "http_request" ? [t("May I send this request to {0}?", "{0}"), String(payload.url).replace(/^\w+:\/\//, "").split(/[/?#]/)[0]]
+    : [t("May I use the tool {0}?", "{0}"), words(name.replace(/^mcp__(.+?)__(.+)$/, "$2 ($1)"))];
+  const [before, after] = sentence.split("{0}");
+  return <>{before}<code>{what.split("\n")[0]}</code>{after}</>;
 }
 
 export function Request({ approval, task }: { approval: Approval; task: Task }) {
@@ -271,17 +276,23 @@ export const checkText = ({ state, failed }: Task["gate"]["checks"]) => CHECK_TE
 /** What goes in the commit and what it says, kept while the window is closed. */
 function useDraft(task: Task, files: DiffFile[]) {
   const [ticks, setTicks] = useStored<Record<string, boolean>>(`banco-ticks-${task.id}`, {});
-  const [draft, setDraft] = useStored(`banco-commit-${task.id}`, { proposal: task.commit_message, text: task.commit_message });
+  const proposal = task.commit_message;
+  const [draft, setDraft] = useStored(`banco-commit-${task.id}`, { proposal, text: proposal });
+  const written = !!draft.text.trim() && draft.text !== draft.proposal;
   // A new file may be private: it waits for a tick.
   const ticked = (file: DiffFile) => !task.in_place || (ticks[file.path] ?? file.status !== "added");
   return {
     ticked, chosen: files.filter(ticked),
     // Forgets the files no longer listed: one that comes back there is new again.
     settle: () => setTicks((old) => Object.fromEntries(files.map((file) => [file.path, old[file.path] ?? file.status !== "added"]))),
+    // What was committed is no longer a text to keep.
+    restart: () => setDraft({ proposal, text: task.in_place ? "" : proposal }),
     tick: (some: DiffFile[], on: boolean) => setTicks((old) => ({ ...old, ...Object.fromEntries(some.map((file) => [file.path, on])) })),
-    // A new proposal of the agent takes the place of what was written for the one before.
-    message: draft.proposal === task.commit_message ? draft.text : task.commit_message,
-    setMessage: (text: string) => setDraft({ proposal: task.commit_message, text }),
+    // A new proposal takes the place of the one before, never of what the user wrote.
+    message: written || draft.proposal === proposal ? draft.text : proposal,
+    setMessage: (text: string) => setDraft({ proposal: written ? draft.proposal : proposal, text }),
+    newer: written && draft.proposal !== proposal && draft.text !== proposal ? proposal : "",
+    take: () => setDraft({ proposal, text: proposal }),
   };
 }
 
@@ -300,7 +311,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const [amend, setAmend] = useState(false);
   const [undoing, setUndoing] = useState("");
   const pick = task.in_place;
-  const { ticked, chosen: chosenFiles, tick, settle, message, setMessage } = useDraft(task, files);
+  const { ticked, chosen: chosenFiles, tick, settle, restart, message, setMessage, newer, take } = useDraft(task, files);
   const added = pick ? files.filter((file) => file.status === "added") : [];
   // Git closes a merge with the files it brought, ticked or not.
   const operation = task.repository?.operation;
@@ -308,7 +319,8 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
     const paths = operation || chosenFiles.length < files.length ? chosenFiles.flatMap((file) => [...new Set([file.path, file.old_path])]) : undefined;
     await api(`tasks/${task.id}/commit/`, "POST", { message, tree: gate.tree, amend, paths });
     setAmend(false);
-    if (task.in_place) { setMessage(""); settle(); }
+    restart();
+    if (task.in_place) settle();
     if (push) await api(`tasks/${task.id}/push/`, "POST", {});
   }, (push ? t("Commit created and pushed.") : t("Commit created.")) + (operation ? "" : named(files.filter((file) => !ticked(file)), (names) => t("Left out: {0}.", names))));
   const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
@@ -345,6 +357,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
       </div>}
       {gate.changed ? <>
         <textarea id="commit" className="mono" rows={5} aria-label={t("Commit message")} placeholder={t("Say what changes: the commit needs it")} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={submitKey(() => { if (committable) void commit(false); })} />
+        {newer && <div className="row"><button title={newer} onClick={take}>{t("Use the proposed message")}</button></div>}
         <ul className="gates">
           <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{working ? t("The agent is working") : checkText(gate.checks)}</button></li>
           <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? t("1 open comment") : t("{0} open comments", gate.open_comments) : t("No open comments")}</li>

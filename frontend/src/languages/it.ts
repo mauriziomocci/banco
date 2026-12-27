@@ -726,6 +726,7 @@ const it = {
   "Update the README: installation, configuration, commands and environment variables. Check every command against the code.": "Aggiorna il README: installazione, configurazione, comandi e variabili d'ambiente. Verifica ogni comando sul codice.",
   "Usages": "Utilizzi",
   "Use": "Usa",
+  "Use the proposed message": "Usa il messaggio proposto",
   "Used by": "Usato da",
   "User": "Utente",
   "Username": "Nome utente",

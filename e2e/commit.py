@@ -33,6 +33,13 @@ with sync_playwright() as pw:
     size=p.evaluate("() => { const e = document.querySelector('.changes label'); const r = e?.getBoundingClientRect(); return r ? [r.width, r.height] : []; }"); check('a tick is easy to hit', len(size)==2 and min(size)>=24, size)
     box('scratch.py').check(); (S/'scratch.py').unlink(); fresh(); box('feature.py').check(); p.fill('#commit','feat: add a value'); window('Progetto'); window('Commit'); check('ticks and message survive another window', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value', p.input_value('#commit'))
     p.reload(); p.locator('#commit').wait_for(); expect(p.locator('.changes')).to_contain_text('notes.txt'); check('and a reload', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value')
+    # Git or the agent propose a message while one is being written.
+    offered='feat: proposed'; detail=lambda u: __import__('re').search(r'/api/tasks/\d+/$',u) is not None
+    def propose(route): response=route.fetch(); route.fulfill(response=response,json={**response.json(),'commit_message':offered}) if route.request.method=='GET' else route.continue_()
+    p.route(detail,propose); fresh(); take=p.get_by_role('button',name='Usa il messaggio proposto',exact=True); check('a proposal does not take the place of what was written', p.input_value('#commit')=='feat: add a value' and take.count()==1, p.input_value('#commit'))
+    if take.count():
+        look('proposal'); p.locator('#commit').press('End'); p.keyboard.type('s'); check('it waits while one writes', p.input_value('#commit')=='feat: add a values' and take.count()==1); take.click(); check('the proposal comes when asked', p.input_value('#commit')==offered and take.count()==0, p.input_value('#commit'))
+    offered='feat: proposed again'; fresh(); check('a proposal nobody touched gives way to the next', p.input_value('#commit')==offered, p.input_value('#commit')); p.unroute(detail); fresh()
     asked=[]; p.on('request', lambda r: r.url.endswith('/commit/') and asked.append(r.url)); enter=lambda: (p.locator('#commit').press('ControlOrMeta+Enter'), p.wait_for_timeout(700))
     p.fill('#commit',''); enter(); check('the shortcut waits for a message, like the button', not asked and p.input_value('#commit')=='', len(asked)); p.fill('#commit','feat: add a value')
     hint=p.get_by_role('button',name='Commit',exact=True).get_attribute('title') or ''; check('the button says its shortcut', hint.startswith('Commit (') and ('Enter' in hint or '↩' in hint), hint)
@@ -55,7 +62,7 @@ with sync_playwright() as pw:
     fresh(); p.locator('.commit >> text="Push"').click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible(); check('a push says what it does not take', 'Non committati: local.txt, notes.txt.' in sent.inner_text(), sent.inner_text().replace('\n',' '))
     # In a copy everything is committed before the push: nothing stays out.
     p.evaluate("async () => { const { csrf } = await (await fetch('/api/auth/')).json(); await fetch('/api/projects/1/', { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ checks: [] }) }); }")
-    p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Aggiungi un file'); p.click('text=Apri senza agente'); p.wait_for_timeout(1500); copy=Path(g('worktree','list','--porcelain').split('worktree ')[-1].split('\n')[0]); (copy/'copy.txt').write_text('new\n')
+    p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Aggiungi un file'); p.click('text=Apri senza agente'); expect(p.locator('.composer .place')).to_contain_text('copia del task'); copy=Path(g('worktree','list','--porcelain').split('worktree ')[-1].split('\n')[0]); (copy/'copy.txt').write_text('new\n')
     fresh(); window('Commit') if not p.locator('#commit').count() else None; expect(p.locator('.changes')).to_contain_text('copy.txt'); p.fill('#commit','feat: add a file'); p.get_by_role('button',name='Commit',exact=True).click(); push=p.locator('.commit >> text="Push"'); push.click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible()
     check('a push from a copy calls nothing uncommitted', 'Non committati' not in sent.inner_text() and g('ls-tree','--name-only',g('branch','--show-current',cwd=copy),'copy.txt',cwd=R/'r.git')=='copy.txt', sent.inner_text().replace('\n',' ')); b.close()
 print('failed:',failed); sys.exit(1 if failed else 0)
