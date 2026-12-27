@@ -29,6 +29,8 @@ with sync_playwright() as pw:
     for width in (320,375):
         p.set_viewport_size({'width':width,'height':800}); p.wait_for_timeout(300); undo=p.evaluate(UNDO); check(f'{width}: the undo of a change is read, and hides no code', undo==[], undo); p.screenshot(path=OUT/f'widths-undo-{width}.png')
     p.set_viewport_size({'width':1440,'height':900})
+    p.click('.stripe [aria-label^=Cerca]'); p.fill('#search','import'); p.press('#search','Enter'); p.locator('.hits .kind').first.wait_for()
+    marks=p.evaluate("[...document.querySelectorAll('.hits .kind')].map((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; })"); check('search: the mark of a file stays on one line', marks and max(marks)==1, marks); p.screenshot(path=OUT/'widths-search.png'); p.click('.stripe [aria-label^=Cerca]')
     for name in ('Commit','Task','Endpoint','Conversazione','Terminale','Git','Debug','Verifiche','Prove','Database','Docker','Kubernetes'):
         show(name)
         if name=='Git': p.locator('.log-rows button').first.click(); p.locator('.log-detail h3').wait_for()

@@ -15,9 +15,16 @@ def wait(f):
         if f(d): return d
         time.sleep(.1)
     raise SystemExit(('timeout',d['status'],d['error'],d['messages']))
-wait(lambda d:d['approvals']); print('waiting for approval, killing server')
-pid=int(subprocess.check_output(['pgrep','-f','daphne -b 127.0.0.1 -p 8799']).split()[0]); os.kill(pid,9); time.sleep(2)
-print('leftover claude:',len(subprocess.run(['pgrep','-f','_bundled/claude'],capture_output=True,text=True).stdout.split()))
+wait(lambda d:d['approvals'])
+print('waiting for approval, killing server')
+pid=int(subprocess.check_output(['pgrep','-f','daphne -b 127.0.0.1 -p 8799']).split()[0])
+# The machine may run another Banco: only the agents of this one count.
+agents=subprocess.run(['pgrep','-P',str(pid),'-f','_bundled/claude'],capture_output=True,text=True).stdout.split()
+alive=lambda: [a for a in agents if subprocess.run(['ps','-p',a],capture_output=True).returncode==0]
+assert agents,'the agent of this server was not found'
+os.kill(pid,9); start=time.time()
+while alive() and time.time()-start<20: time.sleep(.2)
+print('FAIL an agent outlives its server' if alive() else f'the agent ended {time.time()-start:.1f} s after its server')
 env=dict(os.environ,HOME='/tmp/banco-e2e-home',BANCO_HOME='/tmp/bh',BANCO_PORT='8799'); subprocess.Popen(['./banco'],cwd=__import__('pathlib').Path(__file__).parent.parent,env=env,stdout=open('/tmp/banco-e2e.log','w'),stderr=subprocess.STDOUT)
 for _ in range(60):
     try: call('auth/'); break
