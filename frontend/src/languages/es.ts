@@ -779,6 +779,7 @@ const es: Record<Phrase, string> = {
   "The conversation with the agent will be lost. Your files and branches stay as they are.": "Se pierde la conversación con el agente. Tus archivos y tus branch se quedan como están.",
   "The conversations go on at the new address.": "Las conversaciones continúan en la nueva dirección.",
   "The file changed on disk while you were editing it.": "El archivo ha cambiado en disco mientras lo editabas.",
+  "The file is no longer on the disk.": "El archivo ya no está en el disco.",
   "The one active in kubectl is {0}.": "El activo en kubectl es {0}.",
   "The plan becomes an ordered list of work items.": "El plan se convierte en una lista ordenada de trabajos.",
   "The plan hasn't arrived yet: ask for it in the Agent window.": "El plan aún no ha llegado: pídelo en la ventana Agente.",
@@ -906,6 +907,7 @@ const es: Record<Phrase, string> = {
   "{0} goes back to how it was in the last commit. If it is a new file, it is deleted.": "{0} vuelve a como estaba en el último commit. Si es un archivo nuevo, se elimina.",
   "{0} has no tables yet.": "{0} todavía no tiene tablas.",
   "{0} in progress": "{0} en curso",
+  "{0} is not saved yet: its tab stays open.": "{0} aún no está guardado: su pestaña sigue abierta.",
   "{0} is removed from Banco. The database stays as it is.": "{0} se quita de Banco. La base de datos se queda como está.",
   "{0} matches replaced": "{0} resultados reemplazados",
   "{0} messages are still waiting: they go before the next one you send.": "{0} mensajes siguen en espera: saldrán antes del próximo que envíes.",
@@ -927,7 +929,6 @@ const es: Record<Phrase, string> = {
   "{0}. A new commit is created on {1}.": "{0}. Se crea un nuevo commit en {1}.",
   "{0}. With a selection, runs only the selection": "{0}. Con una selección ejecuta solo esa",
   "{0}In {1}{2}\n": "{0}En {1}{2}\n",
-  "{0} is not saved yet: its tab stays open.": "{0} aún no está guardado: su pestaña sigue abierta.",
   "~/Projects/ticketing-api": "~/Projects/ticketing-api",
 };
 

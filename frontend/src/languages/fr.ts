@@ -779,6 +779,7 @@ const fr: Record<Phrase, string> = {
   "The conversation with the agent will be lost. Your files and branches stay as they are.": "La conversation avec l'agent sera perdue. Vos fichiers et vos branch restent tels quels.",
   "The conversations go on at the new address.": "Les conversations continuent à la nouvelle adresse.",
   "The file changed on disk while you were editing it.": "Le fichier a changé sur le disque pendant que vous le modifiiez.",
+  "The file is no longer on the disk.": "Le fichier n'est plus sur le disque.",
   "The one active in kubectl is {0}.": "Celui qui est actif dans kubectl est {0}.",
   "The plan becomes an ordered list of work items.": "Le plan devient une liste ordonnée de travaux.",
   "The plan hasn't arrived yet: ask for it in the Agent window.": "Le plan n'est pas encore arrivé : demandez-le dans la fenêtre Agent.",
@@ -906,6 +907,7 @@ const fr: Record<Phrase, string> = {
   "{0} goes back to how it was in the last commit. If it is a new file, it is deleted.": "{0} revient à son état du dernier commit. S'il s'agit d'un nouveau fichier, il est supprimé.",
   "{0} has no tables yet.": "{0} n'a pas encore de tables.",
   "{0} in progress": "{0} en cours",
+  "{0} is not saved yet: its tab stays open.": "{0} n'est pas encore enregistré : son onglet reste ouvert.",
   "{0} is removed from Banco. The database stays as it is.": "{0} est retirée de Banco. La base de données reste telle quelle.",
   "{0} matches replaced": "{0} résultats remplacés",
   "{0} messages are still waiting: they go before the next one you send.": "{0} messages attendent encore : ils partiront avant le prochain que vous enverrez.",
@@ -927,7 +929,6 @@ const fr: Record<Phrase, string> = {
   "{0}. A new commit is created on {1}.": "{0}. Un nouveau commit est créé sur {1}.",
   "{0}. With a selection, runs only the selection": "{0}. Avec une sélection, seule celle-ci est exécutée",
   "{0}In {1}{2}\n": "{0}Dans {1}{2}\n",
-  "{0} is not saved yet: its tab stays open.": "{0} n'est pas encore enregistré : son onglet reste ouvert.",
   "~/Projects/ticketing-api": "~/Projects/ticketing-api",
 };
 

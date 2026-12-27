@@ -183,6 +183,14 @@ def test_a_commit_pushed_to_an_address_is_public(api, repo, remote, folder, deta
     (repo / "c.txt").write_text("again")
     body = {"message": "x", "tree": detail()["gate"]["tree"], "amend": True}
     assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 409
+    branch = git.git(repo, "branch", "--show-current").strip()
+    for step in (("restore", "c.txt"), ("switch", "-qc", "aside"), ("switch", "-q", branch)):
+        run(repo, "git", *step)
+        assert not detail()["gate"]["can_undo"]
+    assert not detail()["gate"]["can_push"]
+    (repo / "c.txt").write_text("again")
+    body["tree"] = detail()["gate"]["tree"]
+    assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 409
 
 
 def test_without_a_remote_the_push_says_so(folder, repo) -> None:

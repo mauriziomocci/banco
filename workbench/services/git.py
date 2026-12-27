@@ -18,6 +18,7 @@ from workbench.services.shell import capture
 
 MAX_LINES_PER_FILE = 3000
 READS = 5
+PUSHED = "refs/banco/pushed/"  # of a push to a bare address git keeps no trace
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$")
 
 
@@ -172,7 +173,11 @@ def forget_checkpoints(task: Task) -> None:
 
 def remote_project(task: Task) -> tuple[str, str]:
     """Host and path of the repository on its server, or two empty strings."""
-    result = capture(["git", "ls-remote", "--get-url", _target(task)], task.worktree)
+    return _project_at(task, _target(task))
+
+
+def _project_at(task: Task, remote: str) -> tuple[str, str]:
+    result = capture(["git", "ls-remote", "--get-url", remote], task.worktree)
     match = re.match(
         r"(?:https?://(?:[^@/]+@)?|(?:ssh://)?git@)([^:/]+)(?::\d+)?[:/](.+?)(?:\.git)?/?$",
         result.stdout.strip(),
@@ -318,13 +323,12 @@ def commit(
 
 
 def is_pushed(task: Task) -> bool:
-    """Public is public, also where the user pushes to a remote and follows another one.
-
-    Of a push to a bare address git keeps no trace: there the push made by Banco is the only one.
-    """
-    if task.pushed_sha and task.pushed_sha == head(task)[0]:
-        return True
-    places = ("@{upstream}", f"refs/remotes/{_target(task)}/{task.branch}")
+    """Public is public, also where the user pushes to a remote and follows another one."""
+    places = (
+        "@{upstream}",
+        f"refs/remotes/{_target(task)}/{task.branch}",
+        PUSHED + task.branch,
+    )
     command = ["git", "merge-base", "--is-ancestor", "HEAD"]
     return any(capture([*command, place], task.worktree).returncode == 0 for place in places)
 
@@ -333,7 +337,7 @@ def undo_commit(task: Task) -> None:
     current = head(task)[0]
     if not task.commit_sha or current != task.commit_sha:
         raise WorkbenchError(_("The last commit of the branch is not the one created by Banco."))
-    if is_pushed(task):
+    if task.pushed_sha == current or is_pushed(task):
         raise WorkbenchError(
             _("The commit has already been pushed to the remote: undo it with a revert.")
         )
@@ -349,6 +353,8 @@ def push(task: Task) -> str:
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
     follow = [] if _followed(task) else ["-u"]
     git(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
+    if remote not in git(task.worktree, "remote").split():
+        git(task.worktree, "update-ref", PUSHED + task.branch, "HEAD")
     return remote
 
 
@@ -369,9 +375,10 @@ def _home(task: Task) -> str:
     return next(iter(["origin"] if "origin" in remotes else remotes), "")
 
 
-def goes_elsewhere(task: Task) -> bool:
-    """Whether the branch goes to a copy of the project, as a fork, and not to the project."""
-    return _target(task) != _home(task)
+def goes_to_a_fork(task: Task) -> bool:
+    """Whether the branch goes to another project of the same server. Two servers are no fork."""
+    (host, name), (home, own) = remote_project(task), _project_at(task, _home(task))
+    return host == home and name != own
 
 
 def _followed(task: Task) -> str:

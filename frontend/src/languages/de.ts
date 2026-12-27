@@ -779,6 +779,7 @@ const de: Record<Phrase, string> = {
   "The conversation with the agent will be lost. Your files and branches stay as they are.": "Die Unterhaltung mit dem Agenten geht verloren. Deine Dateien und Branches bleiben, wie sie sind.",
   "The conversations go on at the new address.": "Die Unterhaltungen gehen unter der neuen Adresse weiter.",
   "The file changed on disk while you were editing it.": "Die Datei wurde auf der Festplatte geändert, während du sie bearbeitet hast.",
+  "The file is no longer on the disk.": "Die Datei ist nicht mehr auf der Festplatte.",
   "The one active in kubectl is {0}.": "In kubectl aktiv ist {0}.",
   "The plan becomes an ordered list of work items.": "Aus dem Plan wird eine geordnete Liste von Arbeitsschritten.",
   "The plan hasn't arrived yet: ask for it in the Agent window.": "Der Plan ist noch nicht da: Fordere ihn im Fenster Agent an.",
@@ -906,6 +907,7 @@ const de: Record<Phrase, string> = {
   "{0} goes back to how it was in the last commit. If it is a new file, it is deleted.": "{0} wird auf den Stand des letzten Commit zurückgesetzt. Eine neue Datei wird gelöscht.",
   "{0} has no tables yet.": "{0} hat noch keine Tabellen.",
   "{0} in progress": "{0} läuft",
+  "{0} is not saved yet: its tab stays open.": "{0} ist noch nicht gespeichert: sein Tab bleibt offen.",
   "{0} is removed from Banco. The database stays as it is.": "{0} wird aus Banco entfernt. Die Datenbank bleibt, wie sie ist.",
   "{0} matches replaced": "{0} Treffer ersetzt",
   "{0} messages are still waiting: they go before the next one you send.": "{0} Nachrichten warten noch: Sie werden vor der nächsten gesendet, die du abschickst.",
@@ -927,7 +929,6 @@ const de: Record<Phrase, string> = {
   "{0}. A new commit is created on {1}.": "{0}. Auf {1} wird ein neuer Commit erstellt.",
   "{0}. With a selection, runs only the selection": "{0}. Bei einer Auswahl wird nur diese ausgeführt",
   "{0}In {1}{2}\n": "{0}In {1}{2}\n",
-  "{0} is not saved yet: its tab stays open.": "{0} ist noch nicht gespeichert: sein Tab bleibt offen.",
   "~/Projects/ticketing-api": "~/Projects/ticketing-api",
 };
 

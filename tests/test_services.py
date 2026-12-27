@@ -128,6 +128,9 @@ def test_merge_request(task, service) -> None:
     assert not gitlab.available(task)
     with pytest.raises(WorkbenchError, match="another remote"):
         gitlab.open_request(task, draft)
+    run(Path(task.worktree), "git", "remote", "set-url", "origin", "https://other.example/a/b.git")
+    assert gitlab.available(task)  # two servers are not a project and its fork
+    run(Path(task.worktree), "git", "remote", "set-url", "origin", "git@127.0.0.1:team/shop.git")
     address = "https://127.0.0.1/you/app.git"
     run(Path(task.worktree), "git", "config", "remote.pushDefault", address)
     assert git.remote_project(task) == ("127.0.0.1", "you/app")

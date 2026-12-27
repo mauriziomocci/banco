@@ -778,6 +778,7 @@ const it = {
   "The conversation with the agent will be lost. Your files and branches stay as they are.": "Si perde la conversazione con l'agente. I tuoi file e i tuoi branch restano come sono.",
   "The conversations go on at the new address.": "Le conversazioni proseguono al nuovo indirizzo.",
   "The file changed on disk while you were editing it.": "Il file è cambiato su disco mentre lo modificavi.",
+  "The file is no longer on the disk.": "Il file non è più sul disco.",
   "The one active in kubectl is {0}.": "Quello attivo in kubectl è {0}.",
   "The plan becomes an ordered list of work items.": "Il piano diventa un elenco di lavori ordinati.",
   "The plan hasn't arrived yet: ask for it in the Agent window.": "Il piano non è ancora arrivato: chiedilo nella finestra Agente.",
@@ -905,6 +906,7 @@ const it = {
   "{0} goes back to how it was in the last commit. If it is a new file, it is deleted.": "{0} torna com'era nell'ultimo commit. Se è un file nuovo viene eliminato.",
   "{0} has no tables yet.": "{0} non ha ancora tabelle.",
   "{0} in progress": "{0} in corso",
+  "{0} is not saved yet: its tab stays open.": "{0} non è ancora salvato: la sua scheda resta aperta.",
   "{0} is removed from Banco. The database stays as it is.": "{0} viene tolta da Banco. Il database resta com'è.",
   "{0} matches replaced": "{0} risultati sostituiti",
   "{0} messages are still waiting: they go before the next one you send.": "{0} messaggi aspettano ancora: partono prima del prossimo che invii.",
@@ -926,7 +928,6 @@ const it = {
   "{0}. A new commit is created on {1}.": "{0}. Si crea un nuovo commit su {1}.",
   "{0}. With a selection, runs only the selection": "{0}. Con una selezione esegue solo quella",
   "{0}In {1}{2}\n": "{0}In {1}{2}\n",
-  "{0} is not saved yet: its tab stays open.": "{0} non è ancora salvato: la sua scheda resta aperta.",
   "~/Projects/ticketing-api": "~/Projects/ticketing-api",
 };
 
