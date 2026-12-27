@@ -1,14 +1,17 @@
 """The list of work: what Banco reads in the tasks.md of Spec Kit."""
 
+import difflib
 import re
+import subprocess
 import time
 from pathlib import Path
 
 import pytest
 
 from tests.conftest import run
+from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
-from workbench.services import backlog, repository, speckit
+from workbench.services import backlog, history, repository, speckit
 
 TASKS = """\
 # Attività: rimborsi
@@ -281,3 +284,172 @@ def test_twenty_copies_do_not_slow_the_list(project, specs, make_task) -> None:
     started = time.perf_counter()
     assert shown(project) == FOLDER
     assert time.perf_counter() - started < 2  # 0.5 on a free machine: this one runs tests too.
+
+
+# --- writing one item ------------------------------------------------------------------------
+PLAN = """\
+# Tasks: refunds
+
+## Phase 1: Setup
+
+- [ ] T001 Make the folder
+- [x] T002 [P] Add the model
+
+## Phase 2: User Story 1 - Ask (Priority: P1)
+
+### Tests
+
+- [ ] T003 [P] [US1] Refuse a used ticket
+  - in shop/services.py
+  - with its reason
+- [ ] T004 [US1] Add the page
+
+**Checkpoint**: it works
+"""
+REFUNDS = "specs/001-refunds"
+
+
+@pytest.fixture
+def plan(specs: Path, task: Task) -> Path:
+    file = Path(task.worktree, REFUNDS, "tasks.md")
+    file.write_text(PLAN)
+    return file
+
+
+def change(task: Task, action: str, line: int, **values: object) -> list[str]:
+    """Do it as somebody who has just read the file, and tell which lines are not the same."""
+    file = Path(task.worktree, REFUNDS, "tasks.md")
+    before = file.read_text()
+    expected = before.split("\n")[line - 1]
+    backlog.write(task, REFUNDS, backlog.Change(action, line, expected, **values))
+    rows = difflib.ndiff(before.splitlines(), file.read_text().splitlines())
+    return [row for row in rows if row[0] in "+-"]
+
+
+def test_editing_an_item_keeps_its_number_and_its_marks(plan, task) -> None:
+    assert change(task, "edit", 12, text="  Refuse it\n twice ") == [
+        "- - [ ] T003 [P] [US1] Refuse a used ticket",
+        "+ - [ ] T003 [P] [US1] Refuse it twice",
+    ]
+
+
+def test_an_item_is_ticked_and_opened_again(plan, task) -> None:
+    done = ["- - [ ] T001 Make the folder", "+ - [X] T001 Make the folder"]
+    assert change(task, "tick", 5, done=True) == done
+    assert change(task, "tick", 5, done=True) == []
+    assert change(task, "tick", 6, done=True) == []  # Written [x], and it stays so.
+    assert change(task, "tick", 5, done=False) == [
+        "- - [X] T001 Make the folder",
+        "+ - [ ] T001 Make the folder",
+    ]
+
+
+def test_removing_an_item_takes_its_details_and_nothing_else(plan, task) -> None:
+    assert change(task, "remove", 12) == [
+        "- - [ ] T003 [P] [US1] Refuse a used ticket",
+        "-   - in shop/services.py",
+        "-   - with its reason",
+    ]
+
+
+def test_removing_an_item_leaves_the_ones_below_it(plan, task) -> None:
+    plan.write_text("## A\n- [ ] T001 a\n  more\n  - [ ] T002 b\n")
+    change(task, "remove", 2)
+    assert plan.read_text() == "## A\n  - [ ] T002 b\n"
+
+
+def test_an_item_moves_among_the_ones_of_its_section(plan, task) -> None:
+    def order() -> list[str]:
+        return [item.id for group in backlog.read(plan.read_text()) for item in group.items]
+
+    change(task, "move", 15, step=-1)
+    assert order() == ["T001", "T002", "T004", "T003"]
+    assert "[US1] Refuse a used ticket\n  - in shop/services.py\n" in plan.read_text()
+    change(task, "move", 12, step=1)
+    assert plan.read_text() == PLAN
+    # The first and the last of a section stay where they are.
+    assert change(task, "move", 12, step=-1) == [] == change(task, "move", 15, step=1)
+
+
+def test_a_new_item_goes_last_in_its_section_with_a_new_number(plan, task) -> None:
+    assert change(task, "add", 8, text="Show the reason") == ["+ - [ ] T005 [US1] Show the reason"]
+    assert plan.read_text().split("\n")[15] == "- [ ] T005 [US1] Show the reason"
+    assert change(task, "add", 3, text="Install") == ["+ - [ ] T006 Install"]
+
+
+def test_a_new_item_goes_after_the_details_of_the_last_one(plan, task) -> None:
+    plan.write_text("## A\n- [ ] T001 a\n  more\n\nThe end\n")
+    assert change(task, "add", 1, text="b") == ["+ - [ ] T002 b"]
+    assert plan.read_text() == "## A\n- [ ] T001 a\n  more\n- [ ] T002 b\n\nThe end\n"
+
+
+def test_the_ends_of_the_lines_stay_as_they_are(plan, task) -> None:
+    plan.write_bytes(b"## A\r\n- [ ] T001 a\r\n- [ ] T002 b\r\n")
+    for item in (
+        backlog.Change("edit", 2, "- [ ] T001 a\r", text="c"),
+        backlog.Change("add", 1, "## A\r", text="d"),
+        backlog.Change("move", 3, "- [ ] T002 b\r", step=1),
+    ):
+        backlog.write(task, REFUNDS, item)
+    assert plan.read_bytes() == b"## A\r\n- [ ] T001 c\r\n- [ ] T003 d\r\n- [ ] T002 b\r\n"
+
+
+def test_an_old_reading_of_the_file_writes_nothing(plan, task) -> None:
+    for line, expected in ((5, "- [ ] T001 Make"), (99, "- [ ] T001 Make the folder"), (0, "x")):
+        with pytest.raises(WorkbenchError, match="changed in the meantime"):
+            backlog.write(task, REFUNDS, backlog.Change("remove", line, expected))
+    assert plan.read_text() == PLAN
+
+
+@pytest.mark.parametrize(
+    ("action", "line", "message"),
+    [
+        ("edit", 12, "Write the text"),
+        ("add", 8, "Write the text"),
+        ("remove", 8, "Unknown action"),
+        ("add", 12, "Unknown action"),
+        ("dance", 12, "Unknown action"),
+    ],
+)
+def test_what_makes_no_sense_is_refused(plan, task, action: str, line: int, message: str) -> None:
+    with pytest.raises(WorkbenchError, match=message):
+        change(task, action, line, text=" \n ")
+    assert plan.read_text() == PLAN
+
+
+@pytest.mark.parametrize("path", ["specs/009-none", "../001-refunds", "", "specs/../specs/001"])
+def test_only_an_epic_of_this_copy_is_written(plan, task, path: str) -> None:
+    with pytest.raises(WorkbenchError, match="gone"):
+        backlog.write(
+            task, path, backlog.Change("tick", 5, "- [ ] T001 Make the folder", done=True)
+        )
+
+
+def test_a_file_that_leaves_the_project_is_not_written(plan, task, tmp_path) -> None:
+    outside = tmp_path / "outside.md"
+    outside.write_text(PLAN)
+    plan.unlink()
+    plan.symlink_to(outside)
+    with pytest.raises(WorkbenchError, match="outside the worktree"):
+        change(task, "tick", 5, done=True)
+    assert outside.read_text() == PLAN
+
+
+def test_a_file_in_conflict_is_not_written(project, specs, task) -> None:
+    tick(task.worktree, "T001")
+    save(task.worktree, "feat: here")
+    run(specs, "sed", "-i.bak", "s/T001 a/T001 z/", "specs/001-refunds/tasks.md")
+    save(specs, "docs: there")
+    with pytest.raises(subprocess.CalledProcessError):
+        run(Path(task.worktree), "git", "merge", "main")
+    with pytest.raises(WorkbenchError, match="conflicts to resolve"):
+        change(task, "tick", 1, done=True)
+
+
+def test_what_was_there_before_can_be_brought_back(plan, task) -> None:
+    assert change(task, "tick", 5, done=False) == []
+    assert history.versions(task, f"{REFUNDS}/tasks.md") == []
+    change(task, "remove", 5)
+    [version] = history.versions(task, f"{REFUNDS}/tasks.md")
+    assert history.content(task, f"{REFUNDS}/tasks.md", version["id"]) == PLAN
+    assert "edits in the backlog" in version["label"]

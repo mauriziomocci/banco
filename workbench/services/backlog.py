@@ -5,8 +5,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_noop as noop
+
+from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
+from workbench.services import history, repository
 from workbench.services.git import git
+from workbench.services.modules import read_file, write_file
 from workbench.services.shell import capture
 
 Texts = dict[str, tuple[bytes, ...]]
@@ -19,6 +25,8 @@ LABELS = re.compile(r"^(?:\[(?:P|US\d+)\]\s*)+")
 STORY = re.compile(r"\[(US\d+)\]")
 PRIORITY = re.compile(r"\s*\([^()]*\b(P\d)\).*$")
 NUMBER = re.compile(r"\bT\d+\w*")
+DIGITS = re.compile(r"T(\d+)")
+BOX = re.compile(r"\[[ xX]\]")
 
 
 @dataclass
@@ -29,6 +37,8 @@ class Item:
     raw: str
     id: str
     text: str
+    # Where the text starts in the line, after the box, the number and the labels.
+    at: int
     done: bool
     story: str
     waits: list[str] = field(default_factory=list)
@@ -63,12 +73,14 @@ def read(text: str) -> list[Group]:
 def _item(number: int, line: str, found: re.Match[str]) -> Item:
     box, key, rest = found.groups()
     labels = LABELS.match(rest)
+    skip = labels.end() if labels else 0
     story = STORY.search(labels[0]) if labels else None
     return Item(
         line=number,
         raw=line,
         id=key or "",
-        text=rest[labels.end() :] if labels else rest,
+        text=rest[skip:],
+        at=found.start(3) + skip,
         done=box != " ",
         story=story[1] if story else "",
     )
@@ -159,3 +171,107 @@ def _changed(root: Path, other: Path, names: set[str]) -> set[str]:
         return names  # No history in common, or more than one: both rows are shown.
     paths = tracked.stdout + git(root, "ls-files", "--others", "-z", "--", *files)
     return names & {Path(path).parent.name for path in paths.split("\0") if path}
+
+
+# --- writing one item ------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Change:
+    """What the user does to a line, which must still be the one they read."""
+
+    action: str
+    line: int
+    expected: str
+    text: str = ""
+    step: int = 0
+    done: bool = False
+
+
+def write(task: Task, path: str, change: Change) -> None:
+    """Change the lines of one item in tasks.md, and no other."""
+    if path not in {f"specs/{name}" for name in _texts(Path(task.worktree))}:
+        raise WorkbenchError(_("This specification is gone."))
+    file = f"{path}/tasks.md"
+    if file in repository.conflicts(task):
+        raise WorkbenchError(_("There are still conflicts to resolve in: ") + file)
+    before = read_file(task.worktree, file)
+    after = _changed_text(before, change)
+    if after != before:
+        history.remember(task, file, noop("edits in the backlog"))
+        write_file(task.worktree, file, after, expected=before)
+
+
+def _changed_text(text: str, change: Change) -> str:
+    lines = text.split("\n")
+    if lines[change.line - 1 : change.line] != [change.expected]:
+        message = _("The file has changed in the meantime: reopen it before saving.")
+        raise WorkbenchError(message)
+    groups = read(text)
+    for group in groups:
+        if group.line == change.line and change.action == "add":
+            _add(lines, groups, group, change.text)
+            return "\n".join(lines)
+        for item in group.items:
+            if item.line == change.line and change.action in ON_ITEM:
+                ON_ITEM[change.action](lines, group, item, change)
+                return "\n".join(lines)
+    raise WorkbenchError(_("Unknown action."))
+
+
+def _add(lines: list[str], groups: list[Group], group: Group, text: str) -> None:
+    numbers = [
+        int(found[1]) for each in groups for item in each.items if (found := DIGITS.match(item.id))
+    ]
+    label = f"[{group.story}] " if group.story else ""
+    end = "\r" if lines[group.line - 1].endswith("\r") else ""
+    row = f"- [ ] T{max(numbers, default=0) + 1:03d} {label}{_one_line(text)}{end}"
+    lines.insert(_block(lines, group.items[-1]).stop, row)
+
+
+def _edit(lines: list[str], group: Group, item: Item, change: Change) -> None:
+    head, tail = item.raw[: item.at], item.raw[item.at + len(item.text) :]
+    lines[item.line - 1] = f"{head}{_one_line(change.text)}{tail}"
+
+
+def _tick(lines: list[str], group: Group, item: Item, change: Change) -> None:
+    if item.done != change.done:
+        box = "[X]" if change.done else "[ ]"
+        lines[item.line - 1] = BOX.sub(box, item.raw, count=1)
+
+
+def _remove(lines: list[str], group: Group, item: Item, change: Change) -> None:
+    del lines[_block(lines, item)]
+
+
+def _move(lines: list[str], group: Group, item: Item, change: Change) -> None:
+    """Past the item before or after it in the section, over whatever is between the two."""
+    place = group.items.index(item) + (1 if change.step > 0 else -1)
+    if not 0 <= place < len(group.items):
+        return
+    own, other = _block(lines, item), _block(lines, group.items[place])
+    rows = lines[own]
+    del lines[own]
+    at = other.stop - len(rows) if change.step > 0 else other.start
+    lines[at:at] = rows
+
+
+ON_ITEM = {"edit": _edit, "tick": _tick, "remove": _remove, "move": _move}
+
+
+def _block(lines: list[str], item: Item) -> slice:
+    """The line of an item and its details: the ones below it that are further to the right."""
+    stop = item.line
+    while stop < len(lines) and _indent(lines[stop]) > _indent(item.raw):
+        if ITEM.match(lines[stop]):
+            break
+        stop += 1
+    return slice(item.line - 1, stop)
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip()) if line.strip() else -1
+
+
+def _one_line(text: str) -> str:
+    if not (words := text.split()):
+        raise WorkbenchError(_("Write the text of the item."))
+    return " ".join(words)

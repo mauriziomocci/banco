@@ -1217,6 +1217,10 @@ msgstr "Escribe una consulta."
 msgid "Write the comment."
 msgstr "Escribe el comentario."
 
+#: workbench/services/backlog.py
+msgid "Write the text of the item."
+msgstr "Escribe el texto del elemento."
+
 #: workbench/services/agents.py
 msgid "Writes and runs tests, including edge cases and concurrency."
 msgstr "Escribe y ejecuta los tests, incluidos los casos límite y la concurrencia."
@@ -1264,6 +1268,10 @@ msgstr "contexto"
 #: workbench/views.py
 msgid "deletion"
 msgstr "eliminación"
+
+#: workbench/services/backlog.py
+msgid "edits in the backlog"
+msgstr "cambios en el backlog"
 
 #: workbench/views.py
 msgid "edits in the editor"
