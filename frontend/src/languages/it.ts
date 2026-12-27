@@ -138,6 +138,7 @@ const it = {
   "Claude Code against an Anthropic-compatible endpoint. Anthropic does not support non-Claude models.": "Claude Code verso un endpoint compatibile Anthropic. Anthropic non dà supporto per i modelli non Claude.",
   "Claude Code on another endpoint": "Claude Code su altro endpoint",
   "Claude subscription": "Abbonamento Claude",
+  "Clear the search": "Togli la ricerca",
   "Close": "Chiudi",
   "Close all tabs": "Chiudi tutte le schede",
   "Close notice": "Chiudi avviso",

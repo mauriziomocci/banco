@@ -143,6 +143,10 @@ with sync_playwright() as pw:
         p.screenshot(path=OUT/'gitactions-told.png'); p.evaluate('sessionStorage.clear()')
         p.locator('.status .branch').click(); inside=box.locator('[role=status]').first; check('the dialog has its own line', inside.count()==1); box.get_by_role('button',name='Fetch').click(); check('and tells there', within(lambda: 'Fetch finito' in inside.inner_text())); p.keyboard.press('Escape'); expect(box).to_have_count(0)
         g('branch','-D','more'); g('reset','-q','--hard',base); reopen(); quiet()
+    # A search that finds nothing has a way out, and an empty field is no search.
+    whole=len(titles()); p.fill('#log-text','zzz'); p.keyboard.press('Enter'); within(lambda: not titles()); away=p.get_by_role('button',name='Togli la ricerca'); check('nothing found has a way out', within(lambda: away.count()==1), p.locator('.log-rows').inner_text()); p.screenshot(path=OUT/'gitactions-nothing.png')
+    if away.count(): away.click(); check('that brings the history back', within(lambda: len(titles())==whole) and p.input_value('#log-text')=='', titles()); check('and gives the keyboard to the field', p.evaluate('document.activeElement.id')=='log-text')
+    p.fill('#log-text','coupons'); p.keyboard.press('Enter'); within(lambda: 0<len(titles())<whole); p.fill('#log-text',''); check('an empty field is the whole history', within(lambda: len(titles())==whole), titles())
     # --- next
     b.close()
 check('no error in the page', not broken, broken)

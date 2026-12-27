@@ -139,6 +139,7 @@ const es: Record<Phrase, string> = {
   "Claude Code against an Anthropic-compatible endpoint. Anthropic does not support non-Claude models.": "Claude Code contra un endpoint compatible con Anthropic. Anthropic no da soporte para modelos que no sean Claude.",
   "Claude Code on another endpoint": "Claude Code en otro endpoint",
   "Claude subscription": "Suscripción de Claude",
+  "Clear the search": "Quitar la búsqueda",
   "Close": "Cerrar",
   "Close all tabs": "Cerrar todas las pestañas",
   "Close notice": "Cerrar aviso",

@@ -117,6 +117,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
   const [ref, setRef] = useState(task.in_place ? "*" : "");
+  const search = (words: string) => { setText(words); if (!words.trim()) setQuery(""); };
   const { rows, more, busy, problem, load, older } = useLog(task, { query, ref, path });
   // It may be older than the rows read so far, when it comes from a line of code or the history was read again.
   const [row, setRow] = useState<LogRow | null>(null);
@@ -131,7 +132,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   return (
     <div className={`fill history ${tall ? "tall" : ""} ${row ? "reading" : ""}`}>
       <div className="window-tools">
-        <form onSubmit={(e) => { e.preventDefault(); setQuery(text.trim()); }}><input id="log-text" aria-label={t("Search messages or hash")} placeholder={t("Search messages or hash")} value={text} onChange={(e) => setText(e.target.value)} /></form>
+        <form onSubmit={(e) => { e.preventDefault(); setQuery(text.trim()); }}><input id="log-text" aria-label={t("Search messages or hash")} placeholder={t("Search messages or hash")} value={text} onChange={(e) => search(e.target.value)} /></form>
         {path ? <button onClick={() => onPath("")} title={t("Show all commits")}>{path} <Icon name="close" /></button>
           : !task.in_place ? <select id="log-ref" aria-label={t("Branch")} value={ref} onChange={(e) => view.onPick(e.target.value)}><option value="">{t("This task")}</option><option value="*">{t("All branches")}</option></select>
           : !columns && <BranchPick {...view} branches={branches} />}
@@ -143,7 +144,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
         <ul ref={list} className="log-rows" aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref) && <li className="mine"><button onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
           {rows?.map((item) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) setMenu({ x: event.clientX, y: event.clientY, items: actionsOf(item) }); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
-          {rows && !rows.length && <li className="empty">{query ? t("No commits with “{0}”", query) : t("No commits")}</li>}{more && <li><button onClick={older}>{t("More commits")}</button></li>}</ul>
+          {rows && !rows.length && <li className="empty">{query ? <>{t("No commits with “{0}”", query)} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button onClick={older}>{t("More commits")}</button></li>}</ul>
         {row ? <Commit key={row.sha} task={task} row={row} path={path} actions={actionsOf(row)} busy={!!branches.busy} onBack={back} onOpen={onOpen} /> : <div className="log-detail"><p className="empty">{t("Select a commit to see what changes")}</p></div>}
       </div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}{question}{branches.asks}
