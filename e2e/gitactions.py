@@ -63,6 +63,7 @@ with sync_playwright() as pw:
     for name in many: g('branch',name)
     reopen(); check('many branches have a filter', within(lambda: column.locator('input').count()==1))
     if column.locator('input').count():
+        field,around=column.locator('input').bounding_box(),column.bounding_box(); check('the filter stays in its column', field['x']>=around['x'] and field['x']+field['width']<=around['x']+around['width'], (field,around))
         column.locator('input').fill('PART-1'); check('it leaves the ones with that text', within(lambda: sorted(column.locator('li .name span').all_inner_texts())==sorted(['Tutti i branch','team/part-1','team/part-10','team/part-11','team/part-12','team/part-13'])), column.locator('li .name span').all_inner_texts()); p.screenshot(path=OUT/'gitactions-filter.png'); column.locator('input').fill('nothing like it'); check('and says when there is none', 'Nessun branch' in column.inner_text()); column.locator('input').fill('')
     for name in many: g('branch','-D',name)
     reopen()
