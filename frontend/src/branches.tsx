@@ -108,6 +108,14 @@ export function useShown({ picked, onPick, onManage, ...work }: Work & { picked:
 }
 type Shown = { task: Task; picked: string; branches: Found; onPick: (ref: string) => void };
 
+/** The branches with a text in their name, and the field where it is written. */
+function useFilter({ local, remote }: Found, id: string) {
+  const [filter, setFilter] = useState("");
+  const match = (item: Branch) => item.name.toLowerCase().includes(filter.trim().toLowerCase());
+  const field = <input id={id} aria-label={t("Filter branches")} placeholder={t("Filter branches")} value={filter} onChange={(e) => setFilter(e.target.value)} />;
+  return { local: local.filter(match), remote: remote.filter(match), field, filter };
+}
+
 /** The command for the branch that is chosen: always in sight, because a double click is not. */
 function SwitchTo({ task, picked, branches: { busy, switchTo } }: { task: Task; picked: string; branches: Found }) {
   const none = !picked || picked === "*" || picked === task.branch;
@@ -159,7 +167,6 @@ export function StashDialog({ onClose, ...work }: Work & { onClose: () => void }
 /** `from` is the branch a new one was asked on, in the window of git. */
 export function Branches({ about, from, onClose, ...work }: Work & { about: "branches" | "merge"; from: string | null; onClose: () => void }) {
   const { task } = work;
-  const [filter, setFilter] = useState("");
   const [picked, setPicked] = useState("");
   const [creating, setCreating] = useState<string | null>(from);
   const [name, setName] = useState("");
@@ -167,8 +174,7 @@ export function Branches({ about, from, onClose, ...work }: Work & { about: "bra
   const merging = about === "merge";
   const branches = useBranches(work, onClose, ask, merging);
   const { data, error, busy, create, actionsOf, asks } = branches;
-  const match = (item: Branch) => item.name.toLowerCase().includes(filter.trim().toLowerCase());
-  const local = branches.local.filter(match), remote = branches.remote.filter(match);
+  const { local, remote, field } = useFilter(branches, "branch-filter");
   const row = (item: Branch, kind: Kind) => {
     const key = `${kind}:${item.name}`, open = picked === key, actions = actionsOf(item, kind);
     return (
@@ -183,7 +189,7 @@ export function Branches({ about, from, onClose, ...work }: Work & { about: "bra
       {creating !== null && <form className="row" onSubmit={(e) => { e.preventDefault(); create(name.trim(), creating); }}>
         <input id="new-branch" className="mono grow" autoFocus required aria-label={t("Name of the new branch")} placeholder={t("feature/name")} value={name} onChange={(e) => setName(e.target.value)} /><button className="primary" disabled={!!busy}>{creating ? t("Create from {0}", creating) : t("Create")}</button></form>}
       {error && <Refusal text={error} />}
-      <input id="branch-filter" aria-label={t("Filter branches")} placeholder={t("Filter branches")} value={filter} onChange={(e) => setFilter(e.target.value)} />
+      {field}
       <ul className="folders branches">{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
       <details open={!!data?.stashes.length || /would be overwritten|commit or stash|unstaged/.test(error)}><summary>{t("Stash: changes put aside{0}", data?.stashes.length ? ` (${data.stashes.length})` : "")}</summary><Stashes task={task} branches={branches} /></details>
       {asks}
@@ -201,10 +207,13 @@ export function BranchPick({ task, picked, branches, onPick }: Shown) {
 
 /** The branches next to the history: a click shows the commits of one, a double click moves there, the three dots say the rest. */
 export function BranchColumn({ task, picked, branches, onPick, onManage, onStash }: Shown & { onManage: (from?: string) => void; onStash: () => void }) {
-  const { local, remote, busy, actionsOf } = branches;
+  const { data, busy, actionsOf } = branches;
+  const { local, remote, field, filter } = useFilter(branches, "column-filter");
+  // A dozen is read at a glance.
+  const many = branches.local.length + branches.remote.length > 12;
   const [menu, setMenu] = useState<Menu | null>(null);
   // One stop of Tab for the list, on what is chosen. On no branch, on the first row.
-  const stop = picked || (local.some((item) => item.name === task.branch) ? task.branch : "*");
+  const at = picked || task.branch, stop = [...local, ...remote].some((item) => item.name === at) ? at : "*";
   const row = (item: Branch, kind: Kind) => {
     const current = kind === "local" && item.name === task.branch, open = (x: number, y: number) => setMenu({ x, y, items: actionsOf(item, kind) });
     return (
@@ -214,8 +223,8 @@ export function BranchColumn({ task, picked, branches, onPick, onManage, onStash
   };
   return (
     <div className="branch-column"><div className="row"><Sync task={task} branches={branches} /></div>
-      {busy && <p className="pulse">{busy}</p>}
-      <ul className="folders" aria-label={t("Branches")} onKeyDown={arrows}><li><button className="name" data-row tabIndex={stop === "*" ? 0 : -1} aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}</ul>
+      {busy && <p className="pulse">{busy}</p>}{(many || filter) && field}
+      <ul className="folders" aria-label={t("Branches")} onKeyDown={arrows}><li><button className="name" data-row tabIndex={stop === "*" ? 0 : -1} aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
       <div className="row"><SwitchTo task={task} picked={picked} branches={branches} /><button onClick={() => onManage("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}</div>
   );

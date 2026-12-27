@@ -58,6 +58,14 @@ with sync_playwright() as pw:
         reopen(); line('docs: notes').locator('button').click(button='right'); menu.get_by_text('Revert').click(); box.get_by_role('button',name='Crea il revert').click(); check('a revert is a new commit', within(lambda: g('log','-1','--format=%s').startswith('Revert')) and has('docs: notes')); expect(box).to_have_count(0); g('reset','-q','--hard',notes); reopen()
     # A commit is found by its hash too, on whatever branch it is.
     column.locator('.name',has_text='main').first.click(); p.fill('#log-text',clash[:8]); p.keyboard.press('Enter'); check('a commit is found by its hash', within(lambda: [x.split('\n')[-1] for x in titles()]==['feat: coupons on the total']), titles()); p.fill('#log-text','round'); p.keyboard.press('Enter'); check('and by its message', within(lambda: titles()==['fix: round the total']), titles()); p.fill('#log-text',''); p.keyboard.press('Enter'); column.locator('.name',has_text='Tutti i branch').click(); within(lambda: has('from Ada'))
+    # Many branches: a filter, that few do not need.
+    check('few branches, no filter', column.locator('input').count()==0); many=[f'team/part-{n}' for n in range(14)]
+    for name in many: g('branch',name)
+    reopen(); check('many branches have a filter', within(lambda: column.locator('input').count()==1))
+    if column.locator('input').count():
+        column.locator('input').fill('PART-1'); check('it leaves the ones with that text', within(lambda: sorted(column.locator('li .name span').all_inner_texts())==sorted(['Tutti i branch','team/part-1','team/part-10','team/part-11','team/part-12','team/part-13'])), column.locator('li .name span').all_inner_texts()); p.screenshot(path=OUT/'gitactions-filter.png'); column.locator('input').fill('nothing like it'); check('and says when there is none', 'Nessun branch' in column.inner_text()); column.locator('input').fill('')
+    for name in many: g('branch','-D',name)
+    reopen()
     # --- next
     b.close()
 check('no error in the page', not broken, broken)
