@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,8 +15,9 @@ from workbench.models import Approval, Message, Provider, Task
 from workbench.services import vault
 from workbench.services.engines.base import Decision, EngineError
 from workbench.services.engines.claude import ClaudeEngine
+from workbench.services.handoff import RESUME
 from workbench.services.runtime import runtime
-from workbench.services.sessions import RESUME, TaskSink, extract_commit, manager, restore
+from workbench.services.sessions import WRITERS, TaskSink, extract_commit, manager, restore
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -414,3 +416,10 @@ def test_api_key_goes_only_to_the_api_provider(make_task, subscription, fake_cla
 
 def test_extract_commit_without_block() -> None:
     assert extract_commit("Just text") == ("Just text", "")
+
+
+def test_the_page_knows_the_tools_that_write() -> None:
+    """The page names the file of these tools, and an answer for the turn covers that file only."""
+    page = (Path(__file__).parent.parent / "frontend/src/review.tsx").read_text()
+    [names] = re.findall(r"const file = /\^\(([\w|]+)\)\$/", page)
+    assert set(names.split("|")) == set(WRITERS)

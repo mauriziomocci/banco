@@ -108,6 +108,20 @@ def test_a_request_about_to_run_is_not_told_twice(task: Task) -> None:
     assert "Third" not in text
 
 
+def test_what_a_turn_did_before_it_died_is_told(task: Task) -> None:
+    """The request runs again, and the model that runs it has no memory of the first time."""
+    tell(
+        task,
+        ("user", "First"),
+        ("assistant", "First is done."),
+        ("user", "Second"),
+        ("assistant", "Halfway through the second."),
+    )
+    text = handoff.write(task, 60_000, waiting=1)
+    assert "**Request**\n\nSecond" not in text
+    assert "Halfway through the second." in text
+
+
 def test_helpers_and_reviewers_are_not_the_agent(task: Task) -> None:
     tell(task, ("user", "First"), ("assistant", "Done."))
     Message.objects.create(task=task, role="assistant", author="tester", text="Helper report")

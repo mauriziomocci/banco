@@ -5,7 +5,9 @@ what really happened.
 """
 
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -20,6 +22,11 @@ MAX_MESSAGE = 8_000
 MAX_FOR_CLAUDE = 60_000
 # What `clip` writes in the place of the text it takes away.
 MARKER = 60
+RESUME = (
+    "The previous turn was interrupted because the machine or the server stopped. Check the "
+    "current state of the files, then finish this request:\n\n{prompt}"
+)
+RESUMED = RESUME.split("{prompt}", 1)[0]
 ROW = re.compile(r"\A[^\n]+\n\n(`{3,})handoff\n(.*)\n\1\Z", re.DOTALL)
 
 
@@ -50,9 +57,20 @@ def pending(task: Task) -> Message | None:
     return next((note for note in notes.reverse() if read(note)), None)
 
 
-def leave(task: Task, sentence: str, waiting: int, note: Message | None = None) -> Message | None:
+def asked(texts: Iterable[str]) -> int:
+    """How many of these the user wrote: a turn resumed after a shutdown repeats its request."""
+    return sum(RESUMED not in text for text in texts)
+
+
+def leave(
+    task: Task,
+    sentence: str,
+    waiting: int,
+    note: Message | None = None,
+    kept: Sequence[dict[str, Any]] = (),
+) -> Message | None:
     """Show in the conversation what the model receives, in the row that is already there."""
-    text = write(task, _room(task.provider), waiting)
+    text = write(task, _room(task.provider), waiting, kept)
     if not text:
         return None
     note = note or Message(task=task, role=Message.Role.SYSTEM, author="Banco")
@@ -61,7 +79,7 @@ def leave(task: Task, sentence: str, waiting: int, note: Message | None = None) 
     return note
 
 
-def for_turn(task: Task, waiting: int) -> Message | None:
+def for_turn(task: Task, queue: list[str]) -> Message | None:
     """What this turn must hear first: the handoff nobody heard, or one for a lost memory.
 
     Written again at every attempt: a request that died in between is in no memory.
@@ -73,7 +91,7 @@ def for_turn(task: Task, waiting: int) -> Message | None:
     if note is None and memory:
         return None
     sentence = note.text.split("\n", 1)[0] if note else _forgotten()
-    return leave(task, sentence, waiting, note)
+    return leave(task, sentence, asked(queue), note, task.history)
 
 
 def lost(task_id: int) -> str:
@@ -81,7 +99,7 @@ def lost(task_id: int) -> str:
     Task.objects.filter(pk=task_id).update(session_id="")
     task = Task.objects.select_related("provider").get(pk=task_id)
     # Already in front of the message.
-    note = None if pending(task) else leave(task, _forgotten(), len(task.queue) + 1)
+    note = None if pending(task) else leave(task, _forgotten(), asked(task.queue) + 1)
     return read(note) if note else ""
 
 
@@ -92,11 +110,11 @@ def compacted(task_id: int) -> None:
             "The conversation was long and Claude Code summarized it to make room. The model also "
             "gets this handoff."
         )
-        leave(task, sentence, len(task.queue), pending(task))
+        leave(task, sentence, asked(task.queue), pending(task))
 
 
-def cut(task_id: int, kept: int) -> str:
-    """The model still gets its last `kept` requests: here are the others. One row for all cuts."""
+def cut(task_id: int, kept: list[dict[str, Any]]) -> str:
+    """The model still gets what is `kept`: here is the rest. One row for all cuts."""
     task = Task.objects.select_related("provider").get(pk=task_id)
     start = next((item[HANDOFF] for item in task.history if HANDOFF in item), 0)
     rows = task.messages.filter(role=Message.Role.SYSTEM, pk__gt=start)
@@ -105,14 +123,14 @@ def cut(task_id: int, kept: int) -> str:
         "handoff, which Banco keeps up to date."
     )
     known = next((item for item in rows.reverse() if read(item)), None)
-    note = leave(task, sentence, len(task.queue) + kept, known)
+    note = leave(task, sentence, asked(task.queue), known, kept)
     return read(note) if note else ""
 
 
 def new_connection(task: Task) -> None:
     """After the change, with the memory of the old one already gone."""
     sentence = _("From here {connection} answers. It starts from this handoff.")
-    leave(task, sentence.format(connection=task.provider), len(task.queue), pending(task))
+    leave(task, sentence.format(connection=task.provider), asked(task.queue), pending(task))
 
 
 def new_kind(provider: Provider) -> None:
@@ -133,9 +151,10 @@ def _room(provider: Provider) -> int:
     return MAX_FOR_CLAUDE
 
 
-def write(task: Task, limit: int, waiting: int = 0) -> str:
-    """At most `limit` characters. The model gets the last `waiting` requests by itself."""
-    told = _conversation(task, waiting)
+def write(task: Task, limit: int, waiting: int = 0, kept: Sequence[dict[str, Any]] = ()) -> str:
+    """At most `limit` characters. The last `waiting` requests have not run, and the model still
+    has what is `kept` of its history."""
+    told = _conversation(task, waiting, kept)
     if not told:
         return ""
     opening = _(
@@ -145,12 +164,12 @@ def write(task: Task, limit: int, waiting: int = 0) -> str:
     state = _state(task, limit // 3)
     parts = [_block(title, clip(text, min(MAX_MESSAGE, limit // 4))) for title, text in told]
     room = limit - len(opening) - len(state) - 2 * MARKER
-    kept: list[str] = []
+    fitting: list[str] = []
     while parts and len(parts[-1]) + 2 <= room:
         room -= len(parts[-1]) + 2
-        kept.insert(0, parts.pop())
+        fitting.insert(0, parts.pop())
     left_out = _("Earlier messages left out: {count}.").format(count=len(parts)) if parts else ""
-    return "\n\n".join(filter(None, [opening, left_out, *kept, state]))
+    return "\n\n".join(filter(None, [opening, left_out, *fitting, state]))
 
 
 @dataclass
@@ -165,12 +184,41 @@ class _Stretch:
         return [item for item in self.events if item.role == Message.Role.ASSISTANT]
 
 
-def _conversation(task: Task, waiting: int) -> list[tuple[str, str]]:
+def _still_known(kept: Sequence[dict[str, Any]]) -> tuple[int, list[str]]:
+    """The requests in a history, and what was answered after the first of them."""
+    requests, answers = 0, []
+    for item in kept:
+        text = item.get("content") or ""
+        if item["role"] == "user" and HANDOFF not in item:
+            requests += asked([text])
+        elif item["role"] == "assistant" and requests and text:
+            answers.append(text)
+    return requests, answers
+
+
+def _repeated(messages: list[Message], first: int, answers: list[str]) -> set[int]:
+    """The answers after the request `first` that the model has in its history, from the last."""
+    found = set()
+    for item in reversed(messages):
+        if item.pk <= first:
+            break
+        if item.role == Message.Role.ASSISTANT and not item.author and item.text in answers:
+            answers = answers[: len(answers) - 1 - answers[::-1].index(item.text)]
+            found.add(item.pk)
+    return found
+
+
+def _conversation(
+    task: Task, waiting: int, kept: Sequence[dict[str, Any]]
+) -> list[tuple[str, str]]:
     messages = list(task.messages.all())
     requests = [item.pk for item in messages if item.role == Message.Role.USER]
-    if len(requests) <= waiting:
+    count, answers = _still_known(kept)
+    if len(requests) <= waiting + count:
         return []
-    hidden = set(requests[len(requests) - waiting :])
+    hidden = requests[len(requests) - waiting - count :]
+    known = hidden[:count]
+    repeated = _repeated(messages, known[0], answers) if known else set()
     stretches = [_Stretch()]
     for item in messages:
         if item.role == Message.Role.USER:
@@ -180,8 +228,8 @@ def _conversation(task: Task, waiting: int) -> list[tuple[str, str]]:
     parts: list[tuple[str, str]] = []
     late = False  # an answer to an earlier request may still come
     for index, stretch in enumerate(stretches):
-        if stretch.request and stretch.request.pk in hidden and stretch.request.checkpoint:
-            break  # it has run, and the model still has it with all that followed
+        if stretch.request and stretch.request.pk in known and stretch.request.checkpoint:
+            break  # the model still has it with all that followed
         # A request without a restore point was written while the agent worked on another one.
         late = late or bool(stretch.request and not stretch.request.checkpoint)
         if stretch.request and stretch.request.pk not in hidden:
@@ -189,7 +237,8 @@ def _conversation(task: Task, waiting: int) -> list[tuple[str, str]]:
             parts += _request(stretch, late, answered)
         # The texts before the last one are steps, unless one of them closes another turn.
         steps = [] if late else stretch.answers[:-1]
-        parts += [_event(item) for item in stretch.events if item not in steps]
+        told = [item for item in stretch.events if item.pk not in repeated and item not in steps]
+        parts += map(_event, told)
         late = bool(stretch.request) and not stretch.answers
     return parts
 

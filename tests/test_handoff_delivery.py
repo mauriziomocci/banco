@@ -118,7 +118,10 @@ def test_a_folder_that_is_gone_does_not_stop_the_change(api, task, local, prompt
     ask(task, "Which error?")
     shutil.rmtree(task.worktree)
     # The page of a task without its folder is refused, and the change is made all the same.
-    api.patch(f"/api/tasks/{task.pk}/", {"provider": local.pk}, format="json")
+    answer = api.patch(f"/api/tasks/{task.pk}/", {"provider": local.pk}, format="json")
+    assert answer.status_code == 409
+    task.refresh_from_db()
+    assert task.provider == local
     assert "could not be read" in handoff.read(rows(task)[0])
 
 
@@ -343,7 +346,7 @@ def test_after_a_compaction_what_waits_is_not_told_as_done(task) -> None:
 def test_a_review_that_compacts_says_nothing(task, fake_claude) -> None:
     sink = ReviewSink()
     runtime.run(sink.compacted())
-    assert runtime.run(sink.overflow(1)) == ""
+    assert runtime.run(sink.overflow([])) == ""
     assert not rows(task)
 
 
@@ -397,6 +400,66 @@ def test_the_handoff_of_a_cut_tells_what_was_cut(make_task, local, endpoint) -> 
     assert first > 1
 
 
+def split(body: dict[str, Any]) -> tuple[str, list[str], list[str]]:
+    """The handoff of a cut, then the requests and the answers the model still has in full."""
+    _system, first, *rest = body["messages"]
+    if not first["content"].startswith("Handoff of"):
+        return "", [], []
+    said = {
+        role: [x["content"] for x in rest if x["role"] == role] for role in ("user", "assistant")
+    }
+    return first["content"], said["user"], [text.split(" word")[0] for text in said["assistant"]]
+
+
+def test_nothing_is_missing_after_a_turn_resumed(make_task, local, endpoint) -> None:
+    """A turn resumed after a shutdown repeats its request, which the user wrote once."""
+    local.context_tokens = 8_000
+    local.save()
+    task = make_task(provider=local)
+    for number in range(9):
+        endpoint.script = lambda body, number=number: reply(f"Answer {number}. " + "word " * 420)
+        ask(task, f"Request {number}")
+    # The server stops while the agent works on the last request.
+    task.messages.create(role="user", text="Request 9", checkpoint="abc")
+    history = [*Task.objects.get(pk=task.pk).history, {"role": "user", "content": "Request 9"}]
+    Task.objects.filter(pk=task.pk).update(
+        history=history, status="working", active_prompt="Request 9"
+    )
+    endpoint.requests.clear()
+    manager.recover()
+    settled(task)
+    handed, asked, _answers = split(endpoint.requests[-1])
+    assert asked[-1].endswith("Request 9") and asked[-2] == "Request 9"
+    before = int(asked[0].split()[1]) - 1
+    assert f"Request {before}\n" in handed
+    assert f"Answer {before}." in handed
+
+
+def test_what_the_model_keeps_of_a_queue_is_not_told_again(make_task, local, endpoint) -> None:
+    """The room of the handoff is for what was cut, also when the requests waited in a queue."""
+    local.context_tokens = 8_000
+    local.save()
+    task = make_task(provider=local)
+    numbers = iter(range(12))
+
+    def answer(body: dict[str, Any]) -> dict[str, Any]:
+        number = next(numbers)
+        if number % 2 == 0:
+            manager.send(task, f"Request {number + 1}")
+        return reply(f"Answer {number}. " + "word " * 420)
+
+    endpoint.script = answer
+    for number in range(0, 12, 2):
+        ask(task, f"Request {number}")
+    handoffs = [cut for body in endpoint.requests if (cut := split(body))[0]]
+    assert handoffs
+    for handed, asked, answers in handoffs:
+        assert not [text for text in answers if text in handed]
+        before = int(asked[0].split()[1]) - 1
+        assert f"Request {before}\n" in handed
+        assert f"Answer {before}." in handed
+
+
 def test_a_cut_that_grows_in_the_turn_is_told_again(
     make_task, local, endpoint, monkeypatch
 ) -> None:
@@ -443,7 +506,7 @@ def test_the_handoff_of_a_cut_is_written_once_in_a_turn(
     )
     ask(task, "Look around")
     assert len(endpoint.requests) == 4
-    assert written == [(task.pk, 1)]
+    assert written == [(task.pk, [{"role": "user", "content": "Look around"}])]
 
 
 def test_a_cut_followed_by_an_error_leaves_one_copy(make_task, local, endpoint) -> None:

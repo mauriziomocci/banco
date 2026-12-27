@@ -43,10 +43,6 @@ logger = logging.getLogger(__name__)
 COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
 ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
 RESTORED = "Note: I restored the files to an earlier state. Read them again."
-RESUME = (
-    "The previous turn was interrupted because the machine or the server stopped. Check the "
-    "current state of the files, then finish this request:\n\n{prompt}"
-)
 
 
 def extract_commit(text: str) -> tuple[str, str]:
@@ -81,7 +77,7 @@ class TaskSink:
     async def compacted(self) -> None:
         self.was_compacted = True
 
-    async def overflow(self, kept: int) -> str:
+    async def overflow(self, kept: list[dict[str, Any]]) -> str:
         return await self._write(handoff.cut, self.task_id, kept)
 
     async def history(self, history: list[dict[str, Any]]) -> None:
@@ -204,11 +200,10 @@ def _quoted(approval: Approval) -> str:
     return handoff.fenced(line)
 
 
-def _remembering(task: Task, prompt: str, waiting: int) -> tuple[str, list[dict[str, Any]]]:
+def _remembering(task: Task, prompt: str, rest: list[str]) -> tuple[str, list[dict[str, Any]]]:
     """The message and the history of a turn, with the handoff when the model needs one."""
     # A request that died before the answer is in this history, and not in a session of Claude Code.
-    known = [item for item in task.history if item["role"] == "user" and HANDOFF not in item]
-    note = handoff.for_turn(task, waiting + len(known))
+    note = handoff.for_turn(task, [prompt, *rest])
     if note is None:
         return prompt, task.history
     text = handoff.read(note)
@@ -366,7 +361,7 @@ class SessionManager:
                 busy.update(status=Task.Status.IDLE, active_prompt="", queue=[])
                 return []
             for task in busy.exclude(active_prompt=""):
-                task.queue = [RESUME.format(prompt=task.active_prompt), *task.queue]
+                task.queue = [handoff.RESUME.format(prompt=task.active_prompt), *task.queue]
                 task.active_prompt = ""
                 task.save(update_fields=["queue", "active_prompt"])
                 Message.objects.create(
@@ -401,7 +396,7 @@ class SessionManager:
                 return None
             prompt, *rest = task.queue
             # A resumed turn may be interrupted again: keep the original request, not the wrapper.
-            original = prompt.removeprefix(RESUME.split("{prompt}", 1)[0])
+            original = prompt.removeprefix(handoff.RESUMED)
             task.status, task.active_prompt, task.queue = Task.Status.WORKING, original, rest
             _drop_foreign_memory(task)
             task.save(
@@ -419,7 +414,7 @@ class SessionManager:
         chosen = set(task.team)
         provider = task.provider
         # Out of the transaction: it reads the files with git.
-        prompt, history = _remembering(task, prompt, len(rest) + 1)
+        prompt, history = _remembering(task, prompt, rest)
         planning = task.plan_state in {Task.PlanState.WRITING, Task.PlanState.DRAFT}
         return Job(
             task_id=task.pk,

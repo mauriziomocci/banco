@@ -119,10 +119,10 @@ class Sink(Protocol):
     async def compacted(self) -> None:
         """The model's own memory was summarized to make room."""
 
-    async def overflow(self, kept: int) -> str:
-        """The history does not fit any more: only its last `kept` requests are still sent.
+    async def overflow(self, kept: list[dict[str, Any]]) -> str:
+        """The history does not fit any more: only what is `kept` of it is still sent.
 
-        Returns the handoff that stands for the others.
+        Returns the handoff that stands for the rest.
         """
 
     async def history(self, history: list[dict[str, Any]]) -> None: ...

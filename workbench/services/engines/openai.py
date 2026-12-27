@@ -316,7 +316,7 @@ class _Cut:
 
     def __init__(self, sink: Sink, context_tokens: int) -> None:
         self.sink, self.context_tokens = sink, context_tokens
-        self.kept, self.handoff = 0, ""
+        self.kept, self.handoff = -1, ""
 
     async def told(
         self, messages: list[dict[str, Any]], history: list[dict[str, Any]]
@@ -329,7 +329,7 @@ class _Cut:
         kept = sum(item["role"] == "user" and HANDOFF not in item for item in rest)
         # Writing it reads the files with git: again only when something more has left.
         if kept != self.kept:
-            self.kept, self.handoff = kept, await self.sink.overflow(kept)
+            self.kept, self.handoff = kept, await self.sink.overflow(rest)
         if not self.handoff:
             return messages
         return [opening, {"role": "user", "content": self.handoff}, *rest]

@@ -43,7 +43,7 @@ class ReviewSink:
     async def lost(self) -> str:
         return ""
 
-    async def overflow(self, kept: int) -> str:
+    async def overflow(self, kept: list[dict[str, Any]]) -> str:
         return ""
 
     async def history(self, history: list[dict[str, Any]]) -> None: ...
