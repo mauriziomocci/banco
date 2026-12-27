@@ -61,7 +61,7 @@ function open() {
     if (choice === 1) event.preventDefault();
   });
   // If the server was stopped meanwhile, coming back is enough to have it again.
-  window.on("focus", () => { if (Date.now() - checked > 5000) { checked = Date.now(); void banco("serve"); } });
+  window.on("focus", () => { if (Date.now() - checked > 5000) { checked = Date.now(); fetch(origin).catch(() => banco("serve")); } });
   window.on("close", () => {
     try { fs.writeFileSync(placeFile, JSON.stringify({ ...window.getNormalBounds(), maximized: window.isMaximized() })); } catch { /* only the position is lost */ }
   });

@@ -19,8 +19,20 @@ url=http://localhost:$port
 pid_file=$home/banco.pid
 log=$home/banco.log
 lock=$home/updating
+version_file=$home/banco.version
 
 running() { curl -fs -o /dev/null --max-time 3 "$url/"; }
+
+version() { git rev-parse HEAD 2>/dev/null || true; }
+
+# A server older than the code serves a page whose files are gone: it gives way to a new one.
+current() {
+  running || return 1
+  [ "$(cat "$version_file" 2>/dev/null)" != "$(version)" ] || return 0
+  echo "Banco is older than its code: starting it again."
+  stop
+  return 1
+}
 
 stop() {
   pid=$(cat "$pid_file" 2>/dev/null) || pid=
@@ -140,9 +152,9 @@ esac
 case "${1:-start}" in
   stop) stop; exit ;;
   update) if updating; then fail "Banco is already updating."; fi; shift; update "$@"; exit ;;
-  start) if running; then echo "Banco is already running: $url  (./banco stop to stop it)"; exit; fi ;;
-  open) if running; then show; exit; fi ;;
-  serve) if running; then exit; fi ;;
+  start) if current; then echo "Banco is already running: $url  (./banco stop to stop it)"; exit; fi ;;
+  open) if current; then show; exit; fi ;;
+  serve) if current; then exit; fi ;;
 esac
 
 command -v git >/dev/null 2>&1 || fail "git is required."
@@ -162,6 +174,7 @@ VIRTUAL_ENV="$PWD/.venv"; export VIRTUAL_ENV
 PATH="$VIRTUAL_ENV/bin:$PATH"; export PATH
 mkdir -p "$home"
 python manage.py migrate --verbosity 0
+case "${1:-start}" in start | open | serve) version >"$version_file" ;; esac
 
 # Where an application finds Banco. It does not read the shell profile, so this keeps the PATH
 # that finds docker, kubectl and claude.

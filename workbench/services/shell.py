@@ -4,6 +4,7 @@ import asyncio
 import atexit
 import contextlib
 import hashlib
+import logging
 import os
 import signal
 import subprocess
@@ -16,6 +17,9 @@ from django.conf import settings
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
+from workbench.services.runtime import runtime
+
+logger = logging.getLogger(__name__)
 
 PRIVATE_VARIABLES = {
     "BANCO_SECRET_KEY",
@@ -86,6 +90,16 @@ def kill_group(process: asyncio.subprocess.Process) -> None:
 
 
 _started: dict[asyncio.subprocess.Process, str] = {}
+_sweeping = False
+
+
+def sweep_at_exit() -> None:
+    """This process is Banco itself: when it ends, every container of this Banco ends too.
+
+    A command given beside it, like `./banco password`, shares the home and must not touch them.
+    """
+    global _sweeping
+    _sweeping = True
 
 
 def container_flags() -> list[str]:
@@ -95,11 +109,17 @@ def container_flags() -> list[str]:
 
 
 def _remove_containers(label: str) -> None:
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
-        names = subprocess.run(found, capture_output=True, text=True, timeout=3).stdout.split()
-        if names:
-            subprocess.run(["docker", "rm", "-f", *names], capture_output=True, timeout=5)
+    """`./banco stop` waits ten seconds: two are for the loop, six at most for Docker."""
+    found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
+    try:
+        listed = subprocess.run(found, capture_output=True, text=True, timeout=2, check=True)
+        if names := listed.stdout.split():
+            remove = ["docker", "rm", "-f", *names]
+            subprocess.run(remove, capture_output=True, timeout=4, check=True)
+    except FileNotFoundError:
+        return  # without Docker there is nothing to remove
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.warning("Containers with the label %s may still be running: %s", label, error)
 
 
 def _goes_on(process: asyncio.subprocess.Process) -> bool:
@@ -117,19 +137,13 @@ def _goes_on(process: asyncio.subprocess.Process) -> bool:
 
 def _with_own_label(command: Sequence[str]) -> tuple[list[str], str]:
     """Tell apart the containers of this command, also inside a line written by an agent."""
-    mark = container_flags()[1]
-    if not any(mark in word for word in command):
-        return list(command), ""
     own = f"banco.run={uuid4().hex}"
-    words: list[str] = []
-    for word in command:
-        apart = (
-            [mark, "--label", own]
-            if word == mark
-            else [word.replace(mark, f"{mark} --label {own}")]
-        )
-        words += apart
-    return words, own
+    given = line = "\0".join(command)
+    # The flag and its value are two words of a command, or two in a text.
+    for space in "\0 ":
+        flag = space.join(container_flags())
+        line = line.replace(flag, space.join([flag, "--label", own]))
+    return line.split("\0"), own if line != given else ""
 
 
 async def start(command: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
@@ -154,10 +168,13 @@ def end(process: asyncio.subprocess.Process) -> None:
 
 @atexit.register
 def _end_started() -> None:
+    # First the loop: a session that saw its own program die would not be resumed.
+    runtime.stand_still()
     for process in list(_started):
         if _goes_on(process):
             kill_group(process)
-    _remove_containers(container_flags()[1])
+    if _sweeping:
+        _remove_containers(container_flags()[1])
 
 
 async def stream(

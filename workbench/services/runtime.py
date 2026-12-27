@@ -1,7 +1,6 @@
 """One background event loop for everything that outlives an HTTP request."""
 
 import asyncio
-import atexit
 import logging
 import threading
 from collections.abc import Callable, Coroutine
@@ -27,6 +26,7 @@ async def _speaking(language: str | None, coroutine: Coroutine[Any, Any, Any]) -
 class Runtime:
     def __init__(self) -> None:
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
 
     @property
@@ -34,16 +34,17 @@ class Runtime:
         with self._lock:
             if self._loop is None:
                 self._loop = asyncio.new_event_loop()
-                thread = threading.Thread(target=self._loop.run_forever, name="banco", daemon=True)
-                thread.start()
-                atexit.register(self._stand_still, self._loop, thread)
+                self._thread = threading.Thread(
+                    target=self._loop.run_forever, name="banco", daemon=True
+                )
+                self._thread.start()
             return self._loop
 
-    @staticmethod
-    def _stand_still(loop: asyncio.AbstractEventLoop, thread: threading.Thread) -> None:
-        """Before the programs end: a session that saw its own die would not be resumed."""
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(2)
+    def stand_still(self) -> None:
+        """The end of the process: from here on nobody reacts to anything."""
+        if self._loop and self._thread:
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join(2)
 
     def submit(self, coroutine: Coroutine[Any, Any, Any]) -> Future[Any]:
         # An empty context: work must not inherit the thread or lifetime of the calling request.

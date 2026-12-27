@@ -14,6 +14,7 @@ from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402
 from django.urls import path  # noqa: E402
 
 from workbench.consumers import WorkbenchConsumer, own_pages_only  # noqa: E402
+from workbench.services import shell  # noqa: E402
 from workbench.services.sessions import manager  # noqa: E402
 
 application = ProtocolTypeRouter(
@@ -31,4 +32,5 @@ if threading.current_thread() is threading.main_thread() and (
     # Closing the terminal that runs Banco is a stop like the others, not a sudden death.
     signal.signal(signal.SIGHUP, lambda *_: os.kill(os.getpid(), signal.SIGTERM))
 
+shell.sweep_at_exit()
 manager.recover()
