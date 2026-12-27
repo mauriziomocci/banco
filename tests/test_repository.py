@@ -635,6 +635,22 @@ def test_commits_on_no_branch_are_counted(repo, folder, detail) -> None:
     assert ahead() == 1
 
 
+@pytest.mark.parametrize("follows", ["", "origin/other"])
+def test_a_namesake_is_not_the_copy_of_a_remote_branch(repo, remote, folder, call, follows) -> None:
+    """The page may not know it yet: a branch made in the terminal is not in its list."""
+    run(repo, "git", "push", "-q", "origin", "HEAD:release", "HEAD:other")
+    run(repo, "git", "branch", "release")
+    if follows:
+        run(repo, "git", "branch", "-q", "-u", follows, "release")
+    before = sh(repo, "branch", "--show-current")
+    said = call("switch", 409, name="origin/release")["detail"]
+    assert "release" in said and (follows or "origin/release") in said
+    assert sh(repo, "branch", "--show-current") == before
+    # The one that follows it is its copy, whoever made it.
+    run(repo, "git", "branch", "-q", "-u", "origin/release", "release")
+    assert call("switch", name="origin/release")["branch"] == "release"
+
+
 def test_a_new_branch_keeps_the_commits_made_on_none(repo, folder, call, detail) -> None:
     run(repo, "git", "switch", "-q", "--detach")
     add(repo, "mine.txt", "mine", "feat: on no branch")
