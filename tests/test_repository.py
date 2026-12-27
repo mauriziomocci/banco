@@ -640,3 +640,18 @@ def test_a_new_branch_keeps_the_commits_made_on_none(repo, folder, call, detail)
     call("switch", name="main")
     assert run(repo, "git", "rev-parse", "kept").strip() == made
     assert detail()["repository"]["ahead"] == 0
+
+
+@pytest.mark.parametrize("action", ["cherry-pick", "revert"])
+def test_a_commit_that_brings_nothing_leaves_nothing_halfway(
+    repo, folder, call, detail, action
+) -> None:
+    add(repo, "a.txt", "one", "feat: one")
+    made = sh(repo, "rev-parse", "HEAD")
+    if action == "revert":
+        run(repo, "git", "revert", "--no-edit", made)
+    before = sh(repo, "rev-parse", "HEAD")
+    (repo / "mine.txt").write_text("mine")
+    assert "nothing to bring" in str(call(action, 409, name=made))
+    assert detail()["repository"]["operation"] == ""
+    assert (sh(repo, "rev-parse", "HEAD"), (repo / "mine.txt").read_text()) == (before, "mine")

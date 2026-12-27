@@ -29,6 +29,7 @@ OPERATIONS = {
 DIRTY = lazy(
     "You have uncommitted changes: commit them or put them aside with Stash, then try again"
 )
+NOTHING = lazy("What this commit changes is already here: there is nothing to bring")
 HINTS = (
     (
         "would be overwritten",
@@ -48,6 +49,9 @@ HINTS = (
         lazy("This branch is already open in a task or in another worktree"),
     ),
     ("already checked out", lazy("This branch is already open in a task or in another worktree")),
+    ("cherry-pick is now empty", NOTHING),
+    ("nothing to commit", NOTHING),
+    ("nothing added to commit", NOTHING),
     ("not fully merged", lazy("The branch has commits that are not in the current one")),
     ("Could not read from remote", lazy("The remote is not responding or rejects the credentials")),
     (
@@ -268,6 +272,16 @@ def _interruptible(task: Task, *args: str) -> None:
             history.remember(task, path, history.CONFLICT)
 
 
+def _cherry_pick(task: Task, commit: str) -> None:
+    """Copy a commit here. Git stops halfway on one that changes nothing: there is no going on."""
+    try:
+        _interruptible(task, "cherry-pick", commit)
+    except WorkbenchError as error:
+        if "cherry-pick is now empty" in str(error):
+            run(task, "cherry-pick", "--quit")
+        raise
+
+
 def _resume(task: Task) -> None:
     refuse_markers(task)
     current = operation(task)
@@ -412,7 +426,7 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "rebase":
             _interruptible(task, "rebase", valid_revision(task, name))
         case "cherry-pick":
-            _interruptible(task, "cherry-pick", valid_revision(task, name))
+            _cherry_pick(task, valid_revision(task, name))
         case "revert":
             _interruptible(task, "revert", "--no-edit", valid_revision(task, name))
         case "continue":

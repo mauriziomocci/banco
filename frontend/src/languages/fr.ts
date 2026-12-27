@@ -739,6 +739,7 @@ const fr: Record<Phrase, string> = {
   "Suggestions": "Suggestions",
   "Switch anyway": "Changer quand même",
   "Switch to this one": "Passer sur celui-ci",
+  "Switch to {0}": "Passer sur {0}",
   "Switching branch…": "Changement de branch…",
   "Target file": "Fichier de destination",
   "Task": "Tâche",

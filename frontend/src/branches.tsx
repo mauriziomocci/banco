@@ -9,7 +9,7 @@ const never = () => false;
 type Branch = Repository["local"][number];
 type Kind = "local" | "remote";
 type Work = { task: Task; onAct: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string> };
-type Action = { label: string; run: () => void; primary?: boolean };
+export type Action = { label: string; run: () => void; primary?: boolean };
 
 // What git did here, in any window: the labels of the history and the lists of branches are read again.
 let turn = 0;
@@ -31,7 +31,7 @@ export function arrows(event: KeyboardEvent<HTMLElement>) {
 /** The branches of the repository and what can be done with them: the dialog and the window of git show them in two ways.
  * Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
 function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate: (from: string) => void, merging = false) {
-  const { data, error, reload } = useResource<Repository>(`tasks/${task.id}/git/`, never);
+  const { data, error, reload } = useResource<Repository>(task.in_place ? `tasks/${task.id}/git/` : null, never);
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
   const [force, setForce] = useState("");
@@ -86,10 +86,10 @@ function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate
     onYes={() => { const name = force; setForce(""); void go(name.startsWith("stash@") ? "drop" : "delete", { name, force: true }); }} />;
   return { data, local: data?.local ?? [], remote: data?.remote.filter((item) => !tracked.has(item.name)) ?? [], error: problem || error, busy, go, switchTo, create, reload, actionsOf, setForce, asks };
 }
-type Found = ReturnType<typeof useBranches>;
+export type Found = ReturnType<typeof useBranches>;
 
 /** The branches next to the history, read again when the folder moves. One that is gone gives its place to the current one. */
-function useShown({ picked, onPick, onManage, ...work }: Work & Shown) {
+export function useShown({ picked, onPick, onManage, ...work }: Work & { picked: string; onPick: (ref: string) => void; onManage: (from?: string) => void }) {
   const branches = useBranches(work, () => void branches.reload(), onManage);
   const { data, local, remote, reload } = branches;
   const turn = useTurn();
@@ -98,7 +98,7 @@ function useShown({ picked, onPick, onManage, ...work }: Work & Shown) {
   useEffect(() => { if (gone) onPick(""); }, [gone]);
   return branches;
 }
-type Shown = { picked: string; onPick: (ref: string) => void; onManage: (from?: string) => void };
+type Shown = { task: Task; picked: string; branches: Found; onPick: (ref: string) => void };
 
 /** The command for the branch that is chosen: always in sight, because a double click is not. */
 function SwitchTo({ task, picked, branches: { busy, switchTo } }: { task: Task; picked: string; branches: Found }) {
@@ -119,8 +119,11 @@ function Sync({ task, branches: { go, busy } }: { task: Task; branches: Found })
 /** How far a branch is from its remote, in words. */
 const trackOf = ({ track }: Branch) => track.replace("ahead", t("ahead by")).replace("behind", t("behind by")).replace("gone", t("remote deleted"));
 
+/** A menu, and where it opens. */
+export type Menu = { x: number; y: number; items: Action[] };
+
 /** What git refused. The first line says what happened, in our words when we know the case; the rest is for who wants it. */
-function Refusal({ text }: { text: string }) {
+export function Refusal({ text }: { text: string }) {
   const [said, ...words] = text.split("\n");
   return <div className="notice bad" role="alert"><div className="grow"><p>{said}</p>{words.length > 0 && <details><summary>{t("Details")}</summary><pre>{words.join("\n")}</pre></details>}</div></div>;
 }
@@ -181,21 +184,17 @@ export function Branches({ about, from, onClose, ...work }: Work & { about: "bra
 }
 
 /** Where the column has no room: the same branches in a menu, and what goes to the remote and comes back. */
-export function BranchPick(props: Work & Shown) {
-  const { task, picked, onPick } = props;
-  const branches = useShown(props);
-  const { local, remote, error, busy, asks } = branches;
+export function BranchPick({ task, picked, branches, onPick }: Shown) {
+  const { local, remote, busy } = branches;
   const others = [...local, ...remote].filter((item) => item.name !== task.branch);
   return <><select id="log-ref" aria-label={t("Branch")} value={picked === task.branch ? "" : picked} onChange={(e) => onPick(e.target.value)}><option value="*">{t("All branches")}</option><option value="">{t("Current branch")}</option>{others.map((item) => <option key={item.name}>{item.name}</option>)}</select><SwitchTo task={task} picked={picked} branches={branches} />
-    <Sync task={task} branches={branches} />{busy && <span className="pulse">{busy}</span>}{error && <Refusal text={error} />}{asks}</>;
+    <Sync task={task} branches={branches} />{busy && <span className="pulse">{busy}</span>}</>;
 }
 
 /** The branches next to the history: a click shows the commits of one, a double click moves there, the three dots say the rest. */
-export function BranchColumn({ onStash, ...props }: Work & Shown & { onStash: () => void }) {
-  const { task, picked, onPick, onManage } = props;
-  const branches = useShown(props);
-  const { local, remote, error, busy, actionsOf, asks } = branches;
-  const [menu, setMenu] = useState<{ x: number; y: number; items: Action[] } | null>(null);
+export function BranchColumn({ task, picked, branches, onPick, onManage, onStash }: Shown & { onManage: (from?: string) => void; onStash: () => void }) {
+  const { local, remote, busy, actionsOf } = branches;
+  const [menu, setMenu] = useState<Menu | null>(null);
   // One stop of Tab for the list, on what is chosen. On no branch, on the first row.
   const stop = picked || (local.some((item) => item.name === task.branch) ? task.branch : "*");
   const row = (item: Branch, kind: Kind) => {
@@ -207,10 +206,10 @@ export function BranchColumn({ onStash, ...props }: Work & Shown & { onStash: ()
   };
   return (
     <div className="branch-column"><div className="row"><Sync task={task} branches={branches} /></div>
-      {busy && <p className="pulse">{busy}</p>}{error && <Refusal text={error} />}
+      {busy && <p className="pulse">{busy}</p>}
       <ul className="folders" aria-label={t("Branches")} onKeyDown={arrows}><li><button className="name" data-row tabIndex={stop === "*" ? 0 : -1} aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}</ul>
       <div className="row"><SwitchTo task={task} picked={picked} branches={branches} /><button onClick={() => onManage("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
-      {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}{asks}</div>
+      {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}</div>
   );
 }
 
