@@ -12,7 +12,8 @@ const LOOKED_AT = 40;
 type Found = { version: string; conflicts: Reread[] };
 
 /** The version with every mark of git still there. A conflict resolved one block at a time leaves versions with fewer marks:
- * the one with most is the start, the newest if there are two. */
+ * the one with most is the start, the newest if there are two. An m is what git left when it stopped: before it, there are
+ * the conflicts of other times. */
 async function readAgain(taskId: number, path: string): Promise<Found> {
   const at = `?path=${encodeURIComponent(path)}`;
   const versions = await api<Version[]>(`tasks/${taskId}/history/${at}`);
@@ -25,6 +26,7 @@ async function readAgain(taskId: number, path: string): Promise<Found> {
     const conflicts = !change || change.truncated ? [] : reread(change.lines, now);
     if (!conflicts.length && best.version) break;
     if (conflicts.length > best.conflicts.length) best = { version: id, conflicts };
+    if (id.startsWith("m")) break;
   }
   return best;
 }

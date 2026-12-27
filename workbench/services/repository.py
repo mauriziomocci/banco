@@ -260,7 +260,7 @@ def _interruptible(task: Task, *args: str) -> None:
             raise
         # The two versions can be read again after somebody has resolved the conflict.
         for path in stopped:
-            history.remember(task, path, noop("resolving the conflicts"))
+            history.remember(task, path, history.CONFLICT)
 
 
 def _resume(task: Task) -> None:

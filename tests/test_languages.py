@@ -232,8 +232,15 @@ def test_the_history_keeps_its_labels_in_english() -> None:
         for node in ast.walk(tree)
         if called(node) == "remember" and len(node.args) > 2
     ]
+    # A label that says more than itself has a name: it is written once, in the same way.
+    named = {
+        node.targets[0].id
+        for __, tree in sources()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and called(node.value) == "noop"
+    }
     assert len(labels) > 5
-    assert {called(label) for label in labels} == {"noop"}
+    assert not [x for x in labels if called(x) != "noop" and getattr(x, "attr", "") not in named]
 
 
 ITALIAN = re.compile(

@@ -7,7 +7,7 @@ import pytest
 
 from tests.conftest import run
 from workbench.models import Project, Task
-from workbench.services import git, gitlab, repository
+from workbench.services import git, gitlab, history, repository
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -575,6 +575,22 @@ def test_a_conflict_is_in_the_local_history(api, repo, folder, call, added) -> N
     restore = {"path": "f.txt", "version": kept[0]["id"]}
     assert api.post(url, restore, format="json").status_code < 300
     assert (repo / "f.txt").read_text() == "hours of work\n"
+
+
+def test_the_history_tells_where_each_conflict_starts(api, repo, folder, call) -> None:
+    """Who reads a conflict again stops there: before it, there are the conflicts of other times."""
+    add(repo, "f.txt", "a\n", "chore: f")
+    run(repo, "git", "switch", "-qc", "other")
+    run(repo, "git", "rm", "-q", "f.txt")
+    run(repo, "git", "commit", "-qm", "feat: gone")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "f.txt", "mine\n", "feat: mine")
+    history.remember(folder, "f.txt", "editing in the editor")
+    call("merge", name="other")
+    url = f"/api/tasks/{folder.pk}/history/"
+    ids = [row["id"] for row in api.get(url, {"path": "f.txt"}).json()]
+    assert [name[0] for name in ids] == ["m", "v"]
+    assert api.get(url, {"path": "f.txt", "version": ids[0]}).status_code == 200
 
 
 def test_a_branch_named_like_a_folder_has_its_log(api, repo, folder) -> None:

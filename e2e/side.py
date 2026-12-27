@@ -123,6 +123,17 @@ with sync_playwright() as pw:
     p.reload()
     expect(halves).to_have_count(2)
     check("at the next visit the halves are the same", (names(0), names(1)) == before, (names(0), names(1)))
+    # The file next to the one at work changes on the disk: the bar below still tells where one is.
+    beside = p.locator(".half:not(.focused) .file-tabs .on span.name").inner_text()
+    p.locator(".half.focused .cm-content:visible").click()
+    p.keyboard.press("ControlOrMeta+End")
+    p.wait_for_timeout(200)
+    before = p.locator(".status").inner_text().split("\n")[-1]
+    (SAMPLE / beside).write_text("# first\n" + (SAMPLE / beside).read_text())
+    p.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(p.locator(".half:not(.focused) .cm-content:visible")).to_contain_text("# first")
+    after = p.locator(".status").inner_text().split("\n")[-1]
+    check("the bar tells the line of the file at work", after == before and not after.startswith("1:"), (beside, before, after))
 
     # A narrow window shows one file at a time.
     p.set_viewport_size({"width": 800, "height": 900})

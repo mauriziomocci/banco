@@ -55,7 +55,7 @@ function Sync({ task, branches: { go, busy } }: { task: Task; branches: Found })
 /** How far a branch is from its remote, in words. */
 const trackOf = ({ track }: Branch) => track.replace("ahead", t("ahead by")).replace("behind", t("behind by")).replace("gone", t("remote deleted"));
 
-/** What git refused. The first line is ours and says what to do; the words of git are for who wants them. */
+/** What git refused. The first line says what happened, in our words when we know the case; the rest is for who wants it. */
 function Refusal({ text }: { text: string }) {
   const [said, ...words] = text.split("\n");
   return <div className="notice bad" role="alert"><div className="grow"><p>{said}</p>{words.length > 0 && <details><summary>{t("Details")}</summary><pre>{words.join("\n")}</pre></details>}</div></div>;

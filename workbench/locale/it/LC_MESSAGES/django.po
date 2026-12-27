@@ -1319,7 +1319,7 @@ msgstr "refactoring"
 msgid "rename"
 msgstr "rinomina"
 
-#: workbench/services/repository.py
+#: workbench/services/history.py
 msgid "resolving the conflicts"
 msgstr "correzione dei conflitti"
 

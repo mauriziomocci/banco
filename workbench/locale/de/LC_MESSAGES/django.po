@@ -1243,11 +1243,11 @@ msgstr "„{statement}“ kann hier nicht verwendet werden: Banco öffnet die Tr
 
 #: workbench/services/repository.py
 msgid "You have uncommitted changes to files that would change: commit them or put them aside with Stash, then try again"
-msgstr "Sie haben nicht committete Änderungen an Dateien, die sich ändern würden: Committen Sie sie oder legen Sie sie mit Stash beiseite und versuchen Sie es erneut"
+msgstr "Du hast nicht committete Änderungen an Dateien, die sich ändern würden: Committe sie oder lege sie mit Stash beiseite und versuche es erneut"
 
 #: workbench/services/repository.py
 msgid "You have uncommitted changes: commit them or put them aside with Stash, then try again"
-msgstr "Sie haben nicht committete Änderungen: Committen Sie sie oder legen Sie sie mit Stash beiseite und versuchen Sie es erneut"
+msgstr "Du hast nicht committete Änderungen: Committe sie oder lege sie mit Stash beiseite und versuche es erneut"
 
 #: workbench/services/sessions.py
 msgid "You told the agent: “{reason}”"
@@ -1319,7 +1319,7 @@ msgstr "Refactoring"
 msgid "rename"
 msgstr "Umbenennung"
 
-#: workbench/services/repository.py
+#: workbench/services/history.py
 msgid "resolving the conflicts"
 msgstr "Lösen der Konflikte"
 

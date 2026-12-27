@@ -1,4 +1,4 @@
-"""One drawing of Banco: the tab of the browser and the application show the same."""
+"""The drawing of Banco: the tab shows it, and the application has it in every size."""
 
 import re
 from pathlib import Path

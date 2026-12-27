@@ -21,6 +21,9 @@ from workbench.services.shell import capture
 KEEP_DAYS, KEEP_VERSIONS = 60, 150
 # Autosave writes every second: one version per minute of typing is enough.
 QUIET = timedelta(minutes=1)
+# What git left when it stopped. Its versions are named m and not v: whoever reads a conflict again
+# goes back to the last one, and not to the conflicts of other times.
+CONFLICT = noop("resolving the conflicts")
 
 
 def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
@@ -37,7 +40,7 @@ def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
     if last and not always and last.label == label and now - last.created_at < QUIET:
         return
     content = zlib.compress(target.read_bytes())
-    if last and bytes(last.content) == content:
+    if last and bytes(last.content) == content and (label != CONFLICT or last.label == CONFLICT):
         return
     FileVersion.objects.create(
         project=task.project, root=task.worktree, path=path, label=label, content=content
@@ -51,7 +54,7 @@ def versions(task: Task, path: str) -> list[dict[str, Any]]:
     safe_path(task.worktree, path)
     rows = [
         {
-            "id": f"v{item.pk}",
+            "id": f"{'m' if item.label == CONFLICT else 'v'}{item.pk}",
             "date": item.created_at,
             "label": _("Before: {label}").format(label=_(item.label)),
         }
@@ -89,7 +92,7 @@ def deleted(task: Task) -> list[dict[str, Any]]:
 
 def content(task: Task, path: str, version: str) -> str:
     safe_path(task.worktree, path)
-    if version.startswith("v") and version[1:].isdigit():
+    if version[:1] in {"m", "v"} and version[1:].isdigit():
         item = FileVersion.objects.filter(
             pk=int(version[1:]), project=task.project, root=task.worktree, path=path
         ).first()

@@ -21,7 +21,7 @@ with sync_playwright() as pw:
         p.set_default_timeout(8000)
         errors = []
         p.on(
-            "console", lambda m: m.type == "error" and "40" not in m.text and errors.append(m.text)
+            "console", lambda m: m.type == "error" and errors.append(m.text)
         )
         p.goto(URL)
         p.locator(".login h1").wait_for()
