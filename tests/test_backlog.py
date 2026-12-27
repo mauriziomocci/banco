@@ -12,7 +12,7 @@ import pytest
 from tests.conftest import run
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
-from workbench.services import backlog, history, repository, speckit
+from workbench.services import backlog, board, history, repository, speckit
 
 TASKS = """\
 # Attività: rimborsi
@@ -358,7 +358,7 @@ def change(task: Task, action: str, line: int, **values: object) -> list[str]:
     file = Path(task.worktree, REFUNDS, "tasks.md")
     before = file.read_text()
     expected = before.split("\n")[line - 1]
-    backlog.write(task, REFUNDS, backlog.Change(action, line, expected, **values))
+    board.write(task, REFUNDS, backlog.Change(action, line, expected, **values))
     rows = difflib.ndiff(before.splitlines(), file.read_text().splitlines())
     return [row for row in rows if row[0] in "+-"]
 
@@ -427,14 +427,14 @@ def test_the_ends_of_the_lines_stay_as_they_are(plan, task) -> None:
         backlog.Change("add", 1, "## A\r", text="d"),
         backlog.Change("move", 3, "- [ ] T002 b\r", step=1),
     ):
-        backlog.write(task, REFUNDS, item)
+        board.write(task, REFUNDS, item)
     assert plan.read_bytes() == b"## A\r\n- [ ] T001 c\r\n- [ ] T003 d\r\n- [ ] T002 b\r\n"
 
 
 def test_an_old_reading_of_the_file_writes_nothing(plan, task) -> None:
     for line, expected in ((5, "- [ ] T001 Make"), (99, "- [ ] T001 Make the folder"), (0, "x")):
         with pytest.raises(WorkbenchError, match="changed in the meantime"):
-            backlog.write(task, REFUNDS, backlog.Change("remove", line, expected))
+            board.write(task, REFUNDS, backlog.Change("remove", line, expected))
     assert plan.read_text() == PLAN
 
 
@@ -457,9 +457,7 @@ def test_what_makes_no_sense_is_refused(plan, task, action: str, line: int, mess
 @pytest.mark.parametrize("path", ["specs/009-none", "../001-refunds", "", "specs/../specs/001"])
 def test_only_an_epic_of_this_copy_is_written(plan, task, path: str) -> None:
     with pytest.raises(WorkbenchError, match="gone"):
-        backlog.write(
-            task, path, backlog.Change("tick", 5, "- [ ] T001 Make the folder", done=True)
-        )
+        board.write(task, path, backlog.Change("tick", 5, "- [ ] T001 Make the folder", done=True))
 
 
 def test_a_file_that_leaves_the_project_is_not_written(plan, task, tmp_path) -> None:

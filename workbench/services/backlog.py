@@ -261,18 +261,21 @@ class Change:
     done: bool = False
 
 
-def write(task: Task, path: str, change: Change) -> None:
-    """Change the lines of one item in tasks.md, and no other."""
+def changed(task: Task, path: str, change: Change) -> tuple[str, str]:
+    """The tasks.md as it is, and as it becomes: only the lines of one item are different."""
     if path not in {f"specs/{name}" for name in _texts(Path(task.worktree))}:
         raise WorkbenchError(_("This specification is gone."))
     file = f"{path}/tasks.md"
     if file in repository.conflicts(task):
         raise WorkbenchError(_("There are still conflicts to resolve in: ") + file)
     before = read_file(task.worktree, file)
-    after = _changed_text(before, change)
-    if after != before:
-        history.remember(task, file, noop("edits in the backlog"))
-        write_file(task.worktree, file, after, expected=before)
+    return before, _changed_text(before, change)
+
+
+def save(task: Task, path: str, before: str, after: str) -> None:
+    file = f"{path}/tasks.md"
+    history.remember(task, file, noop("edits in the backlog"))
+    write_file(task.worktree, file, after, expected=before)
 
 
 def _changed_text(text: str, change: Change) -> str:

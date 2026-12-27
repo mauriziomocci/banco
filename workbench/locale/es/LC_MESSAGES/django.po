@@ -1325,6 +1325,14 @@ msgstr "Otro elemento del tablero ya tiene este texto."
 msgid "This item is in progress, or is still to be reviewed: finish that first."
 msgstr "Este elemento está en curso, o aún queda por revisar: termina eso primero."
 
+#: workbench/services/board.py
+msgid "{copy} has this item too: bring the two copies together first."
+msgstr "{copy} también tiene este elemento: primero reúne las dos copias."
+
+#: workbench/services/board.py
+msgid "The project folder"
+msgstr "La carpeta del proyecto"
+
 #: workbench/views.py
 msgid "edits in the editor"
 msgstr "cambios en el editor"

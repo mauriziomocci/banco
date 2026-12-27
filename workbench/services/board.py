@@ -16,7 +16,7 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Project, Task, WorkComment, WorkItem
 from workbench.services import backlog
-from workbench.services.backlog import Epic, Group, Item
+from workbench.services.backlog import Change, Epic, Group, Item
 from workbench.services.runtime import hub
 
 # The board is read again on the same event as the conversations: its columns depend on both.
@@ -228,7 +228,11 @@ def _check_accepted(card: WorkItem) -> None:
 
 
 def _items(epic: Epic) -> list[Item]:
-    return [item for group in backlog.content(epic) for item in group.items]
+    return _flat(backlog.content(epic))
+
+
+def _flat(groups: list[Group]) -> list[Item]:
+    return [item for group in groups for item in group.items]
 
 
 def _copy(project: Project, path: str, task: Task | None) -> Epic:
@@ -256,6 +260,10 @@ def _find(items: list[Item], key: str) -> Item:
     if len(key) > MAX_KEY:
         message = _("On the board the text of an item can have {count} characters at most.")
         raise WorkbenchError(message.format(count=MAX_KEY))
+    return _only(items, key)
+
+
+def _only(items: list[Item], key: str) -> Item:
     found = [item for item in items if item.text == key]
     if not found:
         message = _("“{text}” is not in the specification any more.")
@@ -265,6 +273,50 @@ def _find(items: list[Item], key: str) -> Item:
         message = _("{items} have the same text: change one of them.")
         raise WorkbenchError(message.format(items=numbers))
     return found[0]
+
+
+# --- the lines themselves --------------------------------------------------------------------
+def write(task: Task, path: str, change: Change) -> None:
+    """Change one item in the tasks.md of this copy. Its card follows it to a new text."""
+    before, after = backlog.changed(task, path, change)
+    if before == after:
+        return
+    epic = Epic(path, Path(task.worktree), task)
+    card, key = _follow(epic, _flat(backlog.read(before)), _flat(backlog.read(after)))
+    backlog.save(task, path, before, after)
+    if card:
+        card.key = key
+        card.save(update_fields=["key", "updated_at"])
+    hub.publish(CHANGED)
+
+
+def _follow(epic: Epic, was: list[Item], now: list[Item]) -> tuple[WorkItem | None, str]:
+    """The card whose line has a new text, and that text, which no other item may have."""
+    old, new = (Counter(item.text for item in items) for items in (was, now))
+    added, lost = new - old, [text for text in old if text not in new]
+    if not added:
+        return None, ""
+    [text] = added
+    _only(now, text)
+    cards = epic.task.project.work_items.filter(epic=epic.path)
+    if cards.filter(key=text).exists():
+        raise WorkbenchError(_("Another item of the board has this text already."))
+    card = cards.filter(key__in=lost).first()
+    if card:
+        _find(now, text)
+        _check_alone(epic, card)
+    return card, text
+
+
+def _check_alone(epic: Epic, card: WorkItem) -> None:
+    """The card has one text for all the copies: a new one would leave the others without it."""
+    for other in backlog.epics(card.project):
+        elsewhere = other.path == epic.path and other.root != epic.root
+        if elsewhere and any(item.text == card.key for item in _items(other)):
+            message = _("{copy} has this item too: bring the two copies together first.")
+            in_place = not other.task or other.task.in_place
+            copy = _("The project folder") if in_place else f"“{other.task}”"
+            raise WorkbenchError(message.format(copy=copy))
 
 
 # --- the whole board -------------------------------------------------------------------------
