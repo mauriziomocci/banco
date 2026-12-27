@@ -225,10 +225,11 @@ const trackOf = ({ track }: Branch) => track.replace("ahead", t("ahead by")).rep
 /** A menu, and where it opens. */
 export type Menu = { x: number; y: number; items: (Action | "-")[] };
 
-/** What git refused. The first line says what happened, in our words when we know the case; the rest is for who wants it. */
-export function Refusal({ text }: { text: string }) {
+/** What git refused. The first line says what happened, in our words when we know the case; the rest is for who wants it.
+ * When what is not committed is in the way, the stash is one click from there. */
+export function Refusal({ text, onStash }: { text: string; onStash?: () => void }) {
   const [said, ...words] = text.split("\n");
-  return <div className="notice bad" role="alert"><div className="grow"><p>{said}</p>{words.length > 0 && <details><summary>{t("Details")}</summary><pre>{words.join("\n")}</pre></details>}</div></div>;
+  return <div className="notice bad" role="alert"><div className="grow"><p>{said}</p>{words.length > 0 && <details><summary>{t("Details")}</summary><pre>{words.join("\n")}</pre></details>}</div>{onStash && /would be overwritten|commit or stash|unstaged/.test(text) && <button onClick={onStash}>{t("Stash…")}</button>}</div>;
 }
 
 /** What was put aside, and what can be. */
@@ -240,11 +241,10 @@ function Stashes({ task, branches: { data, busy, go, setForce } }: { task: Task;
     <ul className="rows">{data?.stashes.map((item) => { const key = `${item.ref} ${item.date}`; return <li key={key}><button className="link grow" aria-expanded={open === key} onClick={() => setOpen(open === key ? "" : key)}>{item.text}<small className="muted"> {moment(item.date)}</small></button><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref }, { done: () => t("Changes restored from the stash") + "." })}>{t("Pop")}</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>{t("Delete")}</button>{open === key && <Stashed task={task} name={item.ref} />}</li>; })}</ul></>;
 }
 
-/** The stash alone, for whoever asks for it by name. */
 export function StashDialog({ onClose, ...work }: Work & { onClose: () => void }) {
   const branches = useBranches(work, onClose, () => undefined);
   return (
-    <Dialog title={t("Stash: changes put aside{0}", "")} onClose={onClose}>
+    <Dialog title={t("Stash: changes put aside")} onClose={onClose}>
       <Progress branches={branches} />{branches.error && <Refusal text={branches.error} />}
       <Stashes task={work.task} branches={branches} />
       {branches.asks}
@@ -253,7 +253,7 @@ export function StashDialog({ onClose, ...work }: Work & { onClose: () => void }
 }
 
 /** A new branch: a name, and where it starts. `from` is the branch or the commit it was asked on, or nothing for where one is. */
-export function NewBranch({ from, onClose, ...work }: Work & { from: string; onClose: () => void }) {
+export function NewBranch({ from, onStash, onClose, ...work }: Work & { from: string; onStash: () => void; onClose: () => void }) {
   const [base, setBase] = useState(from);
   const [name, setName] = useState("");
   const branches = useBranches(work, onClose, setBase);
@@ -263,13 +263,13 @@ export function NewBranch({ from, onClose, ...work }: Work & { from: string; onC
       <p>{t("It starts from")} <code>{base || work.task.branch}</code></p>
       <form className="row" onSubmit={(e) => { e.preventDefault(); void create(name.trim(), base); }}>
         <input id="new-branch" className="mono grow" required aria-label={t("Name of the new branch")} placeholder={t("feature/name")} value={name} onChange={(e) => setName(e.target.value)} /><button className="primary" disabled={!!busy}>{t("Create")}</button></form>
-      <Progress branches={branches} />{error && <Refusal text={error} />}
+      <Progress branches={branches} />{error && <Refusal text={error} onStash={onStash} />}
       {asks}
     </Dialog>
   );
 }
 
-export function Branches({ about, onNew, onClose, ...work }: Work & { about: "branches" | "merge"; onNew: (from: string) => void; onClose: () => void }) {
+export function Branches({ about, onNew, onStash, onClose, ...work }: Work & { about: "branches" | "merge"; onNew: (from: string) => void; onStash: () => void; onClose: () => void }) {
   const { task } = work;
   const [picked, setPicked] = useState("");
   const merging = about === "merge";
@@ -288,10 +288,9 @@ export function Branches({ about, onNew, onClose, ...work }: Work & { about: "br
       <div className="row"><Sync task={task} branches={branches} />
         <button className={task.repository!.remote || merging ? "" : "primary"} disabled={!!busy} onClick={() => onNew("")}>{t("New branch")}</button></div>
       <Progress branches={branches} /><Nowhere task={task} />
-      {error && <Refusal text={error} />}
+      {error && <Refusal text={error} onStash={onStash} />}
       {field}
       <ul className="folders branches">{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
-      <details open={!!data?.stashes.length || /would be overwritten|commit or stash|unstaged/.test(error)}><summary>{t("Stash: changes put aside{0}", data?.stashes.length ? ` (${data.stashes.length})` : "")}</summary><Stashes task={task} branches={branches} /></details>
       {asks}
     </Dialog>
   );

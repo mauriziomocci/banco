@@ -179,6 +179,11 @@ with sync_playwright() as pw:
     for item,button in (('Cherry-pick','Cherry-pick'),('Revert','Crea il revert')):
         line('feat: coupons on the total').locator('button').click(button='right'); menu.get_by_text(item).click(); yes=box.get_by_role('button',name=button); check(f'{item} is not a red button', yes.get_attribute('class')=='primary', yes.get_attribute('class')); p.screenshot(path=OUT/f'gitactions-ask-{item.lower()}.png'); p.keyboard.press('Escape'); expect(box).to_have_count(0)
     branch('feature/coupons').locator('.icon').click(); menu.get_by_text('Rebase di main su questo').click(); check('a rebase still is', box.get_by_role('button',name='Rebase',exact=True).get_attribute('class')=='danger'); p.keyboard.press('Escape'); expect(box).to_have_count(0)
+    # The dialog of the branches is about branches. The stash has its own, and is offered where git asks for it.
+    (R/'plain.txt').write_text('Plain.\nput aside\n'); g('stash','push','-qm','for later'); (R/'basket.py').write_text('mine = 1\n'); reopen(); quiet(); p.locator('.status .branch').click(); box.locator('.branches li').first.wait_for(); p.wait_for_timeout(300); check('no stash among the branches', box.locator('#stash-note').count()==0 and 'for later' not in box.inner_text(), box.locator('button').count()); check('nor its button, with nothing refused', box.get_by_role('button',name='Stash…').count()==0)
+    box.locator('.branches .name',has_text='feature/coupons').first.dblclick(); refused=box.locator('[role=alert]'); refused.wait_for(); aside=refused.get_by_role('button',name='Stash…'); check('a refusal for what is not committed offers it', within(lambda: aside.count()==1), refused.inner_text()); p.screenshot(path=OUT/'gitactions-refused.png')
+    if aside.count(): aside.click(); check('and it opens the stash', within(lambda: box.locator('#stash-note').count()==1 and 'for later' in box.inner_text()), box.all_inner_texts()); box.get_by_role('button',name='Metti da parte le modifiche').click(); check('that puts them aside', within(lambda: not g('status','--porcelain')), (g('status','--porcelain'), g('stash','list'), box.all_inner_texts()))
+    p.keyboard.press('Escape'); expect(box).to_have_count(0); g('stash','clear'); g('checkout','-q','--','.'); reopen(); quiet()
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)

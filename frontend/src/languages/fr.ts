@@ -743,7 +743,7 @@ const fr: Record<Phrase, string> = {
   "Start the agent": "Lancer l'agent",
   "Stash deleted.": "Stash supprimé.",
   "Stash the changes": "Mettre les modifications de côté",
-  "Stash: changes put aside{0}": "Stash : modifications mises de côté{0}",
+  "Stash: changes put aside": "Stash : modifications mises de côté",
   "Stash…": "Stash…",
   "StatefulSet": "StatefulSet",
   "Step into": "Pas à pas détaillé",

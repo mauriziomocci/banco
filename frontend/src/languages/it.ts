@@ -742,7 +742,7 @@ const it = {
   "Start the agent": "Avvia l'agente",
   "Stash deleted.": "Stash eliminato.",
   "Stash the changes": "Metti da parte le modifiche",
-  "Stash: changes put aside{0}": "Stash: modifiche messe da parte{0}",
+  "Stash: changes put aside": "Stash: modifiche messe da parte",
   "Stash…": "Stash…",
   "StatefulSet": "StatefulSet",
   "Step into": "Entra",

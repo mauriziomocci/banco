@@ -22,8 +22,8 @@ with sync_playwright() as pw:
         l=p.locator('.cm-line',has_text='or 1'); l.click(); p.keyboard.press('End'); p.keyboard.type('  # nota'); p.wait_for_timeout(1800); assert '# nota' in f.read_text(); step('edits the real file')
         # a conflicting switch is refused, then stash
         br.click(); p.locator('.branches .name',has_text='main').first.click(); p.click('text=Passa a main'); expect(p.locator('dialog .bad')).to_contain_text('non committate'); shot('branches')
-        p.fill('#stash-note','nota'); p.click('text=Metti da parte'); expect(p.locator('dialog details')).to_contain_text('nota'); assert '# nota' not in f.read_text()
-        p.locator('.branches .name',has_text='main').first.click() if not p.locator('text=Passa a main').is_visible() else None
+        p.locator('dialog .bad').get_by_role('button',name='Stash…').click(); p.fill('#stash-note','nota'); p.click('text=Metti da parte'); expect(p.locator('dialog .rows')).to_contain_text('nota'); assert '# nota' not in f.read_text()
+        p.keyboard.press('Escape'); br.click(); p.locator('.branches .name',has_text='main').first.click()
         p.click('text=Passa a main'); expect(p.locator('dialog')).to_have_count(0); expect(br).to_contain_text('main'); expect(p.locator('.cm-content')).to_contain_text('len(list('); assert g('branch','--show-current')=='main'; step('stash and switch')
         # merge with conflict
         br.click(); expect(p.locator('dialog h2')).to_have_text('Branch: main'); p.locator('dialog header button').click()
