@@ -25,9 +25,11 @@ export function useAction() {
   return { busy, run };
 }
 
-export function LanguageField() {
-  return <label className="language">{t("Language")}<select id="language" value={language} onChange={(e) => choose(e.target.value as Language)}>
-    {Object.entries(LANGUAGES).map(([key, name]) => <option key={key} value={key} lang={key}>{name}</option>)}</select></label>;
+/** Bare on the page to sign in: who does not read English knows the name of the language, not the word "Language". */
+export function LanguageField({ bare = false }: { bare?: boolean }) {
+  const select = <select id="language" aria-label={t("Language")} value={language} onChange={(e) => choose(e.target.value as Language)}>
+    {Object.entries(LANGUAGES).map(([key, name]) => <option key={key} value={key} lang={key}>{name}</option>)}</select>;
+  return bare ? select : <label className="language">{t("Language")}{select}</label>;
 }
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
