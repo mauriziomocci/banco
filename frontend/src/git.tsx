@@ -48,6 +48,7 @@ export function DiffText({ file }: { file: DiffFile }) {
 type HistoryProps = {
   task: Task; path: string; chosen: LogRow | null; /** As large as the page, with the branches next to it. */ tall: boolean; onTaken: () => void; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction;
   onBranch: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string>; onManage: (from?: string) => void; onStash: () => void;
+  /** The files not committed yet, and the window where they are. */ changed: number; onCommit: () => void;
 };
 
 /** The commits that answer a question, a hundred at a time. */
@@ -73,7 +74,7 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
   return { rows, more, busy, problem, load };
 }
 
-export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onManage, onStash }: HistoryProps) {
+export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onManage, onStash, changed, onCommit }: HistoryProps) {
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
   const [ref, setRef] = useState(task.in_place ? "*" : "");
@@ -97,7 +98,8 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
       {problem && <Failure text={problem} onRetry={() => void load()} />}
       <div className="columns">
         {columns && <BranchColumn {...branches} />}
-        <ul className="log-rows" aria-label={t("Commits")} onKeyDown={arrows}>{rows?.map((item, index) => <li key={item.sha}><button data-row tabIndex={(shown ? item.sha === row!.sha : !index) ? 0 : -1} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
+        <ul className="log-rows" aria-label={t("Commits")} onKeyDown={arrows}>{rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref) && <li className="mine"><button onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
+          {rows?.map((item, index) => <li key={item.sha}><button data-row tabIndex={(shown ? item.sha === row!.sha : !index) ? 0 : -1} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {rows && !rows.length && <li className="empty">{query ? t("No commits with “{0}”", query) : t("No commits")}</li>}{more && <li><button onClick={() => void load(rows!.length)}>{t("More commits")}</button></li>}</ul>
         {row ? <Commit key={row.sha} task={task} row={row} path={path} onBack={() => setRow(null)} onOpen={onOpen} onAct={onAct} /> : <div className="log-detail"><p className="empty">{t("Select a commit to see what changes")}</p></div>}

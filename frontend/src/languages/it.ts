@@ -819,6 +819,7 @@ const it = {
   "Type the path": "Scrivi il percorso",
   "Type {0} to confirm": "Per confermare scrivi {0}",
   "Type {0} to continue": "Per continuare scrivi {0}",
+  "Uncommitted changes ({0})": "Modifiche non committate ({0})",
   "Undo": "Annulla",
   "Undo commit": "Annulla commit",
   "Undo last refactoring": "Annulla l'ultimo refactoring",

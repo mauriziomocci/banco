@@ -820,6 +820,7 @@ const fr: Record<Phrase, string> = {
   "Type the path": "Saisir le chemin",
   "Type {0} to confirm": "Pour confirmer, saisissez {0}",
   "Type {0} to continue": "Pour continuer, saisissez {0}",
+  "Uncommitted changes ({0})": "Modifications non commitées ({0})",
   "Undo": "Annuler",
   "Undo commit": "Annuler le commit",
   "Undo last refactoring": "Annuler le dernier refactoring",
