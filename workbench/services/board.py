@@ -379,8 +379,9 @@ def overview(project: Project) -> tuple[list[tuple[WorkItem, dict[str, Any]]], l
     of_epic: dict[str, dict[str, WorkItem]] = defaultdict(dict)
     for card in cards:
         of_epic[card.epic][card.key] = card
+    found = backlog.epics(project)
     tips = backlog.tips(project)
-    epics = [_epic(epic, of_epic[epic.path], tips) for epic in backlog.epics(project)]
+    epics = [_epic(epic, of_epic[epic.path], tips) for epic in found]
     faces = _faces(epics)
     readable = {epic["path"] for epic in epics} - {epic["path"] for epic in epics if epic["error"]}
     shown = []

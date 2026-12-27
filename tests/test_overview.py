@@ -343,3 +343,10 @@ def test_many_copies_do_not_slow_the_board(project, root, make_task, read) -> No
     started = time.perf_counter()
     assert len(read()["epics"]) == 10
     assert time.perf_counter() - started < 3  # 0.8 on a free machine, 5 asking git each time.
+
+
+def test_a_folder_that_is_gone_is_said_in_plain_words(api, project) -> None:
+    Path(project.path).rename(f"{project.path}-away")
+    answer = api.get(f"/api/projects/{project.pk}/backlog/")
+    assert answer.status_code == 409
+    assert answer.data["detail"].startswith("The folder does not exist on the machine")
