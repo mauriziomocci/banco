@@ -55,28 +55,34 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
   const [problem, setProblem] = useState("");
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [more, setMore] = useState(false);
-  // How many pages were asked, and of which history: another one starts from its first.
-  const about = JSON.stringify([query, ref, path]), [asked, setAsked] = useState({ about, pages: 1 });
-  if (asked.about !== about) setAsked({ about, pages: 1 });
-  const { pages } = asked;
+  const about = JSON.stringify([query, ref, path]), page = (skip: number) => api<LogRow[]>(`tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String(skip) })}`);
+  // How many rows were asked, and of which history: another one starts from its first hundred.
+  const asked = useRef({ about, count: 100 });
   // The last question wins: whoever clicks two branches in a row reads the second one.
   const question = useRef(0), turn = useTurn();
-  // What was read, and when: a page more is read alone, a repository that moved is read again whole.
-  const when = [about, task.base_commit, task.commit_sha, task.pushed_sha, task.branch, turn].join(), done = useRef({ when: "", pages: 0 });
-  const load = async (from = 0) => {
+  const read = async (ask: () => Promise<[LogRow[], boolean]>) => {
     const mine = ++question.current;
     setBusy(true); setProblem("");
     try {
-      const found = await Promise.all(Array.from({ length: pages - from }, (_, page) => api<LogRow[]>(`tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String((from + page) * 100) })}`)));
+      const [found, others] = await ask();
       if (mine !== question.current) return;
-      done.current = { when, pages };
-      setMore(found.at(-1)!.length === 100);
-      setRows((old) => [...(old ?? []).slice(0, from * 100), ...found.flat()]);
+      setRows(found); setMore(others);
     } catch (reason) { if (mine === question.current) setProblem((reason as Error).message); }
     if (mine === question.current) setBusy(false);
   };
-  useEffect(() => { void load(done.current.when === when ? done.current.pages : 0); }, [when, pages]);
-  return { rows, more, busy, problem, load, older: () => setAsked({ about, pages: pages + 1 }) };
+  const whole = async (): Promise<[LogRow[], boolean]> => {
+    const found = await Promise.all(Array.from({ length: Math.ceil(asked.current.count / 100) }, (_, n) => page(n * 100)));
+    return [found.flat(), found.at(-1)!.length === 100];
+  };
+  /** A page more starts from the last row shown. If another commit is there now, the terminal has moved the history: it is read again whole. */
+  const next = async (shown: LogRow[]): Promise<[LogRow[], boolean]> => {
+    const [same, ...older] = await page(shown.length - 1);
+    return same?.sha === shown.at(-1)!.sha ? [[...shown, ...older], older.length === 99] : whole();
+  };
+  const load = () => read(whole);
+  const older = () => { asked.current.count += 100; void read(() => busy ? whole() : next(rows!)); };
+  useEffect(() => { if (asked.current.about !== about) asked.current = { about, count: 100 }; void load(); }, [about, task.base_commit, task.commit_sha, task.pushed_sha, task.branch, turn]);
+  return { rows, more, busy, problem, load, older };
 }
 
 /** What can be done with a commit: the same in the menu of its row and in its detail. */

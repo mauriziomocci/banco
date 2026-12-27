@@ -19,8 +19,9 @@ def check(name, ok, seen=''):
     if not ok: failed.append(name)
 def within(ok, seconds=3):
     for _ in range(seconds*10):
-        if ok(): return
+        if ok(): return True
         p.wait_for_timeout(100)
+    return False
 CONTRAST="""(sel) => [...document.querySelectorAll(sel)].filter((e) => e.checkVisibility() && e.textContent.trim() && !e.disabled).map((e) => {
   const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), px = (...all) => { c.clearRect(0, 0, 1, 1); for (const x of all) { c.fillStyle = x; c.fillRect(0, 0, 1, 1); } return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
   const under = []; for (let n = e; n; n = n.parentElement) under.unshift(getComputedStyle(n).backgroundColor); const back = px(...under), fore = px(...under, getComputedStyle(e).color);
@@ -97,7 +98,13 @@ with sync_playwright() as pw:
     p.locator('.tree [role=treeitem]',has_text='basket.py').dblclick(); expect(code).to_contain_text('def total'); code.click(); p.keyboard.press('ControlOrMeta+Home'); p.click('.menubar >> text=Codice'); p.locator('.menubar .menu button',has_text='Commit di questa riga').click(); expect(detail).to_contain_text(first[:10]); check('from the menu to the commit of the line, small', code.is_visible() and detail.locator('h3').inner_text()=='feat: basket', detail.inner_text()[:80])
     strip.click(); expect(under).to_have_count(0); p.get_by_role('button',name='Autori',exact=True).click(); author=p.locator('.author:visible').first; author.wait_for(); author.click(); expect(detail).to_contain_text(first[:10]); check('a click on the author opens the commit', p.locator('.dot:visible').count()==0)
     strip.click(); expect(under).to_have_count(0); strip.click(); rows.nth(3).wait_for(); check('opened by itself it shows the whole history', rows.count()>=100 and not code.is_visible(), rows.count())
-    p.wait_for_timeout(500); p.evaluate('performance.clearResourceTimings()'); p.get_by_role('button',name='Altri commit').click(); expect(rows).to_have_count(123); asked=p.evaluate("performance.getEntriesByType('resource').map((e) => e.name).filter((name) => name.includes('/log/?'))"); check('the older commits, read alone', len(asked)==1 and 'skip=100' in asked[0], asked)
+    # The terminal moves the history between one page and the next: nothing twice, nothing missing.
+    order=lambda: g('log','--date-order','--branches','--remotes','HEAD','--format=%s').splitlines(); shown=lambda: [x.split('\n')[-1] for x in rows.locator('.subject').all_inner_texts()]
+    again=lambda: (strip.click(),expect(under).to_have_count(0),strip.click(),rows.nth(99).wait_for(),p.wait_for_timeout(500))
+    for what,move in (('made',('commit','-q','--allow-empty','-m','chore: meanwhile')),('taken away',('reset','-q','--soft','HEAD~1'))):
+        again(); g(*move); p.get_by_role('button',name='Altri commit').click(); check(f'a commit {what} in the terminal between two pages', within(lambda: shown()==order()), (len(shown()),len(order()),[x for x in zip(shown(),order()) if x[0]!=x[1]][:3]))
+    again()
+    p.wait_for_timeout(500); p.evaluate('performance.clearResourceTimings()'); p.get_by_role('button',name='Altri commit').click(); expect(rows).to_have_count(123); asked=p.evaluate("performance.getEntriesByType('resource').map((e) => e.name).filter((name) => name.includes('/log/?'))"); check('the older commits, read alone', len(asked)==1 and 'skip=99' in asked[0], asked)
     column.get_by_role('button',name='Fetch',exact=True).click(); p.wait_for_timeout(1500); check('and they stay after an action', rows.count()==123, rows.count())
     # The merge request, with a GitLab that is not there: what is sent is what was read.
     p.get_by_role('button',name='Allarga la finestra Git').click(); expect(code).to_be_visible()
