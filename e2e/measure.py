@@ -2,6 +2,7 @@
 
 # A text may be cut only where it says so, with an ellipsis, or where its box scrolls.
 # It may not come out of its own box, break a short word in the middle, squeeze its icon, or hide a command behind a scroll to the side.
+# A box that scrolls must be tall enough to show a line of what is inside.
 CUT = """() => {
   const out = [], pen = document.createElement('canvas').getContext('2d');
   const shown = (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !e.closest('.cm-editor, .xterm, .said, option, svg');
@@ -19,6 +20,7 @@ CUT = """() => {
       if (pen.measureText(text).width > room + 1 && (style.textOverflow !== 'ellipsis' || room < 60)) out.push(`${text} (${Math.round(room)} px)`);
       continue;
     }
+    if (/auto|scroll/.test(style.overflowY) && e.clientHeight < 24 && e.scrollHeight > e.clientHeight + 1) out.push(`${e.className || e.tagName} [${e.clientHeight} px to scroll in]`);
     const texts = [...e.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
     if (!texts.length && !e.matches('button, a, input, textarea')) continue;
     const range = document.createRange();

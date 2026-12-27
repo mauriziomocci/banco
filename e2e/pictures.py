@@ -1,4 +1,4 @@
-"""Takes and measures every window and dialog in both themes, and the editor at every width.
+"""Takes and measures every window and dialog in both themes, at 200% and on a phone, and the editor at every width.
 
 AXE is the path of axe.min.js (npm pack axe-core). Pictures and measures.json go to the current folder.
 """
@@ -9,11 +9,14 @@ import re
 import sys
 from pathlib import Path
 
+from measure import CUT
 from playwright.sync_api import Page, expect, sync_playwright
 
 URL = "http://localhost:8799/"
 PROJECT = "/tmp/banco-e2e/ticketing-api"
 WIDTHS = [320, 375, 768, 1024, 1280, 1440]
+# 200% of a common screen, and a phone.
+NARROW = [(720, 450), (375, 800)]
 MEASURE = """async () => {
   const seen = [...document.querySelectorAll('button, a, input, select, textarea, summary, [role=tab], [role=treeitem]')].filter((e) => e.checkVisibility() && !e.closest('.cm-editor'));
   const box = (e) => e.getBoundingClientRect();
@@ -43,6 +46,8 @@ class Album:
         self.axe = Path(os.environ["AXE"]).read_text()
         self.measures: dict[str, dict] = {}
         self.failed: list[str] = []
+        self.cut: list[str] = []
+        self.alone = True  # Whether the scene shows one thing: below 900 pixels there is room for one window.
 
     def take(self, name: str) -> None:
         """Both themes: the page follows the system one, so nothing has to be reopened."""
@@ -53,7 +58,20 @@ class Album:
             self.page.screenshot(path=f"{name}-{theme}.png")
             self.page.evaluate(self.axe)
             self.measures[f"{name}-{theme}"] = self.page.evaluate(MEASURE)
+        # A menu closes when the page changes size.
+        if self.alone and "-menu-" not in name and "-larghezza-" not in name:
+            self.narrow(name)
         print("·", name, flush=True)
+
+    def narrow(self, name: str) -> None:
+        self.page.emulate_media(color_scheme="light")
+        for width, height in NARROW:
+            self.page.set_viewport_size({"width": width, "height": height})
+            self.page.wait_for_timeout(250)
+            self.page.screenshot(path=f"{name}-{width}.png")
+            self.cut += [f"FAIL {name}-{width}: {what}" for what in self.page.evaluate(CUT)]
+        self.page.set_viewport_size({"width": 1440, "height": 900})
+        self.page.wait_for_timeout(150)
 
     def violations(self) -> list[str]:
         """What axe found. A button behind an open menu is not small: it is covered."""
@@ -163,8 +181,30 @@ def windows(page: Page, album: Album) -> None:
     album.attempt("database-connessione", lambda: page.click('[aria-label="Aggiungi connessione"]'), lambda: connection(page))
     album.attempt("database", lambda: page.click("dialog >> text=Salva"), lambda: page.select_option("#db-connection", label="Biglietti locale"), lambda: page.locator(".db-tables summary", has_text="line").hover(), lambda: page.locator('.db-table:has(summary:has-text("line")) > .link').click(), lambda: expect(page.locator(".grid")).to_contain_text("PF"))
     menu(page, "Vista", "Nascondi tutte")
+    album.alone = True
     album.attempt("debug-fermo", lambda: stopped(page), lambda: page.wait_for_timeout(500))
     menu(page, "Esegui", "Ferma")
+
+
+def one_at_a_time(page: Page, album: Album) -> None:
+    """The windows that e2e/widths.py does not open, at 200% and on a phone."""
+    table = lambda: (page.locator(".db-tables summary", has_text="line").hover(), page.locator('.db-table:has(summary:has-text("line")) > .link').click(), page.locator(".grid td").first.wait_for())
+    found = lambda: (page.fill("#search", "ticketalready"), page.press("#search", "Enter"), page.locator(".hits button").first.wait_for())
+    for title, item, then in (
+        ("Modifica", "Cerca nei file", found),
+        ("Vista", "Piano", None),
+        ("Vista", "Subagenti", None),
+        ("Vista", "Spec Kit", None),
+        ("Vista", "Git", None),
+        ("Strumenti", "Client HTTP", None),
+        ("Vista", "Database", table),
+    ):
+        menu(page, "Vista", "Nascondi tutte")
+        menu(page, title, item)
+        page.wait_for_timeout(600)
+        if then:
+            then()
+        album.narrow(f"sola-{item.lower().replace(' ', '-')}")
 
 
 def connection(page: Page) -> None:
@@ -182,6 +222,7 @@ def stopped(page: Page) -> None:
 
 
 def dialogs(page: Page, album: Album) -> None:
+    menu(page, "Vista", "Nascondi tutte")
     open_file(page, "services.py")
     for title in ("File", "Modifica", "Vista", "Naviga", "Codice", "Refactor", "Esegui", "Git", "Strumenti", "Aiuto"):
         button = page.locator(".menubar [data-menu]", has_text=re.compile(f"^{title}$"))
@@ -225,11 +266,12 @@ def main() -> None:
         expect.set_options(timeout=20000)
         album = Album(page)
         try:
-            for part in (entrance, agent, windows, dialogs, widths):
+            for part in (entrance, agent, windows, one_at_a_time, dialogs, widths):
+                album.alone = part is not windows
                 part(page, album)
         finally:
             Path("measures.json").write_text(json.dumps(album.measures, ensure_ascii=False, indent=1))
-        wrong = album.violations()
+        wrong = album.violations() + album.cut
         print("\n".join(["ok" if not album.failed else f"FAIL {album.failed}", *wrong]))
         sys.exit(1 if album.failed or wrong else 0)
 

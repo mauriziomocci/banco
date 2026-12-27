@@ -93,7 +93,7 @@ with sync_playwright() as pw:
       .filter((e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width < 43.5 || r.height < 43.5)
       .map(([e, r]) => (e.getAttribute('aria-label') || e.title || e.textContent || e.id).trim().slice(0, 24) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))"""
     WIDE="() => [document.documentElement, ...document.querySelectorAll('.bar, .stripe')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth)"
-    hand=b.new_context(viewport={'width':375,'height':800},has_touch=True,is_mobile=True,storage_state=p.context.storage_state()); t=hand.new_page(); t.set_default_timeout(15000); t.goto('http://localhost:8799/'); t.locator('#message, .cm-content').first.wait_for()
+    hand=b.new_context(viewport={'width':375,'height':800},has_touch=True,is_mobile=True,storage_state=p.context.storage_state()); t=hand.new_page(); t.set_default_timeout(15000); t.goto('http://localhost:8799/'); t.locator(':is(#message, .cm-content):visible').first.wait_for()
     for width in (375,320):
         t.set_viewport_size({'width':width,'height':800}); t.wait_for_timeout(400)
         for window in ('Progetto','Commit','Task','Conversazione'):
