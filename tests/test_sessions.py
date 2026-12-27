@@ -15,7 +15,7 @@ from workbench.services import vault
 from workbench.services.engines.base import Decision, EngineError
 from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.runtime import runtime
-from workbench.services.sessions import RESUME, TaskSink, extract_commit, manager
+from workbench.services.sessions import RESUME, TaskSink, extract_commit, manager, restore
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -259,11 +259,50 @@ def test_missing_login_explains_what_to_do(task, fake_claude) -> None:
     assert "./banco login" in task.error
 
 
-def test_lost_session_starts_a_new_one(make_task, fake_claude) -> None:
-    task = make_task(session_id="gone")
+@pytest.mark.parametrize("session", ["gone", "gone-noisy", "gone-late"])
+def test_lost_session_starts_a_new_one(make_task, fake_claude, session) -> None:
+    """Claude Code refuses at the start, with other lines around, or when the turn begins."""
+    task = make_task(session_id=session)
     manager.send(task, "Fix the bug")
     settled(task)
-    assert task.session_id != "gone"
+    assert task.session_id != session
+
+
+def test_the_first_message_to_start_says_that_the_files_were_restored(task, monkeypatch) -> None:
+    """After a failure the queue is still there, and the new message is not the first one."""
+    read: list[str] = []
+
+    async def fail(engine, job, sink) -> str:
+        read.append(job.prompt)
+        raise EngineError("limit reached")
+
+    monkeypatch.setattr(ClaudeEngine, "run", fail)
+    manager.send(task, "First")
+    settled(task, "failed")
+    Task.objects.filter(pk=task.pk).update(queue=["Fix A"])
+    restore(task, task.messages.filter(role="user").first())
+    manager.send(task, "Fix B")
+    settled(task, "failed")
+    manager.send(task, "Fix C")
+    settled(task, "failed")
+    # Said again: nobody answered the one who heard it.
+    assert read[0] == "First"
+    assert [text.split(".")[0] for text in read[1:]] == [
+        "Note: I restored the files to an earlier state",
+        "Note: I restored the files to an earlier state",
+    ]
+    assert read[1].endswith("\n\nFix A")
+
+    async def answer(engine, job, sink) -> str:
+        read.append(job.prompt)
+        await sink.say("Done")
+        return "Done"
+
+    monkeypatch.setattr(ClaudeEngine, "run", answer)
+    manager.send(task, "Fix D")
+    settled(task)
+    assert read[3].startswith("Note: I restored")
+    assert read[4:] == ["Fix D"]
 
 
 def test_recovery_resumes_an_interrupted_turn(make_task, fake_claude: Path) -> None:

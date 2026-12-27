@@ -19,6 +19,17 @@ MODELS = [
 ]
 SESSION = "11111111-2222-4333-8444-555555555555"
 FIXED = """\
+REFUSED = {
+    "type": "result",
+    "subtype": "error_during_execution",
+    "is_error": True,
+    "errors": ["No conversation found with session ID: gone"],
+    "duration_ms": 1,
+    "duration_api_ms": 1,
+    "num_turns": 0,
+    "total_cost_usd": 0,
+    "usage": {},
+}
 from shop.models import Ticket
 
 
@@ -188,6 +199,10 @@ def main():
                 print(json.dumps({"type": "control_response", "response": refusal}), flush=True)
                 continue
             print(
+    if "--resume=gone-noisy" in arguments:
+        print("These settings entries were skipped: hooks", file=sys.stderr)
+        emit(**REFUSED)
+        raise SystemExit(1)
                 json.dumps(
                     {
                         "type": "control_response",
@@ -207,3 +222,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+            if "--resume=gone-late" in arguments:
+                emit(**REFUSED)
+                continue

@@ -181,12 +181,14 @@ class ClaudeEngine(Engine):
         errors: deque[str] = deque(maxlen=20)
         try:
             return await self._turn(job, sink, job.session_id, errors)
-        except ClaudeSDKError as error:
-            detail = "\n".join(errors) or str(error)
-            if job.session_id and "No conversation found" in detail:
+        except (ClaudeSDKError, EngineError) as error:
+            # Said at the start or by the first answer, sometimes among other lines.
+            if job.session_id and "No conversation found" in "\n".join([*errors, str(error)]):
                 await sink.say(_("The saved session is gone: starting a new one."), "Banco")
-                return await self._turn(job, sink, "", errors)
-            raise EngineError(detail[-2000:]) from error
+                return await self._turn(job, sink, "", deque(maxlen=20))
+            if isinstance(error, EngineError):
+                raise
+            raise EngineError(("\n".join(errors) or str(error))[-2000:]) from error
 
     def _options(self, job: Job, sink: Sink, resume: str, errors: deque[str]) -> ClaudeAgentOptions:
         async def can_use_tool(
@@ -263,7 +265,7 @@ class ClaudeEngine(Engine):
 
     @staticmethod
     def _explain(message: ResultMessage, errors: deque[str]) -> str:
-        text = message.result or "\n".join(errors) or message.subtype
+        text = message.result or "\n".join(message.errors or errors) or message.subtype
         if "login" in text.lower():
             return _(
                 "Claude Code is not connected to your subscription on this machine. In the "

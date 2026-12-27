@@ -128,9 +128,9 @@ def test_the_agent_knows_of_a_restore_made_in_another_language(task, monkeypatch
     with translation.override("de"):
         manager.send(task, "Again")
     task.refresh_from_db()
-    assert task.queue == [
-        "Note: I restored the files to an earlier state. Read them again.\n\nAgain"
-    ]
+    job = manager._next_job(task.pk)
+    assert job
+    assert job.prompt == "Note: I restored the files to an earlier state. Read them again.\n\nAgain"
 
 
 def test_git_answers_in_english_whatever_the_machine_speaks(repo, monkeypatch) -> None:

@@ -30,6 +30,7 @@ from workbench.services.runtime import hub, in_thread, runtime
 logger = logging.getLogger(__name__)
 COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
 ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
+RESTORED = "Note: I restored the files to an earlier state. Read them again."
 RESUME = (
     "The previous turn was interrupted because the machine or the server stopped. Check the "
     "current state of the files, then finish this request:\n\n{prompt}"
@@ -156,6 +157,14 @@ def _fenced(text: str) -> str:
     return f"{fence}\n{text}\n{fence}"
 
 
+def _restored_unheard(task: Task) -> bool:
+    """Whether the files went back and the agent has done nothing since: it does not know."""
+    told = Q(role=Message.Role.SYSTEM) & ~Q(checkpoint="")
+    acted = Q(role__in=[Message.Role.ASSISTANT, Message.Role.TOOL])
+    last = task.messages.filter(told | acted).last()
+    return last is not None and last.role == Message.Role.SYSTEM
+
+
 def _note(task_id: int, parts: list[str]) -> None:
     Message.objects.create(
         task_id=task_id,
@@ -204,16 +213,10 @@ class SessionManager:
                         task=locked.lead
                     )
                 )
-            last = locked.messages.last()
-            if last and last.role == Message.Role.SYSTEM and last.checkpoint:
-                note = "Note: I restored the files to an earlier state. Read them again.\n\n"
-            else:
-                note = ""
             saved = "" if locked.is_busy else git.checkpoint(locked)
             Message.objects.create(
                 task=locked, role=Message.Role.USER, text=shown or text, checkpoint=saved
             )
-            text = note + text
             locked.queue = [*locked.queue, text]
             start = not locked.is_busy
             if start:
@@ -322,6 +325,8 @@ class SessionManager:
         planning = task.plan_state in {Task.PlanState.WRITING, Task.PlanState.DRAFT}
         return Job(
             task_id=task.pk,
+        if _restored_unheard(task):
+            prompt = f"{RESTORED}\n\n{prompt}"
             # In the message, not in the system prompt: a resumed session keeps its first one.
             prompt=f"{PLANNING}\n{prompt}" if planning else prompt,
             worktree=task.worktree,
