@@ -1,7 +1,17 @@
 """The list of work. What Spec Kit wrote stays in its tasks.md: here it is read, never copied."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
+
+from workbench.models import Project, Task
+from workbench.services.git import git
+from workbench.services.shell import capture
+
+Texts = dict[str, tuple[bytes, ...]]
+DOCUMENTS = ("spec.md", "tasks.md")
+WORKERS = 8
 
 HEADING = re.compile(r"^## +(.+?)\s*$")
 ITEM = re.compile(r"^\s*[-*] \[([ xX])\]\s*(?:(T\d+\w*)\b)?\s*(.*?)\s*$")
@@ -84,3 +94,68 @@ def _find_waits(items: list[Item]) -> None:
         named = dict.fromkeys(NUMBER.findall(item.text))
         item.waits = [key for key in named if key in open_before]
         open_before.add(item.id)
+
+
+# --- which copy an epic is read from ---------------------------------------------------------
+@dataclass(frozen=True)
+class Epic:
+    """A folder of Spec Kit, and the copy of the project where it is read and written."""
+
+    path: str
+    root: Path
+    task: Task | None
+
+
+def epics(project: Project) -> list[Epic]:
+    """Each epic from the copies that changed it, and from the project folder if none has.
+
+    An epic changed in two places has two rows: choosing one would hide the work of the other.
+    """
+    root = Path(project.path)
+    own = project.tasks.filter(in_place=True).select_related("lead").first()
+    here = _texts(root)
+    copies = list(project.tasks.filter(in_place=False, archived=False).select_related("lead"))
+    with ThreadPoolExecutor(WORKERS) as pool:
+        ahead = list(pool.map(lambda task: _ahead(Path(task.worktree), root, here), copies))
+    covered = {name for changed, both in ahead for name in changed - both}
+    found = [Epic(f"specs/{name}", root, own) for name in here if name not in covered]
+    for task, (changed, _both) in zip(copies, ahead, strict=True):
+        found += [Epic(f"specs/{name}", Path(task.worktree), task) for name in changed]
+    # The folder comes before the copies, and the older copy before the newer.
+    return sorted(found, key=lambda it: (it.path, it.root != root, it.task and it.task.pk))
+
+
+def _texts(root: Path) -> Texts:
+    """What the documents of each epic say. The other files of its folder are not in the list."""
+    names = {file.parent.name for name in DOCUMENTS for file in root.glob(f"specs/*/{name}")}
+    return {
+        name: tuple(
+            file.read_bytes() if file.is_file() else b""
+            for file in (root / "specs" / name / document for document in DOCUMENTS)
+        )
+        for name in names
+    }
+
+
+def _ahead(copy: Path, root: Path, here: Texts) -> tuple[set[str], set[str]]:
+    """The epics the copy changed since it left the folder, and the ones the folder changed too.
+
+    Git is asked only when the texts differ: most copies never touch the epics.
+    """
+    there = _texts(copy)
+    differ = {name for name, texts in there.items() if texts != here.get(name)}
+    changed = differ and _changed(copy, root, differ)
+    both = changed & here.keys() and _changed(root, copy, changed & here.keys())
+    return changed, both
+
+
+def _changed(root: Path, other: Path, names: set[str]) -> set[str]:
+    """The ones of these epics that changed in a copy since it and another one parted."""
+    files = [f":(glob)specs/*/{document}" for document in DOCUMENTS]
+    tip = git(other, "rev-parse", "HEAD").strip()
+    since = ["git", "diff", "--name-only", "--no-renames", "-z", "--merge-base", tip, "--", *files]
+    tracked = capture(since, root)
+    if tracked.returncode:
+        return names  # No history in common, or more than one: both rows are shown.
+    paths = tracked.stdout + git(root, "ls-files", "--others", "-z", "--", *files)
+    return names & {Path(path).parent.name for path in paths.split("\0") if path}

@@ -1,8 +1,14 @@
 """The list of work: what Banco reads in the tasks.md of Spec Kit."""
 
 import re
+import time
+from pathlib import Path
 
-from workbench.services import backlog, speckit
+import pytest
+
+from tests.conftest import run
+from workbench.models import Project, Task
+from workbench.services import backlog, repository, speckit
 
 TASKS = """\
 # Attività: rimborsi
@@ -121,3 +127,157 @@ def test_the_template_of_spec_kit_is_read_whole() -> None:
     assert [group.story for group in groups] == ["", "", "US1", "US2", "US3", ""]
     assert [group.priority for group in groups] == ["", "", "P1", "P2", "P3", ""]
     assert next(item for item in items if item.id == "T014").waits == ["T012", "T013"]
+
+
+# --- which copy an epic is read from ---------------------------------------------------------
+@pytest.fixture
+def specs(project: Project) -> Path:
+    """Two epics, committed: every copy made from now on has them."""
+    for name in ("001-refunds", "002-offline"):
+        write_epic(Path(project.path), name, "- [ ] T001 a\n- [ ] T002 b\n- [ ] T003 c\n")
+    save(project.path, "docs: specs")
+    return Path(project.path)
+
+
+def write_epic(root: Path, name: str, tasks: str) -> None:
+    folder = root / "specs" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "spec.md").write_text(f"# Feature Specification: {name}\n")
+    (folder / "tasks.md").write_text(tasks)
+
+
+def save(root: Path | str, message: str) -> None:
+    run(Path(root), "git", "add", "-A")
+    run(Path(root), "git", "commit", "-qm", message)
+
+
+def tick(root: Path | str, number: str, name: str = "001-refunds") -> None:
+    file = Path(root, "specs", name, "tasks.md")
+    text = file.read_text()
+    assert f"- [ ] {number} " in text
+    file.write_text(text.replace(f"- [ ] {number} ", f"- [x] {number} "))
+
+
+def shown(project: Project) -> list[tuple[str, str]]:
+    return [
+        (epic.path.removeprefix("specs/"), epic.task.title if epic.task else "")
+        for epic in backlog.epics(project)
+    ]
+
+
+FOLDER = [("001-refunds", ""), ("002-offline", "")]
+
+
+def test_epics_are_read_from_the_folder_until_a_copy_changes_them(project, specs, make_task):
+    copy = make_task(title="Refunds")
+    assert shown(project) == FOLDER
+    tick(copy.worktree, "T001")
+    assert shown(project) == [("001-refunds", "Refunds"), ("002-offline", "")]
+    save(copy.worktree, "feat: first")
+    assert shown(project) == [("001-refunds", "Refunds"), ("002-offline", "")]
+
+
+def test_a_copy_left_behind_does_not_show_its_old_file(project, specs, make_task) -> None:
+    make_task(title="Old")
+    tick(specs, "T001")
+    assert shown(project) == FOLDER
+    save(specs, "feat: first")
+    assert shown(project) == FOLDER
+
+
+def test_an_epic_changed_in_two_places_has_two_rows(project, specs, make_task) -> None:
+    first, second = make_task(title="First"), make_task(title="Second")
+    tick(first.worktree, "T001")
+    tick(second.worktree, "T003")
+    rows = [("001-refunds", "First"), ("001-refunds", "Second")]
+    assert sorted(shown(project)[:-1]) == rows
+    tick(specs, "T002")
+    assert shown(project)[0] == ("001-refunds", "") and len(shown(project)) == 4
+
+
+def test_the_row_of_a_copy_goes_away_once_it_is_merged(project, specs, make_task) -> None:
+    copy = make_task(title="Refunds")
+    tick(copy.worktree, "T001")
+    save(copy.worktree, "feat: first")
+    run(specs, "git", "merge", "-q", "--no-edit", copy.branch)
+    assert shown(project) == FOLDER
+    tick(specs, "T002")
+    assert shown(project) == FOLDER
+
+
+def test_after_a_squash_the_row_stays_until_the_conversation_is_put_away(
+    project, specs, make_task
+) -> None:
+    """Git does not know that the two are the same work: nothing is hidden on a guess."""
+    copy = make_task(title="Refunds")
+    tick(copy.worktree, "T001")
+    save(copy.worktree, "feat: first")
+    run(specs, "git", "merge", "-q", "--squash", copy.branch)
+    save(specs, "feat: refunds")  # With the same message, in the same second, it is one commit.
+    assert shown(project) == FOLDER
+    tick(specs, "T002")
+    assert shown(project) == [("001-refunds", ""), ("001-refunds", "Refunds"), FOLDER[1]]
+    Task.objects.filter(pk=copy.pk).update(archived=True)
+    assert shown(project) == FOLDER
+
+
+def test_an_epic_just_written_is_shown_before_any_commit(project, specs, make_task) -> None:
+    copy = make_task(title="New")
+    write_epic(Path(copy.worktree), "003-new", "- [ ] T001 a\n")
+    assert shown(project) == [*FOLDER, ("003-new", "New")]
+    write_epic(specs, "003-new", "- [ ] T001 b\n")
+    assert shown(project) == [*FOLDER, ("003-new", ""), ("003-new", "New")]
+
+
+def test_an_epic_deleted_in_the_folder_does_not_come_back_from_an_old_copy(
+    project, specs, make_task
+) -> None:
+    make_task(title="Old")
+    run(specs, "git", "rm", "-rq", "specs/002-offline")
+    save(specs, "docs: no more")
+    assert shown(project) == FOLDER[:1]
+
+
+def test_an_epic_deleted_in_a_copy_is_still_read_from_the_folder(project, specs, make_task):
+    copy = make_task(title="Refunds")
+    run(Path(copy.worktree), "git", "rm", "-rq", "specs/002-offline")
+    assert shown(project) == FOLDER
+
+
+def test_a_specification_without_tasks_is_an_epic_too(project, specs) -> None:
+    (specs / "specs/002-offline/tasks.md").unlink()
+    (specs / "specs/notes").mkdir()
+    (specs / "specs/notes/readme.md").write_text("Not an epic")
+    assert shown(project) == FOLDER
+
+
+def test_the_folder_carries_its_own_task(project, specs, subscription, make_task) -> None:
+    folder = repository.open_folder(project)
+    assert [epic.task for epic in backlog.epics(project)] == [folder, folder]
+    assert [epic.root for epic in backlog.epics(project)] == [specs, specs]
+
+
+def test_a_copy_without_a_common_history_is_shown_beside_the_folder(project, specs, make_task):
+    copy = make_task(title="Alone")
+    root = Path(copy.worktree)
+    run(root, "git", "checkout", "-q", "--orphan", "alone")
+    tick(root, "T001")
+    save(root, "feat: alone")
+    assert shown(project) == [("001-refunds", ""), ("001-refunds", "Alone"), FOLDER[1]]
+
+
+def test_a_copy_whose_folder_is_gone_is_left_out(project, specs, make_task) -> None:
+    copy = make_task(title="Gone")
+    Task.objects.filter(pk=copy.pk).update(worktree=f"{copy.worktree}-gone")
+    assert shown(project) == FOLDER
+
+
+def test_twenty_copies_do_not_slow_the_list(project, specs, make_task) -> None:
+    """All of them behind the folder, so git is asked about each one."""
+    for number in range(20):
+        make_task(title=f"Copy {number}")
+    tick(specs, "T001")
+    save(specs, "feat: first")
+    started = time.perf_counter()
+    assert shown(project) == FOLDER
+    assert time.perf_counter() - started < 2  # 0.5 on a free machine: this one runs tests too.
