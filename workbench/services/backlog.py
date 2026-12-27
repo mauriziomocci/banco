@@ -80,6 +80,10 @@ def read(text: str) -> list[Group]:
     return groups
 
 
+def flat(groups: list[Group]) -> list[Item]:
+    return [item for group in groups for item in group.items]
+
+
 def _item(number: int, line: str, found: re.Match[str]) -> Item:
     box, key, rest = found.groups()
     labels = LABELS.match(rest)

@@ -57,7 +57,7 @@ def view(task: Task) -> dict[str, Any]:
         ]
     names = {Path(path).name for path in documents if Path(path).parent == Path(_name(root))}
     tasks = (folder / "tasks.md").read_text(errors="replace") if "tasks.md" in names else ""
-    items = [item for group in backlog.read(tasks) for item in group.items]
+    items = backlog.flat(backlog.read(tasks))
     return {
         "own": own(root),
         "feature": _name(root),

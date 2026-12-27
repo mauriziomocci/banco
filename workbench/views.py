@@ -84,6 +84,7 @@ from workbench.services import (
     releases,
     repository,
     speckit,
+    taking,
     transcripts,
     tree,
     vault,
@@ -542,7 +543,7 @@ class TaskViewSet(
         change = Change(**values)
         if change.action == "take":
             self._idle(task)
-            manager.send(task, *board.take(task, request.user, path, change))
+            manager.send(task, *taking.take(task, request.user, path, change))
         else:
             board.write(task, path, change)
         task.refresh_from_db()
