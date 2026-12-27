@@ -33,6 +33,7 @@ with sync_playwright() as pw:
     for title,item in (('Naviga','Vai al file…'),('Git','Branch…'),('Esegui','Modifica configurazioni…'),('Aiuto','Scorciatoie da tastiera'),('File','Aggiungi progetto…'),('File','Nuovo task…'),('File','Impostazioni del progetto…')):
         menu(title,item); p.locator('dialog').wait_for(); p.wait_for_timeout(400)
         if item=='Vai al file…': p.fill('#quick','man'); p.wait_for_timeout(200)
+        if item=='Aggiungi progetto…': p.click('dialog summary'); field,add=(p.locator(x).bounding_box() for x in ('#path','dialog form button')); check('the button is next to its field', add['x']>field['x']+field['width'] and abs(add['y']-field['y'])<4, (field,add))
         tight=p.evaluate(TIGHT); check(f'{item}: the parts are apart', not tight, tight or '')
         measure(item.rstrip('…')); p.keyboard.press('Escape'); expect(p.locator('dialog')).to_have_count(0)
     # Where the bar of the menus has no room, one button opens the same menus.
