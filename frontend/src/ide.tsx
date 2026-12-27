@@ -265,7 +265,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [views, setViews] = useStored<Record<string, "code" | "split" | "preview">>(`banco-views-${task.id}`, {});
   const [message, setMessage] = useStored(`banco-message-${task.id}`, "");
   const [request, setRequest] = useState(EMPTY_REQUEST);
-  const [dialog, setDialog] = useState<"deleted" | "branches" | "quick" | "manage" | "delete" | "configs" | "keys" | null>(null);
+  const [dialog, setDialog] = useState<"deleted" | "branches" | "merge" | "quick" | "manage" | "delete" | "configs" | "keys" | null>(null);
   const [fileDialog, setFileDialog] = useState<{ action: FileAction; path: string; to: string } | null>(null);
   const handles = useRef(new Map<string, EditorHandle>());
   const working = task.status === "working" || task.status === "queued";
@@ -508,7 +508,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       { label: t("Run checks"), off: working || task.gate.checks.state === "none", run: () => { setBottom("checks"); void run(() => api(`tasks/${task.id}/checks/run/`, "POST")); } }, { label: t("Edit configurations…"), run: () => setDialog("configs") }] },
     { title: t("Git"), items: [
       { label: t("Commit…"), keys: "⌘K", run: () => setLeft("commit") }, { label: t("Push…"), keys: "⇧⌘K", off: !task.in_place, run: () => setDialog("branches") }, { label: t("Update from remote"), off: !task.repository?.upstream || working, run: () => void git("pull", {}, t("Branch updated.")) }, "-",
-      { label: t("Branch…"), off: !task.in_place, run: () => setDialog("branches") }, { label: t("History"), keys: "⌘9", run: () => { setPast(""); setBottom("git"); } }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
+      { label: t("Branch…"), off: !task.in_place, run: () => setDialog("branches") }, { label: t("Merge…"), off: !task.in_place, run: () => setDialog("merge") }, { label: t("History"), keys: "⌘9", run: () => { setPast(""); setBottom("git"); } }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
     { title: t("Tools"), items: [
       { label: t("manage.py commands…"), keys: "⌥⌘R", run: () => setDialog("manage") }, pane("http", t("HTTP client")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes"))] },
     { title: t("Help"), items: [{ label: t("Keyboard shortcuts"), run: () => setDialog("keys") }] },
@@ -605,7 +605,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {menuAt && <ContextMenu at={menuAt} items={menuAt.items} onClose={closeMenu} />}
       {older && <LocalHistory taskId={task.id} path={older} locked={working} onClose={() => setOlder("")} onRestored={async () => { await onRefresh(); await listing.reload(); }} />}
       {dialog === "deleted" && <Deleted taskId={task.id} onClose={() => setDialog(null)} onPick={(path) => { setDialog(null); setOlder(path); }} />}
-      {dialog === "branches" && task.in_place && <Branches task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
+      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches merging={dialog === "merge"} task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
       {dialog === "quick" && <QuickOpen files={files} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
       {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
       {dialog === "keys" && <Dialog title={t("Keyboard shortcuts")} onClose={() => setDialog(null)}><ul className="keys">{commands.map((item) => <li key={`${item.menu}-${item.label}`}><span>{item.label}</span><kbd>{keys(item.keys!)}</kbd></li>)}</ul><p className="muted">{t("In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.")}</p>{!MAC && <p className="muted">{t("In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.")}</p>}</Dialog>}

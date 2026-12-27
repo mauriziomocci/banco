@@ -17,6 +17,8 @@ with sync_playwright() as pw:
     p.locator('.bar .branch').wait_for(); p.locator('#message').wait_for()
     check('folder: the tree has the name of the project', title()=='ticketing-api', title())
     check('folder: the agent says where it works, before sending', words('.composer .place')=='Lavora nella cartella del progetto, su main', words('.composer .place'))
+    for item, primary in (('Branch…',['Nuovo branch']),('Merge…',[])):
+        p.click('.menubar >> text=Git'); p.locator('.menubar .menu button',has_text=item).click(); found=p.locator('dialog button.primary'); p.locator('.branches li').first.wait_for(); check(f'no remote, {item} one filled button at most', found.all_inner_texts()==primary, found.all_inner_texts()); p.locator('dialog header button').click()
     for name in ('halved.py','broken.py'):
         p.locator('.tree [role=treeitem]',has_text=name).first.dblclick(); mark=p.locator('.editor:not([hidden]) .cm-lint-marker:visible').first; mark.wait_for()
         shape=mark.evaluate("(e) => [e.className.replace('cm-lint-marker ', ''), getComputedStyle(e).clipPath.slice(0, 8), getComputedStyle(e).forcedColorAdjust, getComputedStyle(e).backgroundColor]"); check(f'{name}: the mark has a shape of its own', shape[1]=='polygon(' and shape[2]=='none', shape)
@@ -33,6 +35,7 @@ with sync_playwright() as pw:
         p.mouse.move(700,700,steps=5); p.wait_for_timeout(1800)
     check('folder: the path over the editor is short', words('.crumbs .grow')=='broken.py', words('.crumbs .grow'))
     p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\nRispondi 409.'); p.select_option('#provider',label='Claude Code locale'); p.click("text=Avvia l'agente"); request=p.locator('.request'); expect(request).to_contain_text('make deploy-staging')
+    p.click('.menubar >> text=Git'); check('task: a merge is made in the project folder only', p.locator('.menubar .menu button',has_text='Merge…').count()==1 and p.locator('.menubar .menu button',has_text='Merge…').is_disabled()); p.keyboard.press('Escape')
     check('task: the tree says it is a copy', title()=='Copia del task', title())
     check('task: the place stays in sight while the agent asks', words('.composer .place')=='Lavora nella copia del task', words('.composer .place'))
     check('task: why the agent wants the command', 'L\'agente scrive: «Deploy the branch to staging»' in request.inner_text(), request.inner_text()[:160].replace('\n',' | '))
