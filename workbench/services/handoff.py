@@ -11,11 +11,13 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
-from workbench.models import CheckRun, Message, Task
+from workbench.models import CheckRun, Message, Provider, Task
 from workbench.services import evidence, git
 from workbench.services.agent_tools import clip
+from workbench.services.engines.base import CHARS_PER_TOKEN
 
 MAX_MESSAGE = 8_000
+MAX_FOR_CLAUDE = 60_000
 # What `clip` writes in the place of the text it takes away.
 MARKER = 60
 ROW = re.compile(r"\A[^\n]+\n\n(`{3,})handoff\n(.*)\n\1\Z", re.DOTALL)
@@ -36,6 +38,72 @@ def read(message: Message) -> str:
     """The summary that a message shows, or nothing."""
     match = ROW.match(message.text) if message.role == Message.Role.SYSTEM else None
     return match[2] if match else ""
+
+
+def pending(task: Task) -> Message | None:
+    """The handoff that no agent has worked on yet, because its turn has not run or has died."""
+    acted = task.messages.filter(role__in=[Message.Role.ASSISTANT, Message.Role.TOOL]).last()
+    notes = task.messages.filter(role=Message.Role.SYSTEM, text__contains="handoff\n")
+    if acted:
+        notes = notes.filter(pk__gt=acted.pk)
+    return next((note for note in notes.reverse() if read(note)), None)
+
+
+def leave(task: Task, sentence: str, waiting: int) -> Message | None:
+    """Show in the conversation what the next turn will receive. One row, however many changes."""
+    text = write(task, _room(task.provider), waiting)
+    if not text:
+        return None
+    note = pending(task) or Message(task=task, role=Message.Role.SYSTEM, author="Banco")
+    note.text = row(sentence, text)
+    note.save()
+    return note
+
+
+def for_turn(task: Task, waiting: int) -> Message | None:
+    """What this turn must hear first: the handoff nobody heard, or one for a lost memory.
+
+    Written again at every attempt: a request that died in between is in no memory.
+    """
+    note = pending(task)
+    if note is None and (task.history if task.provider.keeps_history else task.session_id):
+        return None
+    sentence = note.text.split("\n", 1)[0] if note else _forgotten()
+    return leave(task, sentence, waiting)
+
+
+def lost(task_id: int) -> str:
+    """Claude Code refused the session of the turn that is starting."""
+    Task.objects.filter(pk=task_id).update(session_id="")
+    task = Task.objects.select_related("provider").get(pk=task_id)
+    # Already in front of the message.
+    note = None if pending(task) else leave(task, _forgotten(), len(task.queue) + 1)
+    return read(note) if note else ""
+
+
+def new_connection(task: Task) -> None:
+    """After the change, with the memory of the old one already gone."""
+    sentence = _("From here {connection} answers. It starts from this handoff.")
+    leave(task, sentence.format(connection=task.provider), len(task.queue))
+
+
+def new_kind(provider: Provider) -> None:
+    """The engines of the two kinds do not read each other's memory."""
+    provider.tasks.update(session_id="", history=[], model="", effort="")
+    for task in provider.tasks.select_related("provider", "lead", "project"):
+        # The turn that is running still has something to say: the next one writes the handoff.
+        if not task.is_busy:
+            new_connection(task)
+
+
+def _forgotten() -> str:
+    return _("The model does not remember this conversation. It starts from this handoff.")
+
+
+def _room(provider: Provider) -> int:
+    if provider.keeps_history:
+        return int(provider.context_tokens * CHARS_PER_TOKEN / 4)
+    return MAX_FOR_CLAUDE
 
 
 def write(task: Task, limit: int, waiting: int = 0) -> str:

@@ -4,6 +4,9 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+CHARS_PER_TOKEN = 3.5
+# In an entry of the history: Banco wrote it, for a model that does not remember the rest.
+HANDOFF = "handoff"
 INSTRUCTIONS = """\
 You are working inside Banco, a review workbench. Your working directory is {place}. Rules:
 - Work only inside this directory. Do not commit, push, switch branch or touch other worktrees: \
@@ -107,6 +110,9 @@ class Sink(Protocol):
     """Where an engine reports progress. Implemented by the session manager."""
 
     async def session(self, session_id: str) -> None: ...
+    async def lost(self) -> str:
+        """The saved session is gone. Returns the handoff the model starts from, if there is one."""
+
     async def history(self, history: list[dict[str, Any]]) -> None: ...
     async def say(self, text: str, author: str = "") -> None: ...
     async def activity(self, text: str, author: str = "", call_id: str = "") -> None: ...
@@ -114,6 +120,11 @@ class Sink(Protocol):
     async def agent_linked(self, call_id: str, sdk_task_id: str) -> None: ...
     async def agent_finished(self, call_id: str, status: str) -> None: ...
     async def ask(self, tool: str, payload: dict[str, Any]) -> Decision: ...
+
+
+def in_front(handoff: str, prompt: str) -> str:
+    """What a model without memory reads before the message of the user."""
+    return f"{handoff}\n\n---\n\nThe user now writes:\n\n{prompt}"
 
 
 class EngineError(Exception):

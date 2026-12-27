@@ -354,6 +354,10 @@ msgstr "Pour UNIQUE, créez d'abord l'index en mode concurrent ; pour CHECK, ut
 msgid "For the map, write a single query."
 msgstr "Pour la carte, écrivez une seule requête."
 
+#: workbench/services/handoff.py
+msgid "From here {connection} answers. It starts from this handoff."
+msgstr "À partir d'ici, {connection} répond. Il part de ce récapitulatif."
+
 #: workbench/services/gitlab.py
 msgid "GitLab is not connected: add it from the integrations."
 msgstr "GitLab n'est pas connecté : ajoutez-le depuis les intégrations."
@@ -814,6 +818,10 @@ msgstr "La carte ne lit que les bases PostgreSQL avec PostGIS."
 #: workbench/services/engines/openai.py
 msgid "The model did not finish within {steps} steps."
 msgstr "Le modèle n'a pas terminé en {steps} étapes."
+
+#: workbench/services/handoff.py
+msgid "The model does not remember this conversation. It starts from this handoff."
+msgstr "Le modèle ne se souvient pas de cette conversation. Il part de ce récapitulatif."
 
 #: workbench/services/tree.py
 #: workbench/views.py

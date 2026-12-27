@@ -110,15 +110,17 @@ def turn(prompt):
     with session_file().open("a") as handle:
         handle.write(json.dumps({"type": "user", "content": prompt}) + "\n")
     system("init", cwd=os.getcwd(), tools=[], model="fake", agents=[], claude_code_version="9.9.9")
-    if "not-logged-in" in prompt:
+    # A handoff in front repeats the old requests: only the new one counts.
+    asked = prompt.rsplit("The user now writes:\n\n", 1)[-1]
+    if "not-logged-in" in asked:
         result("Not logged in · Please run /login", error=True)
-    elif "slow" in prompt:
+    elif "slow" in asked:
         assistant({"type": "text", "text": "Working"})
         time.sleep(60)
-    elif "command" in prompt:
+    elif "command" in asked:
         answer = ask("Bash", {"command": "make deploy"})
         result(f"Decision: {answer['behavior']}")
-    elif "question" in prompt:
+    elif "question" in asked:
         question = {
             "question": "Which code?",
             "header": "Code",

@@ -122,7 +122,7 @@ def test_the_agent_knows_of_a_restore_made_in_another_language(task, monkeypatch
     monkeypatch.setattr(manager, "_launch", wait)
     write(task.worktree, {"mine.txt": "keep\n"})
     manager.send(task, "Fix the bug")
-    type(task).objects.filter(pk=task.pk).update(status="idle", queue=[])
+    type(task).objects.filter(pk=task.pk).update(status="idle", queue=[], session_id="s1")
     with translation.override("it"):
         restore(task, task.messages.filter(role="user").get())
     with translation.override("de"):

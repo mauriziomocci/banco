@@ -15,6 +15,8 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.services import agent_tools
 from workbench.services.engines.base import (
+    CHARS_PER_TOKEN,
+    HANDOFF,
     AgentSpec,
     Engine,
     EngineError,
@@ -29,7 +31,6 @@ from workbench.services.shell import capture, project_env, stream
 MAX_STEPS = 80
 MAX_AGENT_STEPS = 40
 TOOL_OUTPUT_LIMIT = 16_000
-CHARS_PER_TOKEN = 3.5
 OMITTED = "[Old output removed to save context. Read it again if you need it.]"
 
 RULES = """\
@@ -476,7 +477,8 @@ class OpenAIEngine(Engine):
         tools: list[dict[str, Any]],
     ) -> dict[str, Any]:
         url = f"{job.base_url.rstrip('/')}/chat/completions"
-        body = {"model": job.model, "messages": messages, "tools": tools}
+        known = [{key: item[key] for key in item if key != HANDOFF} for item in messages]
+        body = {"model": job.model, "messages": known, "tools": tools}
         for attempt in range(4):
             try:
                 response = await client.post(url, json=body)

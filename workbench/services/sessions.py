@@ -26,12 +26,14 @@ from workbench.services import (
 )
 from workbench.services.engines import engine_for
 from workbench.services.engines.base import (
+    HANDOFF,
     PLANNING,
     Decision,
     Engine,
     EngineError,
     Job,
     describe_tool,
+    in_front,
 )
 from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import hub, in_thread, runtime
@@ -69,6 +71,9 @@ class TaskSink:
 
     async def session(self, session_id: str) -> None:
         await self._write(Task.objects.filter(pk=self.task_id).update, session_id=session_id)
+
+    async def lost(self) -> str:
+        return await self._write(handoff.lost, self.task_id)
 
     async def history(self, history: list[dict[str, Any]]) -> None:
         await self._write(Task.objects.filter(pk=self.task_id).update, history=history)
@@ -159,6 +164,18 @@ def _quoted(approval: Approval) -> str:
     if command := approval.payload.get("command"):
         line = f"{approval.tool}: {command}"
     return handoff.fenced(line)
+
+
+def _remembering(task: Task, prompt: str, waiting: int) -> tuple[str, list[dict[str, Any]]]:
+    """The message and the history of a turn, with the handoff when the model needs one."""
+    note = handoff.for_turn(task, waiting)
+    if note is None:
+        return prompt, task.history
+    text = handoff.read(note)
+    if not task.provider.keeps_history:
+        return in_front(text, prompt), []
+    entry = {"role": "user", "content": text, HANDOFF: note.pk}
+    return prompt, [entry, *(item for item in task.history if HANDOFF not in item)]
 
 
 def _restored_unheard(task: Task) -> bool:
@@ -328,11 +345,27 @@ class SessionManager:
             # A resumed turn may be interrupted again: keep the original request, not the wrapper.
             original = prompt.removeprefix(RESUME.split("{prompt}", 1)[0])
             task.status, task.active_prompt, task.queue = Task.Status.WORKING, original, rest
-            task.save(update_fields=["status", "active_prompt", "queue", "updated_at"])
+            # A turn that ran while the connection changed kind left the memory of the other one.
+            if task.provider.keeps_history:
+                task.session_id = ""
+            else:
+                task.history = []
+            task.save(
+                update_fields=[
+                    "status",
+                    "active_prompt",
+                    "queue",
+                    "session_id",
+                    "history",
+                    "updated_at",
+                ]
+            )
         if _restored_unheard(task):
             prompt = f"{RESTORED}\n\n{prompt}"
         chosen = set(task.team)
         provider = task.provider
+        # Out of the transaction: it reads the files with git.
+        prompt, history = _remembering(task, prompt, len(rest) + 1)
         planning = task.plan_state in {Task.PlanState.WRITING, Task.PlanState.DRAFT}
         return Job(
             task_id=task.pk,
@@ -355,7 +388,7 @@ class SessionManager:
             instructions="\n\n".join(
                 filter(None, [task.project.instructions, Interpreter(task).advice()])
             ),
-            history=task.history,
+            history=history,
             team=[item for item in agents.available(task.project.path) if item.name in chosen],
         )
 

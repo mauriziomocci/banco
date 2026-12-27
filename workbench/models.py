@@ -41,6 +41,11 @@ class Provider(TimeStampedModel):
         """Only Claude says which levels of effort its models accept."""
         return self.kind in {self.Kind.SUBSCRIPTION, self.Kind.ANTHROPIC}
 
+    @property
+    def keeps_history(self) -> bool:
+        """The memory is in `Task.history`. Claude Code has its own, found by `session_id`."""
+        return self.kind == self.Kind.OPENAI
+
 
 class Project(TimeStampedModel):
     name = models.CharField(max_length=120)

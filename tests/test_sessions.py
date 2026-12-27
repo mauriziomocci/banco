@@ -274,6 +274,7 @@ def test_the_first_message_to_start_says_that_the_files_were_restored(task, monk
 
     async def fail(engine, job, sink) -> str:
         read.append(job.prompt)
+        await sink.session("s1")
         raise EngineError("limit reached")
 
     monkeypatch.setattr(ClaudeEngine, "run", fail)

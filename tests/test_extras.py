@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import run, wait_for
-from tests.test_openai_engine import endpoint, local, reply, sequence  # noqa: F401
+from tests.conftest import reply, run, wait_for
+from tests.test_openai_engine import sequence
 from tests.test_sessions import settled
 from tests.test_tools import write
 from workbench.services import git

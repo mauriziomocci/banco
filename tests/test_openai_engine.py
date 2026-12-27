@@ -2,13 +2,12 @@
 
 import json
 import threading
-from collections.abc import Callable, Iterator
-from http.server import BaseHTTPRequestHandler
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
-from tests.conftest import serving, wait_for
+from tests.conftest import reply, wait_for
 from tests.test_sessions import settled
 from workbench.models import Approval, Provider, Task
 from workbench.services.engines.openai import OMITTED, fit, repair, strip_reasoning
@@ -22,56 +21,6 @@ Script = Callable[[dict[str, Any]], Any]
 def call(name: str, key: str = "c1", **arguments: Any) -> dict[str, Any]:
     function = {"name": name, "arguments": json.dumps(arguments)}
     return {"id": key, "type": "function", "function": function}
-
-
-def reply(text: str = "", *calls: dict[str, Any]) -> dict[str, Any]:
-    return {"role": "assistant", "content": text} | ({"tool_calls": list(calls)} if calls else {})
-
-
-class Endpoint:
-    def __init__(self) -> None:
-        self.script: Script = lambda body: reply("done")
-        self.requests: list[dict[str, Any]] = []
-        self.headers: list[str] = []
-
-
-@pytest.fixture
-def endpoint() -> Iterator[Endpoint]:
-    state = Endpoint()
-
-    class Handler(BaseHTTPRequestHandler):
-        def answer(self, code: int, data: Any) -> None:
-            payload = json.dumps(data).encode()
-            self.send_response(code)
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def do_GET(self) -> None:
-            self.answer(200, {"data": [{"id": "qwen3-coder"}, {"id": "gemma"}]})
-
-        def do_POST(self) -> None:
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            state.requests.append(body)
-            state.headers.append(self.headers["Authorization"])
-            result = state.script(body)
-            if isinstance(result, int):
-                self.answer(result, {"error": "busy"})
-            else:
-                self.answer(200, {"choices": [{"message": result}]})
-
-        def log_message(self, *args: Any) -> None: ...
-
-    with serving(Handler) as port:
-        state.url = f"http://127.0.0.1:{port}/v1"  # type: ignore[attr-defined]
-        yield state
-
-
-@pytest.fixture
-def local(transactional_db: None, endpoint: Endpoint) -> Provider:
-    return Provider.objects.create(
-        name="Local test", kind="openai", base_url=endpoint.url, model="qwen3-coder"
-    )
 
 
 def sequence(*steps: Any) -> Script:

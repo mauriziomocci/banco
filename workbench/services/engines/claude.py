@@ -6,6 +6,7 @@ import contextlib
 import re
 import time
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,7 @@ from workbench.services.engines.base import (
     Job,
     Sink,
     describe_tool,
+    in_front,
 )
 from workbench.services.runtime import in_thread
 from workbench.services.shell import project_env
@@ -184,7 +186,10 @@ class ClaudeEngine(Engine):
         except (ClaudeSDKError, EngineError) as error:
             # Said at the start or by the first answer, sometimes among other lines.
             if job.session_id and "No conversation found" in "\n".join([*errors, str(error)]):
-                await sink.say(_("The saved session is gone: starting a new one."), "Banco")
+                if told := await sink.lost():
+                    job = replace(job, prompt=in_front(told, job.prompt))
+                else:
+                    await sink.say(_("The saved session is gone: starting a new one."), "Banco")
                 return await self._turn(job, sink, "", deque(maxlen=20))
             if isinstance(error, EngineError):
                 raise

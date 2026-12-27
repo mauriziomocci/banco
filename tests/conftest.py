@@ -1,10 +1,12 @@
 """Fixtures: a throwaway home, a real git repository, and stand-ins for the model endpoints."""
 
+import json
 import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from socketserver import BaseRequestHandler, ThreadingTCPServer
 from typing import Any
@@ -144,3 +146,53 @@ def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     log = tmp_path / "claude.log"
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log))
     return log
+
+
+def reply(text: str = "", *calls: dict[str, Any]) -> dict[str, Any]:
+    return {"role": "assistant", "content": text} | ({"tool_calls": list(calls)} if calls else {})
+
+
+class Endpoint:
+    def __init__(self) -> None:
+        self.script: Callable[[dict[str, Any]], Any] = lambda body: reply("done")
+        self.requests: list[dict[str, Any]] = []
+        self.headers: list[str] = []
+
+
+@pytest.fixture
+def endpoint() -> Iterator[Endpoint]:
+    state = Endpoint()
+
+    class Handler(BaseHTTPRequestHandler):
+        def answer(self, code: int, data: Any) -> None:
+            payload = json.dumps(data).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_GET(self) -> None:
+            self.answer(200, {"data": [{"id": "qwen3-coder"}, {"id": "gemma"}]})
+
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            state.requests.append(body)
+            state.headers.append(self.headers["Authorization"])
+            result = state.script(body)
+            if isinstance(result, int):
+                self.answer(result, {"error": "busy"})
+            else:
+                self.answer(200, {"choices": [{"message": result}]})
+
+        def log_message(self, *args: Any) -> None: ...
+
+    with serving(Handler) as port:
+        state.url = f"http://127.0.0.1:{port}/v1"  # type: ignore[attr-defined]
+        yield state
+
+
+@pytest.fixture
+def local(transactional_db: None, endpoint: Endpoint) -> Provider:
+    return Provider.objects.create(
+        name="Local test", kind="openai", base_url=endpoint.url, model="qwen3-coder"
+    )

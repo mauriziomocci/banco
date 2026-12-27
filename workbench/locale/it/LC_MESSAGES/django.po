@@ -354,6 +354,10 @@ msgstr "Per UNIQUE crea prima l'indice in modo concorrente; per CHECK usa NOT VA
 msgid "For the map, write a single query."
 msgstr "Per la mappa scrivi una sola query."
 
+#: workbench/services/handoff.py
+msgid "From here {connection} answers. It starts from this handoff."
+msgstr "Da qui risponde {connection}. Riparte da questo riepilogo."
+
 #: workbench/services/gitlab.py
 msgid "GitLab is not connected: add it from the integrations."
 msgstr "GitLab non è collegato: aggiungilo dalle integrazioni."
@@ -814,6 +818,10 @@ msgstr "La mappa legge solo database PostgreSQL con PostGIS."
 #: workbench/services/engines/openai.py
 msgid "The model did not finish within {steps} steps."
 msgstr "Il modello non ha concluso entro {steps} passaggi."
+
+#: workbench/services/handoff.py
+msgid "The model does not remember this conversation. It starts from this handoff."
+msgstr "Il modello non ricorda questa conversazione. Riparte da questo riepilogo."
 
 #: workbench/services/tree.py
 #: workbench/views.py

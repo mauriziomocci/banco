@@ -60,6 +60,7 @@ from workbench.services import (
     folders,
     git,
     gitlab,
+    handoff,
     history,
     inspections,
     integrations,
@@ -202,6 +203,12 @@ class SystemView(APIView):
 class ProviderViewSet(viewsets.ModelViewSet):
     queryset = Provider.objects.all()
     serializer_class = ProviderSerializer
+
+    def perform_update(self, serializer: Any) -> None:
+        before = serializer.instance.keeps_history
+        provider = serializer.save()
+        if provider.keeps_history != before:
+            handoff.new_kind(provider)
 
     def perform_destroy(self, provider: Provider) -> None:
         if provider.tasks.exists():
@@ -406,6 +413,7 @@ class TaskViewSet(
                 model=serializer.validated_data.get("model", ""),
                 effort=serializer.validated_data.get("effort", ""),
             )
+            handoff.new_connection(serializer.instance)
         else:
             serializer.save()
         hub.task_changed(old.pk)
