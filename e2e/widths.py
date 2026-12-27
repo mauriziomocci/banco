@@ -34,6 +34,7 @@ with sync_playwright() as pw:
     for name in ('Commit','Task','Endpoint','Conversazione','Terminale','Git','Debug','Verifiche','Prove','Database','Docker','Kubernetes'):
         show(name)
         if name=='Git': p.locator('.log-rows button').first.click(); p.locator('.log-detail h3').wait_for()
+        if name=='Kubernetes': p.select_option('#k8s-context','prod-eks'); p.locator('.rows .of-row').first.wait_for()
         measure(name)
         if name=='Debug': p.set_viewport_size({'width':320,'height':800}); p.wait_for_timeout(200); box=p.locator('.debug .window-tools .muted').bounding_box(); check('320: the command of the debugger ends inside', box['x']+box['width']<=320, box); p.set_viewport_size({'width':1440,'height':900})
     p.keyboard.press('ControlOrMeta+Shift+F12')

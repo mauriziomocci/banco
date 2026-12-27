@@ -1,10 +1,15 @@
 """What a person sees and axe does not say: a text cut in the middle, a command out of the screen, a choice that does not stand out."""
 
 # A text may be cut only where it says so, with an ellipsis, or where its box scrolls.
+# It may not come out of its own box, break a short word in the middle, squeeze its icon, or hide a command behind a scroll to the side.
 CUT = """() => {
   const out = [], pen = document.createElement('canvas').getContext('2d');
   const shown = (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !e.closest('.cm-editor, .xterm, .said, option, svg');
   const modal = document.querySelector('dialog[open]');
+  for (const e of (modal ?? document).querySelectorAll('svg[viewBox]')) {
+    const r = e.getBoundingClientRect(), v = e.viewBox.baseVal;
+    if (r.height && v.width === v.height && r.width < 12 && e.checkVisibility({ checkVisibilityCSS: true })) out.push(`icon by ${(e.parentElement.textContent || e.parentElement.ariaLabel || '').slice(0, 30)} [squeezed]`);
+  }
   for (const e of (modal ?? document).querySelectorAll('*')) {
     if (!shown(e)) continue;
     const style = getComputedStyle(e);
@@ -20,13 +25,16 @@ CUT = """() => {
     const r = texts.length ? (range.setStartBefore(texts[0]), range.setEndAfter(texts.at(-1)), range.getBoundingClientRect()) : e.getBoundingClientRect();
     if (!r.width) continue;
     const name = (texts.map((n) => n.data).join(' ').trim() || e.getAttribute('aria-label') || e.id || e.className).slice(0, 40);
+    const own = e.getBoundingClientRect();
+    if (texts.length && style.display !== 'inline' && style.overflowX === 'visible' && (r.right > own.right + 1 || r.left < own.left - 1)) { out.push(`${name} [out of its box]`); continue; }
+    if (texts.length && name.length <= 20 && new Set([...range.getClientRects()].map((l) => Math.round(l.top))).size > name.split(/[\\s\\-\\/._]+/).length) { out.push(`${name} [broken word]`); continue; }
     let free = { x: false, y: false };
     for (let p = e; p; p = p.parentElement) {
       const s = getComputedStyle(p), b = p.getBoundingClientRect(), root = p === document.documentElement;
       const box = root ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
       const x = root || s.overflowX !== 'visible', y = root || s.overflowY !== 'visible';
       if (x && !free.x && s.textOverflow === 'ellipsis' && r.right > box.right + 1 && box.right - r.left > 40) break;
-      if (/auto|scroll/.test(s.overflowX) && p.scrollWidth > p.clientWidth + 1) free.x = true;
+      if (/auto|scroll/.test(s.overflowX) && p.scrollWidth > p.clientWidth + 1) { if (e.matches('button') && r.right > b.right + 1 && !p.matches('.file-tabs, .tabs')) { out.push(`${name} [behind a scroll]`); break; } free.x = true; }
       if (/auto|scroll/.test(s.overflowY) && p.scrollHeight > p.clientHeight + 1) free.y = true;
       if ((x && !free.x && (r.right > box.right + 1 || r.left < box.left - 1)) || (y && !free.y && (r.bottom > box.bottom + 2 || r.top < box.top - 2))) { out.push(`${name} [${p.className || p.tagName}]`); break; }
       if (s.position === 'fixed') break;
