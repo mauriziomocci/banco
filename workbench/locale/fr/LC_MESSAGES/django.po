@@ -1273,6 +1273,10 @@ msgstr "suppression"
 msgid "edits in the backlog"
 msgstr "modifications dans le backlog"
 
+#: workbench/services/board.py
+msgid "Only who wrote a comment can delete it."
+msgstr "Seul l'auteur d'un commentaire peut le supprimer."
+
 #: workbench/views.py
 msgid "edits in the editor"
 msgstr "modifications dans l'éditeur"

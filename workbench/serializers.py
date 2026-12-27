@@ -14,6 +14,7 @@ from workbench.models import (
     Project,
     Provider,
     Task,
+    WorkComment,
 )
 from workbench.services import checks, git, gitlab, repository, tree, vault
 from workbench.services.review import reviews
@@ -156,6 +157,20 @@ class CommentSerializer(serializers.ModelSerializer):
         model = Comment
         fields = ["id", "path", "line", "side", "line_text", "body", "author", "state"]
         read_only_fields = ["author", "state"]
+
+
+class WorkCommentSerializer(serializers.ModelSerializer):
+    author = serializers.CharField(source="author.username", default="", read_only=True)
+    body = serializers.CharField(max_length=4000)
+    # The page does not know which account is open.
+    mine = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WorkComment
+        fields = ["id", "author", "body", "mine", "created_at"]
+
+    def get_mine(self, comment: WorkComment) -> bool:
+        return comment.author_id == self.context["request"].user.pk
 
 
 class CheckRunSerializer(serializers.ModelSerializer):

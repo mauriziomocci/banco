@@ -7,6 +7,7 @@ router = SimpleRouter()
 router.register("providers", views.ProviderViewSet)
 router.register("projects", views.ProjectViewSet)
 router.register("tasks", views.TaskViewSet)
+router.register(r"projects/(?P<project>\d+)/backlog", views.BacklogViewSet, basename="backlog")
 
 urlpatterns = [
     path("auth/", views.AuthView.as_view(), name="auth"),

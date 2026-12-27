@@ -13,6 +13,7 @@ from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import QuerySet
 from django.http import FileResponse, HttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
@@ -40,6 +41,8 @@ from workbench.models import (
     Project,
     Provider,
     Task,
+    WorkComment,
+    WorkItem,
 )
 from workbench.serializers import (
     CommentSerializer,
@@ -48,10 +51,12 @@ from workbench.serializers import (
     TaskCreateSerializer,
     TaskDetailSerializer,
     TaskListSerializer,
+    WorkCommentSerializer,
     gate,
 )
 from workbench.services import (
     agents,
+    board,
     checks,
     databases,
     django_tools,
@@ -299,6 +304,32 @@ class ProjectViewSet(viewsets.ModelViewSet):
                 for item in found
             ]
         )
+
+
+class BacklogViewSet(viewsets.GenericViewSet):
+    """The board of one project. An item of another project is not found."""
+
+    lookup_value_regex = r"\d+"
+
+    def get_queryset(self) -> QuerySet[WorkItem]:
+        return WorkItem.objects.filter(project=self.kwargs["project"])
+
+    @action(detail=True, methods=["get", "post"], serializer_class=WorkCommentSerializer)
+    def comments(self, request: Request, project: str, pk: str) -> Response:
+        item = self.get_object()
+        if request.method == "GET":
+            rows = item.comments.select_related("author")
+            return Response(self.get_serializer(rows, many=True).data)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.instance = board.comment(item, request.user, serializer.validated_data["body"])
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["delete"], url_path=r"comments/(?P<comment>\d+)")
+    def comment(self, request: Request, project: str, pk: str, comment: str) -> Response:
+        found = get_object_or_404(WorkComment, pk=comment, item=self.get_object())
+        board.delete_comment(found, request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class TaskViewSet(
