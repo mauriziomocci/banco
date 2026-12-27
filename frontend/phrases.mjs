@@ -11,7 +11,7 @@ const WORD = /[A-Za-zÀ-ÿ]{2,}/;
 const NEUTRAL = new Set([
   "Banco", "Git", "git", "stash", "NULL", "Pull", "Push", "Log", "ms", "YAML", "ticketing-api:dev", "{} {} {} {} {} ({} ms) {}",
   "UPDATE {} SET {} = {} WHERE {};", "Content-Type: application/json", "manage.py runserver --noreload 0.0.0.0:8000",
-  "docker compose -p banco-{} -f {} exec {} sh", "docker exec -it banco-{} sh", "git checkout --theirs -- {} && git add -- {}", "(prefers-color-scheme: dark)", "revert hidden", "not fully merged", "untracked files on",
+  "docker compose -p banco-{} -f {} exec {} sh", "docker exec -it banco-{} sh", "git checkout --theirs -- {} && git add -- {}", "(prefers-color-scheme: dark)", "revert hidden", "not fully merged",
   ".menu button:not(:disabled)", "input, textarea, select", "Inter Tight Variable, sans-serif",
 ]);
 const problems = [];

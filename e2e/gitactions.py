@@ -67,6 +67,7 @@ with sync_playwright() as pw:
         column.locator('input').fill('PART-1'); check('it leaves the ones with that text', within(lambda: sorted(column.locator('li .name span').all_inner_texts())==sorted(['Tutti i branch','team/part-1','team/part-10','team/part-11','team/part-12','team/part-13'])), column.locator('li .name span').all_inner_texts()); p.screenshot(path=OUT/'gitactions-filter.png'); column.locator('input').fill('nothing like it'); check('and says when there is none', 'Nessun branch' in column.inner_text()); column.locator('input').fill('')
     for name in many: g('branch','-D',name)
     reopen()
+    start=g('rev-parse','HEAD'); (R/'other.txt').write_text('other\n'); g('add','other.txt'); g('commit','-qm','untracked files on purpose, a commit like any other')
     # A stash says what is in it before it is taken back: the files changed and the new ones, that git keeps apart.
     (R/'plain.txt').write_text('Plain.\nmine\n'); (R/'brand new.txt').write_text('fresh\n'); g('stash','push','-qu','-m','half done'); (R/'plain.txt').write_text('Plain.\nlater\n'); g('stash','push','-qm','no new files'); kept=g('stash','list')
     reopen(); column.get_by_role('button',name='Stash…').click(); stash=lambda text: box.locator('.rows > li',has_text=text); stash('half done').wait_for(); opener=stash('half done').locator('button[aria-expanded]'); check('a stash can be opened', opener.count()==1)
@@ -75,7 +76,8 @@ with sync_playwright() as pw:
         for path,text in (('plain.txt','+mine'),('brand new.txt','+fresh')): inside.locator('summary',has_text=path).click(); check(f'and what changed in {path}', within(lambda: text in inside.locator('details',has_text=path).inner_text()), inside.locator('details',has_text=path).inner_text())
         p.screenshot(path=OUT/'gitactions-stash.png'); check('looking takes nothing back', g('stash','list')==kept and not (R/'brand new.txt').exists())
         stash('no new files').locator('button[aria-expanded]').click(); other=stash('no new files').locator('.stashed'); check('the other has its own', within(lambda: other.locator('summary b').all_inner_texts()==['plain.txt']) and '+later' in other.inner_text(), other.all_inner_texts()); check('one at a time', inside.count()==0); stash('no new files').locator('button[aria-expanded]').click(); check('a second click closes it', within(lambda: other.count()==0))
-    p.keyboard.press('Escape'); g('stash','drop','-q'); g('stash','drop','-q'); reopen()
+        p.route(lambda url: '%5E3' in url,lambda r: r.fulfill(status=500,body='down')); opener.click(); check('new files that cannot be read are not passed over', within(lambda: stash('half done').get_by_role('alert').count()==1), stash('half done').all_inner_texts()); p.unroute_all()
+    p.keyboard.press('Escape'); g('stash','drop','-q'); g('stash','drop','-q'); g('reset','-q','--hard',start); reopen()
     # Where the detail takes the place of the list, the menu of a row does not take the list away.
     p.set_viewport_size({'width':768,'height':1024}); p.wait_for_timeout(300)
     if not under.count(): p.locator('.stripe [aria-label^="Git"]').click()

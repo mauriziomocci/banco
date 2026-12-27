@@ -729,20 +729,24 @@ def test_a_commit_is_found_by_its_hash(api, repo, folder) -> None:
 
 
 def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, call) -> None:
-    """The new files are in a commit of their own: the window finds it by its name."""
-    add(repo, "old.txt", "one\n", "untracked: not that one")
+    """The new files are in a commit of their own, the third parent, which may not be there."""
+    add(repo, "old.txt", "one\n", "feat: one")
     (repo / "old.txt").write_text("two\n")
     (repo / "new.txt").write_text("new\n")
     call("stash", name="half done")
     log = f"/api/tasks/{folder.pk}/log/"
     first = api.get(log, {"ref": "stash@{0}"}).json()[0]
-    (added,) = api.get(log, {"ref": "stash@{0}", "text": "untracked files on "}).json()
+    (added,) = api.get(log, {"ref": f"{first['sha']}^3"}).json()
     paths = [
         [file["path"] for file in api.get(f"{log}{row['sha']}/").json()["files"]]
         for row in (first, added)
     ]
     assert paths == [["old.txt"], ["new.txt"]]
     assert not (repo / "new.txt").exists()
+    (repo / "old.txt").write_text("three\n")
+    run(repo, "git", "stash", "push", "-q")
+    alone = api.get(log, {"ref": "stash@{0}"}).json()[0]["sha"]
+    assert api.get(log, {"ref": f"{alone}^3"}).status_code == 409
 
 
 def commit_called(repo, pattern: str) -> str:

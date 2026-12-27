@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type DiffFile, type LogRow, type Task, api } from "./api";
+import { type DiffFile, type LogRow, type Task, ApiError, api } from "./api";
 import { t } from "./i18n";
 import { FileIcon } from "./icons";
 import { Letter } from "./ui";
@@ -9,18 +9,15 @@ export function DiffText({ file }: { file: DiffFile }) {
   return <pre className="history-diff">{file.lines.map((line, index) => <span key={index} className={line.kind}>{line.kind === "hunk" ? `⋯ ${line.text}` : `${{ add: "+", del: "-", ctx: " " }[line.kind]}${line.text}`}{"\n"}</span>)}{file.truncated && "…"}</pre>;
 }
 
-// Git keeps the new files of a stash in a commit of their own, with this name: without it they would not be seen.
-const NEW_FILES = "untracked files on ";
-
-/** What is in a stash, read without taking it back. */
+/** What is in a stash, read without taking it back. Git keeps its new files in a commit of their own, the third parent, only when there are some. */
 export function Stashed({ task, name }: { task: Task; name: string }) {
   const [files, setFiles] = useState<DiffFile[] | null>(null);
   const [problem, setProblem] = useState("");
   const read = async () => {
-    const log = `tasks/${task.id}/log/`, rows = (text: string) => api<LogRow[]>(`${log}?${new URLSearchParams({ ref: name, text })}`);
-    const [[changed], named] = await Promise.all([rows(""), rows(NEW_FILES)]);
-    const added = named.find((row) => row.subject.startsWith(NEW_FILES));
-    const parts = await Promise.all([changed, ...added ? [added] : []].map((row) => api<{ files: DiffFile[] }>(`${log}${row.sha}/`)));
+    const log = `tasks/${task.id}/log/`, rows = (ref: string) => api<LogRow[]>(`${log}?${new URLSearchParams({ ref })}`);
+    const [changed] = await rows(name);
+    const added = await rows(`${changed.sha}^3`).catch((reason: ApiError) => { if (reason.status === 409) return []; throw reason; });
+    const parts = await Promise.all([changed, ...added].map((row) => api<{ files: DiffFile[] }>(`${log}${row.sha}/`)));
     setFiles(parts.flatMap((part) => part.files));
   };
   useEffect(() => { read().catch((reason: Error) => setProblem(reason.message)); }, []);
