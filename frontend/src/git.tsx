@@ -45,7 +45,7 @@ export function OneVersion({ doing, path, text, onAct, onDelete }: { doing: Oper
 
 type HistoryProps = {
   task: Task; path: string; chosen: LogRow | null; /** As large as the page, with the branches next to it. */ tall: boolean; onTaken: () => void; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction;
-  onBranch: (action: string, values?: object) => Promise<Outcome>; onPush: () => Promise<Outcome>; onManage: (from?: string) => void; onStash: () => void;
+  onBranch: (action: string, values?: object) => Promise<Outcome>; onPush: () => Promise<Outcome>; onNew: (from: string) => void; onStash: () => void;
   /** The files not committed yet, and the window where they are. */ changed: number; onCommit: () => void;
 };
 
@@ -86,13 +86,13 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
 }
 
 /** What can be done with a commit: the same in the menu of its row and in its detail. */
-function useCommit(task: Task, { local, remote, switchTo }: Found, onManage: (from?: string) => void, onAct: GitAction) {
+function useCommit(task: Task, { local, remote, switchTo }: Found, onNew: (from: string) => void, onAct: GitAction) {
   const [asking, setAsking] = useState<{ action: "cherry-pick" | "revert"; row: LogRow } | null>(null);
   const actionsOf = (row: LogRow): Action[] => {
     const copy = { label: t("Copy hash"), run: () => void navigator.clipboard.writeText(row.sha) };
     if (!task.in_place) return [copy];
     const names = [...local, ...remote].map((item) => item.name).filter((name) => name !== task.branch && row.refs.includes(name));
-    return [copy, { label: t("New branch from here"), run: () => onManage(row.sha.slice(0, 10)) },
+    return [copy, { label: t("New branch from here"), run: () => onNew(row.sha.slice(0, 10)) },
       ...names.map((name) => ({ label: t("Switch to {0}", name), run: () => void switchTo(name) })),
       ...row.merge ? [] : [{ label: t("Cherry-pick"), run: () => setAsking({ action: "cherry-pick", row }) }, { label: t("Revert"), run: () => setAsking({ action: "revert", row }) }]];
   };
@@ -113,7 +113,7 @@ function useStop(rows: LogRow[] | null, row: LogRow | null, close: () => void) {
   return { list, stop, setLast, back };
 }
 
-export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onManage, onStash, changed, onCommit }: HistoryProps) {
+export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onNew, onStash, changed, onCommit }: HistoryProps) {
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
   const [ref, setRef] = useState(task.in_place ? "*" : "");
@@ -125,8 +125,8 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   // The branches have a column where there is room for one, and a menu elsewhere.
   const narrow = useNarrow(), columns = !narrow && tall && task.in_place;
   const view = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setRow(null); setRef(name); } };
-  const branches = useShown({ ...view, onAct: onBranch, onPush, onManage });
-  const { actionsOf, question } = useCommit(task, branches, onManage, onAct);
+  const branches = useShown({ ...view, onAct: onBranch, onPush, onNew });
+  const { actionsOf, question } = useCommit(task, branches, onNew, onAct);
   const [menu, setMenu] = useState<Menu | null>(null);
   return (
     <div className={`fill history ${tall ? "tall" : ""} ${row ? "reading" : ""}`}>
@@ -139,7 +139,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
       </div>
       {problem && <Failure text={problem} onRetry={() => void load()} />}{branches.error && <Refusal text={branches.error} />}
       <div className="columns">
-        {columns && <BranchColumn {...view} branches={branches} onManage={onManage} onStash={onStash} />}
+        {columns && <BranchColumn {...view} branches={branches} onNew={onNew} onStash={onStash} />}
         <ul ref={list} className="log-rows" aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref) && <li className="mine"><button onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
           {rows?.map((item) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) setMenu({ x: event.clientX, y: event.clientY, items: actionsOf(item) }); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}

@@ -138,8 +138,8 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
 export type Found = ReturnType<typeof useBranches>;
 
 /** The branches next to the history, read again when the folder moves. One that is gone gives its place to the current one. */
-export function useShown({ picked, onPick, onManage, ...work }: Work & { picked: string; onPick: (ref: string) => void; onManage: (from?: string) => void }) {
-  const branches = useBranches(work, null, onManage);
+export function useShown({ picked, onPick, onNew, ...work }: Work & { picked: string; onPick: (ref: string) => void; onNew: (from: string) => void }) {
+  const branches = useBranches(work, null, onNew);
   const { data, local, remote, reload } = branches;
   const turn = useTurn();
   useEffect(() => { void reload(); }, [work.task.branch, work.task.base_commit, turn]);
@@ -213,16 +213,29 @@ export function StashDialog({ onClose, ...work }: Work & { onClose: () => void }
   );
 }
 
-/** `from` is the branch a new one was asked on, in the window of git. */
-export function Branches({ about, from, onClose, ...work }: Work & { about: "branches" | "merge"; from: string | null; onClose: () => void }) {
+/** A new branch: a name, and where it starts. `from` is the branch or the commit it was asked on, or nothing for where one is. */
+export function NewBranch({ from, onClose, ...work }: Work & { from: string; onClose: () => void }) {
+  const [base, setBase] = useState(from);
+  const [name, setName] = useState("");
+  const branches = useBranches(work, onClose, setBase);
+  const { create, busy, error, asks } = branches;
+  return (
+    <Dialog title={t("New branch")} onClose={onClose}>
+      <p>{t("It starts from")} <code>{base || work.task.branch}</code></p>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); void create(name.trim(), base); }}>
+        <input id="new-branch" className="mono grow" required aria-label={t("Name of the new branch")} placeholder={t("feature/name")} value={name} onChange={(e) => setName(e.target.value)} /><button className="primary" disabled={!!busy}>{t("Create")}</button></form>
+      <Progress branches={branches} />{error && <Refusal text={error} />}
+      {asks}
+    </Dialog>
+  );
+}
+
+export function Branches({ about, onNew, onClose, ...work }: Work & { about: "branches" | "merge"; onNew: (from: string) => void; onClose: () => void }) {
   const { task } = work;
   const [picked, setPicked] = useState("");
-  const [creating, setCreating] = useState<string | null>(from);
-  const [name, setName] = useState("");
-  const ask = (from: string) => { setCreating(from); setName(""); };
   const merging = about === "merge";
-  const branches = useBranches(work, onClose, ask, merging);
-  const { data, error, busy, create, actionsOf, asks } = branches;
+  const branches = useBranches(work, onClose, onNew, merging);
+  const { data, error, busy, actionsOf, asks } = branches;
   const { local, remote, field } = useFilter(branches, "branch-filter");
   const row = (item: Branch, kind: Kind) => {
     const key = `${kind}:${item.name}`, open = picked === key, actions = actionsOf(item, kind);
@@ -234,10 +247,8 @@ export function Branches({ about, from, onClose, ...work }: Work & { about: "bra
   return (
     <Dialog title={merging ? t("Merge into {0}", task.branch) : t("Branch: {0}", task.branch)} onClose={onClose}>
       <div className="row"><Sync task={task} branches={branches} />
-        <button className={task.repository!.remote || merging ? "" : "primary"} disabled={!!busy} onClick={() => ask("")}>{t("New branch")}</button></div>
+        <button className={task.repository!.remote || merging ? "" : "primary"} disabled={!!busy} onClick={() => onNew("")}>{t("New branch")}</button></div>
       <Progress branches={branches} />
-      {creating !== null && <form className="row" onSubmit={(e) => { e.preventDefault(); void create(name.trim(), creating); }}>
-        <input id="new-branch" className="mono grow" autoFocus required aria-label={t("Name of the new branch")} placeholder={t("feature/name")} value={name} onChange={(e) => setName(e.target.value)} /><button className="primary" disabled={!!busy}>{creating ? t("Create from {0}", creating) : t("Create")}</button></form>}
       {error && <Refusal text={error} />}
       {field}
       <ul className="folders branches">{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
@@ -256,7 +267,7 @@ export function BranchPick({ task, picked, branches, onPick }: Shown) {
 }
 
 /** The branches next to the history: a click shows the commits of one, a double click moves there, the three dots say the rest. */
-export function BranchColumn({ task, picked, branches, onPick, onManage, onStash }: Shown & { onManage: (from?: string) => void; onStash: () => void }) {
+export function BranchColumn({ task, picked, branches, onPick, onNew, onStash }: Shown & { onNew: (from: string) => void; onStash: () => void }) {
   const { data, busy, actionsOf } = branches;
   const { local, remote, field, filter } = useFilter(branches, "column-filter");
   // A dozen is read at a glance.
@@ -275,7 +286,7 @@ export function BranchColumn({ task, picked, branches, onPick, onManage, onStash
     <div className="branch-column"><div className="row"><Sync task={task} branches={branches} /></div>
       <Progress branches={branches} />{(many || filter) && field}
       <ul className="folders" aria-label={t("Branches")} onKeyDown={arrows}><li><button className="name" data-row tabIndex={stop === "*" ? 0 : -1} aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
-      <div className="row"><SwitchTo task={task} picked={picked} branches={branches} /><button onClick={() => onManage("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
+      <div className="row"><SwitchTo task={task} picked={picked} branches={branches} /><button onClick={() => onNew("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}</div>
   );
 }
