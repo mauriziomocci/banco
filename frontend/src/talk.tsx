@@ -58,12 +58,12 @@ export function Talk(props: Props) {
     <button className="icon" aria-haspopup="menu" aria-expanded={!!at} title={t("Plan, subagents and Spec Kit")} aria-label={t("Plan, subagents and Spec Kit")} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); setAt({ x: left, y: bottom }); }}><Icon name="dots" /></button>
     {wide !== undefined && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => onWide(!wide)}><Icon name="expand" /></button>}</>;
   return (
-    <Window title={TITLES.agent} className="right" head={head} extra={extra} onHide={hide}><div className="window-body">
+    <Window title={TITLES.agent} className="right" head={head} extra={extra} onHide={hide}>
       <Conversation task={task} text={draft} setText={setDraft} aside={<Aside task={task} onShow={onShow} />} quick={
         <select id="quick-actions" aria-label={t("Quick actions")} title={t("Quick actions")} value="" onChange={(e) => onAsk(e.target.value.replaceAll("{file}", file || t("the project")))}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} controls={<>
         <ModelMenu key={task.provider} task={task} providers={providers} busy={busy || task.status === "working" || task.status === "queued"} onSave={update} onConnections={onConnections} />
         <select id="task-mode" aria-label={t("Permissions")} title={MODE_NOTES[task.permission_mode]} value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></>} />
       {at && <ContextMenu at={at} onClose={() => setAt(null)} items={others} />}
-    </div></Window>
+    </Window>
   );
 }

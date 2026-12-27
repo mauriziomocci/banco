@@ -182,7 +182,9 @@ export function Conversation({ task, text, setText, aside, quick, controls }: {
     if (!await run(() => api(`tasks/${task.id}/messages/`, "POST", { text }))) setText((later) => later ? `${text}\n\n${later}` : text);
   };
   return (
-    <div className="talk" ref={talk}>
+    <>
+      {/* The box where one writes is out of what scrolls: nothing that has the focus can end under it. */}
+      <div className="window-body" tabIndex={0} role="region" aria-label={t("Conversation")}><div className="talk" ref={talk}>
       {!task.messages.length && <p className="start">{t("What shall we do?")}</p>}
       {groups.map((group) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} /> : (
         <article key={group[0].id} className={group[0].role}>
@@ -197,6 +199,7 @@ export function Conversation({ task, text, setText, aside, quick, controls }: {
         <p className="pulse">{task.status === "queued" ? t("Waiting for a free session") : t("Working")}
           {task.queued > 0 && task.status === "working" && t(", {0} queued", task.queued)}</p>
       )}
+      </div></div>
       <div className="composer">
         {fresh && <button className="fresh" onClick={goDown}>{t("New messages")}</button>}
         {!working && task.queued > 0 && <p className="warn">{task.queued === 1 ? t("One message is still waiting: it goes before the next one you send.") : t("{0} messages are still waiting: they go before the next one you send.", task.queued)}</p>}
@@ -212,7 +215,7 @@ export function Conversation({ task, text, setText, aside, quick, controls }: {
       {undoing && <Confirm title={t("Go back to before this point?")} action={t("Restore files")} onClose={() => setUndoing(null)}
         text={t("The task's files go back to how they were. The conversation and the commits stay, and you can undo this restore too.")}
         onYes={() => { const { id } = undoing; setUndoing(null); void run(() => api(`tasks/${task.id}/messages/${id}/restore/`, "POST"), t("Files restored.")); }} />}
-    </div>
+    </>
   );
 }
 
