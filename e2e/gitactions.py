@@ -123,6 +123,14 @@ with sync_playwright() as pw:
         p.keyboard.press('Escape'); expect(box).to_have_count(0); check('without a yes nothing moves', g('rev-parse','HEAD')==mine); branch('main').first.locator('.icon').click(); menu.get_by_text('Rebase di topic su questo').click(); box.get_by_role('button',name='Rebase',exact=True).click()
     check('then it is done', within(lambda: g('rev-parse','HEAD~1')==g('rev-parse','main'))); check('and told', within(lambda: 'Rebase finito' in done()), done()); g('switch','-q','main'); g('merge','-q','--no-edit','topic'); reopen(); quiet()
     branch('topic').locator('.icon').click(); check('Delete stands apart', menu.locator('hr + [role=menuitem], [role=separator] + [role=menuitem]').all_inner_texts()==['Elimina'], menu.inner_html()[-200:]); menu.get_by_text('Elimina').click(); check('a branch deleted is told', within(lambda: 'Branch topic eliminato' in done()) and 'topic' not in g('branch'), done()); g('reset','-q','--hard',here); reopen(); quiet()
+    # The name of a branch is read whole, in the lists and on the commits, with the distance from its remote next to it.
+    long='feature/coupons-for-companies'; g('push','-q','origin',f'main:refs/heads/{long}'); g('fetch','-q'); g('branch','--track',long,f'origin/{long}'); g('branch','-f',long,'main~2'); reopen(); quiet()
+    cut=lambda where: p.evaluate("(where) => [...document.querySelectorAll(where)].filter((e) => e.checkVisibility() && (e.scrollWidth > e.clientWidth + 1 || e.offsetHeight > (e.textContent.length > 20 ? 44 : 24))).map((e) => `${e.textContent} ${e.clientWidth}/${e.scrollWidth}, ${e.offsetHeight} high`)",where)
+    for theme in ('light','dark'): p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'gitactions-names-{theme}.png')
+    for width,height in ((1440,900),(1280,800),(1024,768),(901,768),(768,1024),(375,800),(320,700)):
+        p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(300); check(f'{width}: the branches are read whole', not cut('.branch-column .name span, .log-rows .refs em'), cut('.branch-column .name span, .log-rows .refs em')); p.screenshot(path=OUT/f'gitactions-names-{width}.png')
+        p.locator('.status .branch').click(); box.locator('.branches li',has_text=long).first.wait_for(); check(f'{width}: in the dialog too', not cut('.branches .name span') and 'indietro di 2' in box.locator('.branches li',has_text=long).first.inner_text(), cut('.branches .name span')); p.screenshot(path=OUT/f'gitactions-dialog-{width}.png'); p.keyboard.press('Escape'); expect(box).to_have_count(0)
+    p.emulate_media(color_scheme='light'); p.set_viewport_size({'width':1440,'height':900}); g('branch','-D',long); g('push','-q','origin',f':refs/heads/{long}'); g('fetch','-qp'); reopen(); quiet()
     # --- next
     b.close()
 check('no error in the page', not broken, broken)
