@@ -144,7 +144,7 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
     if (kind === "local" && name === task.branch) return [create];
     // The reason the window was opened for comes first, and is the filled button and the double click.
     const merge = { label: t("Merge into {0}", task.branch), primary: merging, run: () => void go("merge", { name }, { label: t("Merge…"), done: () => t("Merge finished: {0} is in {1}.", name, task.branch), leave: true }) };
-    const leave = { label: t("Switch to this one"), primary: !merging, run: () => void switchTo(name) };
+    const leave = { label: t("Switch to {0}", name), primary: !merging, run: () => void switchTo(name) };
     const nowhere = onNoBranch(task);
     return [...merging ? [merge, leave, create] : [leave, create, ...nowhere ? [] : [merge]],
       ...nowhere ? [] : [{ label: t("Rebase {0} onto this", task.branch), run: () => setOnto(name) }],
@@ -181,7 +181,7 @@ function useFilter({ local, remote }: Found, id: string) {
 /** The command for the branch that is chosen: always in sight, because a double click is not. */
 function SwitchTo({ task, picked, branches: { busy, switchTo } }: { task: Task; picked: string; branches: Found }) {
   const none = !picked || picked === "*" || picked === task.branch;
-  return <button disabled={!!busy || none} title={none ? t("First choose another branch") : undefined} onClick={() => void switchTo(picked)}>{t("Switch to this one")}</button>;
+  return <button disabled={!!busy || none} title={none ? t("First choose another branch") : undefined} onClick={() => void switchTo(picked)}>{none ? t("Switch to another branch") : t("Switch to {0}", picked)}</button>;
 }
 
 /** What git is doing, and how it ended. Always there, even empty: a screen reader tells what changes in a line it knows. */

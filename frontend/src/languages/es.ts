@@ -763,7 +763,7 @@ const es: Record<Phrase, string> = {
   "Succeeded": "Correcto",
   "Suggestions": "Sugerencias",
   "Switch anyway": "Cambiar de todos modos",
-  "Switch to this one": "Cambiar a este",
+  "Switch to another branch": "Cambiar a otro branch",
   "Switch to {0}": "Cambiar a {0}",
   "Switching branch…": "Cambiando de branch…",
   "Target file": "Archivo de destino",

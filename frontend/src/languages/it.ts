@@ -762,7 +762,7 @@ const it = {
   "Succeeded": "Riuscito",
   "Suggestions": "Suggerimenti",
   "Switch anyway": "Passa lo stesso",
-  "Switch to this one": "Passa a questo",
+  "Switch to another branch": "Passa a un altro branch",
   "Switch to {0}": "Passa a {0}",
   "Switching branch…": "Cambio branch…",
   "Target file": "File di arrivo",

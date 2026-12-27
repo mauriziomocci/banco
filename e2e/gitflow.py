@@ -21,10 +21,10 @@ with sync_playwright() as pw:
         p.click('text=Autori'); expect(p.locator('.author',has_text='Mocci').first).to_be_visible(); shot('blame'); step('blame')
         l=p.locator('.cm-line',has_text='or 1'); l.click(); p.keyboard.press('End'); p.keyboard.type('  # nota'); p.wait_for_timeout(1800); assert '# nota' in f.read_text(); step('edits the real file')
         # a conflicting switch is refused, then stash
-        br.click(); p.locator('.branches .name',has_text='main').first.click(); p.click('text=Passa a questo'); expect(p.locator('dialog .bad')).to_contain_text('non committate'); shot('branches')
+        br.click(); p.locator('.branches .name',has_text='main').first.click(); p.click('text=Passa a main'); expect(p.locator('dialog .bad')).to_contain_text('non committate'); shot('branches')
         p.fill('#stash-note','nota'); p.click('text=Metti da parte'); expect(p.locator('dialog details')).to_contain_text('nota'); assert '# nota' not in f.read_text()
-        p.locator('.branches .name',has_text='main').first.click() if not p.locator('text=Passa a questo').is_visible() else None
-        p.click('text=Passa a questo'); expect(p.locator('dialog')).to_have_count(0); expect(br).to_contain_text('main'); expect(p.locator('.cm-content')).to_contain_text('len(list('); assert g('branch','--show-current')=='main'; step('stash and switch')
+        p.locator('.branches .name',has_text='main').first.click() if not p.locator('text=Passa a main').is_visible() else None
+        p.click('text=Passa a main'); expect(p.locator('dialog')).to_have_count(0); expect(br).to_contain_text('main'); expect(p.locator('.cm-content')).to_contain_text('len(list('); assert g('branch','--show-current')=='main'; step('stash and switch')
         # merge with conflict
         br.click(); expect(p.locator('dialog h2')).to_have_text('Branch: main'); p.locator('dialog header button').click()
         p.click('.menubar >> text=Git'); p.locator('.menubar .menu button',has_text='Merge…').click(); expect(p.locator('dialog h2')).to_have_text('Unisci in main')
