@@ -11,7 +11,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import Comment, Message, Provider, Task
 from workbench.services import git, vault
 from workbench.services.engines import engine_for
-from workbench.services.engines.base import Decision, EngineError, Job
+from workbench.services.engines.base import Decision, EngineError, Job, Reach
 from workbench.services.runtime import hub, in_thread, runtime
 
 PROMPT = """\
@@ -95,7 +95,8 @@ class Reviews:
             api_key=vault.get(provider.pk),
             model=model or provider.model,
             context_tokens=provider.context_tokens,
-            permission_mode="plan",
+            permission_mode="default",
+            reach=Reach.READ,
             session_id="",
             instructions=task.project.instructions,
         )

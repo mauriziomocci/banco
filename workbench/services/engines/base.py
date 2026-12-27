@@ -3,6 +3,7 @@
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, Protocol
 
 CHARS_PER_TOKEN = 3.5
@@ -53,6 +54,17 @@ class AgentSpec:
     source: str = "banco"
 
 
+NO_TOOLS = "You have no tools. Answer from what you are given, and only in the form requested."
+
+
+class Reach(StrEnum):
+    """What a model may touch in a turn."""
+
+    ALL = "all"
+    READ = "read"
+    NOTHING = "nothing"
+
+
 @dataclass(frozen=True)
 class Job:
     """Everything an engine needs for one turn, detached from the database."""
@@ -77,6 +89,9 @@ class Job:
     companions: list[str] = field(default_factory=list)
     planning: bool = False
     effort: str = ""
+    # A reviewer or a judge: nothing of the user's settings, of the project's or of Banco's tools
+    # reaches it, so no text that it reads can make it act.
+    reach: Reach = Reach.ALL
 
     @property
     def system_prompt(self) -> str:
