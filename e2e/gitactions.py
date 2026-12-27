@@ -147,6 +147,10 @@ with sync_playwright() as pw:
     whole=len(titles()); p.fill('#log-text','zzz'); p.keyboard.press('Enter'); within(lambda: not titles()); away=p.get_by_role('button',name='Togli la ricerca'); check('nothing found has a way out', within(lambda: away.count()==1), p.locator('.log-rows').inner_text()); p.screenshot(path=OUT/'gitactions-nothing.png')
     if away.count(): away.click(); check('that brings the history back', within(lambda: len(titles())==whole) and p.input_value('#log-text')=='', titles()); check('and gives the keyboard to the field', p.evaluate('document.activeElement.id')=='log-text')
     p.fill('#log-text','coupons'); p.keyboard.press('Enter'); within(lambda: 0<len(titles())<whole); p.fill('#log-text',''); check('an empty field is the whole history', within(lambda: len(titles())==whole), titles())
+    # While the history is read, it says so: an empty list would look like an empty repository.
+    p.add_init_script("const plain = fetch; window.fetch = async (...asked) => { if (sessionStorage.late && String(asked[0]).includes('/log/')) await new Promise((done) => setTimeout(done, 1500)); return plain(...asked); }"); p.evaluate('sessionStorage.late = 1'); p.reload(); column.wait_for()
+    reading=p.locator('.log-rows').get_by_text('Leggo la storia'); check('the history says it is being read', within(reading.count)); check('and does not ask to choose a commit yet', p.locator('.log-detail').get_by_text('Scegli un commit').count()==0); p.screenshot(path=OUT/'gitactions-reading.png'); p.locator('.log-rows .subject').first.wait_for(); check('then it is gone', reading.count()==0)
+    line('feat: basket').locator('button').click(); check('so do the files of a commit', within(lambda: detail.get_by_text('Leggo i file').count()==1)); detail.locator('.folders .name').first.wait_for(); check('and then they are there', detail.get_by_text('Leggo i file').count()==0); p.evaluate('sessionStorage.clear()'); reopen(); quiet()
     # --- next
     b.close()
 check('no error in the page', not broken, broken)
