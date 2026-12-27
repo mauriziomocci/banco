@@ -166,6 +166,12 @@ with sync_playwright() as pw:
     moved=lambda: 'Ora sei su feature/coupons' in column.inner_text()
     branch('feature/coupons').locator('.name').dblclick(); within(moved); p.locator('.status .branch').click(); box.locator('.branches .name',has_text='main').first.dblclick(); expect(box).to_have_count(0); check('the column does not tell another branch than the dialog', within(lambda: 'Ora sei su main' in done()) and not moved(), (column.inner_text()[:120],done()))
     quiet(); branch('feature/coupons').locator('.name').dblclick(); within(moved); quietly(); g('switch','-q','main'); p.evaluate("window.dispatchEvent(new Event('focus'))"); check('nor than the terminal', within(lambda: not moved(),12), column.inner_text()[:120]); reopen(); quiet()
+    # On a narrow page a label has its own row: it is nearer to its commit than to the one above.
+    for width in (768,720,375,320):
+        p.set_viewport_size({'width':width,'height':900}); p.wait_for_timeout(300)
+        near=p.evaluate("""() => [...document.querySelectorAll('.log-rows li')].map((row, at, all) => { const label = row.querySelector('.refs em')?.getBoundingClientRect(), title = (li) => li?.querySelector('.subject > span:last-child')?.getBoundingClientRect(), above = title(all[at - 1]);
+          return label && above && [Math.round(title(row).top - label.bottom), Math.round(label.top - above.bottom)]; }).filter(Boolean)"""); check(f'{width}: a label is near its own commit', near and all(own*2<=other for own,other in near), near); p.screenshot(path=OUT/f'gitactions-near-{width}.png')
+    p.set_viewport_size({'width':1440,'height':900})
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)
