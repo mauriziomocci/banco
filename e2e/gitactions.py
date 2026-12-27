@@ -160,6 +160,8 @@ with sync_playwright() as pw:
     p.locator('.status .branch').click(); box.get_by_role('button',name='Fetch').focus(); p.keyboard.press('Enter'); within(lambda: 'Fetch finito' in box.inner_text()); check('in the dialog too', within(lambda: at().endswith('|Fetch')), at()); p.keyboard.press('Escape'); expect(box).to_have_count(0)
     # On no branch: it is said, and what needs a branch is not offered.
     g('switch','-q','--detach'); reopen(); quiet(); check('on no branch, it is said', 'Non sei su un branch' in column.inner_text(), column.inner_text()[:200]); branch('feature/coupons').locator('.icon').click(); check('and nothing is merged or rebased there', menu.get_by_role('menuitem').all_inner_texts()[1:]==['Nuovo branch da qui','Elimina'], menu.get_by_role('menuitem').all_inner_texts()); p.keyboard.press('Escape'); p.screenshot(path=OUT/'gitactions-nowhere.png'); g('switch','-q','main'); reopen(); quiet(); check('on a branch it is not', 'Non sei su un branch' not in column.inner_text())
+    # On a narrow page the words come after the buttons, and do not push the last one on a row by itself.
+    p.set_viewport_size({'width':375,'height':800}); tools=under.locator('.window-tools'); tools.get_by_role('button',name='Fetch').click(); said=tools.locator('[role=status]'); within(lambda: 'Fetch finito' in said.inner_text()); check('375: the words are under all the buttons', said.bounding_box()['y']>=max(x.bounding_box()['y']+x.bounding_box()['height'] for x in tools.locator('button').all()), said.bounding_box()); p.set_viewport_size({'width':1440,'height':900})
     # --- next
     b.close()
 check('no error in the page', not broken, broken)
