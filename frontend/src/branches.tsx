@@ -106,6 +106,15 @@ const Rebase = ({ task, onto, onYes, onClose }: { task: Task; onto: string; onYe
     task.repository!.remote && t("If some are already on the remote, a normal push will be refused, and Banco never forces one."),
   ].filter(Boolean).join(" ")} />;
 
+/** What is asked before losing something: a branch or a stash that nothing else has, or the commits as they were before a rebase. */
+function useQuestions(task: Task, go: Go) {
+  const [force, setForce] = useState("");
+  const [onto, setOnto] = useState("");
+  const rebase = onto && <Rebase task={task} onto={onto} onClose={() => setOnto("")} onYes={() => { setOnto(""); void go("rebase", { name: onto }, { label: t("Rebase…"), done: () => t("Rebase finished: {0} starts from {1}.", task.branch, onto), leave: true }); }} />;
+  return { setForce, setOnto, question: rebase || (force && <Confirm title={force.startsWith("stash@") ? t("Delete the stash?") : t("Delete {0}?", force)} text={force.startsWith("stash@") ? t("The changes set aside will be lost.") : t("Its commits are not in the current one and will be lost, unless they are also on another branch or on the remote.")} action={t("Delete")} onClose={() => setForce("")}
+    onYes={() => { const name = force; setForce(""); void (name.startsWith("stash@") ? go("drop", { name }, { done: () => t("Stash deleted.") }) : go("delete", { name, force: true }, { done: () => t("Branch {0} deleted.", name) })); }} />) };
+}
+
 /** The branches of the repository and what can be done with them: the dialog and the window of git show them in two ways.
  * Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
 function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The window of git stays, and tells how it ended in its own line. */ onDone: (() => void) | null, onCreate: (from: string) => void, merging = false) {
@@ -113,9 +122,6 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
   const [busy, setBusy] = useState("");
   const [ended, setEnded] = useState("");
   const [problem, setProblem] = useState("");
-  const [force, setForce] = useState("");
-  /** The branch to rebase onto, once it is confirmed. */
-  const [onto, setOnto] = useState("");
   const notify = useContext(Notice);
   const hold = useFocusBack(busy);
   const go: Go = async (action, values, { label = t("One moment…"), done, leave }) => {
@@ -138,6 +144,7 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
       return null;
     } finally { setBusy(""); }
   };
+  const { setForce, setOnto, question } = useQuestions(task, go);
   const { switchTo, create, leaving } = useMove(read, go, setProblem, onCreate);
   const actionsOf = ({ name }: Branch, kind: Kind): Action[] => {
     const create = { label: t("New branch from here"), run: () => onCreate(name) };
@@ -151,10 +158,7 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
       ...kind === "local" ? [{ label: t("Delete"), apart: true, run: () => void go("delete", { name }, { done: () => t("Branch {0} deleted.", name) }) }] : []];
   };
   const tracked = new Set(data?.local.map((item) => item.upstream));
-  const rebase = onto && <Rebase task={task} onto={onto} onClose={() => setOnto("")} onYes={() => { setOnto(""); void go("rebase", { name: onto }, { label: t("Rebase…"), done: () => t("Rebase finished: {0} starts from {1}.", task.branch, onto), leave: true }); }} />;
-  const asks = leaving || rebase || (force && <Confirm title={force.startsWith("stash@") ? t("Delete the stash?") : t("Delete {0}?", force)} text={force.startsWith("stash@") ? t("The changes set aside will be lost.") : t("Its commits are not in the current one and will be lost, unless they are also on another branch or on the remote.")} action={t("Delete")} onClose={() => setForce("")}
-    onYes={() => { const name = force; setForce(""); void (name.startsWith("stash@") ? go("drop", { name }, { done: () => t("Stash deleted.") }) : go("delete", { name, force: true }, { done: () => t("Branch {0} deleted.", name) })); }} />);
-  return { data, local: data?.local ?? [], remote: data?.remote.filter((item) => !tracked.has(item.name)) ?? [], error: problem || error, busy, ended, go, switchTo, create, reload, actionsOf, setForce, asks };
+  return { data, local: data?.local ?? [], remote: data?.remote.filter((item) => !tracked.has(item.name)) ?? [], error: problem || error, busy, ended, go, switchTo, create, reload, actionsOf, setForce, asks: leaving || question };
 }
 export type Found = ReturnType<typeof useBranches>;
 
