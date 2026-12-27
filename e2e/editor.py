@@ -60,7 +60,7 @@ with sync_playwright() as pw:
     p.keyboard.press('Escape'); p.wait_for_timeout(300)
     if not band.count(): raise SystemExit('failed: the text is gone')
     p.locator('.status .branch').click(); p.locator('dialog[open]').get_by_text('bare',exact=True).first.click(); p.wait_for_timeout(300)
-    if p.locator('dialog[open]').get_by_role('button',name='Passa a questo').count(): p.locator('dialog[open]').get_by_role('button',name='Passa a questo').click()
+    if p.locator('dialog[open]').get_by_role('button',name=re.compile('^Passa a (questo|bare)$')).count(): p.locator('dialog[open]').get_by_role('button',name=re.compile('^Passa a (questo|bare)$')).click()
     check('the branch has changed', comes(lambda: g('branch','--show-current')=='bare'), g('branch','--show-current')); check('nor taken away by another branch', comes(lambda: gone.count()==1) and 'to keep' in page.inner_text(), tab.count())
     if gone.count(): p.get_by_role('button',name='Tieni la mia versione').click(); comes(lambda: F.exists())
     page.click(); p.keyboard.type('last words'); close(); check('closing saves what was just written', comes(lambda: 'last words' in F.read_text()) , F.read_text()); expect(tab).to_have_count(0)
