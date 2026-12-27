@@ -159,7 +159,7 @@ function Tools({ items, shot }: { items: Message[]; shot?: ReactNode }) {
   return (
     <div className="op">
       <details className="tools">
-        <summary><span className={items.length > 1 ? "count" : undefined}>{items.length > 1 ? count(items) : <>{items[0].author && `${items[0].author}: `}<Operation item={items[0]} /></>}</span><Icon name="chevron" /></summary>
+        <summary><span className={items.length > 1 ? "kinds" : undefined}>{items.length > 1 ? count(items) : <>{items[0].author && `${items[0].author}: `}<Operation item={items[0]} /></>}</span><Icon name="chevron" /></summary>
         <ol className="sheet">{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{COMMAND.test(parts(item).name) ? <Shell text={parts(item).what} /> : <Operation item={item} />}</li>)}</ol>
       </details>{shot}
     </div>
