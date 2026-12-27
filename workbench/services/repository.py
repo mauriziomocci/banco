@@ -247,30 +247,18 @@ def valid_revision(task: Task, name: str) -> str:
 
 
 def switch(task: Task, name: str) -> None:
-    """Go to a local branch, or to the local copy of a remote one, which may have to be made.
-
-    Another branch with the name of the copy is not the copy: going there would be a mistake.
-    """
+    """Go to a local branch, or create the local copy of a remote one."""
     valid_revision(task, name)
-    follows = {branch["name"]: branch["upstream"] for branch in branches(task)["local"]}
-    copy = name.partition("/")[2]
-    if name in follows:
+    local = capture(["git", "show-ref", "--verify", "-q", f"refs/heads/{name}"], task.worktree)
+    if local.returncode == 0:
         run(task, "switch", name, timeout=180)
-    elif copy not in follows:
-        run(task, "switch", "--track", name, timeout=180)
-    elif follows[copy] == name:
-        run(task, "switch", copy, timeout=180)
-    elif other := follows[copy]:
-        said = _(
-            "There is already a branch {copy}, which follows {other} and not {name}. "
-            "Nothing has changed."
-        )
-        raise WorkbenchError(said.format(copy=copy, other=other, name=name))
+        return
+    short = name.partition("/")[2]
+    known = capture(["git", "show-ref", "--verify", "-q", f"refs/heads/{short}"], task.worktree)
+    if known.returncode == 0:
+        run(task, "switch", short, timeout=180)
     else:
-        said = _(
-            "There is already a branch {copy}, which does not follow {name}. Nothing has changed."
-        )
-        raise WorkbenchError(said.format(copy=copy, name=name))
+        run(task, "switch", "--track", name, timeout=180)
 
 
 def _interruptible(task: Task, *args: str) -> None:

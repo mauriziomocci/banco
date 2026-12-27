@@ -683,14 +683,6 @@ msgid "The archive is not a GTFS: stops.txt is missing."
 msgstr "Das Archiv ist kein GTFS: stops.txt fehlt."
 
 #: workbench/services/repository.py
-msgid "There is already a branch {copy}, which does not follow {name}. Nothing has changed."
-msgstr "Es gibt schon einen Branch {copy}, der {name} nicht folgt. Es hat sich nichts geändert."
-
-#: workbench/services/repository.py
-msgid "There is already a branch {copy}, which follows {other} and not {name}. Nothing has changed."
-msgstr "Es gibt schon einen Branch {copy}, der {other} folgt und nicht {name}. Es hat sich nichts geändert."
-
-#: workbench/services/repository.py
 msgid "What this commit changes is already here: there is nothing to bring"
 msgstr "Was dieser Commit ändert, ist schon hier: es gibt nichts zu übernehmen"
 
