@@ -18,15 +18,15 @@ const waiting = new Set<() => void>();
 const turned = () => { turn += 1; waiting.forEach((tell) => tell()); };
 export const useTurn = () => useSyncExternalStore((tell) => { waiting.add(tell); return () => waiting.delete(tell); }, () => turn);
 
-/** The arrows in a list of rows: they choose, like a click. Tab goes past the list. */
-export function arrows(event: KeyboardEvent<HTMLElement>) {
+/** The arrows in a list of rows: they choose, like a click, unless what is chosen would take the place of the list. Tab goes past the list. */
+export function arrows(event: KeyboardEvent<HTMLElement>, choose = true) {
   const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-row]")], at = rows.indexOf(document.activeElement as HTMLElement);
   const next = ({ ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 } as Record<string, number>)[event.key];
   if (at < 0 || next === undefined) return;
   event.preventDefault();
   if (next === at) return;
   rows[next]?.focus();
-  rows[next]?.click();
+  if (choose) rows[next]?.click();
 }
 
 type Go = (action: string, values?: object, label?: string, leave?: boolean) => Promise<boolean>;

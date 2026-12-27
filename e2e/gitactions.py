@@ -80,6 +80,17 @@ with sync_playwright() as pw:
     p.set_viewport_size({'width':768,'height':1024}); p.wait_for_timeout(300)
     if not under.count(): p.locator('.stripe [aria-label^="Git"]').click()
     rows.nth(1).click(button='right'); menu.wait_for(); p.wait_for_timeout(300); check('small, the menu of a commit leaves the list', rows.nth(1).is_visible()); p.keyboard.press('Escape'); p.set_viewport_size({'width':1440,'height':900})
+    # There the arrows only move, Enter opens, and going back finds the row that was read: every commit is in reach of the keyboard.
+    focused=lambda: p.evaluate("document.activeElement.closest('.log-rows') ? document.activeElement.querySelector('.subject').innerText.split('\\n').pop() : ''"); p.set_viewport_size({'width':720,'height':900}); p.wait_for_timeout(300)
+    if not under.count(): p.locator('.stripe [aria-label^="Git"]').click()
+    if detail.locator('.back-to').is_visible(): detail.locator('.back-to').click()
+    order=[x.split('\n')[-1] for x in titles()]; rows.first.focus()
+    for _ in range(3): p.keyboard.press('ArrowDown')
+    check('small, the arrows go past the second commit', rows.first.is_visible() and focused()==order[3], focused())
+    if rows.first.is_visible():
+        p.keyboard.press('Enter'); check('Enter opens it', within(lambda: detail.locator('h3').is_visible() and detail.locator('h3').inner_text()==order[3])); detail.locator('.back-to').focus(); p.keyboard.press('Enter'); check('going back finds the row that was read', within(lambda: focused()==order[3]), focused())
+        p.keyboard.press('ArrowDown'); check('and goes on from there', focused()==order[4], focused()); p.keyboard.press('Shift+Tab'); p.keyboard.press('Tab'); check('Tab comes back to it', focused()==order[4], focused())
+    p.set_viewport_size({'width':1440,'height':900})
     # --- next
     b.close()
 check('no error in the page', not broken, broken)
