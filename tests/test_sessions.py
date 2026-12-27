@@ -217,6 +217,19 @@ def test_a_denied_command_is_written_whole(task) -> None:
     assert f"\n````\n{command}\n````\n" in task.messages.get().text
 
 
+def test_a_command_given_as_a_list_is_written_too(task) -> None:
+    """The arguments come from a model: a stop and a denial must not break on their shape."""
+    payload = {"command": ["make", "deploy"]}
+    runtime.run(TaskSink(task.pk, Refused()).ask("Bash", payload))
+    Approval.objects.update(status="denied")
+    Approval.objects.create(task=task, tool="Bash", payload=payload)
+    manager.stop(task.pk)
+    assert not Approval.objects.filter(status="pending").exists()
+    denied, expired = task.messages.all()
+    assert "['make', 'deploy']" in denied.text
+    assert "['make', 'deploy']" in expired.text
+
+
 def test_a_plan_nobody_answered_was_not_refused(task) -> None:
     Approval.objects.create(task=task, tool="ExitPlanMode", payload={"plan": "# Plan"})
     manager.stop(task.pk)

@@ -24,7 +24,8 @@ alive=lambda: [a for a in agents if subprocess.run(['ps','-p',a],capture_output=
 assert agents,'the agent of this server was not found'
 os.kill(pid,9); start=time.time()
 while alive() and time.time()-start<20: time.sleep(.2)
-print('FAIL an agent outlives its server' if alive() else f'the agent ended {time.time()-start:.1f} s after its server')
+if alive(): raise SystemExit('FAIL an agent outlives its server')
+print(f'the agent ended {time.time()-start:.1f} s after its server')
 env=dict(os.environ,HOME='/tmp/banco-e2e-home',BANCO_HOME='/tmp/bh',BANCO_PORT='8799'); subprocess.Popen(['./banco'],cwd=__import__('pathlib').Path(__file__).parent.parent,env=env,stdout=open('/tmp/banco-e2e.log','w'),stderr=subprocess.STDOUT)
 for _ in range(60):
     try: call('auth/'); break

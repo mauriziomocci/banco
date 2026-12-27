@@ -188,6 +188,9 @@ def test_a_file_is_named_from_the_folder_also_when_it_is_reached_by_another_name
     for root, other in ((folder, link), (link, folder)):
         payload = {"file_path": f"{other}/validations/services.py"}
         assert describe_tool("Edit", payload, str(root)) == "Edit: validations/services.py"
-    outside = {"file_path": f"{tmp_path}/realistic/notes.md"}
-    assert describe_tool("Read", outside, str(folder)) == f"Read: {tmp_path}/realistic/notes.md"
+    # Another folder keeps the name the agent used, a link included.
+    (tmp_path / "realistic").mkdir()
+    (tmp_path / "other").symlink_to(tmp_path / "realistic")
+    for path in (f"{tmp_path}/realistic/notes.md", f"{tmp_path}/other/notes.md"):
+        assert describe_tool("Read", {"file_path": path}, str(folder)) == f"Read: {path}"
     assert describe_tool("Read", {"path": "src/a.py"}, str(folder)) == "Read: src/a.py"

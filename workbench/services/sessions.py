@@ -200,7 +200,7 @@ def _quoted(approval: Approval) -> str:
     """The whole command, or what the tool was going to touch, as a block of code."""
     line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
     if command := approval.payload.get("command"):
-        line = command
+        line = str(command)
     return handoff.fenced(line)
 
 
