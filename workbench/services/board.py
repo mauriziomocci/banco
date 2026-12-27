@@ -79,7 +79,7 @@ def delete(item: WorkItem) -> None:
 def column(item: Item, decided: str | None, *, held: bool = False, twice: bool = False) -> str:
     """Where a line of one copy stands. `decided` is what the user said there, None off the board.
 
-    A done line goes to «done» only when the user closed it: the box says what the agent did.
+    A done line goes to `done` only when the user closed it: the box says what the agent did.
     """
     state = WorkItem.State
     if decided is None:

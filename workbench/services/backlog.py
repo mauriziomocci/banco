@@ -159,7 +159,7 @@ def content(epic: Epic) -> list[Group]:
 
 
 def title(epic: Epic) -> str:
-    """The name in spec.md, after the words of the template: «# Feature Specification: Refunds»."""
+    """The name in spec.md, after the words of the template: `# Feature Specification: Refunds`."""
     try:
         found = NAME.search(read_file(str(epic.root), f"{epic.path}/spec.md"))
     except WorkbenchError:
