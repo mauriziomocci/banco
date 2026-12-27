@@ -128,6 +128,7 @@ with sync_playwright() as pw:
     p.set_viewport_size({"width": 800, "height": 900})
     p.wait_for_timeout(300)
     p.get_by_role("button", name="Nascondi ticketing-api").click()  # there the project tree is over the code
+    code().first.wait_for()
     check("narrow, one file at a time", code().count() == 1, code().count())
     check("and all the tabs can be reached", p.locator(".file-tabs .tab:visible").count() == 5, p.locator(".file-tabs .tab:visible").count())
     page = p.evaluate("document.documentElement.scrollWidth")
@@ -150,6 +151,24 @@ with sync_playwright() as pw:
     p.click(".menubar >> text=Vista")
     check("the menu has it too", p.locator(".menubar .menu button", has_text="Apri a lato").count() == 1)
     p.keyboard.press("Escape")
+
+    # Opened beside from the project tree, with nothing open and then next to a file that is not the first.
+    for name in names(0):
+        tab(name).locator("button.icon").click()
+    row = lambda name: p.locator(".tree [role=treeitem]", has_text=name).first
+    def from_tree(name):
+        row(name).click(button="right")
+        p.locator(".menu [role=menuitem]", has_text="Apri a lato").click()
+        expect(tab(name)).to_have_count(1)
+    p.keyboard.press("ControlOrMeta+1")
+    from_tree("manage.py")
+    check("beside nothing, the file just opens", halves.count() == 1 and names(0) == ["manage.py"], names(0))
+    pick("compose.yaml")
+    pick("Dockerfile")
+    from_tree("pyproject.toml")
+    seen = p.locator(".half .file-tabs .on span.name").all_inner_texts()
+    check("the file at work stays in sight", seen == ["Dockerfile", "pyproject.toml"], seen)
+    tab("pyproject.toml").locator("button.icon").click()
 
     # What an older Banco had stored.
     task = p.evaluate("Object.keys(localStorage).find(k => k.startsWith('banco-open-')).split('-').pop()")

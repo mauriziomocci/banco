@@ -38,8 +38,8 @@ export function moved(open: OpenFiles, path: string): OpenFiles {
 
 /** Opened next to the file at work. */
 export function beside(open: OpenFiles, path: string): OpenFiles {
-  if (!open.active || open.active === path) return moved(open, path);
   const next = shown(open, path);
+  if (!open.active || open.active === path) return next;
   return areTogether(next, path, open.active) ? { ...moved(next, path), other: open.active } : next;
 }
 
