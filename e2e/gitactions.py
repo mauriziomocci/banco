@@ -115,6 +115,14 @@ with sync_playwright() as pw:
     g('switch','-q','main'); g('branch','-qu','origin/late','late'); g('reset','-q','--hard','main'); branch('origin/late').first.locator('.name').dblclick(); check('its copy made in the terminal is not made again', within(lambda: head()=='late') and not any('Ho creato' in x for x in told.all_inner_texts()), (told.all_inner_texts(),head()))
     g('switch','-q','main'); g('branch','-D','late'); reopen(); quiet(); p.route(lambda url: url.rstrip('/').split('/')[-2]=='tasks',lambda r: r.fulfill(status=500,body='down') if r.request.method=='GET' else r.continue_())
     branch('feature/coupons').locator('.name').dblclick(); check('without fresh data nothing moves, and it is told', within(lambda: alert.count()==1) and 'non è cambiato niente' in alert.inner_text() and head()=='main', (alert.all_inner_texts(),head())); p.unroute_all(); g('switch','-q','main'); g('push','-q','origin',':late'); reopen()
+    # A rebase writes commits again: it is asked, and told at the end. So is what else git does.
+    done=lambda: ' '.join(p.locator('[role=status]').all_inner_texts()); here=g('rev-parse','main'); g('switch','-qc','topic','HEAD~1'); mine=commit('feat: topic',topic_txt='Topic.\n'); reopen(); quiet()
+    branch('main').first.locator('.icon').click(); menu.get_by_text('Rebase di topic su questo').click(); p.wait_for_timeout(800); check('a rebase is asked first', box.count()==1 and g('rev-parse','HEAD')==mine, box.all_inner_texts())
+    if box.count():
+        check('it says what changes', 'topic' in box.inner_text() and 'main' in box.inner_text() and 'hash' in box.inner_text(), box.inner_text()); p.screenshot(path=OUT/'gitactions-rebase.png')
+        p.keyboard.press('Escape'); expect(box).to_have_count(0); check('without a yes nothing moves', g('rev-parse','HEAD')==mine); branch('main').first.locator('.icon').click(); menu.get_by_text('Rebase di topic su questo').click(); box.get_by_role('button',name='Rebase',exact=True).click()
+    check('then it is done', within(lambda: g('rev-parse','HEAD~1')==g('rev-parse','main'))); check('and told', within(lambda: 'Rebase finito' in done()), done()); g('switch','-q','main'); g('merge','-q','--no-edit','topic'); reopen(); quiet()
+    branch('topic').locator('.icon').click(); check('Delete stands apart', menu.locator('hr + [role=menuitem], [role=separator] + [role=menuitem]').all_inner_texts()==['Elimina'], menu.inner_html()[-200:]); menu.get_by_text('Elimina').click(); check('a branch deleted is told', within(lambda: 'Branch topic eliminato' in done()) and 'topic' not in g('branch'), done()); g('reset','-q','--hard',here); reopen(); quiet()
     # --- next
     b.close()
 check('no error in the page', not broken, broken)
