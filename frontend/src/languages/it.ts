@@ -73,6 +73,7 @@ const it = {
   "Archived ({0})": "Archiviati ({0})",
   "As it is now": "Com'è adesso",
   "Ask the agent": "Chiedi all'agente",
+  "Asked for {0}": "Ha chiesto {0}",
   "Asks before changes and commands": "Chiede prima delle modifiche e dei comandi",
   "Attach to {0}": "Collega a {0}",
   "Authors": "Autori",

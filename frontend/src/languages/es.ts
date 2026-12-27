@@ -74,6 +74,7 @@ const es: Record<Phrase, string> = {
   "Archived ({0})": "Archivadas ({0})",
   "As it is now": "Como está ahora",
   "Ask the agent": "Preguntar al agente",
+  "Asked for {0}": "Ha pedido {0}",
   "Asks before changes and commands": "Pregunta antes de los cambios y de los comandos",
   "Attach to {0}": "Conectar a {0}",
   "Authors": "Autores",

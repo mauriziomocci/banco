@@ -144,22 +144,22 @@ function Shell({ text }: { text: string }) {
   );
 }
 
-/** Changes first, then commands, then the rest: what one wants to know without opening. */
+/** Changes first, then commands, then the rest. What the agent asked for: how each one ended is not known here. */
 function count(items: Message[]) {
   const names = items.map((item) => parts(item).name), changes = names.filter((name) => CHANGE.test(name)).length, commands = names.filter((name) => COMMAND.test(name)).length;
   const rest = items.length - changes - commands;
-  return [
+  return t("Asked for {0}", [
     changes === 1 ? t("1 change") : changes > 1 && t("{0} changes", changes),
     commands === 1 ? t("1 command") : commands > 1 && t("{0} commands", commands),
     rest === items.length ? t("{0} operations", rest) : rest === 1 ? t("1 other operation") : rest > 1 && t("{0} other operations", rest),
-  ].filter(Boolean).join(", ");
+  ].filter(Boolean).join(", "));
 }
 
 function Tools({ items, shot }: { items: Message[]; shot?: ReactNode }) {
   return (
     <div className="op">
       <details className="tools">
-        <summary><span>{items.length > 1 ? count(items) : <>{items[0].author && `${items[0].author}: `}<Operation item={items[0]} /></>}</span><Icon name="chevron" /></summary>
+        <summary><span className={items.length > 1 ? "count" : undefined}>{items.length > 1 ? count(items) : <>{items[0].author && `${items[0].author}: `}<Operation item={items[0]} /></>}</span><Icon name="chevron" /></summary>
         <ol className="sheet">{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{COMMAND.test(parts(item).name) ? <Shell text={parts(item).what} /> : <Operation item={item} />}</li>)}</ol>
       </details>{shot}
     </div>
