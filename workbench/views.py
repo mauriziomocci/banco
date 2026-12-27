@@ -46,6 +46,7 @@ from workbench.models import (
 )
 from workbench.serializers import (
     CommentSerializer,
+    EpicItemsSerializer,
     ProjectSerializer,
     ProviderSerializer,
     TaskCreateSerializer,
@@ -318,15 +319,21 @@ class BacklogViewSet(viewsets.GenericViewSet):
 
     def list(self, request: Request, project: str) -> Response:
         cards, epics = board.overview(get_object_or_404(Project, pk=project))
-        items = [self.get_serializer(card).data | face for card, face in cards]
-        return Response({"items": items, "epics": epics})
+        return Response({"items": self._faces(cards), "epics": epics})
 
     def create(self, request: Request, project: str) -> Response:
         found = get_object_or_404(Project, pk=project)
-        serializer = self.get_serializer(data=request.data)
+        of_epic = "epic" in request.data
+        kind = EpicItemsSerializer if of_epic else WorkItemSerializer
+        serializer = kind(data=request.data, context=self.get_serializer_context())
         serializer.is_valid(raise_exception=True)
-        made = board.add(found, request.user, serializer.validated_data)
-        return Response({"items": [self._card(made)]}, status=status.HTTP_201_CREATED)
+        values = serializer.validated_data
+        if of_epic:
+            path, keys, task = (values[name] for name in ("epic", "keys", "task"))
+            cards = self._lines(found, board.bring(found, request.user, path, keys, task))
+        else:
+            cards = [self._card(board.add(found, request.user, values))]
+        return Response({"items": cards}, status=status.HTTP_201_CREATED)
 
     def partial_update(self, request: Request, project: str, pk: str) -> Response:
         serializer = self.get_serializer(self.get_object(), data=request.data, partial=True)
@@ -336,6 +343,14 @@ class BacklogViewSet(viewsets.GenericViewSet):
     def destroy(self, request: Request, project: str, pk: str) -> Response:
         board.delete(self.get_object())
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def _faces(self, cards: list[tuple[WorkItem, dict[str, Any]]]) -> list[dict[str, Any]]:
+        return [self.get_serializer(card).data | face for card, face in cards]
+
+    def _lines(self, project: Project, keys: list[int]) -> list[dict[str, Any]]:
+        """These cards with what they take from their file, in the order of the board."""
+        cards, _epics = board.overview(project)
+        return self._faces([(card, face) for card, face in cards if card.pk in keys])
 
     def _card(self, item: WorkItem) -> dict[str, Any]:
         """Read again: the count of the comments is not in what was just written."""

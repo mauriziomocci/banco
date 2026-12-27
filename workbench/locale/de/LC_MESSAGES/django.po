@@ -1281,6 +1281,22 @@ msgstr "Einen Kommentar kann nur löschen, wer ihn geschrieben hat."
 msgid "The agent of “{task}” is working on another item."
 msgstr "Der Agent von „{task}“ arbeitet an einem anderen Eintrag."
 
+#: workbench/services/board.py
+msgid "The agent is working on this epic. Wait until it finishes, or stop it from the conversation."
+msgstr "Der Agent arbeitet an diesem Epic. Warten Sie, bis er fertig ist, oder stoppen Sie ihn in der Unterhaltung."
+
+#: workbench/services/board.py
+msgid "On the board the text of an item can have {count} characters at most."
+msgstr "Auf dem Board darf der Text eines Eintrags höchstens {count} Zeichen haben."
+
+#: workbench/services/board.py
+msgid "“{text}” is not in the specification any more."
+msgstr "„{text}“ steht nicht mehr in der Spezifikation."
+
+#: workbench/services/board.py
+msgid "{items} have the same text: change one of them."
+msgstr "{items} haben denselben Text: Ändern Sie einen davon."
+
 #: workbench/views.py
 msgid "edits in the editor"
 msgstr "Änderungen im Editor"

@@ -21,6 +21,7 @@ from workbench.services.runtime import hub
 
 # The board is read again on the same event as the conversations: its columns depend on both.
 CHANGED = {"type": "tasks"}
+MAX_KEY = 500
 
 
 def items(project: Project) -> QuerySet[WorkItem]:
@@ -131,6 +132,69 @@ def placed(
         where = column(item, decided, held=held, twice=times[item.text] > 1)
         proofs = [it for it in card.evidence.all() if counts(card, it.task)]
         yield Placed(item, card, where, proofs)
+
+
+# --- the cards on those lines ----------------------------------------------------------------
+def bring(
+    project: Project, author: AbstractBaseUser, path: str, keys: list[str], task: Task | None
+) -> list[int]:
+    """Put these items of an epic on the board, all or none. The ones already there stay."""
+    epic = _copy(project, path, task)
+    check_free(epic)
+    items = [item for group in backlog.content(epic) for item in group.items]
+    lines = {key: _find(items, key) for key in keys}
+    with transaction.atomic():
+        there = project.work_items.filter(epic=path, key__in=keys)
+        found = dict(there.values_list("key", "pk"))
+        # The last one written is the first of the board: they keep the order of the file.
+        for key in reversed([key for key in lines if key not in found]):
+            card = project.work_items.create(
+                epic=path,
+                key=key,
+                number=lines[key].id,
+                state=WorkItem.State.TODO,
+                task=epic.task,
+                author=author,
+            )
+            found[key] = card.pk
+    hub.publish(CHANGED)
+    return list(found.values())
+
+
+def _copy(project: Project, path: str, task: Task | None) -> Epic:
+    """The epic in the copy the user was reading: without a task it is the project folder."""
+    root = Path(task.worktree if task else project.path)
+    for epic in backlog.epics(project):
+        if (epic.path, epic.root) == (path, root):
+            return epic
+    raise WorkbenchError(_("This specification is gone."))
+
+
+def check_free(epic: Epic) -> None:
+    if epic.task and epic.task.is_busy:
+        message = _(
+            "The agent is working on this epic. Wait until it finishes, or stop it from the "
+            "conversation."
+        )
+        raise WorkbenchError(message)
+
+
+def _find(items: list[Item], key: str) -> Item:
+    """The only line with this text: a card is tied to it, and never to the number."""
+    if not key:
+        raise WorkbenchError(_("Write the text of the item."))
+    if len(key) > MAX_KEY:
+        message = _("On the board the text of an item can have {count} characters at most.")
+        raise WorkbenchError(message.format(count=MAX_KEY))
+    found = [item for item in items if item.text == key]
+    if not found:
+        message = _("“{text}” is not in the specification any more.")
+        raise WorkbenchError(message.format(text=key))
+    if len(found) > 1:
+        numbers = ", ".join(item.id for item in found)
+        message = _("{items} have the same text: change one of them.")
+        raise WorkbenchError(message.format(items=numbers))
+    return found[0]
 
 
 # --- the whole board -------------------------------------------------------------------------

@@ -209,6 +209,16 @@ class WorkItemSerializer(serializers.ModelSerializer):
         extra_kwargs = {"title": {"required": True, "allow_blank": False}}
 
 
+class EpicItemsSerializer(serializers.Serializer):
+    """The items of an epic to put on the board, by their text in the copy that was read."""
+
+    epic = serializers.CharField()
+    keys = serializers.ListField(
+        child=serializers.CharField(allow_blank=True), allow_empty=False, max_length=1000
+    )
+    task = OfTheProject(queryset=Task.objects.all(), allow_null=True)
+
+
 class WorkCommentSerializer(serializers.ModelSerializer):
     author = serializers.CharField(source="author.username", default="", read_only=True)
     body = serializers.CharField(max_length=4000)
