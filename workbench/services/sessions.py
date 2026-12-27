@@ -79,8 +79,8 @@ class TaskSink:
     async def compacted(self) -> None:
         self.was_compacted = True
 
-    async def overflow(self) -> str:
-        return await self._write(handoff.cut, self.task_id)
+    async def overflow(self, kept: int) -> str:
+        return await self._write(handoff.cut, self.task_id, kept)
 
     async def history(self, history: list[dict[str, Any]]) -> None:
         await self._write(Task.objects.filter(pk=self.task_id).update, history=history)
@@ -175,7 +175,9 @@ def _quoted(approval: Approval) -> str:
 
 def _remembering(task: Task, prompt: str, waiting: int) -> tuple[str, list[dict[str, Any]]]:
     """The message and the history of a turn, with the handoff when the model needs one."""
-    note = handoff.for_turn(task, waiting)
+    # A request that died before the answer is in this history, and not in a session of Claude Code.
+    known = [item for item in task.history if item["role"] == "user" and HANDOFF not in item]
+    note = handoff.for_turn(task, waiting + len(known))
     if note is None:
         return prompt, task.history
     text = handoff.read(note)
@@ -183,6 +185,14 @@ def _remembering(task: Task, prompt: str, waiting: int) -> tuple[str, list[dict[
         return in_front(text, prompt), []
     entry = {"role": "user", "content": text, HANDOFF: note.pk}
     return prompt, [entry, *(item for item in task.history if HANDOFF not in item)]
+
+
+def _drop_foreign_memory(task: Task) -> None:
+    """A turn that ran while the connection changed kind left the memory of the other engine."""
+    if task.provider.keeps_history:
+        task.session_id = ""
+    else:
+        task.history = []
 
 
 def _restored_unheard(task: Task) -> bool:
@@ -362,11 +372,7 @@ class SessionManager:
             # A resumed turn may be interrupted again: keep the original request, not the wrapper.
             original = prompt.removeprefix(RESUME.split("{prompt}", 1)[0])
             task.status, task.active_prompt, task.queue = Task.Status.WORKING, original, rest
-            # A turn that ran while the connection changed kind left the memory of the other one.
-            if task.provider.keeps_history:
-                task.session_id = ""
-            else:
-                task.history = []
+            _drop_foreign_memory(task)
             task.save(
                 update_fields=[
                     "status",

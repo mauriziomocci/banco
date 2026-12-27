@@ -134,7 +134,9 @@ def test_a_dead_server_does_not_pile_up_handoffs(api, task, local, endpoint, pro
         ask(task, text, "failed")
     endpoint.script = lambda body: reply("ok")
     ask(task, "Four")
-    assert sent(endpoint.requests[-1]).count("Handoff of the conversation") == 1
+    told = sent(endpoint.requests[-1])
+    assert told.count("Handoff of the conversation") == 1
+    assert [told.count(text) for text in ("One", "Two", "Three", "Four")] == [1, 1, 1, 1]
     assert len(rows(task)) == 1
 
 
@@ -343,7 +345,7 @@ def test_after_a_compaction_what_waits_is_not_told_as_done(task) -> None:
 def test_a_review_that_compacts_says_nothing(task, fake_claude) -> None:
     sink = ReviewSink()
     runtime.run(sink.compacted())
-    assert runtime.run(sink.overflow()) == ""
+    assert runtime.run(sink.overflow(1)) == ""
     assert not rows(task)
 
 
@@ -375,6 +377,56 @@ def test_a_cut_brings_the_handoff_and_says_it_once(make_task, local, endpoint) -
     assert "Handoff of" not in sent(endpoint.requests[-1])
 
 
+def test_the_handoff_of_a_cut_tells_what_was_cut(make_task, local, endpoint) -> None:
+    """In a conversation longer than its handoff, nobody is told twice and nothing is missing."""
+    local.context_tokens = 8_000
+    local.save()
+    task = make_task(provider=local)
+    for number in range(12):
+        endpoint.script = lambda body, number=number: reply(f"Answer {number}. " + "word " * 420)
+        ask(task, f"Request {number}")
+        messages = endpoint.requests[-1]["messages"]
+        if not messages[1]["content"].startswith("Handoff of"):
+            continue
+        handed = messages[1]["content"]
+        kept = [item["content"] for item in messages[2:] if item["role"] == "user"]
+        first = number + 1 - len(kept)
+        assert kept == [f"Request {item}" for item in range(first, number + 1)]
+        assert not any(text in handed for text in kept)
+        # The newest of the part that was cut is the last to be left out.
+        assert f"Request {first - 1}\n" in handed
+        assert f"Answer {first - 1}." in handed
+    assert first > 1
+
+
+def test_a_cut_that_grows_in_the_turn_is_told_again(
+    make_task, local, endpoint, monkeypatch
+) -> None:
+    """The steps of a long turn push out a request that was still there at its start."""
+    local.context_tokens = 8_000
+    local.save()
+    task = make_task(provider=local)
+    endpoint.script = lambda body: reply("word " * 300)
+    for number in range(4):
+        ask(task, f"Request {number}")
+    steps = [reply("word " * 500, call("list_files", str(n), path=".")) for n in range(8)]
+    endpoint.requests.clear()
+    endpoint.script = sequence(*steps, reply("Done."))
+    ask(task, "Request 4")
+    for body in endpoint.requests:
+        everything = sent(body)
+        assert all(f"Request {number}" in everything for number in range(5))
+
+
+def test_a_report_in_the_shape_of_a_handoff_is_not_one(task) -> None:
+    text = handoff.row("Look at this.", "Handoff of the conversation")
+    message = Message.objects.create(
+        task=task, role=Message.Role.SYSTEM, author="Reviewer (x)", text=text
+    )
+    assert handoff.read(message) == ""
+    assert handoff.pending(task) is None
+
+
 def test_the_handoff_of_a_cut_is_written_once_in_a_turn(
     make_task, local, endpoint, monkeypatch
 ) -> None:
@@ -385,7 +437,7 @@ def test_the_handoff_of_a_cut_is_written_once_in_a_turn(
     ask(task, "Request 0")
     written = []
     original = handoff.cut
-    monkeypatch.setattr(handoff, "cut", lambda pk: (written.append(pk), original(pk))[1])
+    monkeypatch.setattr(handoff, "cut", lambda *of: (written.append(of), original(*of))[1])
     endpoint.script = sequence(
         reply("", call("list_files", "a", path=".")),
         reply("", call("list_files", "b", path=".")),
@@ -393,7 +445,7 @@ def test_the_handoff_of_a_cut_is_written_once_in_a_turn(
     )
     ask(task, "Look around")
     assert len(endpoint.requests) == 4
-    assert written == [task.pk]
+    assert written == [(task.pk, 1)]
 
 
 def test_a_cut_followed_by_an_error_leaves_one_copy(make_task, local, endpoint) -> None:

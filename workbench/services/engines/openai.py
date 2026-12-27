@@ -17,6 +17,7 @@ from workbench.services import agent_tools
 from workbench.services.engines.base import (
     CHARS_PER_TOKEN,
     HANDOFF,
+    HANDOFF_SHARE,
     AgentSpec,
     Engine,
     EngineError,
@@ -312,6 +313,30 @@ def fit(messages: list[dict[str, Any]], context_tokens: int) -> list[dict[str, A
     return fitted
 
 
+class _Cut:
+    """The handoff in the place of the messages that left the history of a turn."""
+
+    def __init__(self, sink: Sink, context_tokens: int) -> None:
+        self.sink, self.context_tokens = sink, context_tokens
+        self.kept, self.handoff = 0, ""
+
+    async def told(
+        self, messages: list[dict[str, Any]], history: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        # The room is taken before the handoff is written: it tells what the cut leaves out.
+        room = int(self.context_tokens * CHARS_PER_TOKEN * HANDOFF_SHARE)
+        opening, _room, *rest = fit(
+            [messages[0], {"role": "user", "content": "x" * room}, *history], self.context_tokens
+        )
+        kept = sum(item["role"] == "user" and HANDOFF not in item for item in rest)
+        # Writing it reads the files with git: again only when something more has left.
+        if kept != self.kept:
+            self.kept, self.handoff = kept, await self.sink.overflow(kept)
+        if not self.handoff:
+            return messages
+        return [opening, {"role": "user", "content": self.handoff}, *rest]
+
+
 def strip_reasoning(text: str) -> str:
     return re.sub(r"<think>.*?(</think>|\Z)", "", text, flags=re.DOTALL).strip()
 
@@ -350,18 +375,13 @@ class OpenAIEngine(Engine):
         main = not agent
         toolbox = Toolbox(job, sink, self._always)
         tools = TOOLS + ([self._delegate_tool(job.team)] if main and job.team else [])
-        opening = {"role": "system", "content": system}
-        handoff = ""
+        cut = _Cut(sink, job.context_tokens) if main else None
         for _step in range(steps):
             if main:
                 await sink.history(history)
-            messages = fit([opening, *history], job.context_tokens)
-            cut = main and len(messages) <= len(history)
-            # Once in a turn: writing it reads the files with git.
-            if cut and (handoff := handoff or await sink.overflow()):
-                # The one the conversation may have started from is the first to leave.
-                first = {"role": "user", "content": handoff}
-                messages = fit([opening, first, *history], job.context_tokens)
+            messages = fit([{"role": "system", "content": system}, *history], job.context_tokens)
+            if cut and len(messages) <= len(history):
+                messages = await cut.told(messages, history)
             reply = await self._complete(client, job, messages, tools)
             calls = reply.get("tool_calls") or []
             text = strip_reasoning(reply.get("content") or "")

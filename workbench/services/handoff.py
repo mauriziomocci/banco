@@ -14,7 +14,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import CheckRun, Message, Provider, Task
 from workbench.services import evidence, git
 from workbench.services.agent_tools import clip
-from workbench.services.engines.base import CHARS_PER_TOKEN, HANDOFF
+from workbench.services.engines.base import CHARS_PER_TOKEN, HANDOFF, HANDOFF_SHARE
 
 MAX_MESSAGE = 8_000
 MAX_FOR_CLAUDE = 60_000
@@ -36,7 +36,8 @@ def row(sentence: str, text: str) -> str:
 
 def read(message: Message) -> str:
     """The summary that a message shows, or nothing."""
-    match = ROW.match(message.text) if message.role == Message.Role.SYSTEM else None
+    ours = message.role == Message.Role.SYSTEM and message.author == "Banco"
+    match = ROW.match(message.text) if ours else None
     return match[2] if match else ""
 
 
@@ -94,8 +95,8 @@ def compacted(task_id: int) -> None:
         leave(task, sentence, len(task.queue), pending(task))
 
 
-def cut(task_id: int) -> str:
-    """The history of the turn that is running does not fit. One row for all the cuts."""
+def cut(task_id: int, kept: int) -> str:
+    """The model still gets its last `kept` requests: here are the others. One row for all cuts."""
     task = Task.objects.select_related("provider").get(pk=task_id)
     start = next((item[HANDOFF] for item in task.history if HANDOFF in item), 0)
     rows = task.messages.filter(role=Message.Role.SYSTEM, pk__gt=start)
@@ -104,7 +105,7 @@ def cut(task_id: int) -> str:
         "handoff, which Banco keeps up to date."
     )
     known = next((item for item in rows.reverse() if read(item)), None)
-    note = leave(task, sentence, len(task.queue) + 1, known)
+    note = leave(task, sentence, len(task.queue) + kept, known)
     return read(note) if note else ""
 
 
@@ -129,12 +130,12 @@ def _forgotten() -> str:
 
 def _room(provider: Provider) -> int:
     if provider.keeps_history:
-        return int(provider.context_tokens * CHARS_PER_TOKEN / 4)
+        return int(provider.context_tokens * CHARS_PER_TOKEN * HANDOFF_SHARE)
     return MAX_FOR_CLAUDE
 
 
 def write(task: Task, limit: int, waiting: int = 0) -> str:
-    """At most `limit` characters. The last `waiting` requests have not run yet: they stay out."""
+    """At most `limit` characters. The model gets the last `waiting` requests by itself."""
     told = _conversation(task, waiting)
     if not told:
         return ""
@@ -180,6 +181,8 @@ def _conversation(task: Task, waiting: int) -> list[tuple[str, str]]:
     parts: list[tuple[str, str]] = []
     late = False  # an answer to an earlier request may still come
     for index, stretch in enumerate(stretches):
+        if stretch.request and stretch.request.pk in hidden and stretch.request.checkpoint:
+            break  # it has run, and the model still has it with all that followed
         # A request without a restore point was written while the agent worked on another one.
         late = late or bool(stretch.request and not stretch.request.checkpoint)
         if stretch.request and stretch.request.pk not in hidden:
