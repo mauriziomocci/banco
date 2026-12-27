@@ -286,6 +286,8 @@ def as_read(task: Task, path: str, change: Change) -> str:
 
 
 def save(task: Task, path: str, before: str, after: str) -> None:
+    if before == after:
+        return
     file = f"{path}/tasks.md"
     history.remember(task, file, noop("edits in the backlog"))
     write_file(task.worktree, file, after, expected=before)

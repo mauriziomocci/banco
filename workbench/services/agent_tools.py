@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
-from workbench.services import django_tools, evidence
+from workbench.services import django_tools, evidence, finishing
 from workbench.services.browser import Page
 from workbench.services.debug import STEPS, DebugSession, debugger, language
 from workbench.services.integrations import LOCAL_HOSTS
@@ -288,6 +288,10 @@ def store_plan(task_id: int, markdown: str) -> None:
     hub.task_changed(task_id)
 
 
+async def finish_item(task: Task) -> Answer:
+    return Answer(await in_thread(finishing.finish)(task))
+
+
 async def save_plan(task: Task, markdown: str) -> Answer:
     if task.plan_state not in {Task.PlanState.WRITING, Task.PlanState.DRAFT}:
         raise WorkbenchError("The user has not asked for a plan.")
@@ -308,6 +312,12 @@ TOOLS = {
             {"command": text("Shell command"), "title": text("Title of the evidence")},
             ("command", "title"),
             asks=True,
+        ),
+        AgentTool(
+            "finish_item",
+            "Say that the item of the board the user gave you is done. Banco accepts it if the "
+            "last record_command of that item passed and no file has changed since.",
+            finish_item,
         ),
         AgentTool(
             "http_request",

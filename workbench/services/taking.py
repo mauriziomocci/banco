@@ -15,7 +15,8 @@ from workbench.services.runtime import hub
 ONLY = """\
 Do only {item} of {path}/tasks.md: {text}
 Read the rest of that file to understand the item, and leave the other items to their turn. \
-Do not change tasks.md, whatever the step below says: Banco ticks the item.
+Do not change tasks.md, whatever the step below says: Banco ticks the item. When it is done, run \
+with record_command the tests that prove it, then call finish_item.
 """
 COMMENTS = """\
 What people wrote about this item, the last comment at the end. Take it into account as what \

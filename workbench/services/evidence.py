@@ -27,8 +27,11 @@ def record(
         raise WorkbenchError(_("Unknown evidence type."))
     if task.evidence.count() >= MAX_ITEMS:
         raise WorkbenchError(_("Too much evidence for this task: delete some of it."))
+    # Asked again: during a long command the user may have removed the item.
+    in_hand = Task.objects.values_list("doing", flat=True).get(pk=task.pk)
     item = Evidence.objects.create(
         task=task,
+        item_id=in_hand,
         kind=kind,
         title=title.strip()[:200] or Evidence.Kind(kind).label,
         text=text[:LIMIT],

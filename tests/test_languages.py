@@ -192,7 +192,14 @@ SHOWN = {"WorkbenchError", "EngineError", "ValidationError"}
 MARKS = {"_", "lazy", "noop"}
 FIELDS = {"detail", "error", "why", "fix", "lock", "label", "name"}
 # What only an agent reads stays in English.
-FOR_AGENTS = ("Only pages on localhost", "Nothing visible matches")
+FOR_AGENTS = (
+    "Only pages on localhost",
+    "Nothing visible matches",
+    "No item is in your hands",
+    "Run record_command first",
+    "The last command of this item failed",
+    "These files have changed after the last command",
+)
 
 
 def shown(node: ast.AST) -> list[ast.expr]:

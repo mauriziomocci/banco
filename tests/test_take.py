@@ -212,7 +212,7 @@ def test_a_section_is_not_an_item(a, take, sent) -> None:
 # --- the comments ----------------------------------------------------------------------------
 def said(sent: list) -> str:
     """The part about the comments: between the item and the step of Spec Kit."""
-    return sent[-1][0].split("Banco ticks the item.\n")[1].split("Run this step of Spec Kit")[0]
+    return sent[-1][0].split("then call finish_item.\n")[1].split("Run this step of Spec Kit")[0]
 
 
 def test_an_item_without_comments_says_nothing_about_them(project, a, take, sent) -> None:

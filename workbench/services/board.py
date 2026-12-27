@@ -300,8 +300,7 @@ def write(task: Task, path: str, change: Change) -> None:
     else:
         card, key = _follow(epic, was, now)
         values = {"key": key}
-    if before != after:
-        backlog.save(task, path, before, after)
+    backlog.save(task, path, before, after)
     if card:
         _apply(card, values)
     elif before != after:
