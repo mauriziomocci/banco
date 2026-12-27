@@ -1,4 +1,5 @@
 import { t } from "./i18n";
+import bench from "./banco.svg";
 import "@fontsource-variable/inter-tight";
 import "@fontsource-variable/jetbrains-mono";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -13,6 +14,9 @@ import "./style.css";
 import { Confirm, Dialog, Field, LanguageField, Notice, useAction, useStored } from "./ui";
 
 const never = () => false;
+
+/** The name comes right after it, so a screen reader hears "Banco" once. */
+const Mark = ({ size }: { size: number }) => <img className="mark" src={bench} width={size} height={size} alt="" />;
 
 function useDark() {
   const [choice, setChoice] = useState<string | null>(() => localStorage.getItem("banco-theme"));
@@ -47,7 +51,7 @@ function Login({ session, onDone }: { session: Session; onDone: () => void }) {
   };
   return (
     <main className="login"><form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <h1>Banco</h1>
+      <h1><Mark size={44} />Banco</h1>
       <Field label={t("Username")}><input id="username" autoFocus autoComplete="username" required value={data.username} onChange={(e) => setData({ ...data, username: e.target.value })} /></Field>
       <Field label={t("Password")}><input id="password" type="password" autoComplete={creating ? "new-password" : "current-password"} required value={data.password} onChange={(e) => setData({ ...data, password: e.target.value })} /></Field>
       {creating && <Field label={t("Repeat password")}><input id="password-again" type="password" autoComplete="new-password" required value={again} onChange={(e) => setAgain(e.target.value)} /></Field>}
@@ -220,7 +224,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       {selected && project && providers.data
         ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine} tree={tree} waiting={waiting}
           onPick={pick} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
-        : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu(null)}</header>{banner}
+        : <div className="ide"><header className="bar"><b className="brand"><Mark size={20} />Banco</b>{picker}<span className="grow" />{menu(null)}</header>{banner}
           <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
             ? <><h1>{t("Choose your first repository")}</h1><p>{t("It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.")}</p><button className="primary" onClick={() => setDialog("project")}>{t("Add project")}</button></>
             : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p>{tree}</>}</main></div>}

@@ -1,4 +1,4 @@
-# Banco
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="assets/banco-dark.svg"><img src="assets/banco-light.svg" alt="Banco" height="56"></picture></h1>
 
 [Read in English](README.md)
 
