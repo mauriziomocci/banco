@@ -14,7 +14,16 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Provider, Task
-from workbench.services import agent_tools, agents, git, language, plans, transcripts, vault
+from workbench.services import (
+    agent_tools,
+    agents,
+    git,
+    handoff,
+    language,
+    plans,
+    transcripts,
+    vault,
+)
 from workbench.services.engines import engine_for
 from workbench.services.engines.base import (
     PLANNING,
@@ -149,12 +158,7 @@ def _quoted(approval: Approval) -> str:
     line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
     if command := approval.payload.get("command"):
         line = f"{approval.tool}: {command}"
-    return _fenced(line)
-
-
-def _fenced(text: str) -> str:
-    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", text)), default=0))
-    return f"{fence}\n{text}\n{fence}"
+    return handoff.fenced(line)
 
 
 def _restored_unheard(task: Task) -> bool:
@@ -401,7 +405,7 @@ class SessionManager:
             # Read again: the task may be gone by now, deleted while its agent worked.
             if dropped := Task.objects.filter(pk=task_id).values_list("queue", flat=True).first():
                 why = _("Not read, because you stopped the agent:")
-                _note(task_id, [why, *map(_fenced, dropped)])
+                _note(task_id, [why, *map(handoff.fenced, dropped)])
             fields["queue"] = []
         Task.objects.filter(pk=task_id).update(**fields)
         hub.task_changed(task_id)

@@ -84,6 +84,10 @@ msgstr "Füge die Spalte leer hinzu und fülle sie in Blöcken."
 msgid "An https address is required: the token must not travel in clear text."
 msgstr "Eine https-Adresse ist erforderlich: Der Token darf nicht im Klartext übertragen werden."
 
+#: workbench/services/handoff.py
+msgid "Answer"
+msgstr "Antwort"
+
 #: workbench/views.py
 msgid "At most five attempts at once."
 msgstr "Höchstens fünf Versuche gleichzeitig."
@@ -149,6 +153,10 @@ msgstr "Celery antwortet nicht:\n{detail}"
 msgid "Change the name and the folder in two separate steps."
 msgstr "Ändere Name und Ordner in zwei Schritten."
 
+#: workbench/services/handoff.py
+msgid "Changed files"
+msgstr "Geänderte Dateien"
+
 #: workbench/services/refactoring.py
 msgid "Changing the signature is currently possible only in Python."
 msgstr "Die Signatur lässt sich vorerst nur in Python ändern."
@@ -160,6 +168,10 @@ msgstr "Eine Typänderung schreibt meist die ganze Tabelle und ihre Indizes neu.
 #: workbench/services/migrations.py
 msgid "Check that no service uses it and that there is a backup."
 msgstr "Prüfe, dass kein Dienst sie nutzt und dass es ein Backup gibt."
+
+#: workbench/services/handoff.py
+msgid "Checks"
+msgstr "Prüfungen"
 
 #: workbench/services/migrations.py
 msgid "Checks all existing rows, blocking writes on the linked table too."
@@ -262,6 +274,10 @@ msgstr "Blockiert nicht"
 msgid "During the release, the old code still looks for the previous name."
 msgstr "Während des Release sucht der alte Code noch den bisherigen Namen."
 
+#: workbench/services/handoff.py
+msgid "Earlier messages left out: {count}."
+msgstr "Ältere Nachrichten ausgelassen: {count}."
+
 #: workbench/services/signatures.py
 msgid "Empty"
 msgstr "Leer"
@@ -281,6 +297,10 @@ msgstr "Gib den Dateinamen ein."
 #: workbench/services/gitlab.py
 msgid "Enter the merge request title."
 msgstr "Gib den Titel des Merge-Requests ein."
+
+#: workbench/services/handoff.py
+msgid "Evidence"
+msgstr "Nachweise"
 
 #: workbench/services/plans.py
 msgid "Evidence:\n{proof}"
@@ -337,6 +357,10 @@ msgstr "Schreibe für die Karte genau eine Abfrage."
 #: workbench/services/gitlab.py
 msgid "GitLab is not connected: add it from the integrations."
 msgstr "GitLab ist nicht verbunden: Füge es über die Integrationen hinzu."
+
+#: workbench/services/handoff.py
+msgid "Handoff of the conversation up to {when}, written by Banco for a model that does not remember it. The files may have changed since then: read them again."
+msgstr "Übergabe der Unterhaltung bis {when}, von Banco geschrieben für ein Modell, das sich nicht daran erinnert. Die Dateien können sich seitdem geändert haben: Lies sie erneut."
 
 #: workbench/services/migrations.py
 msgid "Holds the locks until the end of the migration."
@@ -426,6 +450,14 @@ msgstr "Manuelle Arbeit"
 msgid "New table"
 msgstr "Neue Tabelle"
 
+#: workbench/services/handoff.py
+msgid "No answer before the next request."
+msgstr "Keine Antwort vor der nächsten Anfrage."
+
+#: workbench/services/handoff.py
+msgid "No answer."
+msgstr "Keine Antwort."
+
 #: workbench/services/debug.py
 msgid "No debugger listening on {host}:{port}."
 msgstr "Kein Debugger lauscht auf {host}:{port}."
@@ -482,6 +514,10 @@ msgstr "Setze den Cursor auf einen Namen."
 msgid "Place the caret on the name of a function, where it is defined."
 msgstr "Setze den Cursor auf den Namen einer Funktion, dort, wo sie definiert ist."
 
+#: workbench/services/handoff.py
+msgid "Plan"
+msgstr "Plan"
+
 #: workbench/views.py
 msgid "Plan approved: go ahead."
 msgstr "Plan freigegeben: mach weiter."
@@ -513,6 +549,10 @@ msgstr "Liest die Tabelle, ohne Schreibzugriffe anzuhalten."
 #: workbench/services/maps.py
 msgid "Repeated stop: {key}"
 msgstr "Doppelte Haltestelle: {key}"
+
+#: workbench/services/handoff.py
+msgid "Request"
+msgstr "Anfrage"
 
 #: workbench/services/django_tools.py
 msgid "Request failed: {error}"
@@ -788,6 +828,10 @@ msgstr "Der Name ist unverändert."
 msgid "The name is not valid."
 msgstr "Der Name ist ungültig."
 
+#: workbench/services/handoff.py
+msgid "The next answers may belong to more than one request."
+msgstr "Die folgenden Antworten können zu mehreren Anfragen gehören."
+
 #: workbench/services/browser.py
 msgid "The page does not open: {problem}"
 msgstr "Die Seite lässt sich nicht öffnen: {problem}"
@@ -867,6 +911,10 @@ msgstr "Die Signatur kann nicht gelesen werden."
 #: workbench/services/signatures.py
 msgid "The signature has not changed."
 msgstr "Die Signatur ist unverändert."
+
+#: workbench/services/handoff.py
+msgid "The state of the files could not be read."
+msgstr "Der Zustand der Dateien konnte nicht gelesen werden."
 
 #: workbench/services/folders.py
 msgid "The system does not allow reading {folder}. On a Mac, you can allow it in System Settings, Privacy & Security, Files and Folders."
@@ -1178,6 +1226,7 @@ msgid "edits in the editor"
 msgstr "Änderungen im Editor"
 
 #: workbench/services/evidence.py
+#: workbench/services/handoff.py
 msgid "failed"
 msgstr "fehlgeschlagen"
 
@@ -1206,6 +1255,7 @@ msgid "not sure it is this function"
 msgstr "unklar, ob es diese Funktion ist"
 
 #: workbench/services/evidence.py
+#: workbench/services/handoff.py
 msgid "passed"
 msgstr "bestanden"
 
