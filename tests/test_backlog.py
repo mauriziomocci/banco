@@ -372,10 +372,10 @@ def test_editing_an_item_keeps_its_number_and_its_marks(plan, task) -> None:
 
 def test_an_item_is_ticked_and_opened_again(plan, task) -> None:
     done = ["- - [ ] T001 Make the folder", "+ - [X] T001 Make the folder"]
-    assert change(task, "tick", 5, done=True) == done
-    assert change(task, "tick", 5, done=True) == []
-    assert change(task, "tick", 6, done=True) == []  # Written [x], and it stays so.
-    assert change(task, "tick", 5, done=False) == [
+    assert change(task, "tick", 5, state="done") == done
+    assert change(task, "tick", 5, state="done") == []
+    assert change(task, "tick", 6, state="done") == []  # Written [x], and it stays so.
+    assert change(task, "tick", 5, state="todo") == [
         "- - [X] T001 Make the folder",
         "+ - [ ] T001 Make the folder",
     ]
@@ -457,7 +457,9 @@ def test_what_makes_no_sense_is_refused(plan, task, action: str, line: int, mess
 @pytest.mark.parametrize("path", ["specs/009-none", "../001-refunds", "", "specs/../specs/001"])
 def test_only_an_epic_of_this_copy_is_written(plan, task, path: str) -> None:
     with pytest.raises(WorkbenchError, match="gone"):
-        board.write(task, path, backlog.Change("tick", 5, "- [ ] T001 Make the folder", done=True))
+        board.write(
+            task, path, backlog.Change("tick", 5, "- [ ] T001 Make the folder", state="done")
+        )
 
 
 def test_a_file_that_leaves_the_project_is_not_written(plan, task, tmp_path) -> None:
@@ -466,7 +468,7 @@ def test_a_file_that_leaves_the_project_is_not_written(plan, task, tmp_path) -> 
     plan.unlink()
     plan.symlink_to(outside)
     with pytest.raises(WorkbenchError, match="outside the worktree"):
-        change(task, "tick", 5, done=True)
+        change(task, "tick", 5, state="done")
     assert outside.read_text() == PLAN
 
 
@@ -478,11 +480,11 @@ def test_a_file_in_conflict_is_not_written(project, specs, task) -> None:
     with pytest.raises(subprocess.CalledProcessError):
         run(Path(task.worktree), "git", "merge", "main")
     with pytest.raises(WorkbenchError, match="conflicts to resolve"):
-        change(task, "tick", 1, done=True)
+        change(task, "tick", 1, state="done")
 
 
 def test_what_was_there_before_can_be_brought_back(plan, task) -> None:
-    assert change(task, "tick", 5, done=False) == []
+    assert change(task, "tick", 5, state="todo") == []
     assert history.versions(task, f"{REFUNDS}/tasks.md") == []
     change(task, "remove", 5)
     [version] = history.versions(task, f"{REFUNDS}/tasks.md")

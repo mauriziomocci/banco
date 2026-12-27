@@ -11,7 +11,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_noop as noop
 
 from workbench.errors import WorkbenchError
-from workbench.models import Project, Task
+from workbench.models import Project, Task, WorkItem
 from workbench.services import history, repository
 from workbench.services.git import git
 from workbench.services.modules import read_file, write_file
@@ -258,7 +258,7 @@ class Change:
     expected: str
     text: str = ""
     step: int = 0
-    done: bool = False
+    state: str = ""
 
 
 def changed(task: Task, path: str, change: Change) -> tuple[str, str]:
@@ -311,8 +311,9 @@ def _edit(lines: list[str], group: Group, item: Item, change: Change) -> None:
 
 
 def _tick(lines: list[str], group: Group, item: Item, change: Change) -> None:
-    if item.done != change.done:
-        box = "[X]" if change.done else "[ ]"
+    done = change.state == WorkItem.State.DONE
+    if item.done != done:
+        box = "[X]" if done else "[ ]"
         lines[item.line - 1] = BOX.sub(box, item.raw, count=1)
 
 

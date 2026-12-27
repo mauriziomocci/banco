@@ -228,6 +228,27 @@ class EpicItemsSerializer(serializers.Serializer):
     task = OfTheProject(queryset=Task.objects.all(), allow_null=True)
 
 
+class LineSerializer(serializers.Serializer):
+    """What to do to one line of a `tasks.md`, as the user read it."""
+
+    NEEDS = {"add": "text", "edit": "text", "move": "step", "tick": "state", "remove": "line"}
+
+    action = serializers.ChoiceField(list(NEEDS))
+    path = serializers.CharField()
+    line = serializers.IntegerField()
+    expected = serializers.CharField(trim_whitespace=False)
+    text = serializers.CharField(required=False, allow_blank=True)
+    step = serializers.ChoiceField([-1, 1], required=False)
+    state = serializers.ChoiceField(["todo", "doing", "done"], required=False)
+
+    def validate(self, values: dict[str, Any]) -> dict[str, Any]:
+        needed = self.NEEDS[values["action"]]
+        if needed not in values:
+            error = self.fields[needed].error_messages["required"]
+            raise serializers.ValidationError({needed: [error]})
+        return values
+
+
 class WorkCommentSerializer(serializers.ModelSerializer):
     author = serializers.CharField(source="author.username", default="", read_only=True)
     body = serializers.CharField(max_length=4000)

@@ -47,6 +47,7 @@ from workbench.models import (
 from workbench.serializers import (
     CommentSerializer,
     EpicItemsSerializer,
+    LineSerializer,
     ProjectSerializer,
     ProviderSerializer,
     TaskCreateSerializer,
@@ -87,6 +88,7 @@ from workbench.services import (
     tree,
     vault,
 )
+from workbench.services.backlog import Change
 from workbench.services.containers import containers
 from workbench.services.debug import STEPS, debugger
 from workbench.services.engines import claude
@@ -528,6 +530,17 @@ class TaskViewSet(
         text, move = str(request.data.get("text", "")), str(request.data.get("transition", ""))
         jira.answer(self.get_object(), text, move)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["post"])
+    def backlog(self, request: Request, pk: str) -> Response:
+        """Change one item of an epic in the copy of this conversation."""
+        task = self.get_object()
+        serializer = LineSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        values = dict(serializer.validated_data)
+        path = values.pop("path")
+        board.write(task, path, Change(**values))
+        return Response(board.read(task, path))
 
     @action(detail=True, methods=["get", "post"])
     def evidence(self, request: Request, pk: str) -> Response:

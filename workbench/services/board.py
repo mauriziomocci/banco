@@ -41,6 +41,10 @@ def change(item: WorkItem, values: dict[str, Any]) -> WorkItem:
         values = _allowed(item, values)
     elif "key" in values:
         raise WorkbenchError(_("An item written by hand is not in a specification."))
+    return _apply(item, values)
+
+
+def _apply(item: WorkItem, values: dict[str, Any]) -> WorkItem:
     fields = {name: value for name, value in values.items() if name != "after"}
     for name, value in fields.items():
         setattr(item, name, value)
@@ -277,17 +281,37 @@ def _only(items: list[Item], key: str) -> Item:
 
 # --- the lines themselves --------------------------------------------------------------------
 def write(task: Task, path: str, change: Change) -> None:
-    """Change one item in the tasks.md of this copy. Its card follows it to a new text."""
-    before, after = backlog.changed(task, path, change)
-    if before == after:
-        return
+    """Change one item in the tasks.md of this copy, then its card.
+
+    If the second fails, the file says less than what was asked and never more: a ticked item
+    is to be reviewed.
+    """
     epic = Epic(path, Path(task.worktree), task)
-    card, key = _follow(epic, _flat(backlog.read(before)), _flat(backlog.read(after)))
-    backlog.save(task, path, before, after)
+    check_free(epic)
+    before, after = backlog.changed(task, path, change)
+    was, now = _flat(backlog.read(before)), _flat(backlog.read(after))
+    if change.action == "tick":
+        card = _ticked(epic, now, change.line)
+        values = {"state": change.state, "task": task}
+    else:
+        card, key = _follow(epic, was, now)
+        values = {"key": key}
+    if before != after:
+        backlog.save(task, path, before, after)
     if card:
-        card.key = key
-        card.save(update_fields=["key", "updated_at"])
-    hub.publish(CHANGED)
+        _apply(card, values)
+        task.refresh_from_db(fields=["doing"])
+    elif before != after:
+        hub.publish(CHANGED)
+
+
+def _ticked(epic: Epic, now: list[Item], line: int) -> WorkItem | None:
+    """The card of this line. Of two equal lines nobody knows which one it is."""
+    [text] = [item.text for item in now if item.line == line]
+    card = epic.task.project.work_items.filter(epic=epic.path, key=text).first()
+    if card:
+        _only(now, text)
+    return card
 
 
 def _follow(epic: Epic, was: list[Item], now: list[Item]) -> tuple[WorkItem | None, str]:
@@ -322,11 +346,7 @@ def _check_alone(epic: Epic, card: WorkItem) -> None:
 # --- the whole board -------------------------------------------------------------------------
 def overview(project: Project) -> tuple[list[tuple[WorkItem, dict[str, Any]]], list[dict]]:
     """The cards, each with what it takes from its file, and the epics. Nothing is written."""
-    # The images and the output of the evidence stay in the database.
-    proofs = Evidence.objects.select_related("task")
-    proofs = proofs.only("kind", "passed", "item", "task__worktree")
-    cards = items(project).select_related("author", "task")
-    cards = cards.prefetch_related(Prefetch("evidence", proofs))
+    cards = _cards(project)
     of_epic: dict[str, dict[str, WorkItem]] = defaultdict(dict)
     for card in cards:
         of_epic[card.epic][card.key] = card
@@ -341,6 +361,20 @@ def overview(project: Project) -> tuple[list[tuple[WorkItem, dict[str, Any]]], l
         elif card.epic in readable:
             shown.append((card, _detached(card)))
     return shown, epics
+
+
+def read(task: Task, path: str) -> dict[str, Any]:
+    """One epic in the copy of this conversation, as the board shows it."""
+    cards = {card.key: card for card in _cards(task.project).filter(epic=path)}
+    return _epic(Epic(path, Path(task.worktree), task), cards, backlog.tips(task.project))
+
+
+def _cards(project: Project) -> QuerySet[WorkItem]:
+    # The images and the output of the evidence stay in the database.
+    proofs = Evidence.objects.select_related("task")
+    proofs = proofs.only("kind", "passed", "item", "task__worktree")
+    cards = items(project).select_related("author", "task")
+    return cards.prefetch_related(Prefetch("evidence", proofs))
 
 
 def _epic(epic: Epic, cards: dict[str, WorkItem], tips: dict[Path, str]) -> dict[str, Any]:
