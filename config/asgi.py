@@ -32,5 +32,5 @@ if threading.current_thread() is threading.main_thread() and (
     # Closing the terminal that runs Banco is a stop like the others, not a sudden death.
     signal.signal(signal.SIGHUP, lambda *_: os.kill(os.getpid(), signal.SIGTERM))
 
-shell.serve()
+shell.sweep_at_exit()
 manager.recover()
