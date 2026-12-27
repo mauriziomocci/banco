@@ -16,7 +16,7 @@ def shapes(drawing: str) -> list[str]:
 
 
 @pytest.mark.parametrize("page", ["frontend/index.html", "workbench/web/index.html"])
-def test_the_tab_shows_the_bench(page: str) -> None:
+def test_the_tab_shows_the_mark(page: str) -> None:
     markup = (ROOT / page).read_text()
     icon = re.search(r'<link rel="icon" href="data:image/svg\+xml,([^"]+)"', markup)
     assert icon
