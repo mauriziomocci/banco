@@ -274,7 +274,7 @@ def _interruptible(task: Task, *args: str) -> None:
 
 
 def _bring(task: Task, action: str, *args: str) -> None:
-    """Start or continue a cherry-pick, a revert or a rebase.
+    """Start or continue a cherry-pick or a revert.
 
     Git stops halfway on a commit that changes nothing, and there is no going on: it is left out.
     """
@@ -295,6 +295,9 @@ def _resume(task: Task) -> None:
     if current == "merge":
         # Without an editor git would keep its own notes on the conflicts in the message.
         run(task, "commit", "--no-edit", "--cleanup=strip", timeout=300)
+    elif current == "rebase":
+        # Git itself leaves out a commit that has become empty.
+        _interruptible(task, "rebase", "--continue")
     else:
         _bring(task, current, "--continue")
 

@@ -673,6 +673,26 @@ def test_an_empty_commit_does_not_stop_the_ones_after_it(repo, folder, call, det
     assert detail()["repository"]["operation"] == ""
 
 
+@pytest.mark.parametrize("said", ["nothing to commit", str(repository.NOTHING)])
+@pytest.mark.parametrize("action", ["rebase"])
+def test_a_hook_that_refuses_leaves_out_no_commit(repo, folder, call, detail, action, said) -> None:
+    """What a hook writes may look like the words of git: the commit is still to be made."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "a.txt", "theirs\n", "feat: theirs")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "a.txt", "ours\n", "feat: ours")
+    call(action, name="other")
+    (repo / "a.txt").write_text("both\n")
+    hook = repo / ".git/hooks/prepare-commit-msg"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\necho '{said}' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    call("continue", 409)
+    assert detail()["repository"]["operation"] == action
+    assert (repo / "a.txt").read_text() == "both\n"
+
+
 def test_a_new_branch_keeps_the_commits_made_on_none(repo, folder, call, detail) -> None:
     run(repo, "git", "switch", "-q", "--detach")
     add(repo, "mine.txt", "mine", "feat: on no branch")
