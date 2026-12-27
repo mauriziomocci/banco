@@ -133,6 +133,31 @@ def test_a_command_nobody_answered_is_not_left_as_if_it_ran(api, task, fake_clau
     )
 
 
+def test_an_answer_stays_written(api, task, fake_claude) -> None:
+    """It is a decision of the user: nothing else in the conversation says it."""
+    manager.send(task, "ask a question")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    body = {"allow": True, "answers": {"Which code?": "409"}}
+    api.post(f"/api/approvals/{approval.pk}/", body, format="json")
+    settled(task)
+    [note] = task.messages.filter(role="system")
+    assert note.text == "You answered:\n\n**Which code?**\n\n409"
+    replies = task.messages.exclude(role="user").values_list("role", flat=True)
+    assert list(replies)[:2] == ["system", "assistant"]
+
+
+def test_a_message_dropped_by_the_stop_is_not_left_as_if_it_was_read(task, fake_claude) -> None:
+    manager.send(task, "slow job")
+    wait_for(lambda: task.messages.filter(text="Working").exists())
+    manager.send(task, "Fix the bug")
+    manager.stop(task.pk)
+    settled(task)
+    assert task.queue == []
+    assert task.messages.last().text == (
+        "Not read, because you stopped the agent:\n\n```\nFix the bug\n```"
+    )
+
+
 class Refused(dict[int, asyncio.Future[Decision]]):
     """Whoever answers says no at once."""
 

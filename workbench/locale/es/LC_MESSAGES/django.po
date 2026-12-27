@@ -435,6 +435,10 @@ msgid "Node must be installed."
 msgstr "Se necesita Node instalado."
 
 #: workbench/services/sessions.py
+msgid "Not read, because you stopped the agent:"
+msgstr "No leído, porque has detenido al agente:"
+
+#: workbench/services/sessions.py
 msgid "Not run, because the agent stopped before your answer:"
 msgstr "No ejecutado, porque el agente se detuvo antes de tu respuesta:"
 
@@ -1124,6 +1128,10 @@ msgstr "Escribe el comentario."
 #: workbench/views.py
 msgid "Wrong username or password."
 msgstr "Nombre de usuario o contraseña incorrectos."
+
+#: workbench/services/sessions.py
+msgid "You answered:"
+msgstr "Has respondido:"
 
 #: workbench/services/git.py
 msgid "You are not on a branch: create one before pushing."

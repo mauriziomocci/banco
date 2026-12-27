@@ -119,8 +119,10 @@ class TaskSink:
             decision = await future
         finally:
             self._waiting.pop(approval.pk, None)
-        if not decision.allowed and "questions" not in payload:
-            # Written before the agent goes on, so that its answer comes after.
+        # Written before the agent goes on, so that its answer comes after.
+        if decision.answers:
+            await self._write(_note_answers, approval, decision.answers)
+        elif not decision.allowed and "questions" not in payload:
             await self._write(_note_denied, approval, decision.message)
         return decision
 
@@ -132,7 +134,13 @@ def _note_denied(approval: Approval, reason: str) -> None:
         parts = [_("Not run, because you denied it:"), _quoted(approval)]
     if reason.strip():
         parts.append(_("You told the agent: “{reason}”").format(reason=reason.strip()))
-    _note(approval, parts)
+    _note(approval.task_id, parts)
+
+
+def _note_answers(approval: Approval, answers: dict[str, str]) -> None:
+    """A decision of the user: without this only the engine would know it."""
+    pairs = [part for question, answer in answers.items() for part in (f"**{question}**", answer)]
+    _note(approval.task_id, [_("You answered:"), *pairs])
 
 
 def _quoted(approval: Approval) -> str:
@@ -140,13 +148,17 @@ def _quoted(approval: Approval) -> str:
     line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
     if command := approval.payload.get("command"):
         line = f"{approval.tool}: {command}"
-    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", line)), default=0))
-    return f"{fence}\n{line}\n{fence}"
+    return _fenced(line)
 
 
-def _note(approval: Approval, parts: list[str]) -> None:
+def _fenced(text: str) -> str:
+    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", text)), default=0))
+    return f"{fence}\n{text}\n{fence}"
+
+
+def _note(task_id: int, parts: list[str]) -> None:
     Message.objects.create(
-        task_id=approval.task_id,
+        task_id=task_id,
         role=Message.Role.SYSTEM,
         author="Banco",
         text="\n\n".join(parts),
@@ -159,7 +171,7 @@ def _expire(approvals: QuerySet[Approval]) -> None:
     for approval in waiting.select_related("task"):
         if not approval.payload.keys() & {"plan", "questions"}:
             why = _("Not run, because the agent stopped before your answer:")
-            _note(approval, [why, _quoted(approval)])
+            _note(approval.task_id, [why, _quoted(approval)])
     waiting.update(status=Approval.Status.EXPIRED)
 
 
@@ -349,6 +361,10 @@ class SessionManager:
         if status != Task.Status.WORKING:
             fields["active_prompt"] = ""
         if status == Task.Status.IDLE:
+            # Read again: the task may be gone by now, deleted while its agent worked.
+            if dropped := Task.objects.filter(pk=task_id).values_list("queue", flat=True).first():
+                why = _("Not read, because you stopped the agent:")
+                _note(task_id, [why, *map(_fenced, dropped)])
             fields["queue"] = []
         Task.objects.filter(pk=task_id).update(**fields)
         hub.task_changed(task_id)
