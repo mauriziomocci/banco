@@ -190,6 +190,9 @@ with sync_playwright() as pw:
     for width in (1440,1024,375):
         p.set_viewport_size({'width':width,'height':900}); p.wait_for_timeout(300); field=p.locator('#log-text'); check(f'{width}: the search field is wide enough for its words', field.evaluate("e => { const c = document.createElement('canvas').getContext('2d'), s = getComputedStyle(e); c.font = s.font; return c.measureText(e.placeholder).width <= e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }"), field.bounding_box())
     p.set_viewport_size({'width':1440,'height':900})
+    g('push','-q','origin','main:late'); g('fetch','-q'); reopen(); quiet()
+    # Two weights of letters.
+    rows.first.click(); css=lambda where,name: p.locator(where).first.evaluate('(e, name) => getComputedStyle(e)[name]',name); check('the title of a commit has the weight of the others', css('.about h3','fontWeight')=='600', css('.about h3','fontWeight')); g('push','-q','origin',':late')
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)
