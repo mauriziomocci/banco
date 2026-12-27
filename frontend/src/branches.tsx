@@ -28,26 +28,14 @@ export function arrows(event: KeyboardEvent<HTMLElement>) {
   rows[next]?.click();
 }
 
-/** The branches of the repository and what can be done with them: the dialog and the window of git show them in two ways.
- * Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
-function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate: (from: string) => void, merging = false) {
-  const { data, error, reload } = useResource<Repository>(task.in_place ? `tasks/${task.id}/git/` : null, never);
-  const [busy, setBusy] = useState("");
-  const [problem, setProblem] = useState("");
-  const [force, setForce] = useState("");
+type Go = (action: string, values?: object, label?: string, leave?: boolean) => Promise<boolean>;
+
+/** The ways to another branch, new or not, and the question before leaving commits that no branch has. */
+function useMove(task: Task, data: Repository | null, go: Go, refuse: (why: string) => void, onCreate: (from: string) => void) {
   const notify = useContext(Notice);
   const now = useRef(task);
   now.current = task;
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
-  const go = async (action: string, values: object = {}, label = t("One moment…"), leave = false) => {
-    setBusy(label); setProblem("");
-    const failure = action === "push" ? await onPush() : await onAct(action, values);
-    setBusy("");
-    if (failure) { setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return false; }
-    turned();
-    if (leave) onDone(); else await reload();
-    return true;
-  };
   /** To another branch. What was not committed comes along or git refuses: the first is told here, the second by the refusal. */
   const move = async (to: string, start: () => Promise<boolean>, follows = "") => {
     if (await start()) notify([follows && t("Created {0}, which follows {1}.", to, follows), now.current.gate.changed && t("Now on {0}. The uncommitted changes came along.", to)].filter(Boolean).join(" "));
@@ -61,12 +49,36 @@ function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate
     // A remote branch: its local copy is made now. Another branch with that name is not its copy.
     const copy = name.slice(name.indexOf("/") + 1), other = data?.local.find((item) => item.name === copy);
     if (!other) return asked(() => void move(copy, start, name));
-    setProblem(other.upstream ? t("There is already a branch {0}, which follows {1} and not {2}. Nothing has changed.", copy, other.upstream, name) : t("There is already a branch {0}, which does not follow {1}. Nothing has changed.", copy, name));
+    refuse(other.upstream ? t("There is already a branch {0}, which follows {1} and not {2}. Nothing has changed.", copy, other.upstream, name) : t("There is already a branch {0}, which does not follow {1}. Nothing has changed.", copy, name));
   };
   const create = (name: string, base: string) => {
     const start = () => void move(name, () => go("create", { name, base }, t("Creating the branch…"), true));
     if (base) asked(start); else start();
   };
+  const answer = (next: () => void) => { setLeaving(null); next(); };
+  const question = leaving && <Dialog title={t("Leave the commits made here?")} onClose={() => setLeaving(null)}>
+      <p>{only === 1 ? t("1 commit is on no branch, and disappears from the history if you leave now.") : t("{0} commits are on no branch, and disappear from the history if you leave now.", only)}</p>
+      <div className="row"><button className="primary" onClick={() => answer(() => onCreate(""))}>{t("New branch from here")}</button><button className="danger" onClick={() => answer(leaving)}>{t("Switch anyway")}</button></div></Dialog>;
+  return { switchTo, create, leaving: question };
+}
+
+/** The branches of the repository and what can be done with them: the dialog and the window of git show them in two ways.
+ * Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
+function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate: (from: string) => void, merging = false) {
+  const { data, error, reload } = useResource<Repository>(task.in_place ? `tasks/${task.id}/git/` : null, never);
+  const [busy, setBusy] = useState("");
+  const [problem, setProblem] = useState("");
+  const [force, setForce] = useState("");
+  const go = async (action: string, values: object = {}, label = t("One moment…"), leave = false) => {
+    setBusy(label); setProblem("");
+    const failure = action === "push" ? await onPush() : await onAct(action, values);
+    setBusy("");
+    if (failure) { setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return false; }
+    turned();
+    if (leave) onDone(); else await reload();
+    return true;
+  };
+  const { switchTo, create, leaving } = useMove(task, data, go, setProblem, onCreate);
   const actionsOf = ({ name }: Branch, kind: Kind): Action[] => {
     const create = { label: t("New branch from here"), run: () => onCreate(name) };
     if (kind === "local" && name === task.branch) return [create];
@@ -78,12 +90,8 @@ function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate
       ...kind === "local" ? [{ label: t("Delete"), run: () => void go("delete", { name }) }] : []];
   };
   const tracked = new Set(data?.local.map((item) => item.upstream));
-  const answer = (next: () => void) => { setLeaving(null); next(); };
-  const asks = leaving ? <Dialog title={t("Leave the commits made here?")} onClose={() => setLeaving(null)}>
-      <p>{only === 1 ? t("1 commit is on no branch, and disappears from the history if you leave now.") : t("{0} commits are on no branch, and disappear from the history if you leave now.", only)}</p>
-      <div className="row"><button className="primary" onClick={() => answer(() => onCreate(""))}>{t("New branch from here")}</button><button className="danger" onClick={() => answer(leaving)}>{t("Switch anyway")}</button></div></Dialog>
-    : force && <Confirm title={force.startsWith("stash@") ? t("Delete the stash?") : t("Delete {0}?", force)} text={force.startsWith("stash@") ? t("The changes set aside will be lost.") : t("Its commits are not in the current one and will be lost, unless they are also on another branch or on the remote.")} action={t("Delete")} onClose={() => setForce("")}
-    onYes={() => { const name = force; setForce(""); void go(name.startsWith("stash@") ? "drop" : "delete", { name, force: true }); }} />;
+  const asks = leaving ?? (force && <Confirm title={force.startsWith("stash@") ? t("Delete the stash?") : t("Delete {0}?", force)} text={force.startsWith("stash@") ? t("The changes set aside will be lost.") : t("Its commits are not in the current one and will be lost, unless they are also on another branch or on the remote.")} action={t("Delete")} onClose={() => setForce("")}
+    onYes={() => { const name = force; setForce(""); void go(name.startsWith("stash@") ? "drop" : "delete", { name, force: true }); }} />);
   return { data, local: data?.local ?? [], remote: data?.remote.filter((item) => !tracked.has(item.name)) ?? [], error: problem || error, busy, go, switchTo, create, reload, actionsOf, setForce, asks };
 }
 export type Found = ReturnType<typeof useBranches>;
