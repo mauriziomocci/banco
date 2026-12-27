@@ -73,10 +73,11 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
   const latest = useRef(0);
   const open = async (path: string, fallback = false) => {
     const turn = ++latest.current;
+    setFilter("");
     try {
       const next = await api<Listing>(`projects/folders/?path=${encodeURIComponent(path)}`);
       if (turn !== latest.current) return;
-      setListing(next); setLast(next.path); setFilter(""); setError("");
+      setListing(next); setLast(next.path); setError("");
     } catch (reason) {
       if (turn !== latest.current) return;
       if (fallback && path) await open(""); else setError((reason as Error).message);
@@ -93,15 +94,15 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
     <Dialog title={t("Add project")} onClose={onClose}>
       <div className="row"><p className="muted grow">{t("Open folders down to your git repository and press Add.")}</p>
         {window.banco && <button disabled={busy} onClick={() => void window.banco!.pickFolder().then((path) => { if (path) setAsked(path); })}>{t("Choose in Finder…")}</button>}</div>
-      {listing && <>
-        <nav className="path" aria-label={t("Path")}><button className="text" onClick={() => void open(listing.home)}>{t("Home")}</button><button className="text" aria-label={t("Disk")} onClick={() => void open("/")}>/</button>
-          {parts.map((part, index) => <button key={index} className="text" aria-current={index === parts.length - 1 || undefined} onClick={() => void open(`/${parts.slice(0, index + 1).join("/")}`)}>{part}</button>)}</nav>
-        <div className="row"><button disabled={!listing.parent} onClick={() => void open(listing.parent)}>{t("Up")}</button><input id="folder-filter" className="grow" autoFocus aria-label={t("Filter folders")} placeholder={t("Filter")} value={filter} onChange={(e) => setFilter(e.target.value)} />
-          {listing.repository && <button className="primary" disabled={busy} onClick={() => setAsked(listing.path)}>{t("Add this one")}</button>}</div>
-        <ul className="folders">{found.map((item) => (
-          <li key={item.path}><button className="name" onClick={() => void open(item.path)}><Icon name="files" /><span>{item.name}</span>{item.repository && <em>git</em>}</button>
-            {item.added ? <span className="muted">{t("Already added")}</span> : item.repository && <button className="primary" aria-label={t("Add {0}", item.name)} disabled={busy} onClick={() => setAsked(item.path)}>{t("Add")}</button>}</li>))}
-          {!found.length && <li className="empty">{t("No folders")}</li>}</ul></>}
+      {/* The rows are here before the list arrives: whoever is already writing the path keeps the cursor and the button where they are. */}
+      <nav className="path" aria-label={t("Path")}><button className="text" onClick={() => void open(listing?.home ?? "")}>{t("Home")}</button><button className="text" aria-label={t("Disk")} onClick={() => void open("/")}>/</button>
+        {parts.map((part, index) => <button key={index} className="text" aria-current={index === parts.length - 1 || undefined} onClick={() => void open(`/${parts.slice(0, index + 1).join("/")}`)}>{part}</button>)}</nav>
+      <div className="row"><button disabled={!listing?.parent} onClick={() => void open(listing!.parent)}>{t("Up")}</button><input id="folder-filter" className="grow" autoFocus aria-label={t("Filter folders")} placeholder={t("Filter")} value={filter} onChange={(e) => setFilter(e.target.value)} />
+        {listing?.repository && <button className="primary" disabled={busy} onClick={() => setAsked(listing.path)}>{t("Add this one")}</button>}</div>
+      <ul className="folders">{found.map((item) => (
+        <li key={item.path}><button className="name" onClick={() => void open(item.path)}><Icon name="files" /><span>{item.name}</span>{item.repository && <em>git</em>}</button>
+          {item.added ? <span className="muted">{t("Already added")}</span> : item.repository && <button className="primary" aria-label={t("Add {0}", item.name)} disabled={busy} onClick={() => setAsked(item.path)}>{t("Add")}</button>}</li>))}
+        {listing ? !found.length && <li className="empty">{t("No folders")}</li> : !error && <li className="empty" role="status">{t("Reading the folders…")}</li>}</ul>
       {error && <div className="row"><p className="warn grow" role="alert">{error}</p><button onClick={() => void open(listing?.path ?? last, true)}>{t("Retry")}</button></div>}
       <details><summary>{t("Type the path")}</summary>
         <form className="row" onSubmit={(e) => { e.preventDefault(); setAsked(typed); }}><input id="path" className="mono grow" required aria-label={t("Repository path")} placeholder={t("~/Projects/ticketing-api")} value={typed} onChange={(e) => setTyped(e.target.value)} /><button disabled={busy}>{t("Add")}</button></form></details>
