@@ -162,7 +162,10 @@ with sync_playwright() as pw:
     g('switch','-q','--detach'); reopen(); quiet(); check('on no branch, it is said', 'Non sei su un branch' in column.inner_text(), column.inner_text()[:200]); branch('feature/coupons').locator('.icon').click(); check('and nothing is merged or rebased there', menu.get_by_role('menuitem').all_inner_texts()[1:]==['Nuovo branch da qui','Elimina'], menu.get_by_role('menuitem').all_inner_texts()); p.keyboard.press('Escape'); p.screenshot(path=OUT/'gitactions-nowhere.png'); g('switch','-q','main'); reopen(); quiet(); check('on a branch it is not', 'Non sei su un branch' not in column.inner_text())
     # On a narrow page the words come after the buttons, and do not push the last one on a row by itself.
     p.set_viewport_size({'width':375,'height':800}); tools=under.locator('.window-tools'); tools.get_by_role('button',name='Fetch').click(); said=tools.locator('[role=status]'); within(lambda: 'Fetch finito' in said.inner_text()); check('375: the words are under all the buttons', said.bounding_box()['y']>=max(x.bounding_box()['y']+x.bounding_box()['height'] for x in tools.locator('button').all()), said.bounding_box()); p.set_viewport_size({'width':1440,'height':900})
-    # --- next
+    # What the column told is true until something else moves the branch: two answers to «where am I» would be one too many.
+    moved=lambda: 'Ora sei su feature/coupons' in column.inner_text()
+    branch('feature/coupons').locator('.name').dblclick(); within(moved); p.locator('.status .branch').click(); box.locator('.branches .name',has_text='main').first.dblclick(); expect(box).to_have_count(0); check('the column does not tell another branch than the dialog', within(lambda: 'Ora sei su main' in done()) and not moved(), (column.inner_text()[:120],done()))
+    quiet(); branch('feature/coupons').locator('.name').dblclick(); within(moved); quietly(); g('switch','-q','main'); p.evaluate("window.dispatchEvent(new Event('focus'))"); check('nor than the terminal', within(lambda: not moved(),12), column.inner_text()[:120]); reopen(); quiet()
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)

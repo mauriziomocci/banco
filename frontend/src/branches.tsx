@@ -49,6 +49,13 @@ function useFocusBack(busy: string) {
   }, [busy]);
   return () => { from.current ??= document.activeElement as HTMLElement; };
 }
+
+/** How the last command ended. It is told as long as git stays where the command left it: another window or the terminal may move it. */
+function useEnded(task: Task) {
+  const [last, setLast] = useState({ words: "", at: "" });
+  const now = useTurn(), place = ({ branch, base_commit }: Task, turn: number) => `${turn} ${base_commit} ${branch}`;
+  return { ended: last.at === place(task, now) ? last.words : "", setEnded: (words: string, found = task) => setLast({ words, at: place(found, turn) }) };
+}
 type Go = (action: string, values: object, told: Told) => Promise<boolean>;
 
 type Fresh = { found: Task; data: Repository };
@@ -120,7 +127,7 @@ function useQuestions(task: Task, go: Go) {
 function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The window of git stays, and tells how it ended in its own line. */ onDone: (() => void) | null, onCreate: (from: string) => void, merging = false) {
   const { data, error, reload } = useResource<Repository>(task.in_place ? `tasks/${task.id}/git/` : null, never);
   const [busy, setBusy] = useState("");
-  const [ended, setEnded] = useState("");
+  const { ended, setEnded } = useEnded(task);
   const [problem, setProblem] = useState("");
   const notify = useContext(Notice);
   const hold = useFocusBack(busy);
@@ -133,7 +140,7 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
     turned();
     const words = halted(found) ? "" : done(found!);
     if (leave && onDone) { onDone(); notify(words); return true; }
-    setEnded(words);
+    setEnded(words, found);
     await reload();
     return true;
   };
