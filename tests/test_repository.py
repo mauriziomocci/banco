@@ -736,24 +736,25 @@ def test_a_commit_is_found_by_its_hash(api, repo, folder) -> None:
 
 
 def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, call) -> None:
-    """The new files are in a commit of their own, the third parent, which may not be there."""
+    """Git keeps the new files in a commit of their own, the third parent: one that cannot be
+    read is an error, never a stash without new files."""
     add(repo, "old.txt", "one\n", "feat: one")
     (repo / "old.txt").write_text("two\n")
     (repo / "new.txt").write_text("new\n")
     call("stash", name="half done")
+    third = sh(repo, "rev-parse", "stash@{0}^3^{tree}")
     log = f"/api/tasks/{folder.pk}/log/"
-    first = api.get(log, {"ref": "stash@{0}"}).json()[0]
-    (added,) = api.get(log, {"ref": f"{first['sha']}^3"}).json()
-    paths = [
-        [file["path"] for file in api.get(f"{log}{row['sha']}/").json()["files"]]
-        for row in (first, added)
-    ]
-    assert paths == [["old.txt"], ["new.txt"]]
+
+    def look():
+        return api.get(f"{log}{api.get(log, {'ref': 'stash@{0}'}).json()[0]['sha']}/")
+
+    assert [file["path"] for file in look().json()["files"]] == ["old.txt", "new.txt"]
     assert not (repo / "new.txt").exists()
+    (repo / ".git/objects" / third[:2] / third[2:]).unlink()
+    assert (look().status_code, list(look().json())) == (409, ["detail"])
     (repo / "old.txt").write_text("three\n")
     run(repo, "git", "stash", "push", "-q")
-    alone = api.get(log, {"ref": "stash@{0}"}).json()[0]["sha"]
-    assert api.get(log, {"ref": f"{alone}^3"}).status_code == 409
+    assert [file["path"] for file in look().json()["files"]] == ["old.txt"]
 
 
 def commit_called(repo, pattern: str) -> str:
