@@ -1,6 +1,8 @@
 """Work in the project folder itself, with everyday git."""
 
+import re
 import subprocess
+from hashlib import sha1
 from itertools import count
 from pathlib import Path
 
@@ -689,13 +691,30 @@ def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, ca
     assert not (repo / "new.txt").exists()
 
 
+def commit_called(repo, pattern: str) -> str:
+    """A commit on top of the others whose hash starts like this: only its second changes."""
+    tree, parent = sh(repo, "rev-parse", "HEAD^{tree}"), sh(repo, "rev-parse", "HEAD")
+    for second in count(1_700_000_000):
+        who = f"Dev One <dev@example.com> {second} +0000"
+        text = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n\ntest: made\n"
+        if re.match(pattern, sha1(f"commit {len(text)}\0{text}".encode()).hexdigest()):
+            break
+    write = ["git", "hash-object", "-t", "commit", "-w", "--stdin"]
+    made = subprocess.check_output(write, cwd=repo, input=text, text=True).strip()
+    run(repo, "git", "reset", "-q", "--hard", made)
+    return made
+
+
+def test_a_hash_may_have_no_digit(api, repo, folder) -> None:
+    made = commit_called(repo, "[a-f]{7}")
+    rows = api.get(f"/api/tasks/{folder.pk}/log/", {"text": made[:7]}).json()
+    assert [row["sha"] for row in rows] == [made]
+
+
 def test_a_short_number_is_searched_in_the_messages(api, repo, folder) -> None:
     """A year or a ticket may be how a hash starts: it must not hide who has it in the message."""
-    for turn in count():
-        run(repo, "git", "commit", "-q", "--amend", "--allow-empty", "-m", f"test: {turn}")
-        made = sh(repo, "rev-parse", "HEAD")
-        if (number := made[:6]).isdecimal():
-            break
+    made = commit_called(repo, r"\d{6}")
+    number = made[:6]
     add(repo, "a.txt", "one", f"fix: ticket {number}")
     ticket = sh(repo, "rev-parse", "HEAD")
     find = lambda text: [  # noqa: E731

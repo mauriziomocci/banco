@@ -495,9 +495,9 @@ def log(
 def _by_hash(task: Task, text: str) -> str:
     """The commit whose hash starts like this, from the seven characters git writes.
 
-    A shorter one may be a year or a ticket. Without a digit it is a word: "defaced".
+    A shorter one may be a year or a ticket.
     """
-    if not re.fullmatch(r"(?=.*\d)[0-9a-f]{7,40}", text, re.IGNORECASE):
+    if not re.fullmatch(r"[0-9a-f]{7,40}", text, re.IGNORECASE):
         return ""
     name = f"{text}^{{commit}}"
     found = capture(["git", "rev-parse", "--verify", "-q", name], task.worktree).stdout.strip()
