@@ -466,3 +466,17 @@ def test_a_message_left_by_the_terminal_is_not_proposed(repo, folder, call) -> N
     diverge(repo)
     run(repo, "git", "cherry-pick", "-n", "-Xtheirs", "other")
     assert call("fetch")["commit_message"] == ""
+
+
+def test_a_stop_told_as_an_error_brings_the_message_too(repo, folder, call, detail) -> None:
+    """With rerere also adding its correction, git stops with nothing left in conflict."""
+    run(repo, "git", "config", "rerere.enabled", "true")
+    run(repo, "git", "config", "rerere.autoupdate", "true")
+    diverge(repo)
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("both\n")
+    call("continue")
+    run(repo, "git", "reset", "-q", "--hard", "HEAD~1")
+    call("merge", 409, name="other")
+    assert detail()["repository"]["operation"] == "merge"
+    assert detail()["commit_message"] == "Merge branch 'other'"
