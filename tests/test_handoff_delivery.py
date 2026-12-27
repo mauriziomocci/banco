@@ -435,6 +435,26 @@ def test_nothing_is_missing_after_a_turn_resumed(make_task, local, endpoint) -> 
     assert f"Answer {before}." in handed
 
 
+@pytest.mark.parametrize("claude", [True, False])
+def test_a_request_that_died_at_once_is_asked_once(
+    make_task, local, subscription, prompts, endpoint, claude
+) -> None:
+    """The server stopped before the engine gave a sign: the memory is empty, and the request that
+    the resumed turn repeats is not one of the past."""
+    received = prompts("Done.") if claude else []
+    task = make_task(provider=subscription if claude else local)
+    task.messages.create(role="user", text="First")
+    task.messages.create(role="assistant", text="First is done.")
+    task.messages.create(role="user", text="Second", checkpoint="abc")
+    Task.objects.filter(pk=task.pk).update(status="working", active_prompt="Second")
+    manager.recover()
+    settled(task)
+    sent = received or [item["content"] for item in endpoint.requests[-1]["messages"][1:]]
+    text = "\n".join(sent)
+    assert "First is done." in text
+    assert text.count("Second") == 1
+
+
 def test_what_the_model_keeps_of_a_queue_is_not_told_again(make_task, local, endpoint) -> None:
     """The room of the handoff is for what was cut, also when the requests waited in a queue."""
     local.context_tokens = 8_000

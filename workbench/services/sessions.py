@@ -396,7 +396,7 @@ class SessionManager:
                 return None
             prompt, *rest = task.queue
             # A resumed turn may be interrupted again: keep the original request, not the wrapper.
-            original = prompt.removeprefix(handoff.RESUMED)
+            original = handoff.request(prompt)
             task.status, task.active_prompt, task.queue = Task.Status.WORKING, original, rest
             _drop_foreign_memory(task)
             task.save(

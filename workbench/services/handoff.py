@@ -57,9 +57,14 @@ def pending(task: Task) -> Message | None:
     return next((note for note in notes.reverse() if read(note)), None)
 
 
+def request(prompt: str) -> str:
+    """What the user wrote: a turn resumed after a shutdown says it again inside other words."""
+    return prompt.removeprefix(RESUMED)
+
+
 def asked(texts: Iterable[str]) -> int:
-    """How many of these the user wrote: a turn resumed after a shutdown repeats its request."""
-    return sum(RESUMED not in text for text in texts)
+    """How many of these the user wrote, without those that a resumed turn says again."""
+    return sum(request(text) == text for text in texts)
 
 
 def leave(
@@ -91,7 +96,10 @@ def for_turn(task: Task, queue: list[str]) -> Message | None:
     if note is None and memory:
         return None
     sentence = note.text.split("\n", 1)[0] if note else _forgotten()
-    return leave(task, sentence, asked(queue), note, task.history)
+    # A resumed request that never reached the memory is still to be done, not one of the past.
+    known = {item["content"] for item in task.history if item["role"] == "user"}
+    resumed = request(queue[0]) != queue[0] and not known & {queue[0], request(queue[0])}
+    return leave(task, sentence, asked(queue) + resumed, note, task.history)
 
 
 def lost(task_id: int) -> str:

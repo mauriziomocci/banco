@@ -516,16 +516,23 @@ def test_markers_already_added_to_git_are_still_conflicts(
     assert sh(repo, "show", "HEAD:f.txt") == "both"
 
 
+@pytest.mark.parametrize("closed_by", ["banco", "terminal"])
+@pytest.mark.parametrize("staged", [False, True])
 @pytest.mark.parametrize("result", ["both\n", SIDES["main"]])
 def test_a_line_like_a_marker_is_text_after_the_merge(
-    api, repo, folder, call, detail, result
+    api, repo, folder, call, detail, result, staged, closed_by
 ) -> None:
     """Git remembers the conflicts it had after the commit too, until the branch changes."""
     two_sides(repo)
     call("merge", name="other")
     (repo / "f.txt").write_text(result)
-    call("continue")
+    if closed_by == "banco":
+        call("continue")
+    else:
+        run(repo, "git", "commit", "-qam", "test: merge")
     (repo / "f.txt").write_text(result + "<<<<<<< this is how git marks a conflict\n")
+    if staged:
+        run(repo, "git", "add", "f.txt")
     assert detail()["repository"]["conflicts"] == []
     commit(api, folder, detail, message="docs: explain the markers", paths=["f.txt"])
     assert sh(repo, "status", "--porcelain", "--", "f.txt") == ""
