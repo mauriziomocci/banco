@@ -9,6 +9,7 @@ from django.db import IntegrityError, transaction
 from rest_framework.test import APIClient
 
 from workbench.models import Evidence, Project, Task, WorkComment, WorkItem
+from workbench.services import backlog
 from workbench.services import board as cards
 from workbench.services.runtime import hub
 
@@ -341,3 +342,41 @@ def test_a_conversation_of_another_project_is_not_found(api, project, board, oth
     url = f"/api/projects/{other.pk}/backlog/{item.pk}/"
     assert api.patch(url, {"task": task.pk}, format="json").status_code == 404
     assert api.patch(url, {"task": None}, format="json").status_code == 200
+
+
+# --- the column of a line of `tasks.md` ------------------------------------------------------
+@pytest.mark.parametrize(
+    ("line", "decided", "facts", "column"),
+    [
+        ("- [ ] T001 a", None, {}, "backlog"),
+        ("- [x] T001 a", None, {}, "done"),
+        ("- [ ] T001 a", "todo", {}, "todo"),
+        ("- [ ] T001 a", "doing", {}, "doing"),
+        ("- [ ] T001 a", "done", {}, "todo"),
+        ("- [x] T001 a", "todo", {}, "review"),
+        ("- [x] T001 a", "doing", {}, "review"),
+        ("- [x] T001 a", "done", {}, "done"),
+        ("- [ ] T001 a", "todo", {"held": True}, "doing"),
+        ("- [x] T001 a", "done", {"held": True}, "doing"),
+        ("- [ ] T001 a", "todo", {"twice": True, "held": True}, "blocked"),
+        ("- [x] T001 a", "done", {"twice": True}, "blocked"),
+        ("- [ ] T001 a", None, {"twice": True}, "backlog"),
+    ],
+)
+def test_the_column_of_an_item(line, decided, facts, column) -> None:
+    [group] = backlog.read(line)
+    assert cards.column(group.items[0], decided, **facts) == column
+
+
+@pytest.mark.parametrize(
+    ("decided", "facts", "column"),
+    [
+        (None, {}, "backlog"),
+        ("todo", {}, "blocked"),
+        ("doing", {}, "blocked"),
+        ("todo", {"held": True}, "doing"),
+    ],
+)
+def test_the_column_of_an_item_that_waits(decided, facts, column) -> None:
+    [group] = backlog.read("- [ ] T001 a\n- [ ] T002 b, after T001")
+    assert cards.column(group.items[1], decided, **facts) == column

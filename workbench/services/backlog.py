@@ -122,15 +122,17 @@ def epics(project: Project) -> list[Epic]:
     """Each epic from the copies that changed it, and from the project folder if none has.
 
     An epic changed in two places has two rows: choosing one would hide the work of the other.
+    A copy that has an item in its hands has a row too, even before its agent writes anything.
     """
     root = Path(project.path)
     if not root.is_dir():
         raise WorkbenchError(_("The folder does not exist on the machine where Banco runs."))
     own = project.tasks.filter(in_place=True).select_related("lead").first()
     here = _texts(root)
-    copies = list(project.tasks.filter(in_place=False, archived=False).select_related("lead"))
+    copies = project.tasks.filter(in_place=False, archived=False)
+    copies = list(copies.select_related("lead", "doing"))
     with ThreadPoolExecutor(WORKERS) as pool:
-        ahead = list(pool.map(lambda task: _ahead(Path(task.worktree), root, here), copies))
+        ahead = list(pool.map(lambda task: _ahead(task, root, here), copies))
     covered = {name for changed, both in ahead for name in changed - both}
     found = [Epic(f"specs/{name}", root, own) for name in here if name not in covered]
     for task, (changed, _both) in zip(copies, ahead, strict=True):
@@ -158,16 +160,19 @@ def _texts(root: Path) -> Texts:
     }
 
 
-def _ahead(copy: Path, root: Path, here: Texts) -> tuple[set[str], set[str]]:
-    """The epics the copy changed since it left the folder, and the ones the folder changed too.
+def _ahead(task: Task, root: Path, here: Texts) -> tuple[set[str], set[str]]:
+    """The epics to show from this copy, and the ones to show from the folder as well.
 
     Git is asked only when the texts differ: most copies never touch the epics.
     """
+    copy = Path(task.worktree)
     there = _texts(copy)
     differ = {name for name, texts in there.items() if texts != here.get(name)}
     changed = differ and _changed(copy, root, differ)
     both = changed & here.keys() and _changed(root, copy, changed & here.keys())
-    return changed, both
+    held = {task.doing.epic.removeprefix("specs/")} if task.doing else set()
+    held = held & there.keys() - changed
+    return changed | held, both | (held & differ)
 
 
 def _changed(root: Path, other: Path, names: set[str]) -> set[str]:
@@ -181,6 +186,22 @@ def _changed(root: Path, other: Path, names: set[str]) -> set[str]:
         return names  # No history in common, or more than one: both rows are shown.
     paths = tracked.stdout + git(root, "ls-files", "--others", "-z", "--", *files)
     return names & {Path(path).parent.name for path in paths.split("\0") if path}
+
+
+def done_when_parted(epic: Epic, other: Path) -> set[str]:
+    """The items that were already done when this copy and another one parted.
+
+    What is done in one is then in the other too. Git cannot tell it after a squash or a rebase.
+    """
+    if not other.is_dir():
+        return set()
+    tip = capture(["git", "rev-parse", "--verify", "HEAD"], other).stdout.strip()
+    base = capture(["git", "merge-base", "HEAD", tip], epic.root)
+    if base.returncode:
+        return set()
+    file = f"{base.stdout.strip()}:{epic.path}/tasks.md"
+    text = capture(["git", "show", file], epic.root).stdout
+    return {item.text for group in read(text) for item in group.items if item.done}
 
 
 # --- writing one item ------------------------------------------------------------------------
