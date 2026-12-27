@@ -178,6 +178,7 @@ def test_an_item_by_hand_is_never_opened_by_a_turn(project, root, make, turn) ->
     Path(a.worktree, "tasks.md").write_text("- [ ] T001 [P]\n")  # An item without a text.
     turn(a)
     assert state(item) == "done"
+    assert not a.messages.filter(role="system").exists()
 
 
 def test_a_turn_in_a_folder_that_is_gone_ends_as_it_did_before(project, root, make) -> None:
