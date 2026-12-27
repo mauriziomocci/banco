@@ -3,12 +3,12 @@ import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from
 import { flushSync } from "react-dom";
 import { keys as shown } from "./keys";
 
-export type MenuItem = { label: string; keys?: string; run: () => void; off?: boolean; on?: boolean; note?: boolean } | "-";
+export type MenuItem = { label: string; keys?: string; run: () => void; off?: boolean; on?: boolean; /** A line to read, not to choose. */ note?: string; /** The note that tells what this choice does. */ told?: string } | "-";
 export type Menu = { title: string; items: MenuItem[] };
 
 function Items({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
   return items.map((item, row) => item === "-" ? <hr key={row} /> : (
-    <button key={row} role="menuitem" className={item.note ? "note" : undefined} disabled={item.off} onClick={() => { onDone(); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{shown(item.keys)}</kbd>}</button>));
+    <button key={row} role="menuitem" id={item.note} aria-describedby={item.told} className={item.note && "note"} disabled={item.off} onClick={() => { onDone(); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{shown(item.keys)}</kbd>}</button>));
 }
 
 const inside = (menu: Element) => [...menu.querySelectorAll<HTMLElement>("button:not(:disabled)")];

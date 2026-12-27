@@ -19,7 +19,7 @@ with sync_playwright() as pw:
     entry=lambda text: p.locator('.menu [role=menuitem]',has_text=text); saved=lambda: (lambda t: (t['provider'],t['model']))(call(f'tasks/{task}/'))
     box=lambda e: e.bounding_box(); check('the choices are on one row', abs(box(p.locator('#task-mode'))['y']-box(button)['y'])<6)
     p.wait_for_timeout(2500); check('nobody chose: no name that may be false', button.inner_text().strip()=='Modello predefinito', button.inner_text()); asked=[]; p.on('request',lambda r: asked.append(r.url) if r.url.endswith('/models/') else None); button.click(); entry('Sonnet').wait_for(); check('the menu has its models and the other connection', re.search(r'Sonnet \d',entry('Sonnet').inner_text()) is not None and entry('Claude Code locale').count()==1, p.locator('.menu[role=menu]').inner_text().replace('\n',' | '))
-    check('it says what a change loses', 'non ricorda' in p.locator('.menu[role=menu]').inner_text())
+    check('it says what a change takes along', 'riceve un riepilogo' in p.locator('.menu[role=menu]').inner_text())
     cut=p.locator('.menu[role=menu] button').evaluate_all('all => all.filter(e => e.scrollWidth > e.clientWidth).map(e => e.innerText)'); check('every line of the menu is read whole', not cut, cut)
     for theme in ('light','dark'): p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'model-{theme}.png')
     entry('Sonnet').click(); expect(button).to_contain_text('Sonnet'); check('a model in one click', saved()==(claude,'sonnet'), saved()); button.click(); check('the chosen one has a tick', '✓' in entry('Sonnet').inner_text())

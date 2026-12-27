@@ -29,7 +29,7 @@ with sync_playwright() as pw:
         edge=contrast('.composer .box','borderTopColor'); check(f'{theme}: a field has an edge that is seen', edge>=3, edge)
         # The keyboard shows where it is, on the page and on a button of its own colour.
         p.keyboard.press('Shift'); p.locator('.right .icon[title="Nascondi"]').focus(); ring=contrast('.right .icon[title="Nascondi"]:focus-visible','outlineColor'); check(f'{theme}: the ring of the keyboard is seen', ring>=3, ring)
-        p.click('.menubar >> text=File'); p.locator('.menubar .menu button',has_text='Chiudi la cartella').click(); red=p.locator('dialog .danger'); still=contrast('dialog .danger','color'); red.hover(); p.wait_for_timeout(200); over=contrast('dialog .danger','color')
+        p.click('.menubar >> text=File'); p.locator('.menubar .menu button',has_text='Elimina la conversazione').click(); red=p.locator('dialog .danger'); still=contrast('dialog .danger','color'); red.hover(); p.wait_for_timeout(200); over=contrast('dialog .danger','color')
         check(f'{theme}: the button that deletes is read', min(still,over)>=4.5, f'{still}, {over} under the mouse'); p.locator('dialog header button').click()
         # The choices of a turn come after its text, and leave the room to the conversation.
         field=message.bounding_box(); choices=p.locator('#task-mode').bounding_box(); check(f'{theme}: the choices are under the text', choices['y']>=field['y']+field['height']); room=p.locator('.composer .box').bounding_box()['height']; check(f'{theme}: the box to write in is roomy', room>=130, round(room))

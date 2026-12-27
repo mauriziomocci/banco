@@ -65,7 +65,7 @@ function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone:
           {Object.entries(KINDS).map(([kind, [label]]) => <option key={kind} value={kind}>{label}</option>)}
         </select>
       </Field>
-      {remote && <Field label={t("Address")} hint={data.kind === "openai" ? t("With the trailing /v1. LM Studio: http://localhost:1234/v1") : t("Without /v1. LM Studio: http://localhost:1234")}>
+      {remote && <Field label={t("Address")} hint={[data.kind === "openai" ? t("With the trailing /v1. LM Studio: http://localhost:1234/v1") : t("Without /v1. LM Studio: http://localhost:1234"), provider && t("The conversations go on at the new address.")].filter(Boolean).join(" ")}>
         <input id="provider-url" type="url" required value={data.base_url} onChange={(e) => { setWritten(true); set({ base_url: e.target.value }); }} /></Field>}
       {data.kind !== "subscription" && <Field label={t("API key")} hint={provider?.has_key ? t("Already saved. Type here only to replace it.") : remote ? t("Optional for local servers.") : undefined}>
         <input id="provider-key" type="password" autoComplete="off" value={data.api_key} onChange={(e) => set({ api_key: e.target.value })} /></Field>}

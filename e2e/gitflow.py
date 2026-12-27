@@ -51,7 +51,7 @@ with sync_playwright() as pw:
         p.locator('.shell-tabs .tab > .name').first.click(); p.wait_for_timeout(600); expect(p.locator('.xterm-rows')).not_to_contain_text('secondo-42'); p.locator('.shell-tabs .tab > .name').nth(1).click(); expect(p.locator('.xterm-rows')).to_contain_text('secondo-42')
         p.select_option('#run-config','Test'); p.keyboard.press('Shift+F10'); expect(p.locator('.shell-tabs .on')).to_contain_text('Test'); p.wait_for_timeout(2500); p.keyboard.press('Shift+F10'); p.wait_for_timeout(2500); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(3); shot('terminals'); p.click('[aria-label="Chiudi Terminale 1"]'); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(2); step('terminals')
         p.reload(); expect(br).to_contain_text('main'); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(2); step('survive a reload')
-        p.click('.gear summary'); p.click('text=Chiudi la cartella'); p.locator('dialog .danger').click(); expect(p.locator('.welcome')).to_contain_text('Apri la cartella'); assert (R/'shop/appunti.txt').exists(); step('closing keeps the files')
+        p.click('.gear summary'); p.click('text=Elimina la conversazione'); p.locator('dialog .danger').click(); expect(p.locator('.welcome')).to_contain_text('Apri la cartella'); assert (R/'shop/appunti.txt').exists(); step('closing keeps the files')
     except Exception as e: shot('ERR'); print('FAIL',str(e)[:900])
     print(errs)
 if broken: print('FAIL errors in the page',broken)

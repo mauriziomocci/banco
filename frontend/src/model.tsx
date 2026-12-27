@@ -24,7 +24,7 @@ export function ModelMenu({ task, providers, busy, onSave, onConnections }: {
   const nameOfUsual = find(usual)?.name ?? usual;
   const chosen = find(task.model || usual);
   const label = [chosen?.name || task.model || usual || t("Default model"), LEVELS[task.effort]].filter(Boolean).join(" · ");
-  const note = (text: string): MenuItem => ({ label: text, off: true, note: true, run: () => undefined });
+  const note = (text: string, id: string): MenuItem => ({ label: text, off: true, note: id, run: () => undefined });
   // A level goes along with the new model only when that one has it.
   const use = (model: string) => onSave({ model, ...task.effort && !find(model || usual)?.efforts.includes(task.effort) ? { effort: "" } : {} });
   const named = models?.filter((item) => item.id && item.id !== usual && (item.name !== nameOfUsual || item.id === task.model)) ?? [];
@@ -33,12 +33,12 @@ export function ModelMenu({ task, providers, busy, onSave, onConnections }: {
   const items: MenuItem[] = [
     { label: nameOfUsual ? t("{0} (default)", nameOfUsual) : t("Default model"), on: !task.model, run: () => use("") },
     ...named.map((item) => ({ label: item.name, on: item.id === task.model, run: () => use(item.id) })),
-    ...error ? [note(error)] : models ? [] : [note(t("Reading the models…"))],
+    ...error ? [note(error, "model-list")] : models ? [] : [note(t("Reading the models…"), "model-list")],
     { label: t("Other model…"), run: () => setTyped(task.model) },
-    ...levels.length ? ["-" as const, note(t("Effort: the higher it is, the longer the model thinks and the more it uses.")), { label: t("Default effort"), on: !task.effort, run: () => onSave({ effort: "" }) },
+    ...levels.length ? ["-" as const, note(t("Effort: the higher it is, the longer the model thinks and the more it uses."), "model-effort"), { label: t("Default effort"), on: !task.effort, run: () => onSave({ effort: "" }) },
       ...levels.map((level) => ({ label: LEVELS[level], on: level === task.effort, run: () => onSave({ effort: level }) }))] : [],
-    ...others.length ? ["-" as const, ...others.map((item) => ({ label: nameOf(item), off: busy, run: () => onSave({ provider: item.id, model: "" }) })),
-      note(busy ? t("The connection changes when the work is over.") : t("With another connection, the new model does not remember the conversation."))] : [],
+    ...others.length ? ["-" as const, note(busy ? t("The connection changes when the work is over.") : t("With another connection, the new model gets a handoff of this conversation."), "model-change"),
+      ...others.map((item) => ({ label: nameOf(item), off: busy, told: "model-change", run: () => onSave({ provider: item.id, model: "" }) }))] : [],
     "-", { label: t("Model connections…"), run: onConnections },
   ];
   return (

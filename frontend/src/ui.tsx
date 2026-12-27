@@ -100,10 +100,15 @@ export function Rich({ text }: { text: string }) {
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^\s*```/.test(line)) {
+    const fence = line.match(/^\s*(`{3,})([^`]*)$/);
+    if (fence) {
       const start = ++i;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) i++;
-      blocks.push(<pre key={start}>{lines.slice(start, i).join("\n")}</pre>);
+      const isEnd = (item: string) => /^`{3,}$/.test(item.trim()) && item.trim().length >= fence[1].length;
+      while (i < lines.length && !isEnd(lines[i])) i++;
+      const block = lines.slice(start, i).join("\n");
+      blocks.push(fence[2].trim() === "handoff"
+        ? <details key={start} className="handoff"><summary><span>{t("Handoff")}</span><Icon name="chevron" /></summary><pre tabIndex={0}>{block}</pre></details>
+        : <pre key={start}>{block}</pre>);
     } else if (/^\s*([-*]|\d+\.)\s/.test(line)) {
       const start = i;
       while (i + 1 < lines.length && /^\s*([-*]|\d+\.)\s/.test(lines[i + 1])) i++;
