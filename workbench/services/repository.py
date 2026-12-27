@@ -26,10 +26,19 @@ OPERATIONS = {
     "CHERRY_PICK_HEAD": "cherry-pick",
     "REVERT_HEAD": "revert",
 }
+DIRTY = lazy(
+    "You have uncommitted changes: commit them or put them aside with Stash, then try again"
+)
 HINTS = (
-    ("would be overwritten", lazy("You have uncommitted changes to files that would change")),
-    ("commit or stash", lazy("You have uncommitted changes")),
-    ("unstaged changes", lazy("You have uncommitted changes")),
+    (
+        "would be overwritten",
+        lazy(
+            "You have uncommitted changes to files that would change: commit them or put them "
+            "aside with Stash, then try again"
+        ),
+    ),
+    ("commit or stash", DIRTY),
+    ("unstaged changes", DIRTY),
     (
         "Not possible to fast-forward",
         lazy("The local and remote branches have both moved on"),

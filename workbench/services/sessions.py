@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 from typing import Any
@@ -63,6 +64,7 @@ class TaskSink:
     def __init__(self, task_id: int, waiting: dict[int, asyncio.Future[Decision]]) -> None:
         self.task_id = task_id
         self._waiting = waiting
+        self._granted: set[str] = set()
         self.was_compacted = False
 
     async def _write(self, operation: Any, *args: Any, **kwargs: Any) -> Any:
@@ -131,6 +133,8 @@ class TaskSink:
         await self._write(runs.update, status=status)
 
     async def ask(self, tool: str, payload: dict[str, Any]) -> Decision:
+        if _what(tool, payload) in self._granted:
+            return Decision(True)
         approval = await self._write(
             Approval.objects.create, task_id=self.task_id, tool=tool, payload=payload
         )
@@ -141,12 +145,36 @@ class TaskSink:
             decision = await future
         finally:
             self._waiting.pop(approval.pk, None)
+        if decision.allowed and decision.always:
+            self._granted.add(_what(tool, payload))
         # Written before the agent goes on, so that its answer comes after.
         if decision.answers:
             await self._write(_note_answers, approval, decision.answers)
         elif not decision.allowed and "questions" not in payload:
             await self._write(_note_denied, approval, decision.message)
         return decision
+
+
+WRITERS = {
+    "Write": "file_path",
+    "Edit": "file_path",
+    "MultiEdit": "file_path",
+    "NotebookEdit": "notebook_path",
+    "write_file": "path",
+    "edit_file": "path",
+}
+
+
+def _what(tool: str, payload: dict[str, Any]) -> str:
+    """What a yes for the whole turn covers: the changes to one file, or the same request again.
+
+    Kept here and not by the engines: Claude Code would write a wider rule in the settings of the
+    project, where it outlives the turn.
+    """
+    if field := WRITERS.get(tool):
+        return f"write {payload.get(field)}"
+    same = {key: value for key, value in payload.items() if key != "description"}
+    return f"{tool} {json.dumps(same, sort_keys=True)}"
 
 
 def _note_denied(approval: Approval, reason: str) -> None:

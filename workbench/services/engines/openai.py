@@ -136,8 +136,8 @@ class ToolError(Exception):
 class Toolbox:
     """Executes tool calls, confined to the worktree and subject to the user's approval."""
 
-    def __init__(self, job: Job, sink: Sink, always: set[str]) -> None:
-        self.job, self.sink, self.always = job, sink, always
+    def __init__(self, job: Job, sink: Sink) -> None:
+        self.job, self.sink = job, sink
         self.root = Path(job.worktree).resolve()
         self.roots = [self.root, *(Path(path).resolve() for path in job.companions)]
 
@@ -157,13 +157,11 @@ class Toolbox:
         mode = self.job.permission_mode
         if mode == "plan":
             raise ToolError("Plan mode: do not change anything, describe the plan instead.")
-        if (edits and mode == "acceptEdits") or name in self.always:
+        if edits and mode == "acceptEdits":
             return
         decision = await self.sink.ask(name, payload)
         if not decision.allowed:
             raise ToolError(decision.message or "The user did not allow this action.")
-        if decision.always:
-            self.always.add(name)
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
         handlers: dict[str, Callable[..., Awaitable[str]]] = {
@@ -344,7 +342,6 @@ def strip_reasoning(text: str) -> str:
 class OpenAIEngine(Engine):
     def __init__(self) -> None:
         self._agents: dict[str, asyncio.Task[str]] = {}
-        self._always: set[str] = set()
 
     async def run(self, job: Job, sink: Sink) -> str:
         if not job.base_url:
@@ -373,7 +370,7 @@ class OpenAIEngine(Engine):
         call_id: str = "",
     ) -> str:
         main = not agent
-        toolbox = Toolbox(job, sink, self._always)
+        toolbox = Toolbox(job, sink)
         tools = TOOLS + ([self._delegate_tool(job.team)] if main and job.team else [])
         cut = _Cut(sink, job.context_tokens) if main else None
         for _step in range(steps):

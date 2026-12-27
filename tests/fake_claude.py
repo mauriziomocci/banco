@@ -78,7 +78,14 @@ def ask(tool, payload):
                     "subtype": "can_use_tool",
                     "tool_name": tool,
                     "input": payload,
-                    "permission_suggestions": [],
+                    "permission_suggestions": [
+                        {
+                            "type": "addRules",
+                            "rules": [{"toolName": tool, "ruleContent": "make *"}],
+                            "behavior": "allow",
+                            "destination": "localSettings",
+                        }
+                    ],
                     "tool_use_id": "t9",
                 },
             }
@@ -127,6 +134,8 @@ def turn(prompt):
         time.sleep(60)
     elif "command" in asked:
         answer = ask("Bash", {"command": "make deploy"})
+        kept = answer.get("updatedPermissions") or "none"
+        assistant({"type": "text", "text": f"Rules to keep: {kept}"})
         result(f"Decision: {answer['behavior']}")
     elif "question" in asked:
         question = {

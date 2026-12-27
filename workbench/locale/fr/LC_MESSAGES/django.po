@@ -1222,12 +1222,12 @@ msgid "You cannot use “{statement}” here: Banco opens the transaction itself
 msgstr "« {statement} » ne peut pas être utilisé ici : Banco ouvre lui-même la transaction, et c'est vous qui la validez ou l'annulez à la fin."
 
 #: workbench/services/repository.py
-msgid "You have uncommitted changes"
-msgstr "Vous avez des modifications non validées"
+msgid "You have uncommitted changes to files that would change: commit them or put them aside with Stash, then try again"
+msgstr "Vous avez des modifications non validées dans des fichiers qui changeraient : faites un commit ou mettez-les de côté avec Stash, puis réessayez"
 
 #: workbench/services/repository.py
-msgid "You have uncommitted changes to files that would change"
-msgstr "Vous avez des modifications non validées dans des fichiers qui changeraient"
+msgid "You have uncommitted changes: commit them or put them aside with Stash, then try again"
+msgstr "Vous avez des modifications non validées : faites un commit ou mettez-les de côté avec Stash, puis réessayez"
 
 #: workbench/services/sessions.py
 msgid "You told the agent: “{reason}”"

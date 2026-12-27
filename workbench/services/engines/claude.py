@@ -200,7 +200,7 @@ class ClaudeEngine(Engine):
 
     def _options(self, job: Job, sink: Sink, resume: str, errors: deque[str]) -> ClaudeAgentOptions:
         async def can_use_tool(
-            tool: str, payload: dict[str, Any], context: ToolPermissionContext
+            tool: str, payload: dict[str, Any], _context: ToolPermissionContext
         ) -> PermissionResultAllow | PermissionResultDeny:
             own = tool.removeprefix(agent_tools.PREFIX)
             if own != tool and not agent_tools.needs_approval(own, payload):
@@ -219,8 +219,7 @@ class ClaudeEngine(Engine):
             updated = payload
             if decision.answers is not None:
                 updated = payload | {"answers": decision.answers}
-            permissions = context.suggestions if decision.always else None
-            return PermissionResultAllow(updated_input=updated, updated_permissions=permissions)
+            return PermissionResultAllow(updated_input=updated)
 
         own_agents = {
             agent.name: AgentDefinition(description=agent.description, prompt=agent.prompt)
