@@ -13,7 +13,13 @@ with sync_playwright() as pw:
     title=lambda: p.locator('.side > .window > header h2').first.inner_text(); words=lambda s: p.locator(s).first.inner_text() if p.locator(s).count() else ''
     p.goto('http://localhost:8799/'); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(SAMPLE)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
-    p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); p.fill('#provider-name','Claude Code locale'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1298'); p.fill('#provider-model','qwen3-coder-30b'); p.locator('form .primary').click(); p.locator('dialog header button').click()
+    p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); url=p.locator('#provider-url'); seen=[url.input_value()]
+    for kind in ('anthropic_compatible','openai'): p.select_option('#provider-kind',kind); seen.append(url.input_value())
+    check('the address proposed follows the type', seen==['http://localhost:1234/v1','http://localhost:1234','http://localhost:1234/v1'], seen)
+    url.fill('http://localhost:9999')
+    for kind in ('anthropic_compatible','subscription','openai'): p.select_option('#provider-kind',kind)
+    check('an address written by hand stays', url.input_value()=='http://localhost:9999', url.input_value())
+    p.fill('#provider-name','Claude Code locale'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1298'); p.fill('#provider-model','qwen3-coder-30b'); p.locator('form .primary').click(); p.locator('dialog li',has_text='Claude Code locale').get_by_role('button',name='Modifica').click(); p.select_option('#provider-kind','openai'); check('and so does a saved one', url.input_value()=='http://localhost:1298', url.input_value()); p.locator('dialog header button').click()
     p.locator('.bar .branch').wait_for(); p.locator('#message').wait_for()
     check('folder: the tree has the name of the project', title()=='ticketing-api', title())
     check('folder: the agent says where it works, before sending', words('.composer .place')=='Lavora nella cartella del progetto, su main', words('.composer .place'))
