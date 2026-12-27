@@ -682,6 +682,10 @@ msgstr "L'analyse a échoué :\n{error}"
 msgid "The archive is not a GTFS: stops.txt is missing."
 msgstr "L'archive n'est pas un GTFS : stops.txt est absent."
 
+#: workbench/services/gitlab.py
+msgid "The branch goes to another remote: open the merge request from the page of GitLab."
+msgstr "Le branch va vers un autre dépôt distant : ouvrez la merge request depuis la page de GitLab."
+
 #: workbench/services/repository.py
 msgid "The branch has commits that are not in the current one"
 msgstr "Le branch a des commits absents du branch actuel"

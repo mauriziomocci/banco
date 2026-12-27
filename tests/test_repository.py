@@ -149,7 +149,10 @@ def test_push_goes_where_git_would_send_it(
     run(repo, "git", "branch", "-q", "-u", "origin/main", "main")
     for command in commands:
         run(repo, "git", *command.split())
-    add(repo, "c.txt", "c", "feat: c")
+    (repo / "c.txt").write_text("c")
+    body = {"message": "feat: c", "tree": detail()["gate"]["tree"]}
+    api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert detail()["gate"]["can_undo"]
     assert api.post(f"/api/tasks/{folder.pk}/push/").status_code == 200
     for name in ("origin", "fork"):
         found = git.git(repo, "ls-remote", name, f"refs/heads/{branch}")
@@ -165,6 +168,27 @@ def test_push_goes_where_git_would_send_it(
     body = {"message": "x", "tree": detail()["gate"]["tree"], "amend": True}
     refused = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
     assert refused.status_code == 409 and "already on the remote" in refused.json()["detail"]
+
+
+def test_a_commit_pushed_to_an_address_is_public(api, repo, remote, folder, detail, tmp_path):
+    """Git keeps no record of a remote that has no name: Banco remembers its own push."""
+    run(tmp_path, "git", "init", "-q", "--bare", "fork.git")
+    run(repo, "git", "config", "remote.pushDefault", str(tmp_path / "fork.git"))
+    (repo / "c.txt").write_text("c")
+    body = {"message": "feat: c", "tree": detail()["gate"]["tree"]}
+    api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert api.post(f"/api/tasks/{folder.pk}/push/").status_code == 200
+    gate = detail()["gate"]
+    assert (gate["can_push"], gate["can_undo"]) == (False, False)
+    (repo / "c.txt").write_text("again")
+    body = {"message": "x", "tree": detail()["gate"]["tree"], "amend": True}
+    assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 409
+
+
+def test_without_a_remote_the_push_says_so(folder, repo) -> None:
+    run(repo, "git", "config", "remote.pushDefault", "fork")
+    with pytest.raises(WorkbenchError, match="no remote configured"):
+        git.push(folder)
 
 
 def test_a_public_commit_is_not_amended_from_a_new_branch(repo, remote, folder, detail) -> None:

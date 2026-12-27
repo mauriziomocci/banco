@@ -23,6 +23,10 @@ def connection(task: Task) -> tuple[Integration, str]:
         raise WorkbenchError(
             _("This repository is not hosted on {host}.").format(host=urlsplit(item.url).hostname)
         )
+    if git.goes_elsewhere(task):  # there the request would stay inside the fork
+        raise WorkbenchError(
+            _("The branch goes to another remote: open the merge request from the page of GitLab.")
+        )
     return item, quote(name, safe="")
 
 
