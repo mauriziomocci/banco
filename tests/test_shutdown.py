@@ -23,19 +23,21 @@ import os, signal, sys, threading, time
 import django
 django.setup()
 from workbench.services.runtime import runtime
+runtime.loop
 from workbench.services.shell import container_flags, stream
 said = threading.Event()
 def on_output(text):
     print(text, end="", flush=True)
     said.set()
-command = eval(sys.argv[1])
+commands = eval(sys.argv[1])
 async def work():
-    await stream(command, "/", dict(os.environ), on_output)
+    for command in commands:
+        await stream(command, "/", dict(os.environ), on_output)
     print("reacted", flush=True)
 runtime.submit(work())
 said.wait(10)
 time.sleep(0.5)
-if sys.argv[2:]:
+if "hangup" in sys.argv:
     import config.asgi
     signal.signal(signal.SIGTERM, lambda *_: sys.exit())
     os.kill(os.getpid(), signal.SIGHUP)
@@ -49,7 +51,7 @@ case "$1" in ps) sleep 0.4; echo c0ffee ;; run) echo started; exec sleep 300 ;; 
 
 
 def serve(tmp_path: Path, command: str, *how: str) -> str:
-    """Run a server that starts a command and ends. Returns what the command said."""
+    """Run a server that starts a command, or some, and ends. Returns what they said."""
     docker = tmp_path / "docker"
     docker.write_text(DOCKER)
     docker.chmod(0o755)
@@ -59,7 +61,7 @@ def serve(tmp_path: Path, command: str, *how: str) -> str:
         "PATH": f"{tmp_path}:{os.environ['PATH']}",
         "DOCKER_LOG": str(tmp_path / "docker.log"),
     }
-    line = [sys.executable, "-c", SERVER, command, *how]
+    line = [sys.executable, "-c", SERVER, command if command[0] == "(" else f"[{command}]", *how]
     return subprocess.run(line, env=env, capture_output=True, text=True, timeout=30).stdout
 
 
@@ -89,6 +91,11 @@ def test_what_a_command_left_behind_ends_with_banco(tmp_path, output) -> None:
     ended(int(serve(tmp_path, f"'sleep 300 {output} & echo $!'").split()[0]))
 
 
+def test_a_silent_one_is_remembered_when_others_start(tmp_path) -> None:
+    said = serve(tmp_path, "('sleep 300 >/dev/null 2>&1 & echo $!', 'echo later; sleep 300')")
+    ended(int(said.split()[0]))
+
+
 def test_nobody_reacts_to_the_end_of_its_program(tmp_path) -> None:
     """A session that saw its program die would be marked as failed, and not resumed."""
     assert "reacted" not in serve(tmp_path, "'echo $$; exec sleep 300'")
@@ -108,11 +115,26 @@ def test_a_number_taken_by_somebody_else_is_left_alone() -> None:
 
 def test_the_containers_end_with_banco(tmp_path) -> None:
     """Ending the client of Docker leaves the container alive, with its port."""
-    serve(tmp_path, "['docker', 'run', *container_flags(), 'image']")
+    serve(tmp_path, "['docker', 'run', *container_flags(), 'image']", "hangup")
     ran, looked, removed = (tmp_path / "docker.log").read_text().splitlines()
     label = ran.split()[2]
     assert label.startswith("banco.server=")
     assert (looked, removed) == (f"ps -aq --filter label={label}", "rm -f c0ffee")
+
+
+def test_a_command_beside_the_server_leaves_its_containers_alone(tmp_path) -> None:
+    """`./banco password`, given while Banco works, shares its home and nothing else."""
+    serve(tmp_path, "'echo done'")
+    assert not (tmp_path / "docker.log").exists()
+
+
+def test_only_a_run_gets_a_label_of_its_own() -> None:
+    label = container_flags()[1]
+    line = f"docker ps --filter label={label} && docker run --label {label} image"
+    words, own = shell._with_own_label(["/bin/sh", "-c", line])
+    assert words[2] == line.replace(" image", f" --label {own} image")
+    looking = ["docker", "ps", "--filter", f"label={label}"]
+    assert shell._with_own_label(looking) == (looking, "")
 
 
 @pytest.mark.parametrize("by_hand", [False, True], ids=["words", "text of an agent"])
