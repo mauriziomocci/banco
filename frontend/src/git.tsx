@@ -50,18 +50,12 @@ type HistoryProps = {
   onBranch: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string>; onManage: (from?: string) => void; onStash: () => void;
 };
 
-export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onManage, onStash }: HistoryProps) {
+/** The commits that answer a question, a hundred at a time. */
+function useLog(task: Task, { query, ref, path }: { query: string; ref: string; path: string }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const [text, setText] = useState("");
-  const [query, setQuery] = useState("");
-  const [ref, setRef] = useState(task.in_place ? "*" : "");
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [more, setMore] = useState(false);
-  const [sha, setSha] = useState("");
-  // Opened from a line of code: it is shown once, and may be older than the rows read so far.
-  const [opened, setOpened] = useState<LogRow | null>(null);
-  useEffect(() => { if (chosen) { setOpened(chosen); setSha(chosen.sha); onTaken(); } }, [chosen]);
   // The last question wins: whoever clicks two branches in a row reads the second one.
   const question = useRef(0);
   const load = async (skip = 0) => {
@@ -76,6 +70,18 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
     if (mine === question.current) setBusy(false);
   };
   useEffect(() => { void load(); }, [query, ref, path, task.base_commit, task.commit_sha, task.branch]);
+  return { rows, more, busy, problem, load };
+}
+
+export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onManage, onStash }: HistoryProps) {
+  const [text, setText] = useState("");
+  const [query, setQuery] = useState("");
+  const [ref, setRef] = useState(task.in_place ? "*" : "");
+  const { rows, more, busy, problem, load } = useLog(task, { query, ref, path });
+  const [sha, setSha] = useState("");
+  // Opened from a line of code: it is shown once, and may be older than the rows read so far.
+  const [opened, setOpened] = useState<LogRow | null>(null);
+  useEffect(() => { if (chosen) { setOpened(chosen); setSha(chosen.sha); onTaken(); } }, [chosen]);
   const row = useMemo(() => rows?.find((item) => item.sha === sha) ?? (opened?.sha === sha ? opened : undefined), [rows, sha, opened]);
   // The branches have a column where there is room for one, and a menu elsewhere.
   const columns = !useNarrow() && tall && task.in_place;
