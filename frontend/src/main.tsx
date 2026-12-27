@@ -166,7 +166,13 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const [origin, setOrigin] = useState<TaskItem | null>(null);
 
   useEffect(() => connect(setOnline), []);
-  useEffect(() => { if (notice.text && !notice.bad) { const timer = setTimeout(() => setNotice({ text: "", bad: false }), 4000); return () => clearTimeout(timer); } }, [notice]);
+  // Good news leaves by itself, but not while somebody is reading it or is about to close it.
+  const shown = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!notice.text || notice.bad) return;
+    const timer = setInterval(() => { if (!shown.current?.matches(":hover, :focus-within")) setNotice({ text: "", bad: false }); }, 10000);
+    return () => clearInterval(timer);
+  }, [notice]);
   useLive((event) => { if (event.type === "reconnected") setOnline(true); });
 
   const list = projects.data ?? [];
@@ -217,7 +223,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       <button onClick={toggle}>{dark ? t("Light mode") : t("Dark mode")}</button><button onClick={onLogout}>{t("Sign out")}</button>
       <span onClick={(e) => e.stopPropagation()}><LanguageField /></span></div></details>);
   const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), models: () => setDialog("providers"), theme: toggle, logout: onLogout };
-  const banner = notice.text ? <div className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label={t("Close notice")} onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
+  const banner = notice.text ? <div ref={shown} className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label={t("Close notice")} onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
 
   return (
     <Notice.Provider value={notify}>

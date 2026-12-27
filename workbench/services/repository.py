@@ -97,15 +97,38 @@ def sync(task: Task) -> None:
             setattr(task, field, value)
 
 
+def _git_folder(task: Task) -> Path:
+    return Path(task.worktree, core.git(task.worktree, "rev-parse", "--git-dir").strip())
+
+
 def operation(task: Task) -> str:
     """The merge, rebase, cherry-pick or revert left halfway, if any."""
-    folder = Path(task.worktree, core.git(task.worktree, "rev-parse", "--git-dir").strip())
+    folder = _git_folder(task)
     return next((name for file, name in OPERATIONS.items() if (folder / file).exists()), "")
 
 
+def prepared_message(task: Task) -> str:
+    """The message git has ready for the operation under way, without its notes."""
+    file = _git_folder(task) / "MERGE_MSG"
+    if not operation(task) or not file.is_file():
+        return ""
+    text = file.read_text(errors="replace")
+    return core.git(task.worktree, "stripspace", "--strip-comments", stdin=text).strip()
+
+
+def _propose_message(task: Task, before: str) -> None:
+    """Propose the message of git where there is none, and take it back once it is of no use."""
+    if task.commit_message not in ("", before):
+        return
+    if (message := prepared_message(task)) != task.commit_message:
+        task.commit_message = message
+        task.save(update_fields=["commit_message", "updated_at"])
+
+
 def conflicts(task: Task) -> list[str]:
-    raw = core.git(task.worktree, "diff", "--name-only", "--diff-filter=U", "-z")
-    return sorted(filter(None, raw.split("\0")))
+    """The files still to correct or to choose, added to git or not."""
+    left, waiting = _unresolved(task)
+    return sorted(left + waiting)
 
 
 def brought(task: Task) -> list[str]:
@@ -115,7 +138,8 @@ def brought(task: Task) -> list[str]:
     revert. Other changes in the folder are not part of it.
     """
     raw = core.git(task.worktree, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")
-    return sorted({*conflicts(task), *filter(None, raw.split("\0"))})
+    # A file still in conflict is listed too.
+    return sorted(filter(None, raw.split("\0")))
 
 
 def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) -> str:
@@ -223,7 +247,7 @@ def _interruptible(task: Task, *args: str) -> None:
     try:
         run(task, *args, timeout=300)
     except WorkbenchError:
-        if not conflicts(task):
+        if not _stages(task):
             raise
 
 
@@ -243,16 +267,9 @@ def _resume(task: Task) -> None:
 def refuse_markers(task: Task) -> None:
     """Committing a file with conflict markers inside is never what one wants.
 
-    Nor is dropping one of two versions without a word: where git cannot write
-    markers, it leaves one version in the folder and the user has to choose.
+    Nor is dropping one of two versions without a word.
     """
-    left, waiting = [], []
-    for path, stages in _stages(task).items():
-        file = Path(task.worktree, path)
-        if file.is_file() and re.search(rb"^(<{7}|>{7}) ", file.read_bytes(), re.MULTILINE):
-            left.append(path)
-        elif (file.exists() or file.is_symlink()) and _untouched(task, path, stages):
-            waiting.append(path)
+    left, waiting = _unresolved(task)
     if left:
         raise WorkbenchError(_("There are still conflicts to resolve in: ") + ", ".join(left))
     if waiting:
@@ -264,6 +281,21 @@ def refuse_markers(task: Task) -> None:
                 "is no longer needed, delete it."
             ).format(files=", ".join(waiting), names=names)
         )
+
+
+def _unresolved(task: Task) -> tuple[list[str], list[str]]:
+    """The files with conflict markers, and the ones where nobody has chosen yet.
+
+    Where git cannot write markers, it leaves one version in the folder and the user has to choose.
+    """
+    left, waiting = [], []
+    for path, stages in _stages(task).items():
+        file = Path(task.worktree, path)
+        if file.is_file() and re.search(rb"^(<{7}|>{7}) ", file.read_bytes(), re.MULTILINE):
+            left.append(path)
+        elif (file.exists() or file.is_symlink()) and _untouched(task, path, stages):
+            waiting.append(path)
+    return left, waiting
 
 
 def _stages(task: Task) -> dict[str, dict[str, str]]:
@@ -310,6 +342,14 @@ def rollback(task: Task, path: str) -> None:
 
 
 def act(task: Task, action: str, data: dict[str, Any]) -> None:
+    before = prepared_message(task)
+    try:
+        _perform(task, action, data)
+    finally:
+        _propose_message(task, before)
+
+
+def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
     name = str(data.get("name", "")).strip()
     match action:
         case "switch":

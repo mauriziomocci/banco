@@ -22,7 +22,7 @@ export function Unfinished({ task, onOpen, onAct, onAsk }: { task: Task; onOpen:
 }
 
 /** Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
-export function Branches({ task, onAct, onPush, onClose }: { task: Task; onAct: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string>; onClose: () => void }) {
+export function Branches({ task, merging, onAct, onPush, onClose }: { task: Task; merging: boolean; onAct: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string>; onClose: () => void }) {
   const { data, error, reload } = useResource<Repository>(`tasks/${task.id}/git/`, never);
   const [filter, setFilter] = useState("");
   const [picked, setPicked] = useState("");
@@ -49,24 +49,28 @@ export function Branches({ task, onAct, onPush, onClose }: { task: Task; onAct: 
     const current = kind === "local" && item.name === task.branch;
     const open = picked === `${kind}:${item.name}`;
     const leave = () => void go("switch", { name: item.name }, t("Switching branch…"), true);
+    const join = () => void go("merge", { name: item.name }, t("Merge…"), true);
+    // The reason the window was opened for comes first, and is the filled button and the double click.
+    const merge = !current && <button className={merging ? "primary" : ""} disabled={!!busy} onClick={join}>{t("Merge into {0}", task.branch)}</button>;
     return (
-      <li key={item.name} className={open ? "open" : ""}><button className="name" aria-expanded={open} onClick={() => setPicked(open ? "" : `${kind}:${item.name}`)} onDoubleClick={() => { if (!current) leave(); }}>
+      <li key={item.name} className={open ? "open" : ""}><button className="name" aria-expanded={open} onClick={() => setPicked(open ? "" : `${kind}:${item.name}`)} onDoubleClick={() => { if (!current) (merging ? join : leave)(); }}>
         <Icon name="branch" /><span>{item.name}</span>{current && <em>{t("current")}</em>}<small>{item.track.replace("ahead", t("ahead by")).replace("behind", t("behind by")).replace("gone", t("remote deleted"))}</small></button>
         {open && <div className="row">
-          {!current && <button className="primary" disabled={!!busy} onClick={leave}>{t("Switch to this one")}</button>}
+          {merging && merge}
+          {!current && <button className={merging ? "" : "primary"} disabled={!!busy} onClick={leave}>{t("Switch to this one")}</button>}
           <button disabled={!!busy} onClick={() => { setCreating(item.name); setName(""); }}>{t("New branch from here")}</button>
-          {!current && <><button disabled={!!busy} onClick={() => void go("merge", { name: item.name }, t("Merge…"), true)}>{t("Merge into {0}", task.branch)}</button>
-            <button disabled={!!busy} onClick={() => void go("rebase", { name: item.name }, t("Rebase…"), true)}>{t("Rebase {0} onto this", task.branch)}</button></>}
+          {!merging && merge}
+          {!current && <button disabled={!!busy} onClick={() => void go("rebase", { name: item.name }, t("Rebase…"), true)}>{t("Rebase {0} onto this", task.branch)}</button>}
           {!current && kind === "local" && <button disabled={!!busy} onClick={() => void go("delete", { name: item.name })}>{t("Delete")}</button>}</div>}</li>);
   };
   return (
-    <Dialog title={t("Branch: {0}", task.branch)} onClose={onClose}>
+    <Dialog title={merging ? t("Merge into {0}", task.branch) : t("Branch: {0}", task.branch)} onClose={onClose}>
       <div className="row">
         {state.remote && <><button disabled={!!busy} onClick={() => void go("fetch", {}, t("Fetch…"))}>{t("Fetch")}</button>
           {diverged ? <><button disabled={!!busy} onClick={() => void go("pull", { mode: "merge" }, t("Pull…"))}>{t("Pull with merge")}</button><button disabled={!!busy} onClick={() => void go("pull", { mode: "rebase" }, t("Pull…"))}>{t("Pull with rebase")}</button></>
             : <button disabled={!!busy || !state.upstream} onClick={() => void go("pull", {}, t("Pull…"))}>Pull{state.behind > 0 && ` (${state.behind})`}</button>}
           <button disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, t("Push…"))}>Push{state.ahead > 0 && ` (${state.ahead})`}</button></>}
-        <button className={state.remote ? "" : "primary"} disabled={!!busy} onClick={() => { setCreating(""); setName(""); }}>{t("New branch")}</button>
+        <button className={state.remote || merging ? "" : "primary"} disabled={!!busy} onClick={() => { setCreating(""); setName(""); }}>{t("New branch")}</button>
         {busy && <span className="pulse">{busy}</span>}
       </div>
       {creating !== null && <form className="row" onSubmit={(e) => { e.preventDefault(); void go("create", { name: name.trim(), base: creating }, t("Creating the branch…"), true); }}>
