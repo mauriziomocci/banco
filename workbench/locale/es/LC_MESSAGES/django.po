@@ -1297,6 +1297,34 @@ msgstr "«{text}» ya no está en la especificación."
 msgid "{items} have the same text: change one of them."
 msgstr "{items} tienen el mismo texto: cambia uno."
 
+#: workbench/services/board.py
+msgid "An item written by hand is not in a specification."
+msgstr "Un elemento escrito a mano no está en una especificación."
+
+#: workbench/services/board.py
+msgid "This text is in the specification: change it there."
+msgstr "Este texto está en la especificación: cámbialo allí."
+
+#: workbench/services/board.py
+msgid "An item goes to this column by itself, when its work does."
+msgstr "Un elemento pasa solo a esta columna, cuando su trabajo llega ahí."
+
+#: workbench/services/board.py
+msgid "{item} waits for {others}."
+msgstr "{item} espera a {others}."
+
+#: workbench/services/board.py
+msgid "This item still has its line."
+msgstr "Este elemento todavía tiene su línea."
+
+#: workbench/services/board.py
+msgid "Another item of the board has this text already."
+msgstr "Otro elemento del tablero ya tiene este texto."
+
+#: workbench/services/board.py
+msgid "This item is in progress, or is still to be reviewed: finish that first."
+msgstr "Este elemento está en curso, o aún queda por revisar: termina eso primero."
+
 #: workbench/views.py
 msgid "edits in the editor"
 msgstr "cambios en el editor"

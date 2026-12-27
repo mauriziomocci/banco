@@ -37,6 +37,10 @@ def add(project: Project, author: AbstractBaseUser, values: dict[str, Any]) -> W
 
 def change(item: WorkItem, values: dict[str, Any]) -> WorkItem:
     """Write these values and no other: an agent may be changing the state in the meantime."""
+    if item.epic:
+        values = _allowed(item, values)
+    elif "key" in values:
+        raise WorkbenchError(_("An item written by hand is not in a specification."))
     fields = {name: value for name, value in values.items() if name != "after"}
     for name, value in fields.items():
         setattr(item, name, value)
@@ -51,7 +55,13 @@ def change(item: WorkItem, values: dict[str, Any]) -> WorkItem:
 
 
 def _hand_over(item: WorkItem) -> None:
-    """In progress, an item is in the hands of its conversation. Otherwise of nobody."""
+    """In progress, an item is in the hands of its conversation. Otherwise of nobody.
+
+    An item of an epic is only taken away, in that copy: its agent takes it with a message.
+    """
+    if item.epic:
+        item.workers.filter(pk=item.task_id).update(doing=None)
+        return
     item.workers.update(doing=None)
     if item.state != WorkItem.State.DOING or not item.task_id:
         return
@@ -72,6 +82,8 @@ def _place(item: WorkItem, after: WorkItem | None) -> None:
 
 
 def delete(item: WorkItem) -> None:
+    if item.epic:
+        _check_accepted(item)
     item.delete()
     hub.publish(CHANGED)
 
@@ -141,7 +153,7 @@ def bring(
     """Put these items of an epic on the board, all or none. The ones already there stay."""
     epic = _copy(project, path, task)
     check_free(epic)
-    items = [item for group in backlog.content(epic) for item in group.items]
+    items = _items(epic)
     lines = {key: _find(items, key) for key in keys}
     with transaction.atomic():
         there = project.work_items.filter(epic=path, key__in=keys)
@@ -159,6 +171,64 @@ def bring(
             found[key] = card.pk
     hub.publish(CHANGED)
     return list(found.values())
+
+
+def _allowed(card: WorkItem, values: dict[str, Any]) -> dict[str, Any]:
+    """What the user may change of an item whose text, box and priority are in the file."""
+    if {"title", "description", "priority"} & values.keys():
+        raise WorkbenchError(_("This text is in the specification: change it there."))
+    if "key" in values:
+        values = values | {"number": _free_line(card, values["key"]).id}
+    if "state" in values:
+        epic = _copy(card.project, card.epic, values["task"])
+        check_free(epic)
+        _check_column(_find(_items(epic), card.key), values["state"])
+        values = values | {"task": epic.task}
+    return values
+
+
+def _check_column(item: Item, column: str) -> None:
+    state = WorkItem.State
+    if column not in {state.TODO, state.DOING, state.DONE}:
+        raise WorkbenchError(_("An item goes to this column by itself, when its work does."))
+    if item.done != (column == state.DONE):
+        message = _("The file has changed in the meantime: reopen it before saving.")
+        raise WorkbenchError(message)
+    if item.waits:
+        message = _("{item} waits for {others}.")
+        raise WorkbenchError(message.format(item=item.id, others=", ".join(item.waits)))
+
+
+def _free_line(card: WorkItem, key: str) -> Item:
+    """The line a detached card goes to: no other card has it, and it is only one."""
+    epics = [epic for epic in backlog.epics(card.project) if epic.path == card.epic]
+    copies = [_items(epic) for epic in epics]
+    if any(item.text == card.key for items in copies for item in items):
+        raise WorkbenchError(_("This item still has its line."))
+    if card.project.work_items.filter(epic=card.epic, key=key).exists():
+        raise WorkbenchError(_("Another item of the board has this text already."))
+    having = (items for items in copies if any(item.text == key for item in items))
+    return _find(next(having, []), key)
+
+
+def _check_accepted(card: WorkItem) -> None:
+    """Without its card, a line with its box ticked would be among the finished ones."""
+    epics = [epic for epic in backlog.epics(card.project) if epic.path == card.epic]
+    if not epics:
+        raise WorkbenchError(_("This specification is gone."))
+    state, tips = WorkItem.State, backlog.tips(card.project)
+    for epic in epics:
+        for it in placed(epic, backlog.content(epic), {card.key: card}, tips):
+            waiting = it.item.done and it.column != state.DONE
+            if waiting or it.column == state.DOING:
+                message = _(
+                    "This item is in progress, or is still to be reviewed: finish that first."
+                )
+                raise WorkbenchError(message)
+
+
+def _items(epic: Epic) -> list[Item]:
+    return [item for group in backlog.content(epic) for item in group.items]
 
 
 def _copy(project: Project, path: str, task: Task | None) -> Epic:

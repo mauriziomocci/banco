@@ -205,8 +205,17 @@ class WorkItemSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["epic", "key", "number"]
+        read_only_fields = ["epic", "number"]
         extra_kwargs = {"title": {"required": True, "allow_blank": False}}
+
+    def validate(self, values: dict[str, Any]) -> dict[str, Any]:
+        """An item of an epic has a column in each copy: the two are said together."""
+        said = {"state", "task"} & values.keys()
+        if self.instance and self.instance.epic and len(said) == 1:
+            [missing] = {"state", "task"} - said
+            error = self.fields[missing].error_messages["required"]
+            raise serializers.ValidationError({missing: [error]})
+        return values
 
 
 class EpicItemsSerializer(serializers.Serializer):

@@ -338,7 +338,9 @@ class BacklogViewSet(viewsets.GenericViewSet):
     def partial_update(self, request: Request, project: str, pk: str) -> Response:
         serializer = self.get_serializer(self.get_object(), data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        return Response(self._card(board.change(serializer.instance, serializer.validated_data)))
+        item = board.change(serializer.instance, serializer.validated_data)
+        [card] = self._lines(item.project, [item.pk]) if item.epic else [self._card(item)]
+        return Response(card)
 
     def destroy(self, request: Request, project: str, pk: str) -> Response:
         board.delete(self.get_object())
