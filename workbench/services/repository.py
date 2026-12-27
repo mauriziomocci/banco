@@ -302,6 +302,10 @@ def _unresolved(task: Task) -> tuple[list[str], list[str]]:
     """
     # A file added to git may still have its markers: an agent adds too early, an undo brings them.
     added = _stages(task, "--resolve-undo")
+    if added and not operation(task):
+        # Git keeps these records after the commit too. A stash is no operation: what it left
+        # halfway is still to commit.
+        added = {path: added[path] for path in brought(task) if path in added}
     left = [path for path, stages in added.items() if _has_markers(task, path, stages)]
     waiting = []
     for path, stages in _stages(task).items():

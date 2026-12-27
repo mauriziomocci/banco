@@ -24,9 +24,10 @@ console.log(JSON.stringify({expression}));"""
     return json.loads(done.stdout)
 
 
-def git(folder: Path, *args: str) -> None:
+def git(folder: Path, *args: str, stops: bool = False) -> None:
     identity = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
-    subprocess.run(["git", *identity, *args], cwd=folder, capture_output=True, check=False)
+    done = subprocess.run(["git", *identity, *args], cwd=folder, capture_output=True, check=False)
+    assert bool(done.returncode) == stops, done.stderr
 
 
 def merged(folder: Path, base: str, ours: str, theirs: str, *options: str) -> list[str]:
@@ -42,7 +43,7 @@ def merged(folder: Path, base: str, ours: str, theirs: str, *options: str) -> li
     git(folder, "switch", "main")
     file.write_text(ours)
     git(folder, "commit", "-am", "ours")
-    git(folder, *options, "merge", "other")
+    git(folder, *options, "merge", "other", stops=True)
     return file.read_text().split("\n")
 
 

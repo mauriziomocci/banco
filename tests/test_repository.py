@@ -516,6 +516,33 @@ def test_markers_already_added_to_git_are_still_conflicts(
     assert sh(repo, "show", "HEAD:f.txt") == "both"
 
 
+@pytest.mark.parametrize("result", ["both\n", SIDES["main"]])
+def test_a_line_like_a_marker_is_text_after_the_merge(
+    api, repo, folder, call, detail, result
+) -> None:
+    """Git remembers the conflicts it had after the commit too, until the branch changes."""
+    two_sides(repo)
+    call("merge", name="other")
+    (repo / "f.txt").write_text(result)
+    call("continue")
+    (repo / "f.txt").write_text(result + "<<<<<<< this is how git marks a conflict\n")
+    assert detail()["repository"]["conflicts"] == []
+    commit(api, folder, detail, message="docs: explain the markers", paths=["f.txt"])
+    assert sh(repo, "status", "--porcelain", "--", "f.txt") == ""
+
+
+def test_markers_added_to_git_after_a_stash_are_still_conflicts(repo, call, detail) -> None:
+    """Git calls no operation what a stash leaves halfway."""
+    add(repo, "f.txt", "1\n", "test: base")
+    (repo / "f.txt").write_text("mine\n")
+    call("stash", name="mine")
+    add(repo, "f.txt", "theirs\n", "test: theirs")
+    state = call("unstash", name="stash@{0}")["repository"]
+    assert (state["operation"], state["conflicts"]) == ("", ["f.txt"])
+    run(repo, "git", "add", "f.txt")
+    assert detail()["repository"]["conflicts"] == ["f.txt"]
+
+
 def test_markers_of_another_size_are_conflicts(repo, folder, call) -> None:
     add(repo, ".gitattributes", "f.txt conflict-marker-size=9\n", "test: longer markers")
     two_sides(repo)
@@ -532,13 +559,16 @@ def test_a_file_about_markers_can_be_resolved(repo, folder, call) -> None:
     assert call("continue")["repository"]["conflicts"] == []
 
 
-def test_a_conflict_is_in_the_local_history(api, repo, folder, call) -> None:
+@pytest.mark.parametrize("added", [False, True])
+def test_a_conflict_is_in_the_local_history(api, repo, folder, call, added) -> None:
     """Both versions can be read again once the file is resolved or the merge is given up."""
     two_sides(repo)
     call("merge", name="other")
     url = f"/api/tasks/{folder.pk}/history/"
     [stopped] = api.get(url, {"path": "f.txt"}).json()
     (repo / "f.txt").write_text("hours of work\n")
+    if added:
+        run(repo, "git", "add", "f.txt")
     call("abort")
     kept = api.get(url, {"path": "f.txt"}).json()
     assert kept[1:] == [stopped]
@@ -562,3 +592,13 @@ def test_the_draft_in_the_folder_tells_the_commits_of_the_branch(repo, folder) -
     repository.sync(folder)
     draft = gitlab.draft(folder)
     assert (draft["title"], draft["description"].split("\n")[0]) == ("feat: a", "CHANGE: Why a.")
+
+
+def test_the_draft_starts_from_the_remote_base(repo, remote, folder) -> None:
+    """The local copy of the base may be behind: what is already on the remote is not told again."""
+    run(repo, "git", "switch", "-qc", "feature/x")
+    add(repo, "a.txt", "a", "feat: already there")
+    run(repo, "git", "push", "-q", "origin", "HEAD:main")
+    add(repo, "b.txt", "b", "feat: mine")
+    repository.sync(folder)
+    assert gitlab.draft(folder)["title"] == "feat: mine"
