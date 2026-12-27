@@ -8,13 +8,26 @@ import { Dialog, useAction } from "./ui";
 type Version = { id: string; date: string; label: string };
 const when = (value: string) => new Date(value).toLocaleString(language, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
-export function LocalHistory({ taskId, path, locked, onRestored, onClose }: { taskId: number; path: string; locked: boolean; onRestored: () => Promise<void>; onClose: () => void }) {
+/** The version with every mark of git still there: the two sides of a conflict, to be read again next to what came out of it.
+ * A conflict resolved one block at a time leaves versions with fewer marks: the one with most is the start, the newest if there are two. */
+async function inConflict(url: string, versions: Version[]): Promise<string> {
+  let best = { id: versions[0].id, marks: 0 };
+  for (const { id } of versions) {
+    const files = await api<DiffFile[]>(`${url}&version=${id}`);
+    const marks = files.flatMap((file) => file.lines).filter((line) => line.kind === "del" && /^<{7,} /.test(line.text)).length;
+    if (!marks && best.marks) break;
+    if (marks > best.marks) best = { id, marks };
+  }
+  return best.id;
+}
+
+export function LocalHistory({ taskId, path, conflict = false, locked, onRestored, onClose }: { taskId: number; path: string; /** Opens on the two versions of a conflict. */ conflict?: boolean; locked: boolean; onRestored: () => Promise<void>; onClose: () => void }) {
   const { busy, run } = useAction();
   const url = `tasks/${taskId}/history/?path=${encodeURIComponent(path)}`;
   const { data, error } = useResource<Version[]>(url, () => false);
   const [picked, setPicked] = useState("");
   const [files, setFiles] = useState<DiffFile[] | null>(null);
-  useEffect(() => { if (!picked && data?.length) setPicked(data[0].id); }, [data]);
+  useEffect(() => { if (!picked && data?.length) void run(async () => setPicked(conflict ? await inConflict(url, data) : data[0].id)); }, [data]);
   useEffect(() => { setFiles(null); if (picked) void run(async () => setFiles(await api<DiffFile[]>(`${url}&version=${picked}`))); }, [picked]);
   const restore = () => run(async () => { await api(`tasks/${taskId}/history/`, "POST", { path, version: picked }); await onRestored(); onClose(); }, t("Version restored."));
   return (

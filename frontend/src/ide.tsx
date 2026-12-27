@@ -18,7 +18,8 @@ import { type ShellCommand, Terminals } from "./terminal";
 import { type Place, RefactorDialog, type Refactoring, SHORTCUTS, type Usages, UsageList, refactorTitle, refactorings } from "./refactor";
 import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
-import { Branches, type GitAction, History, Unfinished } from "./git";
+import { readConflicts } from "./conflicts";
+import { Branches, type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
 import { Confirm, Dialog, Field, Window, useAction, useStored } from "./ui";
@@ -345,6 +346,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const closeMenu = useCallback(() => setMenuAt(null), []);
   const [found, setFound] = useState<Usages | null>(null);
   const [older, setOlder] = useState("");
+  // Local history opens on the two sides of a conflict, when it is there to check how it was resolved.
+  const [reviewed, setReviewed] = useState(false);
   const here = (): Place | null => { const place = handles.current.get(open.active)?.place(); return place ? { path: open.active, ...place } : null; };
   const refactor = (action: Refactoring) => {
     const place = here();
@@ -431,6 +434,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {code && <button className="text" title={t("Who wrote each line")} aria-pressed={annotated === path} onClick={() => showAuthors(path)}>{t("Authors")}</button>}
       {code && <button className="text" aria-pressed={buffer.diff} onClick={() => open.toggleDiff(path)}>{t("Differences")}</button>}</div>;
   };
+  const repository = task.in_place ? task.repository : null;
+  const conflictIn = (path: string) => repository?.conflicts.includes(path) ? { operation: repository.operation, branch: task.branch } : null;
   const topOf = (path: string) => {
     const buffer = open.buffers.get(path);
     if (!buffer) return null;
@@ -438,6 +443,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
     return <>{crumbsOf(path, buffer)}
       {buffer.conflict && <div className="notice bad"><span className="grow">{t("The file changed on disk while you were editing it.")}</span><button onClick={() => run(() => open.resolve(path, false))}>{t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
+      {conflictIn(path) && !buffer.deleted && !readConflicts(buffer.text.split("\n")).length && !/^<{7,} /m.test(buffer.text) && <OneVersion doing={conflictIn(path)!} path={path} onAct={git} onDelete={() => fileAction("delete", path)} />}
       {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}</>;
   };
   const previewOf = (path: string) => {
@@ -486,7 +492,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       { label: t("Run checks"), off: working || task.gate.checks.state === "none", run: () => { setBottom("checks"); void run(() => api(`tasks/${task.id}/checks/run/`, "POST")); } }, { label: t("Edit configurations…"), run: () => setDialog("configs") }] },
     { title: t("Git"), items: [
       { label: t("Commit…"), keys: "⌘K", run: () => setLeft("commit") }, { label: t("Push…"), keys: "⇧⌘K", off: !task.in_place, run: () => setDialog("branches") }, { label: t("Update from remote"), off: !task.repository?.upstream || working, run: () => void git("pull", {}, t("Branch updated.")) }, "-",
-      { label: t("Branch…"), off: !task.in_place, run: () => setDialog("branches") }, { label: t("Merge…"), off: !task.in_place, run: () => setDialog("merge") }, { label: t("History"), keys: "⌘9", run: () => { setPast(""); setBottom("git"); } }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
+      { label: t("Branch…"), off: !task.in_place, run: () => setDialog("branches") }, { label: t("Merge…"), off: !task.in_place, run: () => setDialog("merge") }, { label: t("Next conflict"), off: !text || !conflictIn(open.active), run: edit("conflict") }, { label: t("History"), keys: "⌘9", run: () => { setPast(""); setBottom("git"); } }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
     { title: t("Tools"), items: [
       { label: t("manage.py commands…"), keys: "⌥⌘R", run: () => setDialog("manage") }, pane("http", t("HTTP client")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes"))] },
     { title: t("Help"), items: [{ label: t("Keyboard shortcuts"), run: () => setDialog("keys") }] },
@@ -507,7 +513,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
           {system?.ide && <button onClick={() => run(() => api(`tasks/${task.id}/open-ide/`, "POST"))}>{t("Open in external IDE")}</button>}<button onClick={() => setDialog("delete")}>{task.in_place ? t("Delete the conversation…") : t("Delete task")}</button></>)}
       </header></div>
       {notice}
-      {task.in_place && <Unfinished task={task} onOpen={(path) => go(path)} onAct={git} onAsk={askFor} />}
+      {task.in_place && <Unfinished key={task.id} task={task} asking={providers.length > 0} onOpen={(path) => go(path)} onReview={(path) => { setReviewed(true); setOlder(path); }} onAct={git} onAsk={askFor} />}
       <div className="work">
         <Strip left={left} bottom={bottom} onLeft={setLeft} onBottom={setBottom} badges={{ commit: changes.length, tasks: waiting, checks: task.gate.checks.failed }} />
         <div className="center">
@@ -521,7 +527,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             <main className="editors" ref={editors}>
               {open.tabs.length > 0 && <Halves open={open.files} nodeOf={nodeOf} tab={tabOf} top={topOf} after={previewOf} onPick={pick} onClose={(path) => open.close(path)} onMenu={(x, y, path) => setMenuAt({ x, y, items: tabMenu(path) })} />}
               {open.tabs.map((path) => { const b = open.buffers.get(path); return b && !b.error && previewKind(path) !== "media" ? createPortal(
-                <Editor taskId={task.id} path={path} version={task.gate.tree} loaded={b.loaded} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} working={path === open.active} visible={(path === open.active || path === open.files.other) && lookOf(path) !== "preview"} target={target?.path === path ? target : null}
+                <Editor taskId={task.id} path={path} conflict={conflictIn(path)} version={task.gate.tree} loaded={b.loaded} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} working={path === open.active} visible={(path === open.active || path === open.files.other) && lookOf(path) !== "preview"} target={target?.path === path ? target : null}
                   blame={annotated === path ? blame : null} breakpoints={task.breakpoints[path] ?? []} stoppedAt={current?.path === path ? current.line : null} comments={task.comments.filter((c) => c.path === path && c.state !== "resolved")}
                   renderComment={(comment) => <Note comment={comment} task={task} />} renderDraft={(line, text, close) => <Draft task={task} path={path} line={line} text={text} onClose={close} />}
                   onChange={(text) => open.change(path, text)} onBlur={() => void open.flush(path)} onToggle={(line) => togglePoint(path, line)} onCursor={(line, column) => { if (path === open.active) setCursor({ line, column }); }} onTest={(name, withDebug) => runTest(path, name, withDebug)} onAsk={() => ask(path)} onFormat={() => void run(async () => { await handles.current.get(path)?.reformat(); })} onRefactor={refactor} onUsages={usages} onMenu={(x, y) => setMenuAt({ x, y, items: codeMenu(path) })} onMargin={(x, y, line) => setMenuAt({ x, y, items: marginMenu(path, line) })} wrap={wrap}
@@ -552,7 +558,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       </footer>
       {refactoring && <RefactorDialog taskId={task.id} {...refactoring} files={files} onClose={() => setRefactoring(null)} onDone={async (text) => { setRefactoring(null); await run(onRefresh, text); }} />}
       {menuAt && <ContextMenu at={menuAt} items={menuAt.items} onClose={closeMenu} />}
-      {older && <LocalHistory taskId={task.id} path={older} locked={working} onClose={() => setOlder("")} onRestored={async () => { await onRefresh(); await listing.reload(); }} />}
+      {older && <LocalHistory taskId={task.id} path={older} conflict={reviewed} locked={working} onClose={() => { setOlder(""); setReviewed(false); }} onRestored={async () => { await onRefresh(); await listing.reload(); }} />}
       {dialog === "deleted" && <Deleted taskId={task.id} onClose={() => setDialog(null)} onPick={(path) => { setDialog(null); setOlder(path); }} />}
       {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches merging={dialog === "merge"} task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
       {dialog === "quick" && <QuickOpen files={files} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}

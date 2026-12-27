@@ -20,6 +20,8 @@ import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef, u
 import { createPortal } from "react-dom";
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
+import { type Operation, conflictBoxes, toConflict } from "./boxes";
+import { readConflicts } from "./conflicts";
 import { codeColours } from "./highlight";
 import { MAC } from "./keys";
 import { moment } from "./ui";
@@ -155,8 +157,9 @@ type Problem = Spot & { message: string; code: string | number; severity: "error
 const filesChanged = StateEffect.define<null>();
 
 /** Problems found by the project's own tools, on the text as it is now. */
-const problems = (taskId: number, path: string) => {
-  const inspect = (doc: Text) => api<Problem[]>(`tasks/${taskId}/inspect/`, "POST", { path, content: doc.toString() }).catch(() => []);
+const problems = (taskId: number, path: string, inConflict: () => boolean) => {
+  // The marks of git are no mistake of who writes: until they are there, every tool would complain of them.
+  const inspect = async (doc: Text) => inConflict() && readConflicts(doc.toString().split("\n")).length ? [] : api<Problem[]>(`tasks/${taskId}/inspect/`, "POST", { path, content: doc.toString() }).catch(() => []);
   const at = (doc: Text, line: number, column: number) => { const row = doc.line(Math.min(Math.max(line, 1), doc.lines)); return Math.min(row.from + column - 1, row.to); };
   // The text may be newer than the look that found the problem: look again, and fix the same problem where it is now.
   const fix = async (view: EditorView, item: Problem, seen: Text, from: number) => {
@@ -176,11 +179,11 @@ const problems = (taskId: number, path: string) => {
     delay: path.endsWith(".py") ? 600 : 2200, needsRefresh: (update) => update.transactions.some((item) => item.effects.some((effect) => effect.is(filesChanged))) });
 };
 
-const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic };
+const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic, conflict: (view: EditorView) => toConflict(view) };
 export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
 export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
 type Props = {
-  taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; /** The one that has the keyboard. */ working: boolean; version: string;
+  taskId: number; path: string; /** What git is doing, when this file is in conflict. */ conflict: Operation | null; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; /** The one that has the keyboard. */ working: boolean; version: string;
   target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null; wrap: boolean;
   renderComment: (comment: Comment) => ReactNode; renderDraft: (line: number, text: string, close: () => void) => ReactNode;
   onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
@@ -193,7 +196,7 @@ export function Editor(props: Props) {
   const view = useRef<EditorView>(null);
   const latest = useRef(props);
   latest.current = props;
-  const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment(), blame: new Compartment(), wrap: new Compartment() });
+  const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment(), blame: new Compartment(), wrap: new Compartment(), conflict: new Compartment() });
   const slots = useRef(new Map<string, HTMLElement>());
   const [draft, setDraft] = useState<{ line: number; text: string } | null>(null);
   const theme = (dark: boolean) => EditorView.theme({}, { dark });
@@ -240,7 +243,7 @@ export function Editor(props: Props) {
       state: EditorState.create({
         doc: props.loaded.text,
         extensions: [
-          parts.current.blame.of([]), parts.current.wrap.of([]), points, stopped, notes,
+          parts.current.blame.of([]), parts.current.wrap.of([]), parts.current.conflict.of([]), points, stopped, notes,
           gutter({
             class: "points", markers: (v) => v.state.field(points), initialSpacer: () => dot,
             domEventHandlers: press((line) => latest.current.onToggle(line)),
@@ -254,7 +257,7 @@ export function Editor(props: Props) {
               if (name) latest.current.onTest(name, event.altKey);
             }),
           }) : [],
-          /\.(pyi?|json|[mc]?jsx?|tsx?)$/.test(path) ? [problems(taskId, path), lintGutter()] : [],
+          /\.(pyi?|json|[mc]?jsx?|tsx?)$/.test(path) ? [problems(taskId, path, () => !!latest.current.conflict), lintGutter()] : [],
           foldGutter(), highlightActiveLineGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
           rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(), search({ top: true }), indentUnit.of(isPython || path.endsWith(".java") ? "    " : "  "),
           EditorState.allowMultipleSelections.of(true),
@@ -376,6 +379,12 @@ export function Editor(props: Props) {
     })) });
   }, [props.blame]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.wrap.reconfigure(props.wrap ? EditorView.lineWrapping : []) }); }, [props.wrap, props.path]);
+  const doing = props.conflict && JSON.stringify(props.conflict);
+  useEffect(() => {
+    const editor = view.current!;
+    editor.dispatch({ effects: parts.current.conflict.reconfigure(doing ? conflictBoxes(JSON.parse(doing)) : []) });
+    if (doing && latest.current.working) toConflict(editor, 0);
+  }, [doing, props.path]);
   const margin = (event: PageMouseEvent) => {
     if (!(event.target as Element).closest(".cm-gutters")) return;
     event.preventDefault();

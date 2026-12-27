@@ -1,24 +1,41 @@
 import { t } from "./i18n";
 import { useEffect, useMemo, useState } from "react";
 import { type DiffFile, type LogRow, type Repository, type Task, api, useResource } from "./api";
+import { type Operation, oursOf } from "./boxes";
 import { FileIcon, Icon } from "./icons";
-import { Confirm, Dialog, moment, useAction } from "./ui";
+import { Confirm, Dialog, moment, useAction, useStored } from "./ui";
 
 export type GitAction = (action: string, values?: object, done?: string) => Promise<boolean>;
 const never = () => false;
 const OPERATIONS: Record<string, string> = { merge: t("Merge"), rebase: t("Rebase"), "cherry-pick": t("Cherry-pick"), revert: t("Revert") };
 
-/** Shown while a merge or a rebase waits for the user. */
-export function Unfinished({ task, onOpen, onAct, onAsk }: { task: Task; onOpen: (path: string) => void; onAct: GitAction; onAsk: (text: string) => void }) {
+const agentText = (operation: string, files: string[]) => t("Resolve the conflicts of this {0} in {1}.\n\nFor each one, look at what the two branches wanted, in their history too, and keep both intents. Then run the tests.\n\nDo not run git add and do not close the operation: I will, after reading. At the end tell me, file by file, what you chose and why.", operation || "stash", files.join(", "));
+
+type UnfinishedProps = { task: Task; /** Without a model to ask, nothing is offered to ask. */ asking: boolean; onOpen: (path: string) => void; onReview: (path: string) => void; onAct: GitAction; onAsk: (text: string) => void };
+
+/** Shown while a merge or a rebase waits for the user. The files that are done stay in the list, to be read again before closing. */
+export function Unfinished({ task, asking, onOpen, onReview, onAct, onAsk }: UnfinishedProps) {
   const { operation, conflicts } = task.repository!;
-  if (!operation && !conflicts.length) return null;
+  const [met, setMet] = useStored<string[]>(`banco-conflicts-${task.id}`, []);
+  const [leaving, setLeaving] = useState(false);
+  const over = !operation && !conflicts.length;
+  useEffect(() => { setMet((old) => over ? [] : [...new Set([...old, ...conflicts])].sort()); }, [over, conflicts.join("\n")]);
+  if (over) return null;
+  const name = operation ? OPERATIONS[operation] : "", left = conflicts.length;
   return (
-    <div className="notice bad unfinished"><span className="grow">{operation ? t("{0} in progress", OPERATIONS[operation]) : t("Changes restored from the stash")}{conflicts.length ? t(", conflicts in: ") : t(". All resolved.")}
-      {conflicts.map((path) => <button key={path} className="link" onClick={() => onOpen(path)}>{path}</button>)}</span>
-      {conflicts.length > 0 && <button onClick={() => onAsk(t("Resolve the conflicts of this {0} in {1}. Keep the intent of both versions, remove the markers and run the tests. Explain the choices you made.", operation || "stash", conflicts.join(", ")))}>{t("Ask the agent")}</button>}
-      {operation && <><button onClick={() => void onAct("abort", {}, t("{0} aborted.", OPERATIONS[operation]))}>{t("Abort {0}", operation)}</button><button className="primary" onClick={() => void onAct("continue")}>{t("Continue")}</button></>}
+    <div className={`notice unfinished ${left ? "waits" : ""}`}><div className="grow"><b>{operation ? t("{0} in progress", name) : t("Changes restored from the stash")}</b><span>{left ? left === 1 ? t("1 file to resolve") : t("{0} files to resolve", left) : t("All resolved.")}</span>
+      <ul>{[...new Set([...met, ...conflicts])].map((path) => { const open = conflicts.includes(path); return <li key={path}><button className="link" title={open ? path : t("See the two versions and what came out of them")} onClick={() => open ? onOpen(path) : onReview(path)}>{path}</button><small className={open ? "warn" : "ok"}>{open ? t("to resolve") : t("resolved")}</small></li>; })}</ul></div>
+      {left > 0 && asking && <button onClick={() => onAsk(agentText(operation, conflicts))}>{t("Resolve with the agent")}</button>}
+      {operation && <><button onClick={() => setLeaving(true)}>{t("Abort {0}", operation)}…</button><button className="primary" disabled={left > 0} title={left ? t("First resolve the files in the list") : undefined} onClick={() => void onAct("continue")}>{t("Continue {0}", operation)}</button></>}
+      {leaving && <Confirm title={t("Abort {0}?", operation)} text={t("The branch goes back to how it was before. What you corrected so far stays in the local history of each file.")} action={t("Abort {0}", operation)} onClose={() => setLeaving(false)} onYes={() => { setLeaving(false); void onAct("abort", {}, t("{0} aborted.", name)); }} />}
     </div>
   );
+}
+
+/** Where git writes no marks it leaves one version in the folder: a file deleted on one side only, an image. */
+export function OneVersion({ doing, path, onAct, onDelete }: { doing: Operation; path: string; onAct: GitAction; onDelete: () => void }) {
+  return <div className="notice waits"><span className="grow">{t("git could not put the two versions of this file together: one side deleted it, or it is not text. Here is the one it left.")}</span>
+    <button onClick={() => void onAct("rollback", { paths: [path] }, t("Version chosen."))}>{t("Use the version of {0}", oursOf(doing))}</button><button onClick={onDelete}>{t("Delete the file")}</button></div>;
 }
 
 /** Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
