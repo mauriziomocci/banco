@@ -1,0 +1,144 @@
+import { useEffect, useState } from "react";
+import { type Repository, type Task, api, useResource } from "./api";
+import { t } from "./i18n";
+import { Icon } from "./icons";
+import { ContextMenu } from "./menubar";
+import { Confirm, Dialog, moment, useAction } from "./ui";
+
+const never = () => false;
+type Branch = Repository["local"][number];
+type Kind = "local" | "remote";
+type Work = { task: Task; onAct: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string> };
+type Action = { label: string; run: () => void; primary?: boolean };
+
+/** The branches of the repository and what can be done with them: the dialog and the window of git show them in two ways.
+ * Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
+function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate: (from: string) => void, merging = false) {
+  const { data, error, reload } = useResource<Repository>(`tasks/${task.id}/git/`, never);
+  const [busy, setBusy] = useState("");
+  const [problem, setProblem] = useState("");
+  const [force, setForce] = useState("");
+  const go = async (action: string, values: object = {}, label = t("One moment…"), leave = false) => {
+    setBusy(label); setProblem("");
+    const failure = action === "push" ? await onPush() : await onAct(action, values);
+    setBusy("");
+    if (failure) { setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return; }
+    if (leave) onDone(); else await reload();
+  };
+  const actionsOf = ({ name }: Branch, kind: Kind): Action[] => {
+    const create = { label: t("New branch from here"), run: () => onCreate(name) };
+    if (kind === "local" && name === task.branch) return [create];
+    // The reason the window was opened for comes first, and is the filled button and the double click.
+    const merge = { label: t("Merge into {0}", task.branch), primary: merging, run: () => void go("merge", { name }, t("Merge…"), true) };
+    const leave = { label: t("Switch to this one"), primary: !merging, run: () => void go("switch", { name }, t("Switching branch…"), true) };
+    return [...merging ? [merge, leave, create] : [leave, create, merge],
+      { label: t("Rebase {0} onto this", task.branch), run: () => void go("rebase", { name }, t("Rebase…"), true) },
+      ...kind === "local" ? [{ label: t("Delete"), run: () => void go("delete", { name }) }] : []];
+  };
+  const tracked = new Set(data?.local.map((item) => item.upstream));
+  const asks = force && <Confirm title={force.startsWith("stash@") ? t("Delete the stash?") : t("Delete {0}?", force)} text={force.startsWith("stash@") ? t("The changes set aside will be lost.") : t("Its commits are not in the current one and will be lost, unless they are also on another branch or on the remote.")} action={t("Delete")} onClose={() => setForce("")}
+    onYes={() => { const name = force; setForce(""); void go(name.startsWith("stash@") ? "drop" : "delete", { name, force: true }); }} />;
+  return { data, local: data?.local ?? [], remote: data?.remote.filter((item) => !tracked.has(item.name)) ?? [], error: problem || error, busy, go, reload, actionsOf, setForce, asks };
+}
+type Found = ReturnType<typeof useBranches>;
+
+/** What goes to the remote and what comes back. */
+function Sync({ task, branches: { go, busy } }: { task: Task; branches: Found }) {
+  const state = task.repository!;
+  if (!state.remote) return null;
+  const pull = (label: string, mode?: string) => <button disabled={!!busy || !state.upstream} onClick={() => void go("pull", mode ? { mode } : {}, t("Pull…"))}>{label}</button>;
+  return <><button disabled={!!busy} onClick={() => void go("fetch", {}, t("Fetch…"))}>{t("Fetch")}</button>
+    {state.ahead > 0 && state.behind > 0 ? <>{pull(t("Pull with merge"), "merge")}{pull(t("Pull with rebase"), "rebase")}</> : pull(`Pull${state.behind > 0 ? ` (${state.behind})` : ""}`)}
+    <button disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, t("Push…"))}>Push{state.ahead > 0 && ` (${state.ahead})`}</button></>;
+}
+
+/** How far a branch is from its remote, in words. */
+const trackOf = ({ track }: Branch) => track.replace("ahead", t("ahead by")).replace("behind", t("behind by")).replace("gone", t("remote deleted"));
+
+export function Branches({ merging, onClose, ...work }: Work & { merging: boolean; onClose: () => void }) {
+  const { task } = work;
+  const [filter, setFilter] = useState("");
+  const [picked, setPicked] = useState("");
+  const [creating, setCreating] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [note, setNote] = useState("");
+  const create = (from: string) => { setCreating(from); setName(""); };
+  const branches = useBranches(work, onClose, create, merging);
+  const { data, error, busy, go, actionsOf, setForce, asks } = branches;
+  const match = (item: Branch) => item.name.toLowerCase().includes(filter.trim().toLowerCase());
+  const local = branches.local.filter(match), remote = branches.remote.filter(match);
+  const row = (item: Branch, kind: Kind) => {
+    const key = `${kind}:${item.name}`, open = picked === key, actions = actionsOf(item, kind);
+    return (
+      <li key={item.name} className={open ? "open" : ""}><button className="name" aria-expanded={open} onClick={() => setPicked(open ? "" : key)} onDoubleClick={() => actions.find((action) => action.primary)?.run()}>
+        <Icon name="branch" /><span>{item.name}</span>{kind === "local" && item.name === task.branch && <em>{t("current")}</em>}<small>{trackOf(item)}</small></button>
+        {open && <div className="row">{actions.map((action) => <button key={action.label} className={action.primary ? "primary" : ""} disabled={!!busy} onClick={action.run}>{action.label}</button>)}</div>}</li>);
+  };
+  return (
+    <Dialog title={merging ? t("Merge into {0}", task.branch) : t("Branch: {0}", task.branch)} onClose={onClose}>
+      <div className="row"><Sync task={task} branches={branches} />
+        <button className={task.repository!.remote || merging ? "" : "primary"} disabled={!!busy} onClick={() => create("")}>{t("New branch")}</button>{busy && <span className="pulse">{busy}</span>}</div>
+      {creating !== null && <form className="row" onSubmit={(e) => { e.preventDefault(); void go("create", { name: name.trim(), base: creating }, t("Creating the branch…"), true); }}>
+        <input id="new-branch" className="mono grow" autoFocus required aria-label={t("Name of the new branch")} placeholder={t("feature/name")} value={name} onChange={(e) => setName(e.target.value)} /><button className="primary" disabled={!!busy}>{creating ? t("Create from {0}", creating) : t("Create")}</button></form>}
+      {error && <pre className="bad" role="alert">{error}</pre>}
+      <input id="branch-filter" aria-label={t("Filter branches")} placeholder={t("Filter branches")} value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <ul className="folders branches">{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
+      <details open={!!data?.stashes.length || /would be overwritten|commit or stash|unstaged/.test(error)}><summary>{t("Stash: changes put aside{0}", data?.stashes.length ? ` (${data.stashes.length})` : "")}</summary>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); void go("stash", { name: note.trim() }).then(() => setNote("")); }}><input id="stash-note" className="grow" aria-label={t("Description")} placeholder={t("Description")} value={note} onChange={(e) => setNote(e.target.value)} /><button disabled={!!busy || !task.gate.changed}>{t("Stash the changes")}</button></form>
+        <ul className="rows">{data?.stashes.map((item) => <li key={item.ref}><span className="grow">{item.text}<small className="muted"> {moment(item.date)}</small></span><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref })}>{t("Pop")}</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>{t("Delete")}</button></li>)}</ul></details>
+      {asks}
+    </Dialog>
+  );
+}
+
+/** The branches next to the history: a click shows the commits of one, the three dots say what can be done with it. */
+export function BranchColumn({ picked, onPick, onManage, ...work }: Work & { picked: string; onPick: (ref: string) => void; onManage: () => void }) {
+  const { task } = work;
+  const branches = useBranches(work, () => void branches.reload(), onManage);
+  const { local, remote, error, busy, actionsOf, asks, reload } = branches;
+  const [menu, setMenu] = useState<{ x: number; y: number; items: Action[] } | null>(null);
+  useEffect(() => { void reload(); }, [task.branch, task.base_commit]);
+  const row = (item: Branch, kind: Kind) => {
+    const current = kind === "local" && item.name === task.branch, open = (x: number, y: number) => setMenu({ x, y, items: actionsOf(item, kind) });
+    return (
+      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); open(event.clientX, event.clientY); }}><button className="name" title={item.name} aria-current={picked === item.name || undefined} onClick={() => onPick(item.name)}>
+        <Icon name="branch" /><span>{current ? <b>{item.name}</b> : item.name}</span>{current && <em>{t("current")}</em>}<small>{trackOf(item)}</small></button>
+        <button className="icon" aria-haspopup="menu" title={t("Actions on {0}", item.name)} aria-label={t("Actions on {0}", item.name)} disabled={!!busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); open(left, bottom); }}><Icon name="dots" /></button></li>);
+  };
+  return (
+    <div className="branch-column"><div className="row"><Sync task={task} branches={branches} /></div>
+      {busy && <p className="pulse">{busy}</p>}{error && <pre className="bad" role="alert">{error}</pre>}
+      <ul className="folders" aria-label={t("Branches")}><li><button className="name" aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}</ul>
+      <button onClick={onManage}>{t("New branch and stash…")}</button>
+      {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}{asks}</div>
+  );
+}
+
+type Proposal = { title: string; description: string; target: string };
+
+/** The merge request of the branch: title and description come from its commits, and are read before they leave. */
+export function MergeRequest({ task, onClose }: { task: Task; onClose: () => void }) {
+  const url = `tasks/${task.id}/merge-request/`;
+  const { busy, run } = useAction();
+  const { data, error } = useResource<Proposal>(url, never);
+  const [written, setWritten] = useState<Partial<Proposal>>({});
+  const [problem, setProblem] = useState("");
+  const request = data && { ...data, ...written };
+  const send = async () => {
+    setProblem("");
+    try { await api(url, "POST", request!); } catch (reason) { setProblem((reason as Error).message); return; }
+    onClose();
+  };
+  return (
+    <Dialog title={t("Merge request of {0}", task.branch)} onClose={onClose}>
+      {(error || problem) && <pre className="bad" role="alert">{problem || error}</pre>}
+      {!request && !error && <p className="pulse">{t("One moment…")}</p>}
+      {request && <form onSubmit={(event) => { event.preventDefault(); void run(send); }}>
+        <label htmlFor="request-title">{t("Title")}</label><input id="request-title" required value={request.title} onChange={(event) => setWritten({ ...written, title: event.target.value })} />
+        <label htmlFor="request-target">{t("Branch it goes into")}</label><input id="request-target" className="mono" required value={request.target} onChange={(event) => setWritten({ ...written, target: event.target.value })} />
+        <label htmlFor="request-text">{t("Description")}</label><textarea id="request-text" rows={10} value={request.description} onChange={(event) => setWritten({ ...written, description: event.target.value })} />
+        <p className="muted">{t("Whoever sees the project on GitLab will see it. When it is merged, GitLab deletes the remote branch.")}</p>
+        <div className="row"><button className="primary" disabled={busy}>{t("Open on GitLab")}</button></div></form>}
+    </Dialog>
+  );
+}

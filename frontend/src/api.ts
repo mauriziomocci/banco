@@ -52,7 +52,7 @@ export type Task = {
   pushed_sha: string; breakpoints: Record<string, number[]>; messages: Message[];
   agents: AgentRun[]; approvals: Approval[]; comments: Comment[]; checks: Check[]; gate: Gate;
   plan: string; plan_state: "" | "writing" | "draft" | "approved";
-  queued: number; reviewing: boolean; request_url: string;
+  queued: number; reviewing: boolean; request_url: string; /** Whether the merge request can be opened from here. */ gitlab: boolean;
 };
 export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx"; old: number | null; new: number | null; text: string };
 export type DiffFile = {

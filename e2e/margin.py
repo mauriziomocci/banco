@@ -26,6 +26,7 @@ with sync_playwright() as pw:
     p.screenshot(path=OUT/'margin-blame-dark.png')
     number(3).click(button='right'); p.click(f'text=Apri il commit {sha[:7]}'); expect(p.locator('.log-detail')).to_contain_text(sha[:10]); check('the commit of the line opens', True)
     p.click('[aria-label^="Git ("]'); expect(p.locator('.log-detail')).to_have_count(0); p.click('[aria-label^="Git ("]'); p.locator('.log-rows button').first.wait_for(); check('the Git window opens again without the old commit', 'Scegli un commit' in p.locator('.log-detail').inner_text())
+    p.click('[aria-label^="Git ("]'); expect(p.locator('.under')).to_have_count(0)
     number(4).click(button='right'); p.click('text=Metti il breakpoint'); expect(p.locator('.dot:visible')).to_have_count(1)
     number(4).click(button='right'); p.click('text=Togli il breakpoint'); expect(p.locator('.dot:visible')).to_have_count(0); check('the breakpoint goes on and off', True)
     wide=lambda: p.locator('.cm-lineWrapping').count()>0
