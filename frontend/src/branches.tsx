@@ -62,7 +62,7 @@ function Refusal({ text }: { text: string }) {
 }
 
 /** `from` is the branch a new one was asked on, in the window of git. */
-export function Branches({ merging, from, onClose, ...work }: Work & { merging: boolean; from: string | null; onClose: () => void }) {
+export function Branches({ about, from, onClose, ...work }: Work & { about: "branches" | "merge" | "stash"; from: string | null; onClose: () => void }) {
   const { task } = work;
   const [filter, setFilter] = useState("");
   const [picked, setPicked] = useState("");
@@ -70,6 +70,7 @@ export function Branches({ merging, from, onClose, ...work }: Work & { merging: 
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   const create = (from: string) => { setCreating(from); setName(""); };
+  const merging = about === "merge";
   const branches = useBranches(work, onClose, create, merging);
   const { data, error, busy, go, actionsOf, setForce, asks } = branches;
   const match = (item: Branch) => item.name.toLowerCase().includes(filter.trim().toLowerCase());
@@ -90,7 +91,7 @@ export function Branches({ merging, from, onClose, ...work }: Work & { merging: 
       {error && <Refusal text={error} />}
       <input id="branch-filter" aria-label={t("Filter branches")} placeholder={t("Filter branches")} value={filter} onChange={(e) => setFilter(e.target.value)} />
       <ul className="folders branches">{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
-      <details open={!!data?.stashes.length || /would be overwritten|commit or stash|unstaged/.test(error)}><summary>{t("Stash: changes put aside{0}", data?.stashes.length ? ` (${data.stashes.length})` : "")}</summary>
+      <details open={about === "stash" || !!data?.stashes.length || /would be overwritten|commit or stash|unstaged/.test(error)}><summary>{t("Stash: changes put aside{0}", data?.stashes.length ? ` (${data.stashes.length})` : "")}</summary>
         <form className="row" onSubmit={(e) => { e.preventDefault(); void go("stash", { name: note.trim() }).then(() => setNote("")); }}><input id="stash-note" className="grow" aria-label={t("Description")} placeholder={t("Description")} value={note} onChange={(e) => setNote(e.target.value)} /><button disabled={!!busy || !task.gate.changed}>{t("Stash the changes")}</button></form>
         <ul className="rows">{data?.stashes.map((item) => <li key={item.ref}><span className="grow">{item.text}<small className="muted"> {moment(item.date)}</small></span><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref })}>{t("Pop")}</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>{t("Delete")}</button></li>)}</ul></details>
       {asks}
@@ -110,7 +111,7 @@ export function BranchPick({ picked, onPick, onManage, ...work }: Work & { picke
 }
 
 /** The branches next to the history: a click shows the commits of one, the three dots say what can be done with it. */
-export function BranchColumn({ picked, onPick, onManage, ...work }: Work & { picked: string; onPick: (ref: string) => void; onManage: (from?: string) => void }) {
+export function BranchColumn({ picked, onPick, onManage, onStash, ...work }: Work & { picked: string; onPick: (ref: string) => void; onManage: (from?: string) => void; onStash: () => void }) {
   const { task } = work;
   const branches = useBranches(work, () => void branches.reload(), onManage);
   const { local, remote, error, busy, actionsOf, asks, reload } = branches;
@@ -127,7 +128,7 @@ export function BranchColumn({ picked, onPick, onManage, ...work }: Work & { pic
     <div className="branch-column"><div className="row"><Sync task={task} branches={branches} /></div>
       {busy && <p className="pulse">{busy}</p>}{error && <Refusal text={error} />}
       <ul className="folders" aria-label={t("Branches")}><li><button className="name" aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}</ul>
-      <button onClick={() => onManage()}>{t("New branch and stash…")}</button>
+      <div className="row"><button onClick={() => onManage("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}{asks}</div>
   );
 }

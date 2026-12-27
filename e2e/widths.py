@@ -1,7 +1,7 @@
 """Every window and the most used dialogs at every width, and at 200%: no text cut in the middle, no command out of the screen, and what is chosen stands out."""
 import os, pathlib, re, shutil, subprocess, sys
 from playwright.sync_api import sync_playwright, expect
-from measure import CUT, FAINT, TIGHT
+from measure import CUT, FAINT, TIGHT, UNDO
 SAMPLE=pathlib.Path('/tmp/banco-e2e/ticketing-api-with-a-long-name'); shutil.copytree('/tmp/banco-e2e/ticketing-api',SAMPLE,symlinks=True); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); failed=[]
 SIZES=((1440,900),(1280,800),(1024,768),(901,768),(768,1024),(720,450),(375,800),(320,800))
 def check(name, ok, seen=''):
@@ -17,7 +17,8 @@ with sync_playwright() as pw:
         cut,faint={},{}
         for width,height in sizes:
             p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(120)
-            if found:=p.evaluate(CUT): cut[f'{width}x{height}']=found[:6]; p.screenshot(path=OUT/f'widths-{name}-{width}.png'.replace(' ','-'))
+            if found:=p.evaluate(CUT): cut[f'{width}x{height}']=found[:6]
+            if width<1024: p.screenshot(path=OUT/f'widths-{name}-{width}.png'.replace(' ','-'))
             if width in (1440,375) and (weak:=p.evaluate(FAINT)): faint[width]=weak[:6]
         p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(120)
         check(f'{name}: nothing is cut', not cut, cut or ''); check(f'{name}: what is chosen stands out', not faint, faint or '')
@@ -25,15 +26,20 @@ with sync_playwright() as pw:
     def show(name): p.keyboard.press('ControlOrMeta+Shift+F12'); p.wait_for_timeout(150); menu('Vista',name); p.wait_for_timeout(500)
     measure('conversation'); show('Progetto'); p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.cm-content').wait_for(); measure('project')
     p.keyboard.press('ControlOrMeta+Shift+F12'); p.locator('.crumbs >> text=Autori').click(); p.locator('.crumbs >> text=Differenze').click(); p.wait_for_timeout(300); measure('editor')
+    for width in (320,375):
+        p.set_viewport_size({'width':width,'height':800}); p.wait_for_timeout(300); undo=p.evaluate(UNDO); check(f'{width}: the undo of a change is read, and hides no code', undo==[], undo); p.screenshot(path=OUT/f'widths-undo-{width}.png')
+    p.set_viewport_size({'width':1440,'height':900})
     for name in ('Commit','Task','Endpoint','Conversazione','Terminale','Git','Debug','Verifiche','Prove','Database','Docker','Kubernetes'):
         show(name)
         if name=='Git': p.locator('.log-rows button').first.click(); p.locator('.log-detail h3').wait_for()
         measure(name)
+        if name=='Debug': p.set_viewport_size({'width':320,'height':800}); p.wait_for_timeout(200); box=p.locator('.debug .window-tools .muted').bounding_box(); check('320: the command of the debugger ends inside', box['x']+box['width']<=320, box); p.set_viewport_size({'width':1440,'height':900})
     p.keyboard.press('ControlOrMeta+Shift+F12')
     for title,item in (('Naviga','Vai al file…'),('Git','Branch…'),('Esegui','Modifica configurazioni…'),('Aiuto','Scorciatoie da tastiera'),('File','Aggiungi progetto…'),('File','Nuovo task…'),('File','Impostazioni del progetto…')):
         menu(title,item); p.locator('dialog').wait_for(); p.wait_for_timeout(400)
         if item=='Vai al file…': p.fill('#quick','man'); p.wait_for_timeout(200)
         if item=='Aggiungi progetto…': p.click('dialog summary'); field,add=(p.locator(x).bounding_box() for x in ('#path','dialog form button')); check('the button is next to its field', add['x']>field['x']+field['width'] and abs(add['y']-field['y'])<4, (field,add))
+        if item.startswith('Impost'): check('the dialog has the name of its command', p.locator('dialog h2').inner_text().startswith('Impostazioni di '), p.locator('dialog h2').inner_text())
         tight=p.evaluate(TIGHT); check(f'{item}: the parts are apart', not tight, tight or '')
         measure(item.rstrip('…')); p.keyboard.press('Escape'); expect(p.locator('dialog')).to_have_count(0)
     # Where the bar of the menus has no room, one button opens the same menus.

@@ -115,7 +115,7 @@ export function ProjectSettings({ project, onChange, onClose }: { project: Proje
     if (await run(() => api(`projects/${project.id}/`, "PATCH", { ...data, checks: data.checks.split("\n") }), t("Project saved."))) { onChange(); onClose(); }
   };
   return (
-    <Dialog title={project.name} onClose={onClose}>
+    <Dialog title={t("Settings of {0}", project.name)} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <p className="muted"><code>{project.path}</code></p>
         <Field label={t("Base branch")}><input id="p-base" required value={data.base_branch} onChange={(e) => set({ base_branch: e.target.value })} /></Field>

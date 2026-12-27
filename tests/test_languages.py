@@ -51,6 +51,19 @@ def test_english_until_the_user_chooses(api, task) -> None:
     assert answer.json() == {"detail": WRITE["en"]}
 
 
+def test_the_agents_of_banco_are_described_in_the_language_of_the_user(api, task) -> None:
+    """The ones the user wrote stay as they are, also with the words of Banco."""
+    folder = Path(task.project.path, ".claude", "agents")
+    folder.mkdir(parents=True)
+    words = "Reads the codebase and explains how something works."
+    (folder / "mine.md").write_text(f"---\nname: mine\ndescription: {words}\n---\nExplain.")
+    speak(api, "it")
+    found = api.get(f"/api/projects/{task.project_id}/agents/").json()
+    told = {item["name"]: item["description"] for item in found}
+    assert told["tester"] == "Scrive ed esegue i test, compresi i casi limite e la concorrenza."
+    assert told["mine"] == words
+
+
 @pytest.mark.parametrize("language", ["en", "it", "de"])
 def test_a_request_is_answered_in_the_language_of_the_cookie(api, task, language: str) -> None:
     speak(api, language)

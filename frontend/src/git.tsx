@@ -23,7 +23,7 @@ export function Unfinished({ task, asking, onOpen, onReview, onAct, onAsk }: Unf
   if (over) return null;
   const name = operation ? OPERATIONS[operation] : "", left = conflicts.length;
   return (
-    <div className={`notice unfinished ${left ? "waits" : ""}`}><div className="grow"><b>{operation ? t("{0} in progress", name) : t("Changes restored from the stash")}</b><span>{left ? left === 1 ? t("1 file to resolve") : t("{0} files to resolve", left) : t("All resolved.")} {left ? asking ? t("Choose in the code, write it by hand or ask the agent.") : t("Choose in the code or write it by hand.") : operation === "rebase" ? t("Continuing applies the remaining commits. Nothing is sent.") : operation && t("Continuing creates the commit on {0}. Nothing is sent.", task.branch)}</span>
+    <div className={`notice unfinished ${left ? "waits" : ""}`}><div className="grow"><b>{operation ? t("{0} in progress", name) : t("Changes restored from the stash")}</b><span>{left ? left === 1 ? `${t("1 file to resolve")}.` : `${t("{0} files to resolve", left)}.` : t("All resolved.")} {left ? asking ? t("Choose in the code, write it by hand or ask the agent.") : t("Choose in the code or write it by hand.") : operation === "rebase" ? t("Continuing applies the remaining commits. Nothing is sent.") : operation && t("Continuing creates the commit on {0}. Nothing is sent.", task.branch)}</span>
       <ul>{[...new Set([...met, ...conflicts])].map((path) => { const open = conflicts.includes(path); return <li key={path}><button className="link" title={open ? path : t("See the two versions and what came out of them")} onClick={() => open ? onOpen(path) : onReview(path)}>{path}</button><small className={open ? "warn" : "ok"}>{open ? t("to resolve") : t("resolved")}</small></li>; })}</ul></div>
       {left > 0 && asking && <button onClick={() => onAsk(agentText(operation, conflicts))}>{t("Resolve with the agent")}</button>}
       {operation && <><button onClick={() => setLeaving(true)}>{t("Abort {0}", operation)}…</button><button className="primary" disabled={left > 0} title={left ? t("First resolve the files in the list") : undefined} onClick={() => void onAct("continue")}>{t("Continue {0}", operation)}</button></>}
@@ -35,7 +35,7 @@ export function Unfinished({ task, asking, onOpen, onReview, onAct, onAsk }: Unf
 /** Where git writes no marks it leaves one version in the folder: a file deleted on one side only, a file that is not text. */
 export function OneVersion({ doing, path, text, onAct, onDelete }: { doing: Operation; path: string; text: boolean; onAct: GitAction; onDelete: () => void }) {
   const quoted = `'${path.replaceAll("'", "'\\''")}'`;
-  return <div className="notice waits"><span className="grow">{text ? t("git could not put the two versions of this file together: one side deleted it, or the project tells git not to merge it. Here is the one it left.") : t("The conflict of this file cannot be resolved here: choose one version.")}{" "}
+  return <div className="notice waits"><span className="grow">{text ? t("git left only one of the two versions of this file: choose which one to keep.") : t("The conflict of this file cannot be resolved here: choose one version.")}{" "}
     {t("To take the version of the other branch, if it has one, run in the terminal:")} <code>{`git checkout --theirs -- ${quoted} && git add -- ${quoted}`}</code></span>
     <button onClick={() => void onAct("rollback", { paths: [path] }, t("Version chosen."))}>{t("Use the version of {0}", oursOf(doing))}</button><button onClick={onDelete}>{t("Delete the file")}</button></div>;
 }
@@ -47,15 +47,15 @@ export function DiffText({ file }: { file: DiffFile }) {
 
 type HistoryProps = {
   task: Task; path: string; chosen: LogRow | null; /** As large as the page, with the branches next to it. */ tall: boolean; onTaken: () => void; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction;
-  onBranch: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string>; onManage: (from?: string) => void;
+  onBranch: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string>; onManage: (from?: string) => void; onStash: () => void;
 };
 
-export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onManage }: HistoryProps) {
+export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onManage, onStash }: HistoryProps) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
-  const [ref, setRef] = useState("*");
+  const [ref, setRef] = useState(task.in_place ? "*" : "");
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [more, setMore] = useState(false);
   const [sha, setSha] = useState("");
@@ -79,13 +79,14 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   const row = useMemo(() => rows?.find((item) => item.sha === sha) ?? (opened?.sha === sha ? opened : undefined), [rows, sha, opened]);
   // The branches have a column where there is room for one, and a menu elsewhere.
   const columns = !useNarrow() && tall && task.in_place;
-  const branches = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setSha(""); setRef(name); }, onAct: onBranch, onPush, onManage };
+  const branches = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setSha(""); setRef(name); }, onAct: onBranch, onPush, onManage, onStash };
   return (
     <div className={`fill history ${tall ? "tall" : ""} ${row ? "reading" : ""}`}>
       <div className="window-tools">
         <form onSubmit={(e) => { e.preventDefault(); setQuery(text.trim()); }}><input id="log-text" aria-label={t("Search messages")} placeholder={t("Search messages")} value={text} onChange={(e) => setText(e.target.value)} /></form>
         {path ? <button onClick={() => onPath("")} title={t("Show all commits")}>{path} <Icon name="close" /></button>
-          : !columns && task.in_place && <BranchPick {...branches} />}
+          : !task.in_place ? <select id="log-ref" aria-label={t("Branch")} value={ref} onChange={(e) => branches.onPick(e.target.value)}><option value="">{t("This task")}</option><option value="*">{t("All branches")}</option></select>
+          : !columns && <BranchPick {...branches} />}
         <button className="icon" aria-label={t("Refresh")} title={t("Refresh")} disabled={busy} onClick={() => void load()}><Icon name="refresh" /></button>
       </div>
       {problem && <Failure text={problem} onRetry={() => void load()} />}

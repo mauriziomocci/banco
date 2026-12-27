@@ -54,3 +54,10 @@ TIGHT = """() => {
   const parts = [...document.querySelectorAll('dialog[open] > *')].filter((e) => e.checkVisibility()).map((e) => [e, e.getBoundingClientRect()]);
   return parts.slice(1).flatMap(([e, r], i) => r.top - parts[i][1].bottom < 8 ? [`${parts[i][0].tagName} ${e.tagName}.${e.className} ${Math.round(r.top - parts[i][1].bottom)}`] : []);
 }"""
+
+# The button that undoes a change is whole, and on no line of code.
+UNDO = """() => [...document.querySelectorAll('.editor .revert')].filter((e) => e.checkVisibility()).flatMap((e) => {
+  const r = e.getBoundingClientRect(), y = r.top + r.height / 2, seen = (x) => document.elementFromPoint(x, y) === e;
+  const hides = [...document.querySelectorAll('.editor .cm-line')].filter((line) => { const l = line.getBoundingClientRect(); return l.height && l.top < r.bottom - 1 && l.bottom > r.top + 1; });
+  return [...seen(r.left + 3) && seen(r.right - 3) ? [] : ['cut'], ...hides.map((line) => `on ${line.textContent.slice(0, 20)}`)];
+})"""

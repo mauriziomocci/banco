@@ -126,7 +126,7 @@ export function Search({ taskId, wanted, onWanted, onOpen }: { taskId: number; w
       {busy && <p className="empty">{t("Searching…")}</p>}
       {hits && <p className="muted">{hits.length === 300 ? t("First 300 results") : hits.length === 1 ? t("1 result") : t("{0} results", hits.length)}</p>}
       {[...groups].map(([path, found]) => (
-        <details key={path} open className="hits"><summary><FileIcon path={path} /> {path}</summary>
+        <details key={path} open className="hits"><summary><span className="file"><FileIcon path={path} /><span>{path}</span></span></summary>
           {found.map((hit) => <button key={hit.line} onClick={() => onOpen(hit.path, hit.line)}><i>{hit.line}</i>{hit.text.trim()}</button>)}</details>
       ))}
     </div>
@@ -264,7 +264,7 @@ export function Debugger({ taskId, project, command, view, frame, onAction, onFr
         {button("continue", "resume", t("Resume (F9)"), halted ?? false)}{button("pause", "pause", t("Pause"), view?.state === "running")}
         {button("next", "over", t("Step over (F8)"), halted ?? false)}{button("step_in", "into", t("Step into (F7)"), halted ?? false)}{button("step_out", "out", t("Step out (Shift+F8)"), halted ?? false)}
         {!active && project.debug_attach && <button onClick={() => onAction("attach")}>{t("Attach to {0}", project.debug_attach)}</button>}
-        <span className="muted">{halted ? t("Paused at {0}:{1}", top?.file, top?.line) : active ? t("Program running") : command}</span>
+        <span className="muted doing" title={active ? undefined : command}>{halted ? t("Paused at {0}:{1}", top?.file, top?.line) : active ? t("Program running") : command}</span>
         {view?.reason && <span className="warn">{view.reason}</span>}
       </div>
       <div className="columns">
@@ -307,9 +307,9 @@ export function Docker({ task, onShell }: { task: Task; onShell: (name: string, 
         {view.error && <pre className="bad">{view.error}</pre>}
         <ul className="rows">{view.services.map((service) => (
           <li key={service.name}>
-            <b className="grow">{service.name}</b>
+            <b className="of-row">{service.name}</b>
             <span className={`state ${service.state === "running" ? "passed" : ""}`}>{SERVICE_STATE[service.state] ?? service.state}{service.health && `, ${service.health}`}</span>
-            <span className="ports">{service.ports.map(link)}</span>
+            <span className="ports grow">{service.ports.map(link)}</span>
             <button disabled={busy} onClick={() => act("logs", service.name)}>Log</button>
             {service.state === "running" && <><button onClick={() => onShell(t("{0} (container)", service.name), `docker compose -p banco-${task.id} -f ${view.compose} exec ${service.name} sh`)}>{t("Terminal")}</button><button disabled={busy} onClick={() => act("restart", service.name)}>{t("Restart")}</button></>}
             <button disabled={busy} onClick={() => act(service.state === "running" ? "stop" : "start", service.name)}>{service.state === "running" ? t("Stop") : t("Start")}</button>

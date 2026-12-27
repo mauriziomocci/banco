@@ -112,15 +112,16 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   );
 }
 
-/** The names that the models give to their tools, in words. The others are read as they are. */
-const DONE: [RegExp, string][] = [
-  [/^(Bash|run_command|record_command)$/, t("Ran")], [/^(Read|read_file)$/, t("Read")], [/^(Write|write_file)$/, t("Wrote")],
-  [/^(Edit|MultiEdit|NotebookEdit|edit_file)$/, t("Changed|done")], [/^(Grep|Glob|WebSearch|ToolSearch|search|list_files)$/, t("Searched")], [/^(WebFetch|browser_open)$/, t("Opened")],
+/** The names that the models give to their tools, in words. The others are read as they are.
+ * The line is written when the agent asks: it names the operation, and does not say that it was done. */
+const OPERATIONS: [RegExp, string][] = [
+  [/^(Bash|run_command|record_command)$/, t("Command|noun")], [/^(Read|read_file)$/, t("Reading")], [/^(Write|write_file)$/, t("Writing")],
+  [/^(Edit|MultiEdit|NotebookEdit|edit_file)$/, t("Change|noun")], [/^(Grep|Glob|WebSearch|ToolSearch|search|list_files)$/, t("Search|noun")], [/^(WebFetch|browser_open)$/, t("Page|noun")],
 ];
-function done(text: string) {
+function operation(text: string) {
   const [, name, what] = text.match(/^([\w-]+)(?:: ([^]*))?$/) ?? [];
   if (!name) return text;
-  const word = DONE.find(([names]) => names.test(name))?.[1] ?? words(name);
+  const word = OPERATIONS.find(([names]) => names.test(name))?.[1] ?? words(name);
   return what ? <>{word} <code>{what}</code></> : word;
 }
 
@@ -128,8 +129,8 @@ function Tools({ items }: { items: Message[] }) {
   const last = items[items.length - 1];
   return (
     <details className="tools">
-      <summary><span>{items.length > 1 && <>{t("{0} operations, the last one:", items.length)} </>}{last.author && `${last.author}: `}{done(last.text)}</span><Icon name="chevron" /></summary>
-      <ol>{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{done(item.text)}</li>)}</ol>
+      <summary><span>{items.length > 1 && <>{t("{0} operations, the last one:", items.length)} </>}{last.author && `${last.author}: `}{operation(last.text)}</span><Icon name="chevron" /></summary>
+      <ol>{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{operation(item.text)}</li>)}</ol>
     </details>
   );
 }

@@ -3,30 +3,33 @@
 import re
 from pathlib import Path
 
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_noop as noop
+
 from workbench.services.engines.base import AgentSpec
 
 DEFAULTS = [
     AgentSpec(
         "implementer",
-        "Writes the code for a well defined part of the task.",
+        noop("Writes the code for a well defined part of the task."),
         "You implement one well defined change. Follow the conventions of the surrounding code, "
         "keep the change small and complete, and report which files you touched.",
     ),
     AgentSpec(
         "tester",
-        "Writes and runs tests, including edge cases and concurrency.",
+        noop("Writes and runs tests, including edge cases and concurrency."),
         "You write and run automated tests for the described behaviour. Cover edge cases, failure "
         "paths and concurrency where relevant. Never weaken a test to make it pass: report bugs.",
     ),
     AgentSpec(
         "code-reviewer",
-        "Reviews the current changes for bugs, security and clarity.",
+        noop("Reviews the current changes for bugs, security and clarity."),
         "You review the uncommitted changes (use git diff). Do not edit files. Report only real "
         "problems, most serious first, each with file, line, failure scenario and suggested fix.",
     ),
     AgentSpec(
         "explorer",
-        "Reads the codebase and explains how something works.",
+        noop("Reads the codebase and explains how something works."),
         "You explore the codebase without editing it. Answer with the relevant files, the flow "
         "between them and the conventions the change must respect.",
     ),
@@ -41,6 +44,11 @@ def parse_agent(path: Path, source: str) -> AgentSpec | None:
     name = fields.get("name", path.stem).strip(" \"'")
     description = fields.get("description", "").strip(" \"'")[:300]
     return AgentSpec(name, description, match[2].strip(), source)
+
+
+def described(agent: AgentSpec) -> str:
+    """What it does, for a person: the words of the user stay as they are."""
+    return _(agent.description) if agent.source == "banco" else agent.description
 
 
 def available(project_path: str) -> list[AgentSpec]:

@@ -83,7 +83,11 @@ class Author extends GutterMarker {
     const node = document.createElement("span");
     node.className = "author";
     const date = this.line.time ? moment(Number(this.line.time) * 1000) : "";
-    node.textContent = this.line.sha ? `${date} ${this.line.author.split(" ").at(-1)}` : "";
+    if (this.line.sha) {
+      const when = node.appendChild(document.createElement("time"));
+      when.textContent = `${date} `;
+      node.append(this.line.author.split(" ").at(-1)!);
+    }
     node.title = this.line.sha ? `${this.line.summary}\n${this.line.author}, ${date}\n${this.line.sha.slice(0, 10)}` : t("Not committed yet");
     return node;
   }

@@ -143,6 +143,17 @@ def test_django_databases_are_found(do, api, task, monkeypatch) -> None:
     assert "hidden" not in str(data)
 
 
+def test_a_new_django_project_has_no_tables_and_no_error(do, task, monkeypatch) -> None:
+    """Its SQLite file is born with the first migration. A saved path that is wrong is an error."""
+    empty = dict.fromkeys(("USER", "PASSWORD", "HOST", "PORT"), "")
+    name = f"{task.worktree}/db.sqlite3"
+    value = {"ENGINE": "django.db.backends.sqlite3", "NAME": name, **empty}
+    monkeypatch.setattr(databases, "django_settings", lambda task: {"default": value})
+    assert do("schema", connection="django:default") == []
+    [saved] = do("save", name="Wrong", engine="sqlite", database="gone.db")["connections"][1:]
+    assert "gone.db" in do("schema", 409, connection=saved["key"])["detail"]
+
+
 # --- PostgreSQL ------------------------------------------------------------------------------
 @pytest.fixture
 def postgres(do):

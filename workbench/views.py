@@ -295,7 +295,7 @@ class ProjectViewSet(viewsets.ModelViewSet):
         found = agents.available(self.get_object().path)
         return Response(
             [
-                {"name": item.name, "description": item.description, "source": item.source}
+                {"name": item.name, "description": agents.described(item), "source": item.source}
                 for item in found
             ]
         )

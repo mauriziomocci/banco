@@ -117,7 +117,7 @@ def test_what_was_denied_stays_written(api, task, fake_claude) -> None:
     settled(task)
     [denied] = task.messages.filter(role="system")
     assert denied.text == (
-        "Not run, because you denied it:\n\n```\nBash: make deploy\n```\n\n"
+        "Not run, because you denied it:\n\n```\nmake deploy\n```\n\n"
         "You told the agent: “No deploy.”"
     )
 
@@ -129,7 +129,7 @@ def test_a_command_nobody_answered_is_not_left_as_if_it_ran(api, task, fake_clau
     settled(task)
     [stopped] = task.messages.filter(role="system")
     assert stopped.text == (
-        "Not run, because the agent stopped before your answer:\n\n```\nBash: make deploy\n```"
+        "Not run, because the agent stopped before your answer:\n\n```\nmake deploy\n```"
     )
 
 
@@ -214,7 +214,7 @@ class Refused(dict[int, asyncio.Future[Decision]]):
 def test_a_denied_command_is_written_whole(task) -> None:
     command = "make build\nmake deploy  # ```"
     runtime.run(TaskSink(task.pk, Refused()).ask("Bash", {"command": command}))
-    assert f"\n````\nBash: {command}\n````\n" in task.messages.get().text
+    assert f"\n````\n{command}\n````\n" in task.messages.get().text
 
 
 def test_a_plan_nobody_answered_was_not_refused(task) -> None:

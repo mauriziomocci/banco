@@ -558,6 +558,10 @@ msgstr "No se ha encontrado Python en el proyecto."
 msgid "Query stopped.\n{text}"
 msgstr "Consulta interrumpida.\n{text}"
 
+#: workbench/services/agents.py
+msgid "Reads the codebase and explains how something works."
+msgstr "Lee el código del proyecto y explica cómo funciona algo."
+
 #: workbench/services/migrations.py
 msgid "Reads the table without stopping writes."
 msgstr "Lee la tabla sin detener las escrituras."
@@ -585,6 +589,10 @@ msgstr "La revisión ha fallado: {error}"
 #: workbench/services/review.py
 msgid "Reviewer"
 msgstr "Revisor"
+
+#: workbench/services/agents.py
+msgid "Reviews the current changes for bugs, security and clarity."
+msgstr "Revisa los cambios actuales: errores, seguridad y claridad."
 
 #: workbench/services/refactoring.py
 msgid "Select at least one change."
@@ -1208,6 +1216,14 @@ msgstr "Escribe una consulta."
 #: workbench/services/jira.py
 msgid "Write the comment."
 msgstr "Escribe el comentario."
+
+#: workbench/services/agents.py
+msgid "Writes and runs tests, including edge cases and concurrency."
+msgstr "Escribe y ejecuta los tests, incluidos los casos límite y la concurrencia."
+
+#: workbench/services/agents.py
+msgid "Writes the code for a well defined part of the task."
+msgstr "Escribe el código de una parte bien definida de la tarea."
 
 #: workbench/views.py
 msgid "Wrong username or password."
