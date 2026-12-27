@@ -158,6 +158,8 @@ with sync_playwright() as pw:
     branch('feature/coupons').locator('.icon').focus(); p.keyboard.press('Enter'); menu.wait_for(); p.keyboard.press('Enter'); within(lambda: g('branch','--show-current')=='feature/coupons'); quietly(); check('from the menu, on its three dots', within(lambda: at()=='branch-column|Azioni su feature/coupons'), at())
     branch('main').first.locator('.name').focus(); p.keyboard.press('Enter'); column.locator('.row').last.get_by_role('button').first.focus(); p.keyboard.press('Enter'); within(lambda: g('branch','--show-current')=='main'); quietly(); check('a button with nothing left to do gives it to the list', within(lambda: at().startswith('branch-column|main')), at())
     p.locator('.status .branch').click(); box.get_by_role('button',name='Fetch').focus(); p.keyboard.press('Enter'); within(lambda: 'Fetch finito' in box.inner_text()); check('in the dialog too', within(lambda: at().endswith('|Fetch')), at()); p.keyboard.press('Escape'); expect(box).to_have_count(0)
+    # On no branch: it is said, and what needs a branch is not offered.
+    g('switch','-q','--detach'); reopen(); quiet(); check('on no branch, it is said', 'Non sei su un branch' in column.inner_text(), column.inner_text()[:200]); branch('feature/coupons').locator('.icon').click(); check('and nothing is merged or rebased there', menu.get_by_role('menuitem').all_inner_texts()[1:]==['Nuovo branch da qui','Elimina'], menu.get_by_role('menuitem').all_inner_texts()); p.keyboard.press('Escape'); p.screenshot(path=OUT/'gitactions-nowhere.png'); g('switch','-q','main'); reopen(); quiet(); check('on a branch it is not', 'Non sei su un branch' not in column.inner_text())
     # --- next
     b.close()
 check('no error in the page', not broken, broken)

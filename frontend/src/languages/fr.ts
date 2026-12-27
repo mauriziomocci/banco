@@ -917,6 +917,7 @@ const fr: Record<Phrase, string> = {
   "YAML": "YAML",
   "YAML of": "YAML de",
   "You": "Vous",
+  "You are on no branch. A new one starts from here.": "Vous n'êtes sur aucun branch. Un nouveau partira d'ici.",
   "You are working in your own folder, on the current branch. A new feature is better off in a task, with its own branch.": "Vous travaillez dans votre propre dossier, sur la branche actuelle. Pour une nouvelle fonctionnalité, mieux vaut une tâche, avec sa propre branche.",
   "yours": "le vôtre",
   "{\"field\": \"value\"}": "{\"champ\": \"valeur\"}",

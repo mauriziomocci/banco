@@ -916,6 +916,7 @@ const it = {
   "YAML": "YAML",
   "YAML of": "YAML di",
   "You": "Tu",
+  "You are on no branch. A new one starts from here.": "Non sei su un branch. Uno nuovo parte da qui.",
   "You are working in your own folder, on the current branch. A new feature is better off in a task, with its own branch.": "Lavori nella tua cartella, sul branch corrente. Per una funzione nuova conviene un task, con il suo branch.",
   "yours": "tuo",
   "{\"field\": \"value\"}": "{\"campo\": \"valore\"}",

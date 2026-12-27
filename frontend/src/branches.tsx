@@ -58,6 +58,10 @@ const readNow = async (id: number): Promise<Fresh> => {
   return { found, data };
 };
 
+/** A commit was checked out by itself: what is committed here is on no branch. */
+const onNoBranch = ({ branch }: Pick<Task, "branch">) => branch.startsWith("HEAD ");
+const Nowhere = ({ task }: { task: Task }) => onNoBranch(task) ? <p className="nowhere">{t("You are on no branch. A new one starts from here.")}</p> : null;
+
 /** The ways to another branch, new or not, and the question before leaving commits that no branch has. */
 function useMove(read: () => Promise<Fresh | null>, go: Go, refuse: (why: string) => void, onCreate: (from: string) => void) {
   const [leaving, setLeaving] = useState<{ only: number; start: () => void } | null>(null);
@@ -67,7 +71,7 @@ function useMove(read: () => Promise<Fresh | null>, go: Go, refuse: (why: string
   ].filter(Boolean).join(" ");
   // On no branch, the commits left behind are on none: git says it only in the terminal.
   const asked = ({ branch, repository }: Task, start: () => void) => {
-    const only = branch.startsWith("HEAD ") ? repository!.ahead : 0;
+    const only = onNoBranch({ branch }) ? repository!.ahead : 0;
     if (only) setLeaving({ only, start }); else start();
   };
   const switchTo = async (name: string) => {
@@ -141,8 +145,9 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
     // The reason the window was opened for comes first, and is the filled button and the double click.
     const merge = { label: t("Merge into {0}", task.branch), primary: merging, run: () => void go("merge", { name }, { label: t("Merge…"), done: () => t("Merge finished: {0} is in {1}.", name, task.branch), leave: true }) };
     const leave = { label: t("Switch to this one"), primary: !merging, run: () => void switchTo(name) };
-    return [...merging ? [merge, leave, create] : [leave, create, merge],
-      { label: t("Rebase {0} onto this", task.branch), run: () => setOnto(name) },
+    const nowhere = onNoBranch(task);
+    return [...merging ? [merge, leave, create] : [leave, create, ...nowhere ? [] : [merge]],
+      ...nowhere ? [] : [{ label: t("Rebase {0} onto this", task.branch), run: () => setOnto(name) }],
       ...kind === "local" ? [{ label: t("Delete"), apart: true, run: () => void go("delete", { name }, { done: () => t("Branch {0} deleted.", name) }) }] : []];
   };
   const tracked = new Set(data?.local.map((item) => item.upstream));
@@ -264,7 +269,7 @@ export function Branches({ about, onNew, onClose, ...work }: Work & { about: "br
     <Dialog title={merging ? t("Merge into {0}", task.branch) : t("Branch: {0}", task.branch)} onClose={onClose}>
       <div className="row"><Sync task={task} branches={branches} />
         <button className={task.repository!.remote || merging ? "" : "primary"} disabled={!!busy} onClick={() => onNew("")}>{t("New branch")}</button></div>
-      <Progress branches={branches} />
+      <Progress branches={branches} /><Nowhere task={task} />
       {error && <Refusal text={error} />}
       {field}
       <ul className="folders branches">{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
@@ -279,7 +284,7 @@ export function BranchPick({ task, picked, branches, onPick }: Shown) {
   const { local, remote } = branches;
   const others = [...local, ...remote].filter((item) => item.name !== task.branch);
   return <><select id="log-ref" aria-label={t("Branch")} value={picked === task.branch ? "" : picked} onChange={(e) => onPick(e.target.value)}><option value="*">{t("All branches")}</option><option value="">{t("Current branch")}</option>{others.map((item) => <option key={item.name}>{item.name}</option>)}</select><SwitchTo task={task} picked={picked} branches={branches} />
-    <Sync task={task} branches={branches} /><Progress branches={branches} /></>;
+    <Sync task={task} branches={branches} /><Progress branches={branches} /><Nowhere task={task} /></>;
 }
 
 /** The branches next to the history: a click shows the commits of one, a double click moves there, the three dots say the rest. */
@@ -303,7 +308,7 @@ export function BranchColumn({ task, picked, branches, onPick, onNew, onStash }:
   };
   return (
     <div className="branch-column"><div className="row"><Sync task={task} branches={branches} /></div>
-      <Progress branches={branches} />{(many || filter) && field}
+      <Progress branches={branches} /><Nowhere task={task} />{(many || filter) && field}
       <ul className="folders" aria-label={t("Branches")} onKeyDown={arrows}><li><button className="name" data-row tabIndex={stop === "*" ? 0 : -1} aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
       <div className="row"><SwitchTo task={task} picked={picked} branches={branches} /><button onClick={() => onNew("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}</div>
