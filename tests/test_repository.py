@@ -122,6 +122,34 @@ def test_pull_push_and_remote_branches(api, repo, remote, folder, call, detail) 
     assert (data["repository"]["ahead"], data["gate"]["can_push"]) == (0, False)
 
 
+@pytest.mark.parametrize(
+    "commands, branch, goes, follows",
+    [
+        (["push -qu fork HEAD:refs/heads/own", "switch -qc own fork/own"], "own", "fork", "fork"),
+        (["switch -qc own fork/main"], "own", "origin", "origin"),
+        (["config remote.pushDefault fork"], "main", "fork", "origin"),
+        (["config branch.main.pushRemote fork"], "main", "fork", "origin"),
+    ],
+    ids=["its own remote", "born from another branch", "asked for all", "asked for one"],
+)
+def test_push_goes_where_git_would_send_it(
+    api, repo, remote, folder, tmp_path, commands, branch, goes, follows
+) -> None:
+    """A commit sent to another remote may be public before anybody notices."""
+    run(tmp_path, "git", "init", "-q", "--bare", "fork.git")
+    run(repo, "git", "remote", "add", "fork", str(tmp_path / "fork.git"))
+    run(repo, "git", "push", "-q", "fork", "main")
+    run(repo, "git", "branch", "-q", "-u", "origin/main", "main")
+    for command in commands:
+        run(repo, "git", *command.split())
+    add(repo, "c.txt", "c", "feat: c")
+    assert api.post(f"/api/tasks/{folder.pk}/push/").status_code == 200
+    for name in ("origin", "fork"):
+        found = git.git(repo, "ls-remote", name, f"refs/heads/{branch}")
+        assert found.startswith(git.git(repo, "rev-parse", "HEAD").strip()) is (name == goes)
+    assert git.git(repo, "config", f"branch.{branch}.remote").strip() == follows
+
+
 def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, detail) -> None:
     run(repo, "git", "switch", "-qc", "other")
     add(repo, "pytest.ini", "other\n", "test: other")
