@@ -9,5 +9,8 @@ with sync_playwright() as pw:
     p.locator('nav.path [aria-current]').wait_for(); p.keyboard.type('/two'); expect(p.locator('#path')).to_have_value('/tmp/one/two'); expect(p.locator('#folder-filter')).to_have_value('zz'); assert abs(top()-before)<2,(before,top())
     p.click('[aria-label=Disco]'); [p.click(f'.folders >> text="{name}"') for name in pathlib.Path('/tmp/banco-e2e').resolve().parts[1:]]
     expect(p.locator('.folders li').first).to_contain_text('git'); p.screenshot(path='f.png')
-    p.click('[aria-label="Aggiungi ticketing-api"]'); p.click('text=Mi fido, aggiungi'); expect(p.locator('dialog')).to_have_count(0); expect(p.locator('body')).to_contain_text('ticketing-api')
+    # A folder that does not open leaves the list as it was, with its filter.
+    p.fill('#folder-filter','tick'); p.route('**/api/projects/folders/**',lambda route: route.fulfill(status=409,json={'detail':'Cartella illeggibile.'})); p.click('[aria-label=Disco]'); p.locator('dialog >> text=Cartella illeggibile.').wait_for(); expect(p.locator('#folder-filter')).to_have_value('tick'); p.unroute('**/api/projects/folders/**')
+    # The question names everything that may start by itself.
+    p.click('[aria-label="Aggiungi ticketing-api"]'); expect(p.locator('dialog').last).to_contain_text('gli hook e i server MCP'); p.click('text=Mi fido, aggiungi'); expect(p.locator('dialog')).to_have_count(0); expect(p.locator('body')).to_contain_text('ticketing-api')
     p.reload(); p.select_option('select',label='Aggiungi progetto…'); expect(p.locator('.folders')).to_contain_text('Già presente'); print('ok',e)

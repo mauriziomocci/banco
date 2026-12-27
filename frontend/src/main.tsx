@@ -2,6 +2,7 @@ import { t } from "./i18n";
 import "@fontsource-variable/jetbrains-mono";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { createPortal } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Icon } from "./icons";
 import { type Commands, Ide } from "./ide";
@@ -73,6 +74,7 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
   const latest = useRef(0);
   const open = async (path: string, fallback = false) => {
     const turn = ++latest.current;
+    const written = filter;
     setFilter("");
     try {
       const next = await api<Listing>(`projects/folders/?path=${encodeURIComponent(path)}`);
@@ -80,16 +82,16 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
       setListing(next); setLast(next.path); setError("");
     } catch (reason) {
       if (turn !== latest.current) return;
-      if (fallback && path) await open(""); else setError((reason as Error).message);
+      if (fallback && path) await open(""); else { setError((reason as Error).message); setFilter((now) => now || written); }
     }
   };
   useEffect(() => { void open(last, true); }, []);
-  // From here on Banco runs what it finds in the folder: its Python, its checks, its start commands.
+  // From here on Banco runs what it finds in the folder: its Python, its checks, its start commands, its hooks.
   const [asked, setAsked] = useState("");
   const add = (path: string) => void run(async () => onDone((await api<Project>("projects/", "POST", { path })).id), t("Project added."));
   const found = listing?.folders.filter((item) => item.name.toLowerCase().includes(filter.trim().toLowerCase())) ?? [];
   const parts = listing?.path.split("/").filter(Boolean) ?? [];
-  if (asked) return <Confirm title={t("Do you trust this project?")} text={t("Banco runs the tools it finds in {0}: its Python, the checks, the start commands. If you don't know who wrote it, inspect it outside Banco first.", asked)} action={t("I trust it, add")} onYes={() => { setAsked(""); add(asked); }} onClose={() => setAsked("")} />;
+  if (asked) return <Confirm title={t("Do you trust this project?")} text={t("Banco runs what it finds in {0}: its Python, the checks, the start commands. With Claude Code, the hooks and the MCP servers of the project start by themselves too. If you don't know who wrote it, inspect it outside Banco first.", asked)} action={t("I trust it, add")} onYes={() => { setAsked(""); add(asked); }} onClose={() => setAsked("")} />;
   return (
     <Dialog title={t("Add project")} onClose={onClose}>
       <div className="row"><p className="muted grow">{t("Open folders down to your git repository and press Add.")}</p>
@@ -149,8 +151,9 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
 
 function Workbench({ onLogout }: { onLogout: () => void }) {
   const { dark, toggle } = useDark();
-  const [notice, setNotice] = useState({ text: "", bad: false });
-  const notify = useCallback((text: string, bad = false) => setNotice({ text, bad }), []);
+  const [notice, setNotice] = useState<{ text: string; bad: boolean; over?: Element }>({ text: "", bad: false });
+  // What goes wrong in a dialog is said in it: the page behind cannot be read nor reached.
+  const notify = useCallback((text: string, bad = false) => setNotice({ text, bad, over: bad ? [...document.querySelectorAll("dialog[open]")].pop() : undefined }), []);
   const [online, setOnline] = useState(true);
   const projects = useResource<Project[]>("projects/", never);
   const providers = useResource<Provider[]>("providers/", never);
@@ -219,7 +222,8 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       <button onClick={toggle}>{dark ? t("Light theme") : t("Dark theme")}</button><button onClick={onLogout}>{t("Sign out")}</button>
       <span onClick={(e) => e.stopPropagation()}><LanguageField /></span></div></details>);
   const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), models: () => setDialog("providers"), theme: toggle, logout: onLogout };
-  const banner = notice.text ? <div ref={shown} className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label={t("Close notice")} onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
+  const said = notice.text ? <div ref={shown} className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label={t("Close notice")} onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
+  const banner = notice.over?.isConnected ? createPortal(said, notice.over) : said;
 
   return (
     <Notice.Provider value={notify}>

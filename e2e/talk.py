@@ -69,7 +69,8 @@ with sync_playwright() as pw:
         inside=q.evaluate("(() => { const a = document.querySelector('.talk .code').getBoundingClientRect(), z = document.querySelector('.talk .code .copy').getBoundingClientRect(); return [a.bottom - z.bottom, a.right - z.right]; })()"); check(f'{width}: the copy button stays in its box', min(inside)>=0, inside)
         check(f'{width}: the count is read whole', q.locator('.talk .tools summary span').first.evaluate('e => e.scrollWidth <= e.clientWidth + 1'))
         if touch: low=q.locator('.talk .file').first.bounding_box()['height']; check(f'{width}: the name of a file stays in its line', low<=46, low); size=q.locator('.talk .thumb').bounding_box(); check(f'{width}: the small picture is big enough for a finger', min(size['width'],size['height'])>=44, size)
-        if AXE:
+        if not AXE: print('skip axe: AXE is not set')
+        else:
             for theme in ('light','dark'): q.emulate_media(color_scheme=theme); q.wait_for_timeout(150); q.evaluate(Path(AXE).read_text()); bad=q.evaluate("axe.run('.talk').then(r => r.violations.map(v => v.id + ': ' + v.nodes[0].target))"); check(f'{width} {theme}: axe finds nothing in the conversation', not bad, bad)
         if width in (720,375,320): q.locator('.talk').evaluate('e => { e.parentElement.scrollTop = 0; }'); q.screenshot(path=OUT/f'talk-{width}.png')
         q.context.close()

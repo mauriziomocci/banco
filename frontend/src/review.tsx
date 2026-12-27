@@ -209,29 +209,36 @@ function useFollow(task: Task) {
   return { talk, fresh, goDown };
 }
 
+/** The messages as the page shows them: what the agent did between two answers is one line. */
+function grouped(messages: Message[]) {
+  const groups: Message[][] = [];
+  for (const message of messages) {
+    const last = groups[groups.length - 1];
+    if (message.role === "tool" && last?.[0].role === "tool") last.push(message);
+    else groups.push([message]);
+  }
+  return groups;
+}
+
+/** Whether this is the last answer of a turn that is over. */
+function isLast(groups: Message[][], at: number, working: boolean) {
+  const speaks = ([item]: Message[]) => item.role === "assistant" && !item.author, later = groups.slice(at + 1), next = later.findIndex(([item]) => item.role === "user");
+  return speaks(groups[at]) && (next >= 0 || !working) && !later.slice(0, next < 0 ? undefined : next).some(speaks);
+}
+
 export function Conversation({ task, files, onOpen, text, setText, aside, quick, controls }: {
   task: Task; files: string[]; onOpen: (path: string, line?: number) => void; text: string; setText: (text: string | ((old: string) => string)) => void; aside: ReactNode; quick: ReactNode; controls: ReactNode;
 }) {
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState<Message | null>(null);
   const { talk, fresh, goDown } = useFollow(task);
-  const groups: Message[][] = [];
-  for (const message of task.messages) {
-    const last = groups[groups.length - 1];
-    if (message.role === "tool" && last?.[0].role === "tool") last.push(message);
-    else groups.push([message]);
-  }
+  const groups = grouped(task.messages);
   const working = task.status === "working" || task.status === "queued";
   const shot = useShots(task, groups);
   const known = useMemo(() => new Set(files), [files]);
   const opener = (name: string) => {
     const [, path, line] = name.match(/^(.+?)(?::(\d+))?$/) ?? [];
     return known.has(path) ? () => onOpen(path, line ? Number(line) : undefined) : undefined;
-  };
-  /** The last answer of a turn that is over. */
-  const isLast = (at: number) => {
-    const speaks = ([item]: Message[]) => item.role === "assistant" && !item.author, later = groups.slice(at + 1), next = later.findIndex(([item]) => item.role === "user");
-    return speaks(groups[at]) && (next >= 0 || !working) && !later.slice(0, next < 0 ? undefined : next).some(speaks);
   };
   const send = async () => {
     if (busy || !text.trim()) return;
@@ -247,7 +254,7 @@ export function Conversation({ task, files, onOpen, text, setText, aside, quick,
         <article key={group[0].id} className={group[0].role}>
           <h3 className={group[0].role === "user" || !group[0].author ? "said" : ""}>{group[0].role === "user" ? t("You") : group[0].author || t("Agent")}</h3>
           {group[0].role === "user" ? <p className="plain">{group[0].text}</p> : <Rich text={group[0].text} opener={opener} />}
-          {isLast(at) && <div className="after"><Copy text={group[0].text} label={t("Copy the answer")} /><time dateTime={group[0].created_at}>{moment(group[0].created_at)}</time></div>}
+          {isLast(groups, at, working) && <div className="after"><Copy text={group[0].text} label={t("Copy the answer")} /><time dateTime={group[0].created_at}>{moment(group[0].created_at)}</time></div>}
           {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>{t("Restore to before")}</button>}
         </article>
       ))}
