@@ -1,5 +1,6 @@
 """Contract between the session manager and the engines."""
 
+import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -152,6 +153,14 @@ class Engine(ABC):
         return False
 
 
+def _from_folder(path: str, root: str) -> str:
+    """The path inside the folder, whatever name the folder was reached by."""
+    if not root or not os.path.isabs(path) or path.startswith(root + os.sep):
+        return path
+    real, inside = os.path.realpath(path), os.path.realpath(root) + os.sep
+    return real.removeprefix(inside) if real.startswith(inside) else path
+
+
 def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
     """One readable line for a tool call."""
     name = name.removeprefix("mcp__banco__")
@@ -172,6 +181,7 @@ def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
         "skill",
     ):
         if value := payload.get(key):
-            text = str(value).replace(f"{root}/", "") if root else str(value)
+            text = _from_folder(str(value), root) if key.endswith("path") else str(value)
+            text = text.replace(f"{root}/", "") if root else text
             return f"{name}: {text.splitlines()[0][:240]}"
     return name
