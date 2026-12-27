@@ -63,9 +63,9 @@ Il progetto si apre sulla tua cartella, come in ogni IDE: vedi e modifichi i fil
 
 ### Git
 
-Il nome del **branch**, in alto, apre l'elenco dei branch locali e remoti. Da lì cambi branch, ne crei uno, fai fetch, pull, push, merge, rebase e stash. Se un merge trova conflitti, una barra elenca i file: li correggi nell'editor, o chiedi all'agente, e premi **Continua**.
+Il nome del **branch**, in alto, apre l'elenco dei branch locali e remoti. Da lì cambi branch, ne crei uno, fai fetch, pull, push, merge, rebase e stash. **Merge…** nel menu Git apre lo stesso elenco, pronto a unire nel branch in cui sei. Se un merge trova conflitti, una barra elenca i file: li correggi nell'editor, o chiedi all'agente, e premi **Continua**. Per un'operazione fatta qui, il messaggio di commit parte da quello che git ha pronto, se non ne hai già scritto uno.
 
-- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è ancora sul remoto. I file nuovi partono senza spunta, anche quelli creati dall'agente nella cartella del progetto: un file privato resta fuori finché non lo dici tu. Durante un merge i suoi file entrano comunque, e Banco non sa dirti quali dei nuovi sono.
+- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è ancora sul remoto. Cmd/Ctrl + Invio nel messaggio fa il commit. I file nuovi partono senza spunta, anche quelli creati dall'agente nella cartella del progetto: un file privato resta fuori finché non lo dici tu. Durante un merge i suoi file entrano comunque, e Banco non sa dirti quali dei nuovi sono.
 - **Git** (Cmd/Ctrl + 9): cronologia, contenuto dei commit, cherry-pick e revert. Per un solo file: tasto destro, **Cronologia**.
 - **Autori**, sopra l'editor o con il tasto destro sul margine sinistro, mostra chi ha scritto ogni riga, con giorno e ora. Lo stesso menu apre il commit della riga, la storia del file e il breakpoint, e manda a capo le righe lunghe.
 

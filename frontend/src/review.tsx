@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 
 import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf } from "./api";
 import { FileIcon, Icon } from "./icons";
 import { keys } from "./keys";
-import { Confirm, Rich, inline, useAction, useStored } from "./ui";
+import { Confirm, Rich, useAction, useStored } from "./ui";
 
 export const submitKey = (action: () => void) => (event: KeyboardEvent) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); action(); }
@@ -55,17 +55,25 @@ const place = (task: Task) => task.in_place ? t("Works in the project folder, on
 /** `file_path` reads "file path", `WebFetch` reads "Web Fetch". */
 const words = (name: string) => name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
 
-/** A value as a person writes it: no braces and no quotes. */
+/** A value as a person writes it: no braces, and quotes only where the text could pass for something else. */
 const plain = (value: unknown): string => Array.isArray(value) ? value.map(plain).join("; ")
-  : value && typeof value === "object" ? Object.entries(value).map(([key, inner]) => `${key}: ${plain(inner)}`).join(", ") : String(value);
+  : value && typeof value === "object" ? Object.entries(value).map(([key, inner]) => `${key}: ${plain(inner)}`).join(", ")
+  : typeof value === "string" && /^\s|\s$|^$|[;,:"]\s|[^\S ]|^"/.test(value) ? JSON.stringify(value) : String(value);
+
+/** One entry of what a tool receives. The lines of a long text stay whole, and under their name. */
+const entry = ([key, value]: [string, unknown]) => typeof value === "string" && value.includes("\n")
+  ? `${words(key)}:\n${value.replace(/^/gm, "    ")}` : `${words(key)}: ${plain(value)}`;
 
 /** What a tool that is not a command asks to do. Banco's engine names its own tools without the prefix. */
-function question(tool: string, payload: Approval["payload"]): string {
+function question(tool: string, payload: Approval["payload"]) {
   const name = tool.replace(/^mcp__banco__/, "");
-  const code = (value: string) => `\`${value.split("\n")[0]}\``;
-  if (name === "debug_start") return t("May I start the debugger on {0}?", code(String(payload.program)));
-  if (name === "http_request") return t("May I send this request to {0}?", code(String(payload.url).replace(/^\w+:\/\//, "").split(/[/?#]/)[0]));
-  return t("May I use the tool {0}?", code(words(name.replace(/^mcp__(.+?)__(.+)$/, "$2 ($1)"))));
+  const ask = (sentence: (value: string) => string, value: string) => {
+    const [before, after] = sentence("\n").split("\n");
+    return <>{before}<code>{value.split("\n")[0]}</code>{after}</>;
+  };
+  if (name === "debug_start") return ask((value) => t("May I start the debugger on {0}?", value), String(payload.program));
+  if (name === "http_request") return ask((value) => t("May I send this request to {0}?", value), String(payload.url).replace(/^\w+:\/\//, "").split(/[/?#]/)[0]);
+  return ask((value) => t("May I use the tool {0}?", value), words(name.replace(/^mcp__(.+?)__(.+)$/, "$2 ($1)")));
 }
 
 export function Request({ approval, task }: { approval: Approval; task: Task }) {
@@ -81,9 +89,9 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   const why = command && typeof payload.description === "string" ? payload.description : "";
   return (
     <section className="request">
-      <h3>{plan ? t("The plan is ready") : command ? t("May I run this command?") : inline(question(tool, payload))}</h3>
+      <h3>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
       {!plan && <p className="muted">{place(task)}</p>}
-      {plan ? <Rich text={plan} /> : <pre>{command || Object.entries(payload).map(([key, value]) => `${words(key)}: ${plain(value)}`).join("\n")}</pre>}
+      {plan ? <Rich text={plan} /> : <pre>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If you deny: what to do instead (optional)")}
         value={reason} onChange={(e) => setReason(e.target.value)} />
