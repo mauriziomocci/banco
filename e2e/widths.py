@@ -1,7 +1,7 @@
 """Every window and the most used dialogs at every width, and at 200%: no text cut in the middle, no command out of the screen, and what is chosen stands out."""
 import os, pathlib, re, shutil, subprocess, sys
 from playwright.sync_api import sync_playwright, expect
-from measure import CUT, FAINT
+from measure import CUT, FAINT, TIGHT
 SAMPLE=pathlib.Path('/tmp/banco-e2e/ticketing-api-with-a-long-name'); shutil.copytree('/tmp/banco-e2e/ticketing-api',SAMPLE,symlinks=True); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); failed=[]
 SIZES=((1440,900),(1280,800),(1024,768),(901,768),(768,1024),(720,450),(375,800),(320,800))
 def check(name, ok, seen=''):
@@ -30,9 +30,10 @@ with sync_playwright() as pw:
         if name=='Git': p.locator('.log-rows button').first.click(); p.locator('.log-detail h3').wait_for()
         measure(name)
     p.keyboard.press('ControlOrMeta+Shift+F12')
-    for title,item in (('Naviga','Vai al file…'),('Git','Branch…'),('Esegui','Modifica configurazioni…'),('Aiuto','Scorciatoie da tastiera')):
+    for title,item in (('Naviga','Vai al file…'),('Git','Branch…'),('Esegui','Modifica configurazioni…'),('Aiuto','Scorciatoie da tastiera'),('File','Aggiungi progetto…'),('File','Nuovo task…'),('File','Impostazioni del progetto…')):
         menu(title,item); p.locator('dialog').wait_for(); p.wait_for_timeout(400)
         if item=='Vai al file…': p.fill('#quick','man'); p.wait_for_timeout(200)
+        tight=p.evaluate(TIGHT); check(f'{item}: the parts are apart', not tight, tight or '')
         measure(item.rstrip('…')); p.keyboard.press('Escape'); expect(p.locator('dialog')).to_have_count(0)
     # Where the bar of the menus has no room, one button opens the same menus.
     every=p.locator('.menubar > div > [data-menu]').all_inner_texts(); bar=p.locator('.menubar')

@@ -112,13 +112,24 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   );
 }
 
+/** The names that the models give to their tools, in words. The others are read as they are. */
+const DONE: [RegExp, string][] = [
+  [/^(Bash|run_command|record_command)$/, t("Ran")], [/^(Read|read_file)$/, t("Read")], [/^(Write|write_file)$/, t("Wrote")],
+  [/^(Edit|MultiEdit|NotebookEdit|edit_file)$/, t("Changed|done")], [/^(Grep|Glob|WebSearch|ToolSearch|search|list_files)$/, t("Searched")], [/^(WebFetch|browser_open)$/, t("Opened")],
+];
+function done(text: string) {
+  const [, name, what] = text.match(/^([\w-]+)(?:: ([^]*))?$/) ?? [];
+  if (!name) return text;
+  const word = DONE.find(([names]) => names.test(name))?.[1] ?? words(name);
+  return what ? <>{word} <code>{what}</code></> : word;
+}
+
 function Tools({ items }: { items: Message[] }) {
   const last = items[items.length - 1];
-  const said = `${last.author && `${last.author}: `}${last.text}`;
   return (
     <details className="tools">
-      <summary><span>{items.length > 1 ? t("{0} operations, the last one: {1}", items.length, said) : said}</span><Icon name="chevron" /></summary>
-      <ol>{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{item.text}</li>)}</ol>
+      <summary><span>{items.length > 1 && <>{t("{0} operations, the last one:", items.length)} </>}{last.author && `${last.author}: `}{done(last.text)}</span><Icon name="chevron" /></summary>
+      <ol>{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{done(item.text)}</li>)}</ol>
     </details>
   );
 }

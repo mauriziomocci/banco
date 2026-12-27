@@ -1,5 +1,5 @@
 """The conversation: who reads is left where they are, and the edges move with the mouse and with the keys."""
-import os, sys
+import os, re, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 SAMPLE='/tmp/banco-e2e/ticketing-api'; OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out')); failed=[]
@@ -40,7 +40,7 @@ with sync_playwright() as pw:
     check('the text is 594 px wide', round(box('.talk .assistant .rich')['width'])==594, box('.talk .assistant .rich')['width']); check('the box is 626 px wide', round(box('.composer')['width'])==626, box('.composer')['width'])
     words=box('.talk .user .plain'); column=box('.talk .assistant .rich'); check('what I wrote is on the right', abs(words['x']+words['width']-column['x']-column['width'])<=1 and words['x']>column['x']+60, (words['x'],column['x']))
     title=p.locator('.talk article h3').first; check('who speaks is said, not shown', title.inner_text()=='Tu' and title.bounding_box()['width']<=1, title.bounding_box())
-    all_tools=p.locator('.talk .tools summary'); several=all_tools.filter(has_text="operazioni, l'ultima:"); tools=(several if several.count() else all_tools).first; check('the operations are one line', "operazioni, l'ultima:" in tools.inner_text() and tools.bounding_box()['height']<=26, (tools.inner_text(),tools.bounding_box()['height'])); tools.click(); check('that opens', tools.locator('xpath=../ol/li').count()==6 and tools.locator('xpath=../ol/li').first.is_visible()); tools.click()
+    all_tools=p.locator('.talk .tools summary'); several=all_tools.filter(has_text="operazioni, l'ultima:"); tools=(several if several.count() else all_tools).first; check('the operations are one line', "operazioni, l'ultima:" in tools.inner_text() and tools.bounding_box()['height']<=26, (tools.inner_text(),tools.bounding_box()['height'])); tools.click(); check('that opens', tools.locator('xpath=../ol/li').count()==6 and tools.locator('xpath=../ol/li').first.is_visible()); said=tools.locator('xpath=../ol/li').all_inner_texts(); check('each says in words what was done', not [x for x in said if re.match(r'(Bash|Read|Write|Edit|Grep|Glob|Agent|Task)\b',x)], said); tools.click()
     text,send,plus=box('#message'),box('.composer .primary'),box('#quick-actions'); edge=p.locator('.composer .box'); check('the text, the actions and Send are in one box', edge.count()==1 and all(edge.bounding_box()['x']<=o['x'] and o['y']+o['height']<=edge.bounding_box()['y']+edge.bounding_box()['height'] for o in (text,send,plus)) and send['y']>=text['y']+text['height'])
     check('an empty box has four lines', 95<=text['height']<=112, text['height']); check('the text says how to send', '↩' in p.locator('#message').get_attribute('placeholder') or 'Invio' in p.locator('#message').get_attribute('placeholder'), p.locator('#message').get_attribute('placeholder'))
     for theme in ('light','dark'): p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'chat-whole-{theme}.png')
