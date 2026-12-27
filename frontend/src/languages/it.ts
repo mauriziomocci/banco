@@ -935,6 +935,7 @@ const it = {
   "{0} goes back to how it was in the last commit. If it is a new file, it is deleted.": "{0} torna com'era nell'ultimo commit. Se è un file nuovo viene eliminato.",
   "{0} has no tables yet.": "{0} non ha ancora tabelle.",
   "{0} in progress": "{0} in corso",
+  "{0} stopped: {1}.": "{0} fermo: {1}.",
   "{0} is removed from Banco. The database stays as it is.": "{0} viene tolta da Banco. Il database resta com'è.",
   "{0} matches replaced": "{0} risultati sostituiti",
   "{0} messages are still waiting: they go before the next one you send.": "{0} messaggi aspettano ancora: partono prima del prossimo che invii.",

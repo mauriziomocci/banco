@@ -172,6 +172,9 @@ with sync_playwright() as pw:
         near=p.evaluate("""() => [...document.querySelectorAll('.log-rows li')].map((row, at, all) => { const label = row.querySelector('.refs em')?.getBoundingClientRect(), title = (li) => li?.querySelector('.subject > span:last-child')?.getBoundingClientRect(), above = title(all[at - 1]);
           return label && above && [Math.round(title(row).top - label.bottom), Math.round(label.top - above.bottom)]; }).filter(Boolean)"""); check(f'{width}: a label is near its own commit', near and all(own*2<=other for own,other in near), near); p.screenshot(path=OUT/f'gitactions-near-{width}.png')
     p.set_viewport_size({'width':1440,'height':900})
+    # A command that stops on a conflict says it in the line that is read aloud: silence there sounds like success.
+    here=g('rev-parse','HEAD'); branch('feature/coupons').locator('.icon').click(); menu.get_by_text('Unisci in main').click(); band=p.locator('.unfinished'); band.wait_for(); check('a merge that stops is told', within(lambda: line_of.inner_text().strip()=='Merge fermo: 1 file da risolvere.'), line_of.inner_text()); p.screenshot(path=OUT/'gitactions-stopped.png'); g('merge','--abort'); reopen(); quiet()
+    line('feat: coupons on the total').locator('button').click(button='right'); menu.get_by_text('Cherry-pick').click(); box.get_by_role('button',name='Cherry-pick').click(); band.wait_for(); check('a cherry-pick too', within(lambda: 'Cherry-pick fermo: 1 file da risolvere.' in told.all_inner_texts()[0] if told.count() else False), told.all_inner_texts()); g('cherry-pick','--abort'); g('reset','-q','--hard',here); reopen(); quiet()
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)

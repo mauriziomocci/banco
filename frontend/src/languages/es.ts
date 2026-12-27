@@ -936,6 +936,7 @@ const es: Record<Phrase, string> = {
   "{0} goes back to how it was in the last commit. If it is a new file, it is deleted.": "{0} vuelve a como estaba en el último commit. Si es un archivo nuevo, se elimina.",
   "{0} has no tables yet.": "{0} todavía no tiene tablas.",
   "{0} in progress": "{0} en curso",
+  "{0} stopped: {1}.": "{0} detenido: {1}.",
   "{0} is removed from Banco. The database stays as it is.": "{0} se quita de Banco. La base de datos se queda como está.",
   "{0} matches replaced": "{0} resultados reemplazados",
   "{0} messages are still waiting: they go before the next one you send.": "{0} mensajes siguen en espera: saldrán antes del próximo que envíes.",

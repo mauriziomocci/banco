@@ -11,8 +11,15 @@ type Branch = Repository["local"][number];
 type Kind = "local" | "remote";
 /** How a command of git ended: refused, with its words, or done, with the task as it is now. */
 export type Outcome = { failure: string; found?: Task };
-/** Git may do well and stop halfway, on a conflict: the band above the code tells it, and nothing else is told. */
-export const halted = (found?: Task) => !!found?.repository && (!!found.repository.operation || found.repository.conflicts.length > 0);
+export const OPERATIONS: Record<string, string> = { merge: t("Merge"), rebase: t("Rebase"), "cherry-pick": t("Cherry-pick"), revert: t("Revert") };
+export const toResolve = (files: number) => files === 1 ? t("1 file to resolve") : t("{0} files to resolve", files);
+/** Git may do well and stop halfway, on a conflict: what to say then in place of the good news, or nothing when it did not stop.
+ * The band above the code shows it, but who does not see it would take silence for success. */
+export function halted(found?: Task) {
+  const { operation = "", conflicts = [] } = found?.repository ?? {}, name = operation && OPERATIONS[operation];
+  if (!conflicts.length) return name && `${t("{0} in progress", name)}.`;
+  return name ? t("{0} stopped: {1}.", name, toResolve(conflicts.length)) : `${t("Changes restored from the stash")}: ${toResolve(conflicts.length)}.`;
+}
 type Work = { task: Task; onAct: (action: string, values?: object) => Promise<Outcome>; onPush: () => Promise<Outcome> };
 export type Action = { label: string; run: () => void; primary?: boolean; /** Not next to the others in a menu: it takes something away. */ apart?: boolean };
 
@@ -138,7 +145,7 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
     setBusy("");
     if (failure) { setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return false; }
     turned();
-    const words = halted(found) ? "" : done(found!);
+    const words = halted(found) || done(found!);
     if (leave && onDone) { onDone(); notify(words); return true; }
     setEnded(words, found);
     await reload();
