@@ -788,6 +788,7 @@ const de: Record<Phrase, string> = {
   "The same value you load the model with. To work well it needs at least 32,000 tokens.": "Derselbe Wert, mit dem du das Modell lädst. Für gutes Arbeiten sind mindestens 32.000 Token nötig.",
   "The server is not responding.": "Der Server antwortet nicht.",
   "The server returned an error.": "Der Server hat mit einem Fehler geantwortet.",
+  "The state of git could not be read, so nothing has changed.": "Der Stand von git konnte nicht gelesen werden, deshalb hat sich nichts geändert.",
   "The task's files go back to how they were. The conversation and the commits stay, and you can undo this restore too.": "Die Dateien der Aufgabe werden auf den früheren Stand gesetzt. Die Unterhaltung und die Commits bleiben erhalten, und du kannst auch diese Wiederherstellung rückgängig machen.",
   "The two passwords don't match.": "Die beiden Passwörter stimmen nicht überein.",
   "the version of {0}": "die Version von {0}",

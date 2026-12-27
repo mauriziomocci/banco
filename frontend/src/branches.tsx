@@ -31,35 +31,50 @@ export function arrows(event: KeyboardEvent<HTMLElement>, choose = true) {
 
 type Go = (action: string, values?: object, label?: string, leave?: boolean) => Promise<boolean>;
 
+type Fresh = { found: Task; data: Repository };
+/** The folder as it is now: the terminal moves it without telling the page. */
+const readNow = async (id: number): Promise<Fresh> => {
+  const [found, data] = await Promise.all([api<Task>(`tasks/${id}/`), api<Repository>(`tasks/${id}/git/`)]);
+  return { found, data };
+};
+
 /** The ways to another branch, new or not, and the question before leaving commits that no branch has. */
-function useMove(task: Task, data: Repository | null, go: Go, refuse: (why: string) => void, onCreate: (from: string) => void) {
+function useMove(task: Task, read: () => Promise<Fresh | null>, go: Go, refuse: (why: string) => void, onCreate: (from: string) => void) {
   const notify = useContext(Notice);
   const now = useRef(task);
   now.current = task;
-  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const [leaving, setLeaving] = useState<{ only: number; start: () => void } | null>(null);
   /** To another branch. What was not committed comes along or git refuses: the first is told here, the second by the refusal. */
   const move = async (to: string, start: () => Promise<boolean>, follows = "") => {
     if (await start()) notify([follows && t("Created {0}, which follows {1}.", to, follows), now.current.gate.changed && t("Now on {0}. The uncommitted changes came along.", to)].filter(Boolean).join(" "));
   };
   // On no branch, the commits left behind are on none: git says it only in the terminal.
-  const only = task.branch.startsWith("HEAD ") ? task.repository!.ahead : 0;
-  const asked = (start: () => void) => only ? setLeaving(() => start) : start();
-  const switchTo = (name: string) => {
+  const asked = ({ branch, repository }: Task, start: () => void) => {
+    const only = branch.startsWith("HEAD ") ? repository!.ahead : 0;
+    if (only) setLeaving({ only, start }); else start();
+  };
+  const switchTo = async (name: string) => {
+    const fresh = await read();
+    if (!fresh) return;
+    const { found, data } = fresh;
     const start = () => go("switch", { name }, t("Switching branch…"), true);
-    if (data?.local.some((item) => item.name === name)) return asked(() => void move(name, start));
+    if (data.local.some((item) => item.name === name)) return asked(found, () => void move(name, start));
     // A remote branch: its local copy is made now. Another branch with that name is not its copy.
-    const copy = name.slice(name.indexOf("/") + 1), other = data?.local.find((item) => item.name === copy);
-    if (!other) return asked(() => void move(copy, start, name));
+    const copy = name.slice(name.indexOf("/") + 1), other = data.local.find((item) => item.name === copy);
+    if (!other) return asked(found, () => void move(copy, start, name));
+    if (other.upstream === name) return asked(found, () => void move(copy, start));
     refuse(other.upstream ? t("There is already a branch {0}, which follows {1} and not {2}. Nothing has changed.", copy, other.upstream, name) : t("There is already a branch {0}, which does not follow {1}. Nothing has changed.", copy, name));
   };
-  const create = (name: string, base: string) => {
+  const create = async (name: string, base: string) => {
     const start = () => void move(name, () => go("create", { name, base }, t("Creating the branch…"), true));
-    if (base) asked(start); else start();
+    // From where one is, the new branch takes the commits with it.
+    const fresh = base ? await read() : null;
+    if (fresh) asked(fresh.found, start); else if (!base) start();
   };
   const answer = (next: () => void) => { setLeaving(null); next(); };
   const question = leaving && <Dialog title={t("Leave the commits made here?")} onClose={() => setLeaving(null)}>
-      <p>{only === 1 ? t("1 commit is on no branch, and disappears from the history if you leave now.") : t("{0} commits are on no branch, and disappear from the history if you leave now.", only)}</p>
-      <div className="row"><button className="primary" onClick={() => answer(() => onCreate(""))}>{t("New branch from here")}</button><button className="danger" onClick={() => answer(leaving)}>{t("Switch anyway")}</button></div></Dialog>;
+      <p>{leaving.only === 1 ? t("1 commit is on no branch, and disappears from the history if you leave now.") : t("{0} commits are on no branch, and disappear from the history if you leave now.", leaving.only)}</p>
+      <div className="row"><button className="primary" onClick={() => answer(() => onCreate(""))}>{t("New branch from here")}</button><button className="danger" onClick={() => answer(leaving.start)}>{t("Switch anyway")}</button></div></Dialog>;
   return { switchTo, create, leaving: question };
 }
 
@@ -79,13 +94,20 @@ function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate
     if (leave) onDone(); else await reload();
     return true;
   };
-  const { switchTo, create, leaving } = useMove(task, data, go, setProblem, onCreate);
+  const read = async () => {
+    setBusy(t("One moment…")); setProblem("");
+    try { return await readNow(task.id); } catch (reason) {
+      setProblem(`${t("The state of git could not be read, so nothing has changed.")}\n${(reason as Error).message}`);
+      return null;
+    } finally { setBusy(""); }
+  };
+  const { switchTo, create, leaving } = useMove(task, read, go, setProblem, onCreate);
   const actionsOf = ({ name }: Branch, kind: Kind): Action[] => {
     const create = { label: t("New branch from here"), run: () => onCreate(name) };
     if (kind === "local" && name === task.branch) return [create];
     // The reason the window was opened for comes first, and is the filled button and the double click.
     const merge = { label: t("Merge into {0}", task.branch), primary: merging, run: () => void go("merge", { name }, t("Merge…"), true) };
-    const leave = { label: t("Switch to this one"), primary: !merging, run: () => switchTo(name) };
+    const leave = { label: t("Switch to this one"), primary: !merging, run: () => void switchTo(name) };
     return [...merging ? [merge, leave, create] : [leave, create, merge],
       { label: t("Rebase {0} onto this", task.branch), run: () => void go("rebase", { name }, t("Rebase…"), true) },
       ...kind === "local" ? [{ label: t("Delete"), run: () => void go("delete", { name }) }] : []];
@@ -120,7 +142,7 @@ function useFilter({ local, remote }: Found, id: string) {
 /** The command for the branch that is chosen: always in sight, because a double click is not. */
 function SwitchTo({ task, picked, branches: { busy, switchTo } }: { task: Task; picked: string; branches: Found }) {
   const none = !picked || picked === "*" || picked === task.branch;
-  return <button disabled={!!busy || none} title={none ? t("First choose another branch") : undefined} onClick={() => switchTo(picked)}>{t("Switch to this one")}</button>;
+  return <button disabled={!!busy || none} title={none ? t("First choose another branch") : undefined} onClick={() => void switchTo(picked)}>{t("Switch to this one")}</button>;
 }
 
 /** What goes to the remote and what comes back. */
@@ -188,7 +210,7 @@ export function Branches({ about, from, onClose, ...work }: Work & { about: "bra
     <Dialog title={merging ? t("Merge into {0}", task.branch) : t("Branch: {0}", task.branch)} onClose={onClose}>
       <div className="row"><Sync task={task} branches={branches} />
         <button className={task.repository!.remote || merging ? "" : "primary"} disabled={!!busy} onClick={() => ask("")}>{t("New branch")}</button>{busy && <span className="pulse">{busy}</span>}</div>
-      {creating !== null && <form className="row" onSubmit={(e) => { e.preventDefault(); create(name.trim(), creating); }}>
+      {creating !== null && <form className="row" onSubmit={(e) => { e.preventDefault(); void create(name.trim(), creating); }}>
         <input id="new-branch" className="mono grow" autoFocus required aria-label={t("Name of the new branch")} placeholder={t("feature/name")} value={name} onChange={(e) => setName(e.target.value)} /><button className="primary" disabled={!!busy}>{creating ? t("Create from {0}", creating) : t("Create")}</button></form>}
       {error && <Refusal text={error} />}
       {field}

@@ -87,7 +87,7 @@ function useCommit(task: Task, { local, remote, switchTo }: Found, onManage: (fr
     if (!task.in_place) return [copy];
     const names = [...local, ...remote].map((item) => item.name).filter((name) => name !== task.branch && row.refs.includes(name));
     return [copy, { label: t("New branch from here"), run: () => onManage(row.sha.slice(0, 10)) },
-      ...names.map((name) => ({ label: t("Switch to {0}", name), run: () => switchTo(name) })),
+      ...names.map((name) => ({ label: t("Switch to {0}", name), run: () => void switchTo(name) })),
       ...row.merge ? [] : [{ label: t("Cherry-pick"), run: () => setAsking({ action: "cherry-pick", row }) }, { label: t("Revert"), run: () => setAsking({ action: "revert", row }) }]];
   };
   const reverts = asking?.action === "revert";

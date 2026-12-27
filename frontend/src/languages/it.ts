@@ -787,6 +787,7 @@ const it = {
   "The same value you load the model with. To work well it needs at least 32,000 tokens.": "Lo stesso valore con cui carichi il modello. Per lavorare bene servono almeno 32.000 token.",
   "The server is not responding.": "Il server non risponde.",
   "The server returned an error.": "Il server ha risposto con un errore.",
+  "The state of git could not be read, so nothing has changed.": "Non riesco a leggere lo stato di git, quindi non è cambiato niente.",
   "The task's files go back to how they were. The conversation and the commits stay, and you can undo this restore too.": "I file del task tornano com'erano. La conversazione e i commit restano, e puoi annullare anche questo ripristino.",
   "The two passwords don't match.": "Le due password sono diverse.",
   "the version of {0}": "la versione di {0}",
