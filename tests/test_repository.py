@@ -674,7 +674,7 @@ def test_an_empty_commit_does_not_stop_the_ones_after_it(repo, folder, call, det
 
 
 @pytest.mark.parametrize("said", ["nothing to commit", str(repository.NOTHING)])
-@pytest.mark.parametrize("action", ["rebase"])
+@pytest.mark.parametrize("action", ["cherry-pick", "rebase"])
 def test_a_hook_that_refuses_leaves_out_no_commit(repo, folder, call, detail, action, said) -> None:
     """What a hook writes may look like the words of git: the commit is still to be made."""
     add(repo, "a.txt", "one\n", "feat: one")

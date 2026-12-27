@@ -62,6 +62,10 @@ HINTS = (
 )
 
 
+class NothingToBring(WorkbenchError):
+    """Git was asked for a commit that would change nothing."""
+
+
 def run(task: Task, *args: str, timeout: float = 60) -> str:
     """Run git without ever waiting for a password or an editor."""
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"}
@@ -70,7 +74,8 @@ def run(task: Task, *args: str, timeout: float = 60) -> str:
     except WorkbenchError as error:
         text = str(error)
         hint = next((message for needle, message in HINTS if needle in text), "")
-        raise WorkbenchError(f"{hint}.\n{text}" if hint else text) from error
+        kind = NothingToBring if hint is NOTHING else WorkbenchError
+        raise kind(f"{hint}.\n{text}" if hint else text) from error
 
 
 # --- the project's own folder ------------------------------------------------------------
@@ -277,11 +282,13 @@ def _bring(task: Task, action: str, *args: str) -> None:
     """Start or continue a cherry-pick or a revert.
 
     Git stops halfway on a commit that changes nothing, and there is no going on: it is left out.
+    Never one with something prepared: a hook may refuse it with the same words as git.
     """
     try:
         _interruptible(task, action, *args)
-    except WorkbenchError as error:
-        if str(NOTHING) in str(error) and operation(task) == action:
+    except NothingToBring:
+        prepared = capture(["git", "diff", "--cached", "--quiet"], task.worktree).returncode
+        if operation(task) == action and not prepared:
             _interruptible(task, action, "--skip")
         raise
 
