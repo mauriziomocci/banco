@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import run
+from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
 from workbench.services import git, gitlab, history, repository
 from workbench.services.shell import capture
@@ -129,11 +130,17 @@ def test_pull_push_and_remote_branches(api, repo, remote, folder, call, detail) 
         (["switch -qc own fork/main"], "own", "origin", "origin"),
         (["config remote.pushDefault fork"], "main", "fork", "origin"),
         (["config branch.main.pushRemote fork"], "main", "fork", "origin"),
+        (
+            ["config branch.main.pushRemote fork", "config remote.pushDefault origin"],
+            "main",
+            "fork",
+            "origin",
+        ),
     ],
-    ids=["its own remote", "born from another branch", "asked for all", "asked for one"],
+    ids=["its own remote", "born from another branch", "asked for all", "asked for one", "both"],
 )
 def test_push_goes_where_git_would_send_it(
-    api, repo, remote, folder, tmp_path, commands, branch, goes, follows
+    api, repo, remote, folder, detail, tmp_path, commands, branch, goes, follows
 ) -> None:
     """A commit sent to another remote may be public before anybody notices."""
     run(tmp_path, "git", "init", "-q", "--bare", "fork.git")
@@ -148,6 +155,26 @@ def test_push_goes_where_git_would_send_it(
         found = git.git(repo, "ls-remote", name, f"refs/heads/{branch}")
         assert found.startswith(git.git(repo, "rev-parse", "HEAD").strip()) is (name == goes)
     assert git.git(repo, "config", f"branch.{branch}.remote").strip() == follows
+    for name in ("origin", "fork"):
+        run(repo, "git", "remote", "set-url", name, f"https://git.example.com/{name}/shop.git")
+    folder.refresh_from_db()
+    assert git.remote_project(folder) == ("git.example.com", f"{goes}/shop")
+    after = detail()["gate"]
+    assert (after["can_push"], after["can_undo"]) == (False, False)
+    (repo / "c.txt").write_text("again")
+    body = {"message": "x", "tree": detail()["gate"]["tree"], "amend": True}
+    refused = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert refused.status_code == 409 and "already on the remote" in refused.json()["detail"]
+
+
+def test_a_public_commit_is_not_amended_from_a_new_branch(repo, remote, folder, detail) -> None:
+    """The new branch is on no remote yet, and its last commit is: it came from there."""
+    run(repo, "git", "switch", "-qc", "own", "origin/main")
+    (repo / "pytest.ini").write_text("mine")
+    detail()
+    folder.refresh_from_db()
+    with pytest.raises(WorkbenchError, match="already on the remote"):
+        repository.commit(folder, "feat: mine", None, amend=True)
 
 
 def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, detail) -> None:

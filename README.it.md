@@ -1,4 +1,4 @@
-# Banco
+<h1><img src="assets/banco.svg" alt="" height="40"> Banco</h1>
 
 [Read in English](README.md)
 

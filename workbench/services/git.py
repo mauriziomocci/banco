@@ -113,7 +113,7 @@ def snapshot(task: Task) -> str:
         return git(task.worktree, "write-tree", env=env).strip()
 
 
-def _add_all(folder: str, env: dict[str, str]) -> None:
+def _add_all(folder: str, env: dict[str, str] | None) -> None:
     """Git gives up when a file it has listed is gone before it reads it: then it lists again."""
     for left in reversed(range(READS)):
         try:
@@ -172,7 +172,7 @@ def forget_checkpoints(task: Task) -> None:
 
 def remote_project(task: Task) -> tuple[str, str]:
     """Host and path of the repository on its server, or two empty strings."""
-    result = capture(["git", "remote", "get-url", "origin"], task.worktree)
+    result = capture(["git", "remote", "get-url", _target(task)], task.worktree)
     match = re.match(
         r"(?:https?://(?:[^@/]+@)?|(?:ssh://)?git@)([^:/]+)(?::\d+)?[:/](.+?)(?:\.git)?/?$",
         result.stdout.strip(),
@@ -283,7 +283,7 @@ def stage(task: Task, paths: list[str] | None) -> None:
     A file that a merge deleted is neither on disk nor in the index: git refuses its name.
     """
     if paths is None:
-        git(task.worktree, "add", "-A")
+        _add_all(task.worktree, None)
         return
     literal = ("--literal-pathspecs",)
     listed = git(task.worktree, *literal, "ls-files", "-zco", "--", *paths) if paths else ""
@@ -318,8 +318,10 @@ def commit(
 
 
 def is_pushed(task: Task) -> bool:
-    command = ["git", "merge-base", "--is-ancestor", "HEAD", "@{upstream}"]
-    return capture(command, task.worktree).returncode == 0
+    """Public is public, also where the user pushes to a remote and follows another one."""
+    places = ("@{upstream}", f"refs/remotes/{_target(task)}/{task.branch}")
+    command = ["git", "merge-base", "--is-ancestor", "HEAD"]
+    return any(capture([*command, place], task.worktree).returncode == 0 for place in places)
 
 
 def undo_commit(task: Task) -> None:
@@ -334,23 +336,26 @@ def undo_commit(task: Task) -> None:
 
 
 def push(task: Task) -> str:
-    remotes = git(task.worktree, "remote").split()
-    if not remotes:
+    remote = _target(task)
+    if not remote:
         raise WorkbenchError(_("The repository has no remote configured."))
     if task.branch.startswith("HEAD "):
         raise WorkbenchError(_("You are not on a branch: create one before pushing."))
-    followed = _followed(task)
-    default = "origin" if "origin" in remotes else remotes[0]
-    remote = (
-        _setting(task, f"branch.{task.branch}.pushRemote")
-        or _setting(task, "remote.pushDefault")
-        or followed
-        or default
-    )
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
-    follow = [] if followed else ["-u"]
+    follow = [] if _followed(task) else ["-u"]
     git(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
     return remote
+
+
+def _target(task: Task) -> str:
+    """The remote where this branch goes, or already is: the one answer for the whole of Banco."""
+    remotes = git(task.worktree, "remote").split()
+    return (
+        _setting(task, f"branch.{task.branch}.pushRemote")
+        or _setting(task, "remote.pushDefault")
+        or _followed(task)
+        or next(iter(["origin"] if "origin" in remotes else remotes), "")
+    )
 
 
 def _followed(task: Task) -> str:
