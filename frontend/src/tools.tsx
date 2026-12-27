@@ -36,9 +36,9 @@ function buildTree(files: string[]): Node[] {
 
 export type FileAction = "create" | "rename" | "delete" | "history" | "local" | "rollback";
 
-export function Files({ name, files, status, active, locked, revertible, onOpen, onAction }: {
+export function Files({ name, files, status, active, locked, revertible, onOpen, onAside, onAction }: {
   name: string; files: string[]; status: Map<string, string>; active: string; locked: boolean; revertible: boolean;
-  onOpen: (path: string) => void; onAction: (action: FileAction, path: string) => void;
+  onOpen: (path: string) => void; onAside: (path: string) => void; onAction: (action: FileAction, path: string) => void;
 }) {
   const tree = useMemo(() => buildTree(files), [files]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -96,7 +96,7 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
         {!files.length && <p className="empty">{t("No files")}</p>}
       </div>
       {menu && <div className="menu" role="menu" style={{ left: menu.x, top: menu.y }}>
-        {!menu.node.children && <button role="menuitem" onClick={() => onOpen(menu.node.path)}>{t("Open")}</button>}
+        {!menu.node.children && <><button role="menuitem" onClick={() => onOpen(menu.node.path)}>{t("Open")}</button><button role="menuitem" onClick={() => onAside(menu.node.path)}>{t("Open beside")}</button></>}
         <button role="menuitem" disabled={locked} onClick={() => onAction("create", parentOf(menu.node.path))}>{t("New file")}</button>
         {!menu.node.children && <><button role="menuitem" disabled={locked} onClick={() => onAction("rename", menu.node.path)}>{t("Rename or move")}</button>
           <button role="menuitem" disabled={locked} onClick={() => onAction("delete", menu.node.path)}>{t("Delete")}</button></>}

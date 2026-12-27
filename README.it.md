@@ -10,7 +10,7 @@ Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude,
 
 ## Cosa offre
 
-- **Editor.** Scrivi direttamente nel file e si salva da solo. Python, TypeScript, Java, HTML, CSS, JSON, YAML, SQL e Markdown hanno i loro colori, gli stessi in ogni linguaggio, nel tema chiaro e in quello scuro. Completamento, vai alla definizione, ricerca, differenze modificabili sul posto.
+- **Editor.** Scrivi direttamente nel file e si salva da solo. Due file possono stare affiancati, ogni metà con le sue schede (tasto destro su una scheda, **Apri a lato**). Python, TypeScript, Java, HTML, CSS, JSON, YAML, SQL e Markdown hanno i loro colori, gli stessi in ogni linguaggio, nel tema chiaro e in quello scuro. Completamento, vai alla definizione, ricerca, differenze modificabili sul posto.
 - **Interprete locale o in container.** Esecuzione, debug, test, verifiche e `manage.py` girano nel virtualenv, in un servizio Docker Compose o in un'immagine Docker.
 - **Refactoring.** Rinomina, estrai, inline, sposta, cambia firma, con anteprima di ogni modifica.
 - **Debugger.** Python, Node e Java: breakpoint, passi, variabili ed espressioni. Python anche dentro il container.

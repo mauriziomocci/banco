@@ -1,9 +1,12 @@
+import { createPortal } from "react-dom";
 import { t } from "./i18n";
 import { ModelMenu } from "./model";
 import { LOCAL, RunConfigs, debuggable } from "./run";
-import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, api, useResource, titleOf } from "./api";
 import { type EditAction, Editor, type EditorHandle, placeComment } from "./editor";
+import { beside, closed, Halves, moved, renamed, shown, useOpenFiles, useRoom } from "./halves";
+import { Splitter } from "./splitter";
 import { Kubernetes } from "./kubernetes";
 import { Preview, previewKind } from "./preview";
 import { FileIcon, Icon, type IconName } from "./icons";
@@ -17,7 +20,7 @@ import { Deleted, LocalHistory } from "./history";
 import { Branches, type GitAction, History, Unfinished } from "./git";
 import { EvidenceList, Plan, SpecKit } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
-import { Confirm, Dialog, Field, Tabs, useAction, useStored } from "./ui";
+import { Confirm, Dialog, Field, useAction, useStored } from "./ui";
 
 export const MODES: Record<string, string> = { acceptEdits: t("Asks before commands"), default: t("Always asks"), plan: t("Prepares only the plan") };
 
@@ -27,16 +30,16 @@ type Buffer = {
   uses: string[]; usedBy: string[]; saving: boolean;
 };
 
-function useBuffers(task: Task, files: DiffFile[]) {
+function useBuffers(task: Task, changes: DiffFile[]) {
   const buffers = useRef(new Map<string, Buffer>());
   const timers = useRef(new Map<string, number>());
-  const [tabs, setTabs] = useStored<string[]>(`banco-tabs-${task.id}`, []);
-  const [active, setActive] = useStored(`banco-active-${task.id}`, "");
+  const [files, setFiles] = useOpenFiles(task.id);
+  const { tabs, active } = files;
   const [, redraw] = useState(0);
   const refresh = () => redraw((n) => n + 1);
   const blocked = useRef(false);
-  const latestFiles = useRef(files);
-  latestFiles.current = files;
+  const latestFiles = useRef(changes);
+  latestFiles.current = changes;
   blocked.current = task.status === "working" || task.status === "queued" || task.gate.checks.state === "running";
   const url = `tasks/${task.id}/file/`;
   const origin = useRef(task.base_commit);
@@ -105,19 +108,14 @@ function useBuffers(task: Task, files: DiffFile[]) {
     if (before !== (text !== buffer.disk) || previewKind(path)) refresh();
   };
   const open = useCallback((path: string, wantDiff?: boolean) => {
-    setTabs((old) => old.includes(path) ? old : [...old, path]);
-    setActive(path);
+    setFiles((old) => shown(old, path));
     const buffer = buffers.current.get(path);
     if (buffer && !buffer.error) { if (wantDiff !== undefined && !buffer.deleted) { buffer.diff = wantDiff; refresh(); } } else void load(path, wantDiff);
   }, [task.id]);
   const close = (path: string, save = true) => {
     clearTimeout(timers.current.get(path));
     if (save) void flush(path).then(() => buffers.current.delete(path)); else buffers.current.delete(path);
-    setTabs((old) => {
-      const next = old.filter((item) => item !== path);
-      if (active === path) setActive(next[Math.min(old.indexOf(path), next.length - 1)] ?? "");
-      return next;
-    });
+    setFiles((old) => closed(old, path));
   };
   const resolve = async (path: string, mine: boolean) => {
     const buffer = buffers.current.get(path)!;
@@ -130,14 +128,13 @@ function useBuffers(task: Task, files: DiffFile[]) {
   };
   const rename = (from: string, to: string) => {
     buffers.current.delete(from);
-    setTabs((old) => old.map((item) => item === from ? to : item));
-    if (active === from) setActive(to);
+    setFiles((old) => renamed(old, from, to));
   };
 
   // A tab without a buffer: restored from the last visit, or just renamed.
   useEffect(() => { tabs.forEach((path) => { if (!buffers.current.has(path)) void load(path); }); }, [tabs]);
   // The tree hash changes with every edit on disk, ours or the agent's.
-  useEffect(() => { void Promise.all(tabs.map((path) => load(path))).then(() => { origin.current = task.base_commit; }); }, [task.gate.tree, task.base_commit, files]);
+  useEffect(() => { void Promise.all(tabs.map((path) => load(path))).then(() => { origin.current = task.base_commit; }); }, [task.gate.tree, task.base_commit, changes]);
   useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (b && b.text !== b.disk) schedule(path); }); }, [task.status, task.gate.checks.state]);
   const unsaved = tabs.some((path) => { const b = buffers.current.get(path); return b && b.text !== b.disk; });
   useEffect(() => {
@@ -146,7 +143,7 @@ function useBuffers(task: Task, files: DiffFile[]) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsaved]);
-  return { buffers: buffers.current, tabs, active, setActive, open, close, change, flush, resolve, rename, unsaved, toggleDiff: (path: string) => { const b = buffers.current.get(path); if (b) { b.diff = !b.diff; refresh(); } } };
+  return { buffers: buffers.current, files, tabs, active, pick: (path: string) => setFiles((old) => shown(old, path)), move: (path: string) => setFiles((old) => moved(old, path)), aside: (path: string) => setFiles((old) => beside(old, path)), open, close, change, flush, resolve, rename, unsaved, toggleDiff: (path: string) => { const b = buffers.current.get(path); if (b) { b.diff = !b.diff; refresh(); } } };
 }
 
 // --- layout -------------------------------------------------------------------------------
@@ -160,41 +157,6 @@ const TITLES: Record<Left | Right | Bottom, string> = { files: t("Project"), com
 
 function Window({ title, onHide, children, extra, className = "" }: { title: string; onHide: () => void; children: ReactNode; extra?: ReactNode; className?: string }) {
   return <section className={`window ${className}`} aria-label={title}><header><h2>{title}</h2><span className="grow" />{extra}<button className="icon" title={t("Hide")} aria-label={t("Hide {0}", title)} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
-}
-
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
-
-/** The edge of a window: drag it, move it with the arrows, double click for the size it had at first. */
-function Splitter({ axis, label, min, max, before = false, onSize, onReset }: {
-  axis: "x" | "y"; label: string; min: number; max: number; before?: boolean; onSize: (size: number) => void; onReset: () => void;
-}) {
-  const edge = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState(min);
-  const side = before ? -1 : 1; // An edge that comes before its window makes it larger by going back.
-  // The size on the screen: the one stored may not fit, or not be there.
-  const pane = () => edge.current![before ? "nextElementSibling" : "previousElementSibling"] as HTMLElement;
-  const measure = () => axis === "x" ? pane().offsetWidth : pane().offsetHeight;
-  useEffect(() => {
-    // It may be told once more when the window has just closed: only the window itself is there to ask.
-    const shown = pane(), watch = new ResizeObserver(() => setSize(axis === "x" ? shown.offsetWidth : shown.offsetHeight));
-    watch.observe(shown);
-    return () => watch.disconnect();
-  }, []);
-  const move = (from: number, by: number) => onSize(clamp(from + side * by, min, max));
-  const down = (event: ReactPointerEvent) => {
-    const from = measure(), start = axis === "x" ? event.clientX : event.clientY;
-    const drag = (e: PointerEvent) => move(from, (axis === "x" ? e.clientX : e.clientY) - start);
-    const up = () => { window.removeEventListener("pointermove", drag); window.removeEventListener("pointerup", up); document.body.classList.remove("dragging"); };
-    document.body.classList.add("dragging");
-    window.addEventListener("pointermove", drag);
-    window.addEventListener("pointerup", up);
-  };
-  const press = (event: ReactKeyboardEvent) => {
-    const by = { x: { ArrowLeft: -24, ArrowRight: 24 }, y: { ArrowUp: -24, ArrowDown: 24 } }[axis][event.key as never] as number | undefined;
-    if (by) { event.preventDefault(); move(measure(), by); }
-  };
-  return <div ref={edge} className={`splitter ${axis}`} role="separator" tabIndex={0} aria-label={label} title={label} aria-orientation={axis === "x" ? "vertical" : "horizontal"}
-    aria-valuenow={size} aria-valuemin={min} aria-valuemax={Math.round(max)} onPointerDown={down} onKeyDown={press} onDoubleClick={onReset} />;
 }
 
 const SIZES = { left: 280, right: 380, bottom: 280 };
@@ -349,10 +311,10 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const test = python(t("Single test"), `-m pytest ${path}::${name}`);
     if (withDebug) act("launch", test); else start(test);
   };
-  const ask = () => {
-    const selected = handles.current.get(open.active)?.selection();
-    if (!open.active || !selected) return;
-    const where = selected.from === selected.to ? `${open.active}:${selected.from}` : `${open.active}:${selected.from}-${selected.to}`;
+  const ask = (path: string) => {
+    const selected = handles.current.get(path)?.selection();
+    if (!selected) return;
+    const where = selected.from === selected.to ? `${path}:${selected.from}` : `${path}:${selected.from}-${selected.to}`;
     askFor(t("{0}In {1}{2}\n", "", where, selected.text.trim() ? `\n\`\`\`\n${selected.text}\n\`\`\`` : ""));
   };
 
@@ -434,7 +396,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     return [
       { label: t("Go to definition"), keys: SHORTCUTS.definition, run: define }, { label: t("Find usages"), keys: SHORTCUTS.usages, run: usages }, "-", ...editing,
       { label: t("Local history"), run: () => fileAction("local", path) },
-      { label: t("Toggle breakpoint"), keys: "⌘F8", run: () => { const place = here(); if (place) togglePoint(path, place.line); } }, { label: t("Ask the agent"), keys: "⌥↩", run: ask }, "-",
+      { label: t("Toggle breakpoint"), keys: "⌘F8", run: () => { const place = here(); if (place) togglePoint(path, place.line); } }, { label: t("Ask the agent"), keys: "⌥↩", run: () => ask(open.active) }, "-",
       ...(working ? [] : [{ label: t("Cut"), keys: "⌘X", run: act("cut") }]), { label: t("Copy"), keys: "⌘C", run: act("copy") }, ...(working ? [] : [{ label: t("Paste"), keys: "⌘V", run: act("paste") }]),
     ];
   };
@@ -465,11 +427,50 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
 
   const buffer = open.buffers.get(open.active);
   const kind = previewKind(open.active);
-  const look = kind === "media" ? "preview" : kind === "text" ? views[open.active] ?? (/\.(md|markdown|mmd|mermaid)$/i.test(open.active) ? "split" : "code") : "code";
+  const lookOf = (path: string) => ({ media: "preview" as const, text: views[path] ?? (/\.(md|markdown|mmd|mermaid)$/i.test(path) ? "split" as const : "code" as const) })[previewKind(path) as string] ?? "code";
   const update = (body: object) => run(() => api(`tasks/${task.id}/`, "PATCH", body));
   const stripe = <T extends string>(items: [T, IconName, string][], value: T | null, set: (next: T | null) => void, badge?: (key: T) => number | string) => items.map(([key, icon, label]) => (
     <button key={key} className="icon" title={label} aria-label={badge?.(key) ? `${label}, ${badge(key)}` : label} aria-pressed={value === key} onClick={() => toggle(value, set, key)}><Icon name={icon} />{badge?.(key) ? <span className="badge">{badge(key)}</span> : null}</button>));
-  const orphans = buffer?.diff ? task.comments.filter((c) => c.path === open.active && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
+
+  // --- one open file: its tab, what is above the code, its preview
+  const nodes = useRef(new Map<string, HTMLElement>());
+  const nodeOf = (path: string) => {
+    if (!nodes.current.has(path)) nodes.current.set(path, Object.assign(document.createElement("div"), { className: "slot" }));
+    return nodes.current.get(path)!;
+  };
+  const pick = (path: string) => { open.pick(path); setTarget(null); };
+  const two = open.files.aside.length > 0;
+  const asideEntry = (path: string) => ({ label: two ? t("Move to the other side") : t("Open beside"), off: open.tabs.length < 2, run: () => open.move(path) });
+  const tabMenu = (path: string): MenuItem[] => [asideEntry(path), "-", { label: t("Close tab"), run: () => open.close(path) }];
+  const tabOf = (path: string) => { const b = open.buffers.get(path); return <>
+    <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title={t("Saving")} />}</>; };
+  const related = (title: string, paths: string[]) => paths.length > 0 && <><b>{title}</b>{paths.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}</>;
+  const crumbsOf = (path: string, buffer: Buffer) => {
+    const code = !buffer.deleted && previewKind(path) !== "media", look = lookOf(path);
+    return <div className="crumbs"><span className="grow">{[...(task.in_place ? [] : [t("Task copy")]), ...path.split("/")].join(" › ")}</span>
+      {buffer.uses.length + buffer.usedBy.length > 0 && <details className="related"><summary>{t("Linked modules")}</summary><div className="menu">{related(t("Uses"), buffer.uses)}{related(t("Used by"), buffer.usedBy)}</div></details>}
+      {previewKind(path) === "text" && (["code", "split", "preview"] as const).map((item) => <button key={item} className="text" aria-pressed={look === item} onClick={() => setViews({ ...views, [path]: item })}>{{ code: t("Code"), split: t("Split"), preview: t("Preview") }[item]}</button>)}
+      <button className="text" onClick={() => ask(path)} title={keys("⌥↩")}>{t("Ask the agent")}</button>
+      {code && <button className="text" title={t("Who wrote each line")} aria-pressed={annotated === path} onClick={() => showAuthors(path)}>{t("Authors")}</button>}
+      {code && <button className="text" aria-pressed={buffer.diff} onClick={() => open.toggleDiff(path)}>{t("Differences")}</button>}</div>;
+  };
+  const topOf = (path: string) => {
+    const buffer = open.buffers.get(path);
+    if (!buffer) return null;
+    if (buffer.error) return <p className="empty">{buffer.error}</p>;
+    const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
+    return <>{crumbsOf(path, buffer)}
+      {buffer.conflict && <div className="notice bad"><span className="grow">{t("The file changed on disk while you were editing it.")}</span><button onClick={() => run(() => open.resolve(path, false))}>{t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
+      {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}</>;
+  };
+  const previewOf = (path: string) => {
+    const buffer = open.buffers.get(path);
+    return buffer && !buffer.error && !buffer.deleted && lookOf(path) !== "code" && <Preview key={path} taskId={task.id} path={path} text={buffer.text} version={task.gate.tree} dark={dark} onOpen={(to) => go(to)} />;
+  };
+  const editors = useRef<HTMLElement>(null), leftSide = useRef<HTMLDivElement>(null), rightSide = useRef<HTMLDivElement>(null);
+  useRoom(task.id, two, narrow, editors, [
+    { shown: right, put: (shown) => putRight(shown as Right | null), box: rightSide }, { shown: left, put: (shown) => putLeft(shown as Left | null), box: leftSide },
+  ]);
 
   // --- the menus: everything that the windows and the shortcuts can do, in one place
   const text = !alone && !!buffer && !buffer.error && kind !== "media"; // what works on a file needs to see it
@@ -491,14 +492,14 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     { title: t("View"), items: [
       { label: t("Project"), keys: "⌘1", on: left === "files", run: () => toggle(left, setLeft, "files") }, { label: t("Commit"), keys: "⌘K", on: left === "commit", run: () => toggle(left, setLeft, "commit") }, { label: t("Task"), keys: "⌘2", on: left === "tasks", run: () => toggle(left, setLeft, "tasks") }, { label: t("Endpoints"), on: left === "endpoints", run: () => toggle(left, setLeft, "endpoints") }, "-",
       { label: t("Agent"), keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: t("Expand the conversation"), on: wide, off: !open.tabs.length, run: () => { setRight("agent"); setWide(!wide); } }, { label: t("Spec Kit"), keys: "⌘4", on: right === "spec", run: () => toggle(right, setRight, "spec") }, { label: t("Plan"), on: right === "plan", run: () => toggle(right, setRight, "plan") }, { label: t("Subagents"), on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
-      pane("terminal", t("Terminal"), "⌥F12"), pane("git", t("Git"), "⌘9"), pane("debug", t("Debug"), "⌘5"), pane("checks", t("Checks")), pane("evidence", t("Evidence")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes")), "-",
+      { ...asideEntry(open.active), off: open.tabs.length < 2 || alone }, "-", pane("terminal", t("Terminal"), "⌥F12"), pane("git", t("Git"), "⌘9"), pane("debug", t("Debug"), "⌘5"), pane("checks", t("Checks")), pane("evidence", t("Evidence")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes")), "-",
       { label: t("Hide all windows"), keys: "⇧⌘F12", run: hideAll }, { label: dark ? t("Light theme") : t("Dark theme"), run: general.theme }] },
     { title: t("Navigate"), items: [
       { label: t("Go to file…"), keys: "⇧⇧", run: () => setDialog("quick") }, { label: t("Go to line…"), keys: "⌘L", off: !text, run: edit("line") }, { label: t("Go to definition"), keys: SHORTCUTS.definition, off: !text, run: () => define() }, { label: t("Find usages"), keys: SHORTCUTS.usages, off: !text, run: usages }, { label: t("Next problem"), keys: "F2", off: !text, run: edit("problem") }] },
     { title: t("Code"), items: [
       { label: t("Reformat file"), keys: "⌥⌘L", off: !writable, run: () => void run(async () => { await handles.current.get(open.active)?.reformat(); }) }, { label: t("Comment or uncomment"), keys: "⌘/", off: !writable, run: edit("comment") }, "-",
       { label: t("Changes since last commit"), on: !!buffer?.diff, off: !text, run: () => open.toggleDiff(open.active) }, { label: t("Line authors"), on: annotated === open.active && !!open.active, off: !text, run: () => showAuthors(open.active) }, { label: t("Line wrap"), on: wrap, run: () => setWrap(!wrap) }, "-",
-      { label: t("Ask the agent"), keys: "⌥↩", off: !text, run: ask }] },
+      { label: t("Ask the agent"), keys: "⌥↩", off: !text, run: () => ask(open.active) }] },
     { title: t("Refactor"), items: [
       ...(["rename", "extract_variable", "extract_function", "inline", "move", "signature", "imports"] as Refactoring[]).map((action) => ({ label: `${refactorTitle(action)}…`, keys: SHORTCUTS[action], off: !possible.includes(action), run: () => refactor(action) })), "-",
       { label: t("Undo last refactoring"), off: working, run: () => void undoRefactoring() }] },
@@ -541,39 +542,25 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         <nav className="stripe" aria-label={t("Windows")}>{stripe(LEFT, left, setLeft, (key) => key === "commit" ? changes.length : key === "tasks" ? waiting : 0)}<span className="grow" />{stripe(BOTTOM, bottom, setBottom, (key) => key === "checks" ? task.gate.checks.failed : 0)}</nav>
         <div className="center">
           <div className={`upper ${alone ? "talking" : ""}`}>
-            {left && <><div className="side" style={{ width: size.left }}><Window title={leftTitle} onHide={() => setLeft(null)}>
-              {left === "files" && <Files name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} />}
+            {left && <><div ref={leftSide} className="side" style={{ width: size.left }}><Window title={leftTitle} onHide={() => setLeft(null)}>
+              {left === "files" && <Files name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} onAside={(path) => { open.open(path); open.aside(path); }} />}
               {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
               {left === "tasks" && tree}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
               {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest({ ...request, method, url: `${request.url.match(/^https?:\/\/[^/]+/)?.[0] ?? "http://localhost:8001"}${item.route}` }); setBottom("http"); }} />}
             </Window></div><Splitter axis="x" label={t("Width of {0}", leftTitle)} min={180} max={700} onSize={(left) => setSize({ ...size, left })} onReset={() => setSize({ ...size, left: SIZES.left })} /></>}
-            <main className="editors">
-              <Tabs label={t("Open files")} className="file-tabs" items={open.tabs} active={open.active} title={(path) => path} onPick={(path) => { open.setActive(path); setTarget(null); }} onClose={(path) => open.close(path)}>{(path) => { const b = open.buffers.get(path); return <>
-                <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title={t("Saving")} />}</>; }}</Tabs>
-              {buffer && !buffer.error && <div className="crumbs"><span className="grow">{[...(task.in_place ? [] : [t("Task copy")]), ...open.active.split("/")].join(" › ")}</span>
-                {(buffer.uses.length > 0 || buffer.usedBy.length > 0) && <details className="related"><summary>{t("Linked modules")}</summary><div className="menu">
-                  {buffer.uses.length > 0 && <b>{t("Uses")}</b>}{buffer.uses.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}{buffer.usedBy.length > 0 && <b>{t("Used by")}</b>}{buffer.usedBy.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}</div></details>}
-                {kind === "text" && (["code", "split", "preview"] as const).map((item) => <button key={item} className="text" aria-pressed={look === item} onClick={() => setViews({ ...views, [open.active]: item })}>{{ code: t("Code"), split: t("Split"), preview: t("Preview") }[item]}</button>)}
-                <button className="text" onClick={ask} title={keys("⌥↩")}>{t("Ask the agent")}</button>
-                {!buffer.deleted && kind !== "media" && <button className="text" title={t("Who wrote each line")} aria-pressed={annotated === open.active} onClick={() => showAuthors(open.active)}>{t("Authors")}</button>}
-                {!buffer.deleted && kind !== "media" && <button className="text" aria-pressed={buffer.diff} onClick={() => open.toggleDiff(open.active)}>{t("Differences")}</button>}</div>}
-              {buffer?.conflict && <div className="notice bad"><span className="grow">{t("The file changed on disk while you were editing it.")}</span><button onClick={() => run(() => open.resolve(open.active, false))}>{t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(open.active, true))}>{t("Keep my version")}</button></div>}
-              {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}
-              {buffer?.error && <p className="empty">{buffer.error}</p>}
-              <div className="panes">
-              {open.tabs.map((path) => { const b = open.buffers.get(path); return b && !b.error && previewKind(path) !== "media" ? (
-                <Editor key={path} taskId={task.id} path={path} version={task.gate.tree} loaded={b.loaded} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} visible={path === open.active && look !== "preview"} target={target?.path === path ? target : null}
+            <main className="editors" ref={editors}>
+              {open.tabs.length > 0 && <Halves open={open.files} nodeOf={nodeOf} tab={tabOf} top={topOf} after={previewOf} onPick={pick} onClose={(path) => open.close(path)} onMenu={(x, y, path) => setMenuAt({ x, y, items: tabMenu(path) })} />}
+              {open.tabs.map((path) => { const b = open.buffers.get(path); return b && !b.error && previewKind(path) !== "media" ? createPortal(
+                <Editor taskId={task.id} path={path} version={task.gate.tree} loaded={b.loaded} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} working={path === open.active} visible={(path === open.active || path === open.files.other) && lookOf(path) !== "preview"} target={target?.path === path ? target : null}
                   blame={annotated === path ? blame : null} breakpoints={task.breakpoints[path] ?? []} stoppedAt={current?.path === path ? current.line : null} comments={task.comments.filter((c) => c.path === path && c.state !== "resolved")}
                   renderComment={(comment) => <Note comment={comment} task={task} />} renderDraft={(line, text, close) => <Draft task={task} path={path} line={line} text={text} onClose={close} />}
-                  onChange={(text) => open.change(path, text)} onBlur={() => void open.flush(path)} onToggle={(line) => togglePoint(path, line)} onCursor={(line, column) => setCursor({ line, column })} onTest={(name, withDebug) => runTest(path, name, withDebug)} onAsk={ask} onFormat={() => void run(async () => { await handles.current.get(path)?.reformat(); })} onRefactor={refactor} onUsages={usages} onMenu={(x, y) => setMenuAt({ x, y, items: codeMenu(path) })} onMargin={(x, y, line) => setMenuAt({ x, y, items: marginMenu(path, line) })} wrap={wrap}
+                  onChange={(text) => open.change(path, text)} onBlur={() => void open.flush(path)} onToggle={(line) => togglePoint(path, line)} onCursor={(line, column) => setCursor({ line, column })} onTest={(name, withDebug) => runTest(path, name, withDebug)} onAsk={() => ask(path)} onFormat={() => void run(async () => { await handles.current.get(path)?.reformat(); })} onRefactor={refactor} onUsages={usages} onMenu={(x, y) => setMenuAt({ x, y, items: codeMenu(path) })} onMargin={(x, y, line) => setMenuAt({ x, y, items: marginMenu(path, line) })} wrap={wrap}
                   onDefinition={(line, column) => run(async () => { await open.flush(path); const found = await api<{ path: string; line: number }>(`tasks/${task.id}/definition/?path=${encodeURIComponent(path)}&line=${line}&column=${column}`); go(found.path, found.line); })}
-                  handle={(handle) => { if (handle) handles.current.set(path, handle); else handles.current.delete(path); }} />) : null; })}
-              {buffer && !buffer.error && !buffer.deleted && look !== "code" && <Preview key={open.active} taskId={task.id} path={open.active} text={buffer.text} version={task.gate.tree} dark={dark} onOpen={(path) => go(path)} />}
-              </div>
+                  handle={(handle) => { if (handle) handles.current.set(path, handle); else handles.current.delete(path); }} />, nodeOf(path), path) : null; })}
               {!open.tabs.length && !alone && hints}
             </main>
-            {right && <>{!alone && <Splitter axis="x" label={t("Width of {0}", TITLES[right])} min={260} max={900} before {...(right === "agent" ? { onSize: setTalkWidth, onReset: () => setTalkWidth(null) } : { onSize: (right: number) => setSize({ ...size, right }), onReset: () => setSize({ ...size, right: SIZES.right }) })} />}<div className={`side ${right === "agent" && !talkWidth ? "free" : ""}`} style={{ width: right !== "agent" ? size.right : talkWidth ?? undefined }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right" extra={right === "agent" && open.tabs.length > 0 && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => setWide(!wide)}><Icon name="expand" /></button>}>
+            {right && <>{!alone && <Splitter axis="x" label={t("Width of {0}", TITLES[right])} min={260} max={900} before {...(right === "agent" ? { onSize: setTalkWidth, onReset: () => setTalkWidth(null) } : { onSize: (right: number) => setSize({ ...size, right }), onReset: () => setSize({ ...size, right: SIZES.right }) })} />}<div ref={rightSide} className={`side ${right === "agent" && !talkWidth ? "free" : ""}`} style={{ width: right !== "agent" ? size.right : talkWidth ?? undefined }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right" extra={right === "agent" && open.tabs.length > 0 && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => setWide(!wide)}><Icon name="expand" /></button>}>
               {right === "agent" ? <div className="window-body"><Conversation start={alone && hints} quick={
                 <select id="quick-actions" aria-label={t("Quick actions")} title={t("Quick actions")} value="" onChange={(e) => askFor(e.target.value.replaceAll("{file}", open.active || t("the project")))}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} controls={<>
                 <select id="task-mode" aria-label={t("Permissions")} title={t("Permissions")} value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>

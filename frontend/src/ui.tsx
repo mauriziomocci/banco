@@ -62,15 +62,16 @@ export function Confirm({ title, text, action, onYes, onClose }: {
 }
 
 /** A strip of open things: a click shows one, its cross or the middle button closes it. */
-export function Tabs({ label, className, items, active, title, closing, onPick, onClose, children }: {
+export function Tabs({ label, className, items, active, title, closing, onPick, onClose, onMenu, children }: {
   label: string; className: string; items: string[]; active: string; title?: (item: string) => string; closing?: string;
-  onPick: (item: string) => void; onClose: (item: string) => void; children: (item: string) => ReactNode;
+  onPick: (item: string) => void; onClose: (item: string) => void; onMenu?: (x: number, y: number, item: string) => void; children: (item: string) => ReactNode;
 }) {
   // Not a tablist: a tab may not hold the button that closes it.
   return (
     <div className={className} role="group" aria-label={label}>
       {items.map((item) => (
-        <div key={item} className={`tab ${item === active ? "on" : ""}`} title={title?.(item)} onAuxClick={(e) => { if (e.button === 1) onClose(item); }}>
+        <div key={item} className={`tab ${item === active ? "on" : ""}`} title={title?.(item)} onAuxClick={(e) => { if (e.button === 1) onClose(item); }}
+          onContextMenu={onMenu && ((e) => { e.preventDefault(); const at = e.currentTarget.getBoundingClientRect(); onMenu(e.clientX || at.left, e.clientY || at.bottom, item); })}>
           <button className="name" aria-current={item === active || undefined} onClick={() => onPick(item)}>{children(item)}</button>
           <button className="icon" title={closing} aria-label={t("Close {0}", item)} onClick={() => onClose(item)}><Icon name="close" /></button>
         </div>

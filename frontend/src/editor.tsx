@@ -180,7 +180,7 @@ const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine,
 export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
 export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
 type Props = {
-  taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; version: string;
+  taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; /** The one that has the keyboard. */ working: boolean; version: string;
   target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null; wrap: boolean;
   renderComment: (comment: Comment) => ReactNode; renderDraft: (line: number, text: string, close: () => void) => ReactNode;
   onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
@@ -407,7 +407,7 @@ export function Editor(props: Props) {
   }, [props.stoppedAt, props.target, props.visible]);
 
   // A hidden editor must not keep the keyboard: keys would go to the wrong file.
-  useEffect(() => { if (props.visible) view.current!.focus(); else view.current!.contentDOM.blur(); }, [props.visible]);
+  useEffect(() => { if (!props.visible) view.current!.contentDOM.blur(); else if (props.working) view.current!.focus(); }, [props.visible, props.working]);
 
   // Comments show in the diff, anchored to their line.
   const placed: { key: string; line: number; content: ReactNode }[] = [];
