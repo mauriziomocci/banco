@@ -1,4 +1,4 @@
-"""What is done from the window of git: the history follows every action, one commit and its actions, the stash."""
+"""What is done from the window of git: the history follows every action, the arrows, one commit and its actions, the stash."""
 import os, pathlib, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
 R=pathlib.Path('/tmp/gitactionsdemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); URL='http://localhost:8799/'; failed=[]; broken=[]
@@ -33,6 +33,10 @@ with sync_playwright() as pw:
     # The history follows what was done, without asking for it again.
     commit('feat: from Ada',cwd=A,ada_txt='Ada.\n'); g('push','-q',cwd=A); under.get_by_role('button',name='Fetch').click(); check('after Fetch the history has what came', within(lambda: has('from Ada')), titles())
     commit('feat: more from Ada',cwd=A,ada_txt='Ada, again.\n'); g('push','-q',cwd=A); p.locator('.status .branch').click(); box.get_by_role('button',name='Fetch').click(); within(lambda: not box.locator('.pulse').count()); p.keyboard.press('Escape'); expect(box).to_have_count(0); check('also from the window of the branches', within(lambda: has('more from Ada')), titles())
+    # The arrows.
+    below=titles()[next(n for n,x in enumerate(titles()) if 'docs: notes' in x)+1].split('\n')[-1]; under.locator('.log-rows .subject',has_text='docs: notes').click(); detail.locator('h3').wait_for(); p.keyboard.press('ArrowDown'); check('down goes to the next commit', within(lambda: detail.locator('h3').inner_text()==below), detail.locator('h3').inner_text()); p.keyboard.press('ArrowUp'); check('up goes back', within(lambda: 'docs: notes' in detail.locator('h3').inner_text())); check('the keyboard stays on the chosen one', p.evaluate("document.activeElement.hasAttribute('aria-current')"))
+    p.keyboard.press('End'); check('End goes to the last', within(lambda: 'feat: basket' in detail.locator('h3').inner_text()), detail.locator('h3').inner_text()); check('one stop of Tab for the whole list', p.evaluate("[...document.querySelectorAll('.log-rows button')].filter((e) => e.tabIndex === 0).length")==1)
+    names=column.locator('.name span').all_inner_texts(); column.locator('.name',has_text='Tutti i branch').click(); p.keyboard.press('ArrowDown'); p.keyboard.press('ArrowDown'); check('and the same between the branches', within(lambda: names[2] in chosen('.branch-column').first.inner_text()), chosen('.branch-column').all_inner_texts()); check('without moving there', g('branch','--show-current')=='main'); column.locator('.name',has_text='Tutti i branch').click()
     # --- next
     b.close()
 check('no error in the page', not broken, broken)

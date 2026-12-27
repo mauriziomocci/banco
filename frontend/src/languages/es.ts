@@ -162,6 +162,7 @@ const es: Record<Phrase, string> = {
   "Commit message": "Mensaje de commit",
   "Commit of this line": "Commit de esta línea",
   "Commit undone, changes kept.": "Commit deshecho, cambios conservados.",
+  "Commits": "Commits",
   "Committed": "Con commit",
   "Committed to {0}": "Commit hecho en {0}",
   "Commit…": "Commit…",

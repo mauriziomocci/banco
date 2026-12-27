@@ -161,6 +161,7 @@ const it = {
   "Commit message": "Messaggio di commit",
   "Commit of this line": "Commit di questa riga",
   "Commit undone, changes kept.": "Commit annullato, modifiche conservate.",
+  "Commits": "Commit",
   "Committed": "Committato",
   "Committed to {0}": "Commit eseguito su {0}",
   "Commit…": "Commit…",

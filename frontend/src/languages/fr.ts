@@ -162,6 +162,7 @@ const fr: Record<Phrase, string> = {
   "Commit message": "Message de commit",
   "Commit of this line": "Commit de cette ligne",
   "Commit undone, changes kept.": "Commit annulé, modifications conservées.",
+  "Commits": "Commits",
   "Committed": "Commit effectué",
   "Committed to {0}": "Commit effectué sur {0}",
   "Commit…": "Commit…",

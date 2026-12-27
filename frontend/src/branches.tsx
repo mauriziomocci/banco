@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Repository, type Task, api, useResource } from "./api";
 import { t } from "./i18n";
 import { Icon } from "./icons";
@@ -16,6 +16,17 @@ let turn = 0;
 const waiting = new Set<() => void>();
 const turned = () => { turn += 1; waiting.forEach((tell) => tell()); };
 export const useTurn = () => useSyncExternalStore((tell) => { waiting.add(tell); return () => waiting.delete(tell); }, () => turn);
+
+/** The arrows in a list of rows: they choose, like a click. Tab goes past the list. */
+export function arrows(event: KeyboardEvent<HTMLElement>) {
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-row]")], at = rows.indexOf(document.activeElement as HTMLElement);
+  const next = ({ ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 } as Record<string, number>)[event.key];
+  if (at < 0 || next === undefined) return;
+  event.preventDefault();
+  if (next === at) return;
+  rows[next]?.focus();
+  rows[next]?.click();
+}
 
 /** The branches of the repository and what can be done with them: the dialog and the window of git show them in two ways.
  * Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
@@ -185,17 +196,19 @@ export function BranchColumn({ onStash, ...props }: Work & Shown & { onStash: ()
   const branches = useShown(props);
   const { local, remote, error, busy, actionsOf, asks } = branches;
   const [menu, setMenu] = useState<{ x: number; y: number; items: Action[] } | null>(null);
+  // One stop of Tab for the list, on what is chosen. On no branch, on the first row.
+  const stop = picked || (local.some((item) => item.name === task.branch) ? task.branch : "*");
   const row = (item: Branch, kind: Kind) => {
     const current = kind === "local" && item.name === task.branch, open = (x: number, y: number) => setMenu({ x, y, items: actionsOf(item, kind) });
     return (
-      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); if (!busy) open(event.clientX, event.clientY); }}><button className="name" title={item.name} aria-current={(picked ? picked === item.name : current) || undefined} onClick={() => onPick(item.name)} onDoubleClick={() => { if (!busy) actionsOf(item, kind).find((action) => action.primary)?.run(); }}>
+      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); if (!busy) open(event.clientX, event.clientY); }}><button className="name" data-row tabIndex={stop === item.name ? 0 : -1} title={item.name} aria-current={(picked ? picked === item.name : current) || undefined} onClick={() => onPick(item.name)} onDoubleClick={() => { if (!busy) actionsOf(item, kind).find((action) => action.primary)?.run(); }}>
         <Icon name="branch" /><span>{current ? <b>{item.name}</b> : item.name}</span>{current ? <em>{t("current")}</em> : <small>{trackOf(item)}</small>}</button>
-        <button className="icon" aria-haspopup="menu" title={t("Actions on {0}", item.name)} aria-label={t("Actions on {0}", item.name)} disabled={!!busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); open(left, bottom); }}><Icon name="dots" /></button></li>);
+        <button className="icon" tabIndex={stop === item.name ? 0 : -1} aria-haspopup="menu" title={t("Actions on {0}", item.name)} aria-label={t("Actions on {0}", item.name)} disabled={!!busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); open(left, bottom); }}><Icon name="dots" /></button></li>);
   };
   return (
     <div className="branch-column"><div className="row"><Sync task={task} branches={branches} /></div>
       {busy && <p className="pulse">{busy}</p>}{error && <Refusal text={error} />}
-      <ul className="folders" aria-label={t("Branches")}><li><button className="name" aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}</ul>
+      <ul className="folders" aria-label={t("Branches")} onKeyDown={arrows}><li><button className="name" data-row tabIndex={stop === "*" ? 0 : -1} aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}</ul>
       <div className="row"><SwitchTo task={task} picked={picked} branches={branches} /><button onClick={() => onManage("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}{asks}</div>
   );

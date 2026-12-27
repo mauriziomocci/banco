@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { type DiffFile, type LogRow, type Task, api } from "./api";
 import { type Operation, oursOf } from "./boxes";
 import { FileIcon, Icon } from "./icons";
-import { BranchColumn, BranchPick, useTurn } from "./branches";
+import { BranchColumn, BranchPick, arrows, useTurn } from "./branches";
 import { Confirm, Letter, moment, useNarrow, useStored } from "./ui";
 
 export type GitAction = (action: string, values?: object, done?: string) => Promise<boolean>;
@@ -81,6 +81,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   // It may be older than the rows read so far, when it comes from a line of code or the history was read again.
   const [row, setRow] = useState<LogRow | null>(null);
   useEffect(() => { if (chosen) { setRow(chosen); onTaken(); } }, [chosen]);
+  const shown = !!row && !!rows?.some((item) => item.sha === row.sha);
   // The branches have a column where there is room for one, and a menu elsewhere.
   const columns = !useNarrow() && tall && task.in_place;
   const branches = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setRow(null); setRef(name); }, onAct: onBranch, onPush, onManage, onStash };
@@ -96,7 +97,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
       {problem && <Failure text={problem} onRetry={() => void load()} />}
       <div className="columns">
         {columns && <BranchColumn {...branches} />}
-        <ul className="log-rows">{rows?.map((item) => <li key={item.sha}><button aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
+        <ul className="log-rows" aria-label={t("Commits")} onKeyDown={arrows}>{rows?.map((item, index) => <li key={item.sha}><button data-row tabIndex={(shown ? item.sha === row!.sha : !index) ? 0 : -1} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {rows && !rows.length && <li className="empty">{query ? t("No commits with “{0}”", query) : t("No commits")}</li>}{more && <li><button onClick={() => void load(rows!.length)}>{t("More commits")}</button></li>}</ul>
         {row ? <Commit key={row.sha} task={task} row={row} path={path} onBack={() => setRow(null)} onOpen={onOpen} onAct={onAct} /> : <div className="log-detail"><p className="empty">{t("Select a commit to see what changes")}</p></div>}

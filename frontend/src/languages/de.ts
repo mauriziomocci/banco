@@ -162,6 +162,7 @@ const de: Record<Phrase, string> = {
   "Commit message": "Commit-Nachricht",
   "Commit of this line": "Commit dieser Zeile",
   "Commit undone, changes kept.": "Commit rückgängig gemacht, Änderungen beibehalten.",
+  "Commits": "Commits",
   "Committed": "Committet",
   "Committed to {0}": "Committet auf {0}",
   "Commit…": "Commit…",
