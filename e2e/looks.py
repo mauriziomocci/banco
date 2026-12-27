@@ -58,6 +58,9 @@ with sync_playwright() as pw:
         p.click(f'.menubar >> text={menu}'); found=p.locator('.menubar .menu button',has_text=item).first.is_disabled(); p.keyboard.press('Escape'); return found
     commands=[('Modifica','Trova e sostituisci'),('File','Chiudi la scheda'),('Git','Annulla le modifiche del file')]
     p.locator('.file-tabs .tab > .name',has_text='manage.py').click(); p.locator('.cm-content:visible').click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('# changed'); p.wait_for_timeout(2500); tabs=p.locator('.file-tabs .tab').count()
+    for _ in range(20):  # The change reaches the menu when git has read the folder.
+        if not off(*commands[-1]): break
+        p.wait_for_timeout(500)
     seen=[off(*command) for command in commands]; grow.click(); expect(editors).to_be_hidden(); hidden=[off(*command) for command in commands]; p.keyboard.press('ControlOrMeta+w'); p.wait_for_timeout(300)
     check('what works on a file waits until it is seen', not any(seen) and all(hidden), f'{seen}, {hidden}'); check('the file is still open', p.locator('.file-tabs .tab').count()==tabs, tabs)
     # The debugger stops on a line: the editor comes back to show it.

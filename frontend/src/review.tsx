@@ -50,7 +50,7 @@ function Questions({ approval, decide }: { approval: Approval; decide: (body: ob
 }
 
 /** Where the agent of a task works, in the words used next to its message. */
-const place = (task: Task) => task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in the task copy");
+const place = (task: Task) => task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in a copy of the project");
 
 /** `file_path` reads "file path", `WebFetch` reads "Web Fetch". */
 const words = (name: string) => name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
