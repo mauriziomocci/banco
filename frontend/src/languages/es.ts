@@ -680,7 +680,7 @@ const es: Record<Phrase, string> = {
   "Search": "Buscar",
   "Search files for “{0}”": "Buscar «{0}» en los archivos",
   "Search in files, then Enter": "Buscar en los archivos y pulsar Intro",
-  "Search messages": "Buscar en los mensajes",
+  "Search messages or hash": "Buscar mensaje o hash",
   "Searching…": "Buscando…",
   "Search|noun": "Búsqueda",
   "See the two versions and what came out of them": "Ver las dos versiones y el resultado",

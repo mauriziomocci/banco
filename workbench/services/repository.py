@@ -460,7 +460,10 @@ def log(
     # Not %s: without a blank line under it, git joins the subject and the body.
     form = FIELD.join(["%H", "%P", "%an", "%aI", "%D", "%B"]) + RECORD
     args = ["log", f"-n{limit}", f"--skip={skip}", f"--format={form}", "--date-order"]
-    if text:
+    if not path and (commit := _by_hash(task, text)):
+        args.append("--no-walk")
+        ref = commit
+    elif text:
         args += ["-i", "-F", f"--grep={text}"]
     if ref == "*":
         args += ["--branches", "--remotes", "HEAD"]
@@ -487,6 +490,16 @@ def log(
             }
         )
     return rows
+
+
+def _by_hash(task: Task, text: str) -> str:
+    """The commit whose hash starts like this. Without a digit it is a word: "added", "face"."""
+    if not re.fullmatch(r"(?=.*\d)[0-9a-f]{4,40}", text, re.IGNORECASE):
+        return ""
+    name = f"{text}^{{commit}}"
+    found = capture(["git", "rev-parse", "--verify", "-q", name], task.worktree).stdout.strip()
+    # A branch may have such a name too.
+    return found if found.startswith(text.lower()) else ""
 
 
 def show(task: Task, sha: str) -> dict[str, Any]:

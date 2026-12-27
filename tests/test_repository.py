@@ -655,3 +655,29 @@ def test_a_commit_that_brings_nothing_leaves_nothing_halfway(
     assert "nothing to bring" in str(call(action, 409, name=made))
     assert detail()["repository"]["operation"] == ""
     assert (sh(repo, "rev-parse", "HEAD"), (repo / "mine.txt").read_text()) == (before, "mine")
+
+
+def test_a_commit_is_found_by_its_hash(api, repo, folder) -> None:
+    add(repo, "a.txt", "one", "feat: one")
+    made, start = sh(repo, "rev-parse", "HEAD"), sh(repo, "rev-parse", "HEAD~1")
+    add(repo, "b.txt", "two", f"revert: what {made[:8]} did")
+    find = lambda **data: [  # noqa: E731
+        row["sha"] for row in api.get(f"/api/tasks/{folder.pk}/log/", data).json()
+    ]
+    assert find(text=made) == find(text=made[:10].upper()) == [made]
+    # On any branch, and once: there is no second page.
+    run(repo, "git", "branch", "old", start)
+    assert find(text=made, ref="old") == [made]
+    assert find(text=made, skip=100) == []
+
+
+def test_a_word_that_is_no_hash_is_searched_in_the_messages(api, repo, folder) -> None:
+    add(repo, "a.txt", "one", "feat: added c0ffee1 to the menu")
+    made = sh(repo, "rev-parse", "HEAD")
+    # A branch may be called like a hash, and a short word may be made of its letters.
+    run(repo, "git", "branch", "added", "HEAD~1")
+    run(repo, "git", "branch", "c0ffee1", "HEAD~1")
+    for text in ("added", "c0ffee1", "menu"):
+        rows = api.get(f"/api/tasks/{folder.pk}/log/", {"text": text}).json()
+        assert [row["sha"] for row in rows] == [made], text
+    assert api.get(f"/api/tasks/{folder.pk}/log/", {"text": "0" * 40}).json() == []
