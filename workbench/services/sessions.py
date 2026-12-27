@@ -14,7 +14,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Provider, Task
-from workbench.services import agent_tools, agents, git, language, plans, vault
+from workbench.services import agent_tools, agents, git, language, plans, transcripts, vault
 from workbench.services.engines import engine_for
 from workbench.services.engines.base import (
     PLANNING,
@@ -299,9 +299,14 @@ class SessionManager:
                 )
             return list(busy.values_list("pk", flat=True))
 
+        def keep_all() -> None:
+            for pk in Task.objects.exclude(session_id="").values_list("pk", flat=True):
+                self._keep(pk)
+
         try:
             if task_ids := await in_thread(interrupted)():
                 await asyncio.sleep(settings.BANCO_RESUME_DELAY)
+            await in_thread(keep_all)()
             for task_id in task_ids:
                 await self._launch(task_id)
         except Exception:
@@ -320,13 +325,13 @@ class SessionManager:
             original = prompt.removeprefix(RESUME.split("{prompt}", 1)[0])
             task.status, task.active_prompt, task.queue = Task.Status.WORKING, original, rest
             task.save(update_fields=["status", "active_prompt", "queue", "updated_at"])
+        if _restored_unheard(task):
+            prompt = f"{RESTORED}\n\n{prompt}"
         chosen = set(task.team)
         provider = task.provider
         planning = task.plan_state in {Task.PlanState.WRITING, Task.PlanState.DRAFT}
         return Job(
             task_id=task.pk,
-        if _restored_unheard(task):
-            prompt = f"{RESTORED}\n\n{prompt}"
             # In the message, not in the system prompt: a resumed session keeps its first one.
             prompt=f"{PLANNING}\n{prompt}" if planning else prompt,
             worktree=task.worktree,
@@ -349,6 +354,33 @@ class SessionManager:
             history=task.history,
             team=[item for item in agents.available(task.project.path) if item.name in chosen],
         )
+
+    @staticmethod
+    def _keep(task_id: int) -> None:
+        """A copy that fails is said, and is not a reason to fail the turn."""
+        task = Task.objects.filter(pk=task_id).first()
+        if task is None:  # deleted while its agent worked
+            return
+        try:
+            longer = transcripts.keep(task_id, task.worktree, task.session_id)
+        except OSError as error:
+            logger.warning("Task %s: no copy of its session: %s", task_id, error)
+            why = _("Banco could not save its copy of this conversation's memory: {error}")
+            _note(task_id, [why.format(error=error)])
+            return
+        if longer:
+            why = _(
+                "Claude Code made its file of this conversation shorter: the model may remember "
+                "less. The longer copy is in `{path}`."
+            )
+            _note(task_id, [why.format(path=longer)])
+
+    @staticmethod
+    def _put_back(job: Job) -> None:
+        try:
+            transcripts.put_back(job.task_id, job.worktree, job.session_id)
+        except OSError as error:  # the engine says it, if the session is gone
+            logger.warning("Task %s: its session was not put back: %s", job.task_id, error)
 
     @staticmethod
     def _close(task_id: int, status: str, error: str = "") -> None:
@@ -388,10 +420,12 @@ class SessionManager:
                     hub.task_changed(task_id)
                     engine = self._engines[task_id] = engine_for(job.kind)
                     try:
+                        await in_thread(self._put_back)(job)
                         final = await engine.run(job, TaskSink(task_id, self._waiting))
                         await in_thread(plans.settle)(job, final)
                     finally:
                         await agent_tools.release(task_id)
+                        await in_thread(self._keep)(task_id)
                     await close(task_id, Task.Status.WORKING)
             hub.task_changed(task_id)
             await checks.run_after_turn(task_id)

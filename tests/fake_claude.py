@@ -6,6 +6,7 @@ The prompt picks the behaviour, so tests exercise the real SDK without a model.
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -18,7 +19,6 @@ MODELS = [
     {"value": "odd", "displayName": "Something else", "supportedEffortLevels": ["low"]},
 ]
 SESSION = "11111111-2222-4333-8444-555555555555"
-FIXED = """\
 REFUSED = {
     "type": "result",
     "subtype": "error_during_execution",
@@ -30,6 +30,7 @@ REFUSED = {
     "total_cost_usd": 0,
     "usage": {},
 }
+FIXED = """\
 from shop.models import Ticket
 
 
@@ -95,7 +96,19 @@ def system(subtype, **fields):
     emit(type="system", subtype=subtype, **fields)
 
 
+def session_file():
+    folder = re.sub("[^a-zA-Z0-9]", "-", os.getcwd())
+    return Path(os.environ["CLAUDE_CONFIG_DIR"], "projects", folder, f"{SESSION}.jsonl")
+
+
+def remembered():
+    return len(session_file().read_text().splitlines()) if session_file().exists() else 0
+
+
 def turn(prompt):
+    session_file().parent.mkdir(parents=True, exist_ok=True)
+    with session_file().open("a") as handle:
+        handle.write(json.dumps({"type": "user", "content": prompt}) + "\n")
     system("init", cwd=os.getcwd(), tools=[], model="fake", agents=[], claude_code_version="9.9.9")
     if "not-logged-in" in prompt:
         result("Not logged in · Please run /login", error=True)
@@ -178,12 +191,17 @@ def main():
         entry = {
             "args": arguments,
             "cwd": os.getcwd(),
+            "remembers": remembered(),
             "env": {key: os.environ[key] for key in keys if key in os.environ},
         }
         with open(log, "a") as handle:
             handle.write(json.dumps(entry) + "\n")
     if "--resume=gone" in arguments:
         print("No conversation found with session ID: gone", file=sys.stderr)
+        raise SystemExit(1)
+    if "--resume=gone-noisy" in arguments:
+        print("These settings entries were skipped: hooks", file=sys.stderr)
+        emit(**REFUSED)
         raise SystemExit(1)
     for line in sys.stdin:
         message = json.loads(line)
@@ -199,10 +217,6 @@ def main():
                 print(json.dumps({"type": "control_response", "response": refusal}), flush=True)
                 continue
             print(
-    if "--resume=gone-noisy" in arguments:
-        print("These settings entries were skipped: hooks", file=sys.stderr)
-        emit(**REFUSED)
-        raise SystemExit(1)
                 json.dumps(
                     {
                         "type": "control_response",
@@ -216,12 +230,12 @@ def main():
                 flush=True,
             )
         elif message.get("type") == "user":
+            if "--resume=gone-late" in arguments:
+                emit(**REFUSED)
+                continue
             content = message["message"]["content"]
             turn(content if isinstance(content, str) else json.dumps(content))
 
 
 if __name__ == "__main__":
     main()
-            if "--resume=gone-late" in arguments:
-                emit(**REFUSED)
-                continue

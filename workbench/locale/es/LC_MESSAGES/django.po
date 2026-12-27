@@ -88,6 +88,10 @@ msgstr "Se necesita una dirección https: el token no debe viajar en claro."
 msgid "At most five attempts at once."
 msgstr "Como máximo cinco intentos a la vez."
 
+#: workbench/services/sessions.py
+msgid "Banco could not save its copy of this conversation's memory: {error}"
+msgstr "Banco no ha podido guardar su copia de la memoria de esta conversación: {error}"
+
 #: workbench/services/history.py
 msgid "Before: {label}"
 msgstr "Antes de: {label}"
@@ -188,6 +192,10 @@ msgstr "Se necesita Chrome, Chromium, Edge o Brave instalado en esta máquina."
 #: workbench/services/engines/claude.py
 msgid "Claude Code is not connected to your subscription on this machine. In the Banco folder, run: ./banco login"
 msgstr "Claude Code no está conectado a tu suscripción en esta máquina. En la carpeta de Banco, ejecuta: ./banco login"
+
+#: workbench/services/sessions.py
+msgid "Claude Code made its file of this conversation shorter: the model may remember less. The longer copy is in `{path}`."
+msgstr "Claude Code ha acortado su archivo de esta conversación: es posible que el modelo recuerde menos. La copia más larga está en `{path}`."
 
 #: workbench/services/shell.py
 msgid "Command or folder not found: {name}"

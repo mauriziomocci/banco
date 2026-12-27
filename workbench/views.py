@@ -75,6 +75,7 @@ from workbench.services import (
     releases,
     repository,
     speckit,
+    transcripts,
     tree,
     vault,
 )
@@ -234,6 +235,7 @@ def discard(task: Task) -> None:
     containers.forget(task)
     git.remove_worktree(task)
     tree.close_gap(task)
+    transcripts.forget(task.pk)
     task.delete()
 
 

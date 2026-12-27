@@ -1,4 +1,7 @@
-"""Persistent state. Anything needed to resume after a shutdown lives here."""
+"""Persistent state. Anything needed to resume after a shutdown lives here.
+
+The memory of a Claude conversation is a file instead: see `services/transcripts.py`.
+"""
 
 from django.db import models
 

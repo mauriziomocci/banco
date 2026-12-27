@@ -70,6 +70,14 @@ def home(settings: Any, tmp_path: Path) -> Path:
     return settings.BANCO_HOME
 
 
+@pytest.fixture(autouse=True)
+def claude_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Where Claude Code keeps its sessions: never the folder of who runs the tests."""
+    path = tmp_path / "claude"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(path))
+    return path
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     root = tmp_path / "shop-api"
