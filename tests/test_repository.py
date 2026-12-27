@@ -635,6 +635,44 @@ def test_commits_on_no_branch_are_counted(repo, folder, detail) -> None:
     assert ahead() == 1
 
 
+@pytest.mark.parametrize("action", ["cherry-pick", "revert"])
+def test_resolving_with_what_is_here_closes_the_operation(
+    repo, folder, call, detail, action
+) -> None:
+    """Git stops again when nothing is left to bring: there would be no going on."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "a.txt", "theirs\n", "feat: theirs")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "a.txt", "two\n", "feat: two")
+    add(repo, "a.txt", "ours\n", "feat: ours")
+    before = sh(repo, "rev-parse", "HEAD")
+    commit = "other" if action == "cherry-pick" else "HEAD~1"
+    assert call(action, name=commit)["repository"]["conflicts"] == ["a.txt"]
+    (repo / "a.txt").write_text("ours\n")
+    (repo / "mine.txt").write_text("mine")
+    assert "nothing to bring" in str(call("continue", 409))
+    assert detail()["repository"]["operation"] == ""
+    assert (sh(repo, "rev-parse", "HEAD"), (repo / "a.txt").read_text()) == (before, "ours\n")
+    assert sh(repo, "status", "--porcelain") == "?? mine.txt"
+
+
+def test_an_empty_commit_does_not_stop_the_ones_after_it(repo, folder, call, detail) -> None:
+    """More than one at a time is asked for in the terminal, and continued here."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "a.txt", "theirs\n", "feat: theirs")
+    add(repo, "b.txt", "b\n", "feat: b")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "a.txt", "ours\n", "feat: ours")
+    subprocess.run(["git", "cherry-pick", "other~2..other"], cwd=repo, capture_output=True)
+    assert detail()["repository"]["conflicts"] == ["a.txt"]
+    (repo / "a.txt").write_text("ours\n")
+    call("continue", 409)
+    assert (sh(repo, "log", "-1", "--format=%s"), (repo / "b.txt").exists()) == ("feat: b", True)
+    assert detail()["repository"]["operation"] == ""
+
+
 @pytest.mark.parametrize("follows", ["", "origin/other"])
 def test_a_namesake_is_not_the_copy_of_a_remote_branch(repo, remote, folder, call, follows) -> None:
     """The page may not know it yet: a branch made in the terminal is not in its list."""

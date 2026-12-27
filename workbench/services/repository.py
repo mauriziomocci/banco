@@ -284,13 +284,16 @@ def _interruptible(task: Task, *args: str) -> None:
             history.remember(task, path, history.CONFLICT)
 
 
-def _cherry_pick(task: Task, commit: str) -> None:
-    """Copy a commit here. Git stops halfway on one that changes nothing: there is no going on."""
+def _bring(task: Task, action: str, *args: str) -> None:
+    """Start or continue a cherry-pick, a revert or a rebase.
+
+    Git stops halfway on a commit that changes nothing, and there is no going on: it is left out.
+    """
     try:
-        _interruptible(task, "cherry-pick", commit)
+        _interruptible(task, action, *args)
     except WorkbenchError as error:
-        if "cherry-pick is now empty" in str(error):
-            run(task, "cherry-pick", "--quit")
+        if str(NOTHING) in str(error) and operation(task) == action:
+            _interruptible(task, action, "--skip")
         raise
 
 
@@ -304,7 +307,7 @@ def _resume(task: Task) -> None:
         # Without an editor git would keep its own notes on the conflicts in the message.
         run(task, "commit", "--no-edit", "--cleanup=strip", timeout=300)
     else:
-        _interruptible(task, current, "--continue")
+        _bring(task, current, "--continue")
 
 
 def refuse_markers(task: Task) -> None:
@@ -438,9 +441,9 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "rebase":
             _interruptible(task, "rebase", valid_revision(task, name))
         case "cherry-pick":
-            _cherry_pick(task, valid_revision(task, name))
+            _bring(task, "cherry-pick", valid_revision(task, name))
         case "revert":
-            _interruptible(task, "revert", "--no-edit", valid_revision(task, name))
+            _bring(task, "revert", "--no-edit", valid_revision(task, name))
         case "continue":
             _resume(task)
         case "abort":
