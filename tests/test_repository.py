@@ -7,7 +7,7 @@ import pytest
 
 from tests.conftest import run
 from workbench.models import Project, Task
-from workbench.services import git
+from workbench.services import git, gitlab, repository
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -480,3 +480,85 @@ def test_a_stop_told_as_an_error_brings_the_message_too(repo, folder, call, deta
     call("merge", 409, name="other")
     assert detail()["repository"]["operation"] == "merge"
     assert detail()["commit_message"] == "Merge branch 'other'"
+
+
+SIDES = {"other": "one\ntwo\nthree\n", "main": "uno\ntwo\ntre\n"}
+
+
+def two_sides(repo, sides=SIDES, name: str = "f.txt") -> None:
+    add(repo, name, "1\ntwo\n3\n", "test: base")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, name, sides["other"], "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, name, sides["main"], "test: main")
+
+
+@pytest.mark.parametrize("action", ["merge", "rebase", "cherry-pick"])
+def test_markers_already_added_to_git_are_still_conflicts(
+    repo, folder, call, detail, action
+) -> None:
+    """Whoever resolves a conflict adds the file: nothing but its text says it was not finished."""
+    two_sides(repo)
+    call(action, name="other")
+    marked = (repo / "f.txt").read_text()
+    assert "<<<<<<<" in marked
+    run(repo, "git", "add", "f.txt")
+    assert detail()["repository"]["conflicts"] == ["f.txt"]
+    assert "still conflicts to resolve" in str(call("continue", 409))
+    (repo / "f.txt").write_text("both\n")
+    run(repo, "git", "add", "f.txt")
+    assert detail()["repository"]["conflicts"] == []
+    # Undo in the editor brings the markers back.
+    (repo / "f.txt").write_text(marked)
+    assert detail()["repository"]["conflicts"] == ["f.txt"]
+    (repo / "f.txt").write_text("both\n")
+    call("continue")
+    assert sh(repo, "show", "HEAD:f.txt") == "both"
+
+
+def test_markers_of_another_size_are_conflicts(repo, folder, call) -> None:
+    add(repo, ".gitattributes", "f.txt conflict-marker-size=9\n", "test: longer markers")
+    two_sides(repo)
+    assert call("merge", name="other")["repository"]["conflicts"] == ["f.txt"]
+    assert "still conflicts to resolve" in str(call("continue", 409))
+
+
+def test_a_file_about_markers_can_be_resolved(repo, folder, call) -> None:
+    """Its text had them before the merge, on both sides."""
+    page = "{}\n<<<<<<< HEAD\nyours\n=======\ntheirs\n>>>>>>> branch\n"
+    two_sides(repo, {side: page.format(side) for side in ("other", "main")})
+    assert call("merge", name="other")["repository"]["conflicts"] == ["f.txt"]
+    (repo / "f.txt").write_text(page.format("both"))
+    assert call("continue")["repository"]["conflicts"] == []
+
+
+def test_a_conflict_is_in_the_local_history(api, repo, folder, call) -> None:
+    """Both versions can be read again once the file is resolved or the merge is given up."""
+    two_sides(repo)
+    call("merge", name="other")
+    url = f"/api/tasks/{folder.pk}/history/"
+    [stopped] = api.get(url, {"path": "f.txt"}).json()
+    (repo / "f.txt").write_text("hours of work\n")
+    call("abort")
+    kept = api.get(url, {"path": "f.txt"}).json()
+    assert kept[1:] == [stopped]
+    restore = {"path": "f.txt", "version": kept[0]["id"]}
+    assert api.post(url, restore, format="json").status_code < 300
+    assert (repo / "f.txt").read_text() == "hours of work\n"
+
+
+def test_a_branch_named_like_a_folder_has_its_log(api, repo, folder) -> None:
+    (repo / "docs").mkdir()
+    add(repo, "docs/a.md", "a", "docs: a page")
+    run(repo, "git", "branch", "docs")
+    answer = api.get(f"/api/tasks/{folder.pk}/log/", {"ref": "docs"})
+    assert answer.status_code == 200, answer.json()
+    assert "docs: a page" in str(answer.json())
+
+
+def test_the_draft_in_the_folder_tells_the_commits_of_the_branch(repo, folder) -> None:
+    run(repo, "git", "switch", "-qc", "feature/x")
+    add(repo, "a.txt", "a", "feat: a\n\nCHANGE: Why a.")
+    repository.sync(folder)
+    draft = gitlab.draft(folder)
+    assert (draft["title"], draft["description"].split("\n")[0]) == ("feat: a", "CHANGE: Why a.")

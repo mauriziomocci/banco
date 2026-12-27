@@ -1262,6 +1262,10 @@ msgstr "git n'a laissé qu'une seule version de ces fichiers : {files}. Si elle
 msgid "git {command} failed"
 msgstr "Échec de git {command}"
 
+#: workbench/services/repository.py
+msgid "giving up the operation"
+msgstr "abandon de l'opération"
+
 #: workbench/services/signatures.py
 msgid "it is used without being called"
 msgstr "elle est utilisée sans être appelée"
@@ -1294,6 +1298,10 @@ msgstr "refactoring"
 #: workbench/views.py
 msgid "rename"
 msgstr "renommage"
+
+#: workbench/services/repository.py
+msgid "resolving the conflicts"
+msgstr "résolution des conflits"
 
 #: workbench/services/history.py
 msgid "restoring a version"

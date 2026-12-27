@@ -247,8 +247,11 @@ def _interruptible(task: Task, *args: str) -> None:
     try:
         run(task, *args, timeout=300)
     except WorkbenchError:
-        if not _stages(task):
+        if not (stopped := _stages(task)):
             raise
+        # The two versions can be read again after somebody has resolved the conflict.
+        for path in stopped:
+            history.remember(task, path, noop("resolving the conflicts"))
 
 
 def _resume(task: Task) -> None:
@@ -288,20 +291,39 @@ def _unresolved(task: Task) -> tuple[list[str], list[str]]:
 
     Where git cannot write markers, it leaves one version in the folder and the user has to choose.
     """
-    left, waiting = [], []
+    # A file added to git may still have its markers: an agent adds too early, an undo brings them.
+    added = _stages(task, "--resolve-undo")
+    left = [path for path, stages in added.items() if _has_markers(task, path, stages)]
+    waiting = []
     for path, stages in _stages(task).items():
         file = Path(task.worktree, path)
-        if file.is_file() and re.search(rb"^(<{7}|>{7}) ", file.read_bytes(), re.MULTILINE):
+        if _has_markers(task, path, stages):
             left.append(path)
         elif (file.exists() or file.is_symlink()) and _untouched(task, path, stages):
             waiting.append(path)
     return left, waiting
 
 
-def _stages(task: Task) -> dict[str, dict[str, str]]:
-    """The versions of each file in conflict: 1 is the common one, 2 and 3 are the two sides."""
+def _has_markers(task: Task, path: str, stages: dict[str, str]) -> bool:
+    """Whether git wrote markers in the file: one that was in a version already is its text."""
+    file = Path(task.worktree, path)
+    found = _markers(file.read_bytes()) if file.is_file() else set()
+    for blob in stages.values() if found else ():
+        found -= _markers(core.git(task.worktree, "cat-file", "blob", blob).encode())
+    return bool(found)
+
+
+def _markers(content: bytes) -> set[bytes]:
+    return {line.strip() for line in re.findall(rb"^(?:<{7,}|>{7,}) .*", content, re.MULTILINE)}
+
+
+def _stages(task: Task, which: str = "-u") -> dict[str, dict[str, str]]:
+    """The versions of each file in conflict: 1 is the common one, 2 and 3 are the two sides.
+
+    With `--resolve-undo`, of the files whose conflict was closed with `git add`.
+    """
     found: dict[str, dict[str, str]] = {}
-    for row in core.git(task.worktree, "ls-files", "-u", "-z").split("\0"):
+    for row in core.git(task.worktree, "ls-files", which, "-z").split("\0"):
         if row:
             meta, path = row.split("\t", 1)
             _, blob, stage = meta.split()
@@ -380,6 +402,8 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "abort":
             if not (current := operation(task)):
                 raise WorkbenchError(_("There is nothing to abort."))
+            for path in _stages(task) | _stages(task, "--resolve-undo"):
+                history.remember(task, path, noop("giving up the operation"))
             run(task, current, "--abort", timeout=180)
         case "stash":
             run(task, "stash", "push", "-u", "-m", name or "Banco", timeout=180)
@@ -412,7 +436,9 @@ def log(
         args.append(valid_revision(task, ref))
     if path:
         safe_path(task.worktree, path)
-        args += ["--follow", "--", path]
+        args.append("--follow")
+    # Always: a branch may have the name of a folder.
+    args += ["--", path] if path else ["--"]
     rows = []
     for record in core.git(task.worktree, *args, timeout=120).split(RECORD):
         if not record.strip():
