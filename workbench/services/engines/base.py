@@ -3,6 +3,7 @@
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, Protocol
 
 CHARS_PER_TOKEN = 3.5
@@ -38,6 +39,7 @@ in the language of the user: goal, what you found in the code with file paths, t
 data and API changes, tests, risks and what stays out. Add a Mermaid diagram only where it helps. \
 After save_plan end your turn with one sentence. Do not change any file.
 """
+RESTORED = "Note: I restored the files to an earlier state. Read them again."
 WORKTREE = "a dedicated git worktree on branch {branch}"
 OWN_FOLDER = (
     "the user's own project folder, on branch {branch}. It may hold uncommitted work of theirs: "
@@ -51,6 +53,17 @@ class AgentSpec:
     description: str
     prompt: str
     source: str = "banco"
+
+
+NO_TOOLS = "You have no tools. Answer from what you are given, and only in the form requested."
+
+
+class Reach(StrEnum):
+    """What a model may touch in a turn."""
+
+    ALL = "all"
+    READ = "read"
+    NOTHING = "nothing"
 
 
 @dataclass(frozen=True)
@@ -77,6 +90,9 @@ class Job:
     companions: list[str] = field(default_factory=list)
     planning: bool = False
     effort: str = ""
+    # A reviewer or a judge: nothing of the user's settings, of the project's or of Banco's tools
+    # reaches it, so no text that it reads can make it act.
+    reach: Reach = Reach.ALL
 
     @property
     def system_prompt(self) -> str:
@@ -162,7 +178,7 @@ def _from_folder(path: str, root: str) -> str:
 
 
 def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
-    """One readable line for a tool call."""
+    """One readable line for a tool call. The dots say that it goes on."""
     name = name.removeprefix("mcp__banco__")
     for key in (
         "file_path",
@@ -183,5 +199,7 @@ def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
         if value := payload.get(key):
             text = _from_folder(str(value), root) if key.endswith("path") else str(value)
             text = text.replace(f"{root}/", "") if root else text
-            return f"{name}: {text.splitlines()[0][:240]}"
+            first, _, rest = text.strip().partition("\n")
+            more = " …" if rest or len(first) > 240 else ""
+            return f"{name}: {first[:240]}{more}".rstrip()
     return name

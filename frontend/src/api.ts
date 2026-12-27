@@ -22,7 +22,7 @@ export type Model = { id: string; name: string; efforts: string[] };
 export const nameOf = (item: Pick<Provider, "name">) => FIRST.test(item.name) ? t("Claude subscription") : item.name;
 /** The folder of the project is not a task somebody named: its title follows the language. */
 export const titleOf = (item: Pick<TaskItem, "title" | "in_place">) => item.in_place ? t("Project folder") : item.title;
-export type Message = { id: number; role: "user" | "assistant" | "tool" | "system"; author: string; text: string; checkpoint: string };
+export type Message = { id: number; role: "user" | "assistant" | "tool" | "system"; author: string; text: string; checkpoint: string; created_at: string };
 export type AgentRun = {
   id: number; name: string; description: string; activity: string; status: string; can_stop: boolean;
 };

@@ -16,7 +16,13 @@ from workbench.errors import WorkbenchError
 from workbench.models import CheckRun, Message, Provider, Task
 from workbench.services import evidence, git
 from workbench.services.agent_tools import clip
-from workbench.services.engines.base import CHARS_PER_TOKEN, HANDOFF, HANDOFF_SHARE
+from workbench.services.engines.base import (
+    CHARS_PER_TOKEN,
+    HANDOFF,
+    HANDOFF_SHARE,
+    PLANNING,
+    RESTORED,
+)
 
 MAX_MESSAGE = 8_000
 MAX_FOR_CLAUDE = 60_000
@@ -57,9 +63,19 @@ def pending(task: Task) -> Message | None:
     return next((note for note in notes.reverse() if read(note)), None)
 
 
+def _bare(prompt: str) -> str:
+    """Without what Banco puts in front of a request when its turn starts."""
+    return prompt.removeprefix(f"{PLANNING}\n").removeprefix(f"{RESTORED}\n\n")
+
+
+def request(prompt: str) -> str:
+    """What the user wrote: a turn resumed after a shutdown says it again inside other words."""
+    return _bare(prompt).removeprefix(RESUMED)
+
+
 def asked(texts: Iterable[str]) -> int:
-    """How many of these the user wrote: a turn resumed after a shutdown repeats its request."""
-    return sum(RESUMED not in text for text in texts)
+    """How many of these the user wrote, without those that a resumed turn says again."""
+    return sum(not _bare(text).startswith(RESUMED) for text in texts)
 
 
 def leave(
@@ -91,7 +107,10 @@ def for_turn(task: Task, queue: list[str]) -> Message | None:
     if note is None and memory:
         return None
     sentence = note.text.split("\n", 1)[0] if note else _forgotten()
-    return leave(task, sentence, asked(queue), note, task.history)
+    # A resumed request that never reached the memory is still to be done, not one of the past.
+    known = {request(item["content"]) for item in task.history if item["role"] == "user"}
+    resumed = not asked(queue[:1]) and request(queue[0]) not in known
+    return leave(task, sentence, asked(queue) + resumed, note, task.history)
 
 
 def lost(task_id: int) -> str:

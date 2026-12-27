@@ -11,6 +11,7 @@ import pytest
 from tests.conftest import run
 from workbench.models import Project, Task
 from workbench.services import git, gitlab, history, repository
+from workbench.services.shell import capture
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -122,6 +123,34 @@ def test_pull_push_and_remote_branches(api, repo, remote, folder, call, detail) 
     assert api.post(f"/api/tasks/{folder.pk}/push/").status_code == 200
     data = detail()
     assert (data["repository"]["ahead"], data["gate"]["can_push"]) == (0, False)
+
+
+@pytest.mark.parametrize(
+    "commands, branch, goes, follows",
+    [
+        (["push -qu fork HEAD:refs/heads/own", "switch -qc own fork/own"], "own", "fork", "fork"),
+        (["switch -qc own fork/main"], "own", "origin", "origin"),
+        (["config remote.pushDefault fork"], "main", "fork", "origin"),
+        (["config branch.main.pushRemote fork"], "main", "fork", "origin"),
+    ],
+    ids=["its own remote", "born from another branch", "asked for all", "asked for one"],
+)
+def test_push_goes_where_git_would_send_it(
+    api, repo, remote, folder, tmp_path, commands, branch, goes, follows
+) -> None:
+    """A commit sent to another remote may be public before anybody notices."""
+    run(tmp_path, "git", "init", "-q", "--bare", "fork.git")
+    run(repo, "git", "remote", "add", "fork", str(tmp_path / "fork.git"))
+    run(repo, "git", "push", "-q", "fork", "main")
+    run(repo, "git", "branch", "-q", "-u", "origin/main", "main")
+    for command in commands:
+        run(repo, "git", *command.split())
+    add(repo, "c.txt", "c", "feat: c")
+    assert api.post(f"/api/tasks/{folder.pk}/push/").status_code == 200
+    for name in ("origin", "fork"):
+        found = git.git(repo, "ls-remote", name, f"refs/heads/{branch}")
+        assert found.startswith(git.git(repo, "rev-parse", "HEAD").strip()) is (name == goes)
+    assert git.git(repo, "config", f"branch.{branch}.remote").strip() == follows
 
 
 def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, detail) -> None:
@@ -519,16 +548,23 @@ def test_markers_already_added_to_git_are_still_conflicts(
     assert sh(repo, "show", "HEAD:f.txt") == "both"
 
 
+@pytest.mark.parametrize("closed_by", ["banco", "terminal"])
+@pytest.mark.parametrize("staged", [False, True])
 @pytest.mark.parametrize("result", ["both\n", SIDES["main"]])
 def test_a_line_like_a_marker_is_text_after_the_merge(
-    api, repo, folder, call, detail, result
+    api, repo, folder, call, detail, result, staged, closed_by
 ) -> None:
     """Git remembers the conflicts it had after the commit too, until the branch changes."""
     two_sides(repo)
     call("merge", name="other")
     (repo / "f.txt").write_text(result)
-    call("continue")
+    if closed_by == "banco":
+        call("continue")
+    else:
+        run(repo, "git", "commit", "-qam", "test: merge")
     (repo / "f.txt").write_text(result + "<<<<<<< this is how git marks a conflict\n")
+    if staged:
+        run(repo, "git", "add", "f.txt")
     assert detail()["repository"]["conflicts"] == []
     commit(api, folder, detail, message="docs: explain the markers", paths=["f.txt"])
     assert sh(repo, "status", "--porcelain", "--", "f.txt") == ""
@@ -544,6 +580,36 @@ def test_markers_added_to_git_after_a_stash_are_still_conflicts(repo, call, deta
     assert (state["operation"], state["conflicts"]) == ("", ["f.txt"])
     run(repo, "git", "add", "f.txt")
     assert detail()["repository"]["conflicts"] == ["f.txt"]
+
+
+@pytest.mark.parametrize("command", [("merge", "--squash"), ("cherry-pick", "-n")])
+@pytest.mark.parametrize(
+    "left", ["all", "<<<<<<< HEAD\n1\n", "<<<<<<< ours\n1\n=======\n2\n>>>>>>> theirs\n"]
+)
+def test_markers_that_git_leaves_without_an_operation_are_not_committed(
+    api, repo, folder, detail, command, left
+) -> None:
+    """Git forgets at once what it was doing, and whoever adds the file hides the conflict."""
+    two_sides(repo)
+    assert capture(["git", *command, "other"], str(repo)).returncode
+    if left != "all":
+        (repo / "f.txt").write_text(left)
+    run(repo, "git", "add", "f.txt")
+    state = detail()["repository"]
+    assert (state["operation"], state["conflicts"]) == ("", ["f.txt"])
+    answer = commit(api, folder, detail, 409, message="feat: both", paths=["f.txt"])
+    assert "still conflicts to resolve" in str(answer)
+
+
+@pytest.mark.parametrize("line", ["<<<<<<< ", ">>>>>>> other"])
+def test_one_line_that_git_did_not_name_is_text(repo, call, detail, line) -> None:
+    """Out of an operation nothing tells it from the text of a page about conflicts."""
+    two_sides(repo)
+    call("merge", name="other")
+    (repo / "f.txt").write_text("both\n")
+    call("continue")
+    (repo / "f.txt").write_text(f"both\n{line}\n")
+    assert detail()["repository"]["conflicts"] == []
 
 
 def test_markers_of_another_size_are_conflicts(repo, folder, call) -> None:

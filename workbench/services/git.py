@@ -17,6 +17,7 @@ from workbench.models import Project, Task
 from workbench.services.shell import capture
 
 MAX_LINES_PER_FILE = 3000
+READS = 5
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$")
 
 
@@ -108,8 +109,19 @@ def snapshot(task: Task) -> str:
     with tempfile.TemporaryDirectory() as folder:
         env = os.environ | {"GIT_INDEX_FILE": str(Path(folder) / "index")}
         git(task.worktree, "read-tree", "HEAD", env=env)
-        git(task.worktree, "add", "-A", env=env, timeout=120)
+        _add_all(task.worktree, env)
         return git(task.worktree, "write-tree", env=env).strip()
+
+
+def _add_all(folder: str, env: dict[str, str]) -> None:
+    """Git gives up when a file it has listed is gone before it reads it: then it lists again."""
+    for left in reversed(range(READS)):
+        try:
+            git(folder, "add", "-A", env=env, timeout=120)
+            return
+        except WorkbenchError as error:
+            if not left or "No such file or directory" not in str(error):
+                raise
 
 
 def checkpoint(task: Task) -> str:
@@ -325,9 +337,33 @@ def push(task: Task) -> str:
     remotes = git(task.worktree, "remote").split()
     if not remotes:
         raise WorkbenchError(_("The repository has no remote configured."))
-    remote = "origin" if "origin" in remotes else remotes[0]
-    env = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
     if task.branch.startswith("HEAD "):
         raise WorkbenchError(_("You are not on a branch: create one before pushing."))
-    git(task.worktree, "push", "-u", remote, task.branch, env=env, timeout=180)
+    followed = _followed(task)
+    default = "origin" if "origin" in remotes else remotes[0]
+    remote = (
+        _setting(task, f"branch.{task.branch}.pushRemote")
+        or _setting(task, "remote.pushDefault")
+        or followed
+        or default
+    )
+    env = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
+    follow = [] if followed else ["-u"]
+    git(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
     return remote
+
+
+def _followed(task: Task) -> str:
+    """The remote where this branch already lives under its own name.
+
+    A branch born from another one follows that one: pushing there would send it to a project that
+    may not be the user's.
+    """
+    remote = _setting(task, f"branch.{task.branch}.remote")
+    same = _setting(task, f"branch.{task.branch}.merge") == f"refs/heads/{task.branch}"
+    return remote if same else ""
+
+
+def _setting(task: Task, name: str) -> str:
+    """What the user wrote in the settings of git, or nothing."""
+    return capture(["git", "config", "--get", name], task.worktree).stdout.strip()

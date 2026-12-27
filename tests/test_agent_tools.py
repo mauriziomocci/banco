@@ -194,3 +194,19 @@ def test_a_file_is_named_from_the_folder_also_when_it_is_reached_by_another_name
     for path in (f"{tmp_path}/realistic/notes.md", f"{tmp_path}/other/notes.md"):
         assert describe_tool("Read", {"file_path": path}, str(folder)) == f"Read: {path}"
     assert describe_tool("Read", {"path": "src/a.py"}, str(folder)) == "Read: src/a.py"
+
+
+@pytest.mark.parametrize(
+    ("command", "line"),
+    [
+        ("ls -la", "ls -la"),
+        ("ls -la\n", "ls -la"),
+        ("cd api\nrm -r build", "cd api …"),
+        ("\n  cd api\n", "cd api"),
+        ("x" * 240, "x" * 240),
+        ("x" * 241, "x" * 240 + " …"),
+        (" \n ", ""),
+    ],
+)
+def test_a_command_that_goes_on_says_so(command, line) -> None:
+    assert describe_tool("Bash", {"command": command}) == f"Bash: {line}".rstrip()

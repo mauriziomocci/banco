@@ -18,10 +18,12 @@ from workbench.services.engines.base import (
     CHARS_PER_TOKEN,
     HANDOFF,
     HANDOFF_SHARE,
+    NO_TOOLS,
     AgentSpec,
     Engine,
     EngineError,
     Job,
+    Reach,
     Sink,
     describe_tool,
 )
@@ -129,6 +131,13 @@ TOOLS.append(
 )
 
 
+READING = {"list_files", "search", "read_file"}
+
+
+def allows(reach: Reach, name: str) -> bool:
+    return reach == Reach.ALL or (reach == Reach.READ and name in READING)
+
+
 class ToolError(Exception):
     """Returned to the model as the result of the call."""
 
@@ -173,6 +182,8 @@ class Toolbox:
             "run_command": self.run_command,
             "ask_user": self.ask_user,
         }
+        if not allows(self.job.reach, name):
+            raise ToolError(f"Unknown tool: {name}")
         if name in agent_tools.TOOLS:
             return await self.banco_tool(name, arguments)
         if name not in handlers:
@@ -353,8 +364,10 @@ class OpenAIEngine(Engine):
         async with httpx.AsyncClient(headers=headers, timeout=timeout) as client:
             history = [*repair(job.history), {"role": "user", "content": job.prompt}]
             system = f"{RULES}\n\n{job.system_prompt}"
+            if job.reach == Reach.NOTHING:
+                system = NO_TOOLS
             guide = Path(job.worktree) / "CLAUDE.md"
-            if guide.is_file():
+            if job.reach == Reach.ALL and guide.is_file():
                 system += f"\n\nCLAUDE.md:\n{guide.read_text(errors='replace')[:12_000]}"
             return await self._loop(client, job, sink, system, history, MAX_STEPS)
 
@@ -371,7 +384,9 @@ class OpenAIEngine(Engine):
     ) -> str:
         main = not agent
         toolbox = Toolbox(job, sink)
-        tools = TOOLS + ([self._delegate_tool(job.team)] if main and job.team else [])
+        tools = [item for item in TOOLS if allows(job.reach, item["function"]["name"])]
+        if main and job.team:
+            tools.append(self._delegate_tool(job.team))
         cut = _Cut(sink, job.context_tokens) if main else None
         for _step in range(steps):
             if main:
@@ -512,7 +527,7 @@ class OpenAIEngine(Engine):
     ) -> dict[str, Any]:
         url = f"{job.base_url.rstrip('/')}/chat/completions"
         known = [{key: item[key] for key in item if key != HANDOFF} for item in messages]
-        body = {"model": job.model, "messages": known, "tools": tools}
+        body = {"model": job.model, "messages": known} | ({"tools": tools} if tools else {})
         for attempt in range(4):
             try:
                 response = await client.post(url, json=body)

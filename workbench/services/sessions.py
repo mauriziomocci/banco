@@ -29,6 +29,7 @@ from workbench.services.engines import engine_for
 from workbench.services.engines.base import (
     HANDOFF,
     PLANNING,
+    RESTORED,
     Decision,
     Engine,
     EngineError,
@@ -42,7 +43,6 @@ from workbench.services.runtime import hub, in_thread, runtime
 logger = logging.getLogger(__name__)
 COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
 ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
-RESTORED = "Note: I restored the files to an earlier state. Read them again."
 
 
 def extract_commit(text: str) -> tuple[str, str]:
@@ -396,7 +396,7 @@ class SessionManager:
                 return None
             prompt, *rest = task.queue
             # A resumed turn may be interrupted again: keep the original request, not the wrapper.
-            original = prompt.removeprefix(handoff.RESUMED)
+            original = handoff.request(prompt)
             task.status, task.active_prompt, task.queue = Task.Status.WORKING, original, rest
             _drop_foreign_memory(task)
             task.save(

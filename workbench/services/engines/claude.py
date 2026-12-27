@@ -41,9 +41,11 @@ from workbench.errors import WorkbenchError
 from workbench.models import Provider
 from workbench.services import agent_tools
 from workbench.services.engines.base import (
+    NO_TOOLS,
     Engine,
     EngineError,
     Job,
+    Reach,
     Sink,
     describe_tool,
     in_front,
@@ -244,26 +246,35 @@ class ClaudeEngine(Engine):
             if agent.source == "banco"
         }
         environment = project_env(job.project_path)
+        preset = {"type": "preset", "preset": "claude_code", "append": job.system_prompt}
+        common: dict[str, Any] = {
+            "cwd": job.worktree,
+            "model": job.model or None,
+            "can_use_tool": can_use_tool,
+            "env": {"PATH": environment["PATH"]} | provider_env(job),
+            "cli_path": settings.BANCO_CLAUDE_CLI,
+            "stderr": errors.append,
+            "max_buffer_size": 20 * 1024 * 1024,
+        }
+        if job.reach != Reach.ALL:
+            reads = job.reach == Reach.READ
+            return ClaudeAgentOptions(
+                **common,
+                tools=["Read", "Grep", "Glob"] if reads else [],
+                system_prompt=preset if reads else NO_TOOLS,  # type: ignore[arg-type]
+                setting_sources=[],
+                strict_mcp_config=True,
+            )
         return ClaudeAgentOptions(
-            cwd=job.worktree,
+            **common,
             resume=resume or None,
-            model=job.model or None,
             effort=job.effort or None,  # type: ignore[arg-type]
             permission_mode=job.permission_mode,  # type: ignore[arg-type]
-            can_use_tool=can_use_tool,
-            system_prompt={
-                "type": "preset",
-                "preset": "claude_code",
-                "append": job.system_prompt,
-            },
+            system_prompt=preset,  # type: ignore[arg-type]
             setting_sources=["user", "project", "local"],
             agents=own_agents or None,
             mcp_servers={"banco": banco_server(job)},
             add_dirs=list(job.companions),
-            env={"PATH": environment["PATH"]} | provider_env(job),
-            cli_path=settings.BANCO_CLAUDE_CLI,
-            stderr=errors.append,
-            max_buffer_size=20 * 1024 * 1024,
             wait_for_background_agents=True,
         )
 

@@ -1,6 +1,6 @@
 import { type Language, LANGUAGES, choose, language, t } from "./i18n";
 import { Icon } from "./icons";
-import { useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 export const Notice = createContext<(text: string, bad?: boolean) => void>(() => {});
 
@@ -105,16 +105,32 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   return <label className="field"><b>{label}</b>{children}{hint && <small>{hint}</small>}</label>;
 }
 
-function inline(text: string): ReactNode[] {
+/** Copies a text, and says that it did in its own place. */
+export function Copy({ text, label }: { text: string; label: string }) {
+  const notify = useContext(Notice);
+  const [done, setDone] = useState(false);
+  const copy = () => navigator.clipboard.writeText(text).then(() => setDone(true), () => notify(t("The browser did not let Banco copy."), true));
+  useEffect(() => { const timer = done ? window.setTimeout(() => setDone(false), 2000) : undefined; return () => clearTimeout(timer); }, [done]);
+  if (!navigator.clipboard) return null; // Without https the browser gives none.
+  return <><button className="icon copy" title={label} aria-label={label} onClick={() => void copy()}><Icon name={done ? "check" : "copy"} /></button><span className="said" role="status">{done && t("Copied")}</span></>;
+}
+
+/** What opens a file named in a text, or nothing when there is no such file. */
+type Opener = (name: string) => (() => void) | undefined;
+
+function inline(text: string, opener?: Opener): ReactNode[] {
   return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part, index) => {
-    if (part.startsWith("`") && part.length > 2) return <code key={index}>{part.slice(1, -1)}</code>;
+    if (part.startsWith("`") && part.length > 2) {
+      const name = part.slice(1, -1), open = opener?.(name);
+      return open ? <a key={index} className="file" href="#" onClick={(event) => { event.preventDefault(); open(); }}>{name}</a> : <code key={index}>{name}</code>;
+    }
     if (part.startsWith("**") && part.length > 4) return <strong key={index}>{part.slice(2, -2)}</strong>;
     return part;
   });
 }
 
 /** The small part of Markdown that answers use. Everything stays text: no HTML is injected. */
-export function Rich({ text }: { text: string }) {
+export function Rich({ text, opener }: { text: string; opener?: Opener }) {
   const blocks: ReactNode[] = [];
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
@@ -127,7 +143,7 @@ export function Rich({ text }: { text: string }) {
       const block = lines.slice(start, i).join("\n");
       blocks.push(fence[2].trim() === "handoff"
         ? <details key={start} className="handoff"><summary><span>{t("Handoff")}</span><Icon name="chevron" /></summary><pre tabIndex={0}>{block}</pre></details>
-        : <pre key={start}>{block}</pre>);
+        : <div key={start} className="code"><pre>{block}</pre><Copy text={block} label={t("Copy the code")} /></div>);
     } else if (/^\s*([-*]|\d+\.)\s/.test(line)) {
       const start = i;
       while (i + 1 < lines.length && /^\s*([-*]|\d+\.)\s/.test(lines[i + 1])) i++;
@@ -135,14 +151,14 @@ export function Rich({ text }: { text: string }) {
       const List = /^\s*\d/.test(line) ? "ol" : "ul";
       blocks.push(
         <List key={start}>
-          {items.map((item, n) => <li key={n}>{inline(item.replace(/^\s*([-*]|\d+\.)\s/, ""))}</li>)}
+          {items.map((item, n) => <li key={n}>{inline(item.replace(/^\s*([-*]|\d+\.)\s/, ""), opener)}</li>)}
         </List>);
     } else if (/^#{1,6}\s/.test(line)) {
-      blocks.push(<p key={i}><strong>{inline(line.replace(/^#+\s/, ""))}</strong></p>);
+      blocks.push(<p key={i}><strong>{inline(line.replace(/^#+\s/, ""), opener)}</strong></p>);
     } else if (line.trim()) {
       const start = i;
       while (i + 1 < lines.length && lines[i + 1].trim() && !/^\s*(```|[-*]\s|\d+\.\s|#{1,6}\s)/.test(lines[i + 1])) i++;
-      blocks.push(<p key={start}>{inline(lines.slice(start, i + 1).join("\n"))}</p>);
+      blocks.push(<p key={start}>{inline(lines.slice(start, i + 1).join("\n"), opener)}</p>);
     }
   }
   return <div className="rich">{blocks}</div>;

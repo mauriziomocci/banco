@@ -320,3 +320,24 @@ def test_several_attempts_and_several_repositories(
     assert follower.project == second
     Task.objects.filter(pk=lead).update(status="working")
     assert Task.objects.get(pk=follower.pk).is_busy
+
+
+def test_a_file_that_vanishes_while_git_reads_does_not_fail_the_page(api, task) -> None:
+    """A check that runs, or the editor, writes and deletes files of its own at any moment."""
+    folder = Path(task.worktree)
+    git.git(folder, "config", "filter.gone.clean", "cat; rm -f z-gone.txt")
+    (folder / ".gitattributes").write_text("a.txt filter=gone\n")
+    (folder / "a.txt").write_text("kept\n")
+    (folder / "z-gone.txt").write_text("for a moment\n")
+    answer = api.get(f"/api/tasks/{task.pk}/")
+    assert answer.status_code == 200, answer.json()
+    assert git.git(folder, "show", f"{git.snapshot(task)}:a.txt") == "kept\n"
+
+
+def test_a_file_that_git_cannot_read_is_still_said(task) -> None:
+    """A copy of the files without one of them would lose it at the first restore."""
+    closed = Path(task.worktree, "closed.txt")
+    closed.write_text("mine\n")
+    closed.chmod(0)
+    with pytest.raises(WorkbenchError, match="Permission denied"):
+        git.snapshot(task)
