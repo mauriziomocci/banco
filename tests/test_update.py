@@ -156,6 +156,23 @@ def installed(tmp_path: Path, virtualenv: Path) -> Iterator[Installation]:
     installation.banco("stop")
 
 
+@pytest.mark.parametrize("known", [True, False], ids=["", "started before versions were written"])
+def test_opening_replaces_a_server_older_than_the_code(installed: Installation, known) -> None:
+    """Its page names files that the new code has replaced: the window would stay black."""
+    if not known:
+        (installed.home / "banco.version").unlink()
+    (installed.root / "version.txt").write_text("two")
+    run(installed.root, "git", "commit", "-qam", "two")
+    assert installed.banco("serve").returncode == 0
+    assert installed.answer == "two"
+
+
+def test_opening_leaves_a_server_of_the_same_code_alone(installed: Installation) -> None:
+    before = (installed.home / "banco.pid").read_text()
+    assert installed.banco("serve").returncode == 0
+    assert (installed.home / "banco.pid").read_text() == before
+
+
 def test_update_from_a_bundle(installed: Installation) -> None:
     new = installed.publish("two")
     result = installed.banco("update", "new.bundle")  # relative to where the user is
