@@ -1,6 +1,7 @@
 """Work in the project folder itself, with everyday git."""
 
 import subprocess
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -686,6 +687,22 @@ def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, ca
     ]
     assert paths == [["old.txt"], ["new.txt"]]
     assert not (repo / "new.txt").exists()
+
+
+def test_a_short_number_is_searched_in_the_messages(api, repo, folder) -> None:
+    """A year or a ticket may be how a hash starts: it must not hide who has it in the message."""
+    for turn in count():
+        run(repo, "git", "commit", "-q", "--amend", "--allow-empty", "-m", f"test: {turn}")
+        made = sh(repo, "rev-parse", "HEAD")
+        if (number := made[:6]).isdecimal():
+            break
+    add(repo, "a.txt", "one", f"fix: ticket {number}")
+    ticket = sh(repo, "rev-parse", "HEAD")
+    find = lambda text: [  # noqa: E731
+        row["sha"] for row in api.get(f"/api/tasks/{folder.pk}/log/", {"text": text}).json()
+    ]
+    assert find(number[:4]) == find(number) == [ticket]
+    assert find(made[:7]) == [made]
 
 
 def test_a_word_that_is_no_hash_is_searched_in_the_messages(api, repo, folder) -> None:
