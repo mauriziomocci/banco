@@ -58,6 +58,9 @@ with sync_playwright() as pw:
         p.click(f'.menubar >> text={menu}'); found=p.locator('.menubar .menu button',has_text=item).first.is_disabled(); p.keyboard.press('Escape'); return found
     commands=[('Modifica','Trova e sostituisci'),('File','Chiudi la scheda'),('Git','Annulla le modifiche del file')]
     p.locator('.file-tabs .tab > .name',has_text='manage.py').click(); p.locator('.cm-content:visible').click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('# changed'); p.wait_for_timeout(2500); tabs=p.locator('.file-tabs .tab').count()
+    for _ in range(20):  # The change reaches the menu when git has read the folder.
+        if not off(*commands[-1]): break
+        p.wait_for_timeout(500)
     seen=[off(*command) for command in commands]; grow.click(); expect(editors).to_be_hidden(); hidden=[off(*command) for command in commands]; p.keyboard.press('ControlOrMeta+w'); p.wait_for_timeout(300)
     check('what works on a file waits until it is seen', not any(seen) and all(hidden), f'{seen}, {hidden}'); check('the file is still open', p.locator('.file-tabs .tab').count()==tabs, tabs)
     # The debugger stops on a line: the editor comes back to show it.
@@ -105,6 +108,12 @@ with sync_playwright() as pw:
         t.locator('.stripe [aria-label^="Progetto"]').first.click(); t.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); t.locator('.cm-content:visible').first.wait_for()
         if t.locator('.stripe [aria-label^="Progetto"]').first.get_attribute('aria-pressed')=='true': t.locator('.stripe [aria-label^="Progetto"]').first.click()
         t.wait_for_timeout(400); small=t.evaluate(SMALL); wide=t.evaluate(WIDE); check(f'{width}, file: tabs have room for a finger', not small, small[:6]); check(f'{width}, file: nothing scrolls sideways', not wide, wide); t.screenshot(path=f'{OUT}/looks-touch-{width}-file.png')
+    # A dialog too, and what goes wrong inside it is said in front of it, not behind.
+    t.set_viewport_size({'width':375,'height':800}); t.click('.gear summary'); t.click('.gear >> text=Modelli'); t.locator('dialog li',has_text='LM Studio').get_by_role('button',name='Modifica').click(); t.wait_for_timeout(300)
+    small=t.evaluate(SMALL.replace(':is(.bar, .menubar, .stripe, .file-tabs, .window, .crumbs)','dialog')); check('375, dialog: every command has room for a finger', not small, small[:6]); t.screenshot(path=f'{OUT}/looks-touch-375-dialog.png')
+    t.route('**/api/providers/**',lambda route: route.fulfill(status=409,json={'detail':'Il server non risponde.'}) if route.request.method!='GET' else route.continue_()); t.locator('dialog form .primary').click(); said=t.locator('.notice.bad'); said.wait_for()
+    for theme in ('light','dark'):
+        t.evaluate("(x) => document.documentElement.dataset.theme = x",theme); t.wait_for_timeout(150); front=said.evaluate("(e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + 20, r.y + r.height / 2)); }"); check(f'{theme}: an error of a dialog is in front of it', front); t.screenshot(path=f'{OUT}/looks-touch-375-dialog-error-{theme}.png')
     hand.close()
     b.close()
 print('failed:', failed); raise SystemExit(bool(failed))

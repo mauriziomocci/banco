@@ -44,13 +44,13 @@ with sync_playwright() as pw:
     p.click('.menubar >> text=Git'); off=[x for x in p.locator('.menubar .menu button').all_inner_texts() if x.split('\n')[0] in ('Push…','Branch…','Merge…','Stash…')]; check('task: what is made in the project folder only is not offered', not off, off); check('task: and the menu says so', p.locator('.menubar .menu',has_text='Push, branch, merge e stash si fanno dalla cartella del progetto').count()==1); p.keyboard.press('Escape')
     p.keyboard.press('ControlOrMeta+9'); ref=p.locator('.history #log-ref'); ref.wait_for(); check('task: its own history first, and the others a choice away', ref.locator('option').all_inner_texts()==['Questo task','Tutti i branch'] and ref.input_value()=='', (ref.locator('option').all_inner_texts(),ref.input_value())); p.keyboard.press('ControlOrMeta+9')
     check('task: the tree says it is a copy', title()=='Copia del task', title())
-    check('task: the place stays in sight while the agent asks', words('.composer .place')=='Lavora nella copia del task', words('.composer .place'))
+    check('task: the place stays in sight while the agent asks', words('.composer .place')=='Lavora in una copia del progetto', words('.composer .place'))
     said=lambda: p.locator('.talk').inner_text(); check('a command that waits is not said to be done', 'Comando make deploy-staging' in ' '.join(said().split()) and 'Eseguito' not in said(), said()[:200])
     check('task: why the agent wants the command', 'L\'agente scrive: «Deploy the branch to staging»' in request.inner_text(), request.inner_text()[:160].replace('\n',' | '))
-    check('the request says where the command runs', 'Lavora nella copia del task' in request.inner_text(), request.inner_text()[:120].replace('\n',' | '))
+    check('the request says where the command runs', 'Lavora in una copia del progetto' in request.inner_text(), request.inner_text()[:120].replace('\n',' | '))
     # Answered from the list of the tasks, while the folder of the project is open.
     copy=p.input_value('#task'); p.select_option('#task',label='Cartella del progetto'); expect(p.locator('.composer .place')).to_contain_text('cartella del progetto'); p.keyboard.press('ControlOrMeta+2'); p.locator('.waiting >> text=Rispondi').click(); away=p.locator('.waiting .request'); away.wait_for()
-    check('from the list too, it says where', 'Lavora nella copia del task' in away.inner_text(), away.inner_text()[:120].replace('\n',' | ')); p.screenshot(path=OUT/'where-waiting.png'); p.select_option('#task',value=copy); expect(p.locator('.composer .place')).to_contain_text('copia del task'); expect(request).to_have_count(1)
+    check('from the list too, it says where', 'Lavora in una copia del progetto' in away.inner_text(), away.inner_text()[:120].replace('\n',' | ')); p.screenshot(path=OUT/'where-waiting.png'); p.select_option('#task',value=copy); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); expect(request).to_have_count(1)
     # The other tools: no name of the inside, and JSON only for what is made of parts.
     # The same words, one command and two: what is granted is never in doubt.
     odd={'one':['a; b','c'],'two':['a','b','c'],'three':[['a','b'],'c'],'four':{'a':{'x':1},'b':2},'five':{'a':{'x':1,'b':2}},'number':3,'digits':'3','empty':'','edges':' a','ends':'a ','quoted':'"a"','tab':'a\tb','hidden':'a\u202eb\u00a0','text':'first\nurl: http://other','mixed':'a\u202e\nb','x: 1\ny':2,'a_b':'one','a b':'two','two_words':'plain: and simple','tag':'a\U000E0041b','end':'a \nb','tabs':'if x:\n\ta\tb','indent':'if x:\n\ta'}
@@ -63,7 +63,7 @@ with sync_playwright() as pw:
         response=route.fetch(); data=response.json(); data['approvals']=[{'id':9000+n,'tool':tool,'payload':payload,'status':'pending'} for n,(tool,payload,*_) in enumerate(asked)]; route.fulfill(response=response,json=data)
     real=f'**/api/tasks/{copy}/'; p.route(real,fake); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(len(asked))
     for n,(tool,_,title,body) in enumerate(asked):
-        card=request.nth(n); check(f'{tool}: asked in words', card.locator('h3').inner_text()==title and card.locator('pre').inner_text()==body and 'Lavora nella copia del task' in card.inner_text(), (card.locator('h3').inner_text(), card.locator('pre').inner_text()))
+        card=request.nth(n); check(f'{tool}: asked in words', card.locator('h3').inner_text()==title and card.locator('pre').inner_text()==body and 'Lavora in una copia del progetto' in card.inner_text(), (card.locator('h3').inner_text(), card.locator('pre').inner_text()))
     for theme in ('light','dark'):
         p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-tools-{theme}.png')
         p.set_viewport_size({'width':375,'height':900}); p.wait_for_timeout(300); request.first.scroll_into_view_if_needed(); p.screenshot(path=OUT/f'where-tools-375-{theme}.png'); p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(200)

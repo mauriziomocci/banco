@@ -8,6 +8,7 @@ import pytest
 from tests.conftest import run
 from workbench.models import Project, Task
 from workbench.services import git, gitlab, history, repository
+from workbench.services.shell import capture
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -548,6 +549,36 @@ def test_markers_added_to_git_after_a_stash_are_still_conflicts(repo, call, deta
     assert (state["operation"], state["conflicts"]) == ("", ["f.txt"])
     run(repo, "git", "add", "f.txt")
     assert detail()["repository"]["conflicts"] == ["f.txt"]
+
+
+@pytest.mark.parametrize("command", [("merge", "--squash"), ("cherry-pick", "-n")])
+@pytest.mark.parametrize(
+    "left", ["all", "<<<<<<< HEAD\n1\n", "<<<<<<< ours\n1\n=======\n2\n>>>>>>> theirs\n"]
+)
+def test_markers_that_git_leaves_without_an_operation_are_not_committed(
+    api, repo, folder, detail, command, left
+) -> None:
+    """Git forgets at once what it was doing, and whoever adds the file hides the conflict."""
+    two_sides(repo)
+    assert capture(["git", *command, "other"], str(repo)).returncode
+    if left != "all":
+        (repo / "f.txt").write_text(left)
+    run(repo, "git", "add", "f.txt")
+    state = detail()["repository"]
+    assert (state["operation"], state["conflicts"]) == ("", ["f.txt"])
+    answer = commit(api, folder, detail, 409, message="feat: both", paths=["f.txt"])
+    assert "still conflicts to resolve" in str(answer)
+
+
+@pytest.mark.parametrize("line", ["<<<<<<< ", ">>>>>>> other"])
+def test_one_line_that_git_did_not_name_is_text(repo, call, detail, line) -> None:
+    """Out of an operation nothing tells it from the text of a page about conflicts."""
+    two_sides(repo)
+    call("merge", name="other")
+    (repo / "f.txt").write_text("both\n")
+    call("continue")
+    (repo / "f.txt").write_text(f"both\n{line}\n")
+    assert detail()["repository"]["conflicts"] == []
 
 
 def test_markers_of_another_size_are_conflicts(repo, folder, call) -> None:

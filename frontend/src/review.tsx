@@ -50,7 +50,7 @@ function Questions({ approval, decide }: { approval: Approval; decide: (body: ob
 }
 
 /** Where the agent of a task works, in the words used next to its message. */
-const place = (task: Task) => task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in the task copy");
+const place = (task: Task) => task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in a copy of the project");
 
 /** `file_path` reads "file path", `WebFetch` reads "Web Fetch". */
 const words = (name: string) => name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
@@ -144,22 +144,22 @@ function Shell({ text }: { text: string }) {
   );
 }
 
-/** Changes first, then commands, then the rest: what one wants to know without opening. */
+/** Changes first, then commands, then the rest. What the agent asked for: how each one ended is not known here. */
 function count(items: Message[]) {
   const names = items.map((item) => parts(item).name), changes = names.filter((name) => CHANGE.test(name)).length, commands = names.filter((name) => COMMAND.test(name)).length;
   const rest = items.length - changes - commands;
-  return [
+  return t("Asked for {0}", [
     changes === 1 ? t("1 change") : changes > 1 && t("{0} changes", changes),
     commands === 1 ? t("1 command") : commands > 1 && t("{0} commands", commands),
     rest === items.length ? t("{0} operations", rest) : rest === 1 ? t("1 other operation") : rest > 1 && t("{0} other operations", rest),
-  ].filter(Boolean).join(", ");
+  ].filter(Boolean).join(", "));
 }
 
 function Tools({ items, shot }: { items: Message[]; shot?: ReactNode }) {
   return (
     <div className="op">
       <details className="tools">
-        <summary><span>{items.length > 1 ? count(items) : <>{items[0].author && `${items[0].author}: `}<Operation item={items[0]} /></>}</span><Icon name="chevron" /></summary>
+        <summary><span className={items.length > 1 ? "kinds" : undefined}>{items.length > 1 ? count(items) : <>{items[0].author && `${items[0].author}: `}<Operation item={items[0]} /></>}</span><Icon name="chevron" /></summary>
         <ol className="sheet">{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{COMMAND.test(parts(item).name) ? <Shell text={parts(item).what} /> : <Operation item={item} />}</li>)}</ol>
       </details>{shot}
     </div>
@@ -209,29 +209,36 @@ function useFollow(task: Task) {
   return { talk, fresh, goDown };
 }
 
+/** The messages as the page shows them: what the agent did between two answers is one line. */
+function grouped(messages: Message[]) {
+  const groups: Message[][] = [];
+  for (const message of messages) {
+    const last = groups[groups.length - 1];
+    if (message.role === "tool" && last?.[0].role === "tool") last.push(message);
+    else groups.push([message]);
+  }
+  return groups;
+}
+
+/** Whether this is the last answer of a turn that is over. */
+function isLast(groups: Message[][], at: number, working: boolean) {
+  const speaks = ([item]: Message[]) => item.role === "assistant" && !item.author, later = groups.slice(at + 1), next = later.findIndex(([item]) => item.role === "user");
+  return speaks(groups[at]) && (next >= 0 || !working) && !later.slice(0, next < 0 ? undefined : next).some(speaks);
+}
+
 export function Conversation({ task, files, onOpen, text, setText, aside, quick, controls }: {
   task: Task; files: string[]; onOpen: (path: string, line?: number) => void; text: string; setText: (text: string | ((old: string) => string)) => void; aside: ReactNode; quick: ReactNode; controls: ReactNode;
 }) {
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState<Message | null>(null);
   const { talk, fresh, goDown } = useFollow(task);
-  const groups: Message[][] = [];
-  for (const message of task.messages) {
-    const last = groups[groups.length - 1];
-    if (message.role === "tool" && last?.[0].role === "tool") last.push(message);
-    else groups.push([message]);
-  }
+  const groups = grouped(task.messages);
   const working = task.status === "working" || task.status === "queued";
   const shot = useShots(task, groups);
   const known = useMemo(() => new Set(files), [files]);
   const opener = (name: string) => {
     const [, path, line] = name.match(/^(.+?)(?::(\d+))?$/) ?? [];
     return known.has(path) ? () => onOpen(path, line ? Number(line) : undefined) : undefined;
-  };
-  /** The last answer of a turn that is over. */
-  const isLast = (at: number) => {
-    const speaks = ([item]: Message[]) => item.role === "assistant" && !item.author, later = groups.slice(at + 1), next = later.findIndex(([item]) => item.role === "user");
-    return speaks(groups[at]) && (next >= 0 || !working) && !later.slice(0, next < 0 ? undefined : next).some(speaks);
   };
   const send = async () => {
     if (busy || !text.trim()) return;
@@ -247,7 +254,7 @@ export function Conversation({ task, files, onOpen, text, setText, aside, quick,
         <article key={group[0].id} className={group[0].role}>
           <h3 className={group[0].role === "user" || !group[0].author ? "said" : ""}>{group[0].role === "user" ? t("You") : group[0].author || t("Agent")}</h3>
           {group[0].role === "user" ? <p className="plain">{group[0].text}</p> : <Rich text={group[0].text} opener={opener} />}
-          {isLast(at) && <div className="after"><Copy text={group[0].text} label={t("Copy the answer")} /><time dateTime={group[0].created_at}>{moment(group[0].created_at)}</time></div>}
+          {isLast(groups, at, working) && <div className="after"><Copy text={group[0].text} label={t("Copy the answer")} /><time dateTime={group[0].created_at}>{moment(group[0].created_at)}</time></div>}
           {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>{t("Restore to before")}</button>}
         </article>
       ))}
@@ -271,7 +278,7 @@ export function Conversation({ task, files, onOpen, text, setText, aside, quick,
         </div></div>
       </div>
       {undoing && <Confirm title={t("Go back to before this point?")} action={t("Restore files")} onClose={() => setUndoing(null)}
-        text={t("The task's files go back to how they were. The conversation and the commits stay, and you can undo this restore too.")}
+        text={t("Every file goes back to how it was before this message, also what you changed by hand since then. The conversation and the commits stay, and you can undo this restore too.")}
         onYes={() => { const { id } = undoing; setUndoing(null); void run(() => api(`tasks/${task.id}/messages/${id}/restore/`, "POST"), t("Files restored.")); }} />}
     </>
   );

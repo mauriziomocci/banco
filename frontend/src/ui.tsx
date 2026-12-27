@@ -107,11 +107,12 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 
 /** Copies a text, and says that it did in its own place. */
 export function Copy({ text, label }: { text: string; label: string }) {
+  const notify = useContext(Notice);
   const [done, setDone] = useState(false);
+  const copy = () => navigator.clipboard.writeText(text).then(() => setDone(true), () => notify(t("The browser did not let Banco copy."), true));
   useEffect(() => { const timer = done ? window.setTimeout(() => setDone(false), 2000) : undefined; return () => clearTimeout(timer); }, [done]);
   if (!navigator.clipboard) return null; // Without https the browser gives none.
-  const name = done ? t("Copied") : label;
-  return <button className="icon copy" title={name} aria-label={name} onClick={() => void navigator.clipboard.writeText(text).then(() => setDone(true))}><Icon name={done ? "check" : "copy"} /></button>;
+  return <><button className="icon copy" title={label} aria-label={label} onClick={() => void copy()}><Icon name={done ? "check" : "copy"} /></button><span className="said" role="status">{done && t("Copied")}</span></>;
 }
 
 /** What opens a file named in a text, or nothing when there is no such file. */
@@ -121,7 +122,7 @@ function inline(text: string, opener?: Opener): ReactNode[] {
   return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part, index) => {
     if (part.startsWith("`") && part.length > 2) {
       const name = part.slice(1, -1), open = opener?.(name);
-      return open ? <button key={index} className="file" onClick={open}>{name}</button> : <code key={index}>{name}</code>;
+      return open ? <a key={index} className="file" href="#" onClick={(event) => { event.preventDefault(); open(); }}>{name}</a> : <code key={index}>{name}</code>;
     }
     if (part.startsWith("**") && part.length > 4) return <strong key={index}>{part.slice(2, -2)}</strong>;
     return part;
@@ -142,7 +143,7 @@ export function Rich({ text, opener }: { text: string; opener?: Opener }) {
       const block = lines.slice(start, i).join("\n");
       blocks.push(fence[2].trim() === "handoff"
         ? <details key={start} className="handoff"><summary><span>{t("Handoff")}</span><Icon name="chevron" /></summary><pre tabIndex={0}>{block}</pre></details>
-        : <div key={start} className="code"><pre tabIndex={0}>{block}</pre><Copy text={block} label={t("Copy the code")} /></div>);
+        : <div key={start} className="code"><pre>{block}</pre><Copy text={block} label={t("Copy the code")} /></div>);
     } else if (/^\s*([-*]|\d+\.)\s/.test(line)) {
       const start = i;
       while (i + 1 < lines.length && /^\s*([-*]|\d+\.)\s/.test(lines[i + 1])) i++;
