@@ -457,11 +457,12 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const topOf = (path: string) => {
     const buffer = open.buffers.get(path);
     if (!buffer) return null;
-    if (buffer.error) return <p className="empty">{buffer.error}</p>;
+    const version = (text: boolean) => conflictIn(path) && <OneVersion doing={conflictIn(path)!} path={path} text={text} onAct={git} onDelete={() => fileAction("delete", path)} />;
+    if (buffer.error) return <>{version(false)}<p className="empty">{buffer.error}</p></>;
     const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
     return <>{crumbsOf(path, buffer)}
       {buffer.conflict && <div className="notice bad"><span className="grow">{t("The file changed on disk while you were editing it.")}</span><button onClick={() => run(() => open.resolve(path, false))}>{t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
-      {conflictIn(path) && !buffer.deleted && !readConflicts(buffer.text.split("\n")).length && !/^<{7,} /m.test(buffer.text) && <OneVersion doing={conflictIn(path)!} path={path} onAct={git} onDelete={() => fileAction("delete", path)} />}
+      {!buffer.deleted && !readConflicts(buffer.text.split("\n")).length && !/^<{7,} /m.test(buffer.text) && version(previewKind(path) !== "media")}
       {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}</>;
   };
   const previewOf = (path: string) => {

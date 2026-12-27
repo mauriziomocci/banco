@@ -32,9 +32,11 @@ export function Unfinished({ task, asking, onOpen, onReview, onAct, onAsk }: Unf
   );
 }
 
-/** Where git writes no marks it leaves one version in the folder: a file deleted on one side only, an image. */
-export function OneVersion({ doing, path, onAct, onDelete }: { doing: Operation; path: string; onAct: GitAction; onDelete: () => void }) {
-  return <div className="notice waits"><span className="grow">{t("git could not put the two versions of this file together: one side deleted it, or it is not text. Here is the one it left.")}</span>
+/** Where git writes no marks it leaves one version in the folder: a file deleted on one side only, a file that is not text. */
+export function OneVersion({ doing, path, text, onAct, onDelete }: { doing: Operation; path: string; text: boolean; onAct: GitAction; onDelete: () => void }) {
+  const quoted = `'${path.replaceAll("'", "'\\''")}'`;
+  return <div className="notice waits"><span className="grow">{text ? t("git could not put the two versions of this file together: one side deleted it, or the project tells git not to merge it. Here is the one it left.") : t("The conflict of this file cannot be resolved here: choose one version.")}{" "}
+    {t("To take the version of the other branch, if it has one, run in the terminal:")} <code>{`git checkout --theirs -- ${quoted} && git add -- ${quoted}`}</code></span>
     <button onClick={() => void onAct("rollback", { paths: [path] }, t("Version chosen."))}>{t("Use the version of {0}", oursOf(doing))}</button><button onClick={onDelete}>{t("Delete the file")}</button></div>;
 }
 
