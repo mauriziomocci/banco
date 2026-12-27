@@ -86,13 +86,13 @@ export function Files({ title, onHide, name, files, status, active, locked, reve
         <button className="icon" title={t("Collapse all")} aria-label={t("Collapse all")} onClick={() => setOpen(new Set())}><Icon name="collapse" /></button></>}>
       <div className="tree" role="tree" aria-label={t("Files of {0}", name)} tabIndex={0} ref={list} onKeyDown={key}>
         {rows.map(({ node, depth }) => (
-          <div key={node.path} role="treeitem" aria-selected={selected === node.path} aria-expanded={node.children ? open.has(node.path) : undefined} aria-level={depth + 1} aria-label={[node.name, node.children ? "" : CHANGED[status.get(node.path) ?? ""]].filter(Boolean).join(", ")}
+          <div key={node.path} role="treeitem" aria-selected={selected === node.path} aria-expanded={node.children ? open.has(node.path) : undefined} aria-level={depth + 1}
             className={node.children ? dirtyFolders.has(node.path) ? "modified" : "" : status.get(node.path) ?? ""} style={{ paddingLeft: 8 + depth * 16 }}
             onClick={(e) => { setSelected(node.path); if ((e.nativeEvent as PointerEvent).pointerType === "touch") activate(node); }} onDoubleClick={() => activate(node)}
             onContextMenu={(e) => { e.preventDefault(); setSelected(node.path); setMenu({ x: Math.min(e.clientX, innerWidth - 200), y: Math.min(e.clientY, innerHeight - 180), node }); }}>
             {node.children ? <span className={`arrow ${open.has(node.path) ? "open" : ""}`} onClick={(e) => { e.stopPropagation(); toggle(node.path); }}><Icon name="chevron" /></span> : <span className="arrow" />}
             {node.children ? <Icon name="files" /> : <FileIcon path={node.path} />}<span>{node.name}</span>
-            {!node.children && CHANGED[status.get(node.path) ?? ""] && <><span className="grow" /><span className="letter" title={CHANGED[status.get(node.path)!]}>{status.get(node.path)![0].toUpperCase()}</span></>}
+            {!node.children && CHANGED[status.get(node.path) ?? ""] && <><span className="grow" /><span className="letter" aria-hidden="true" title={CHANGED[status.get(node.path)!]}>{status.get(node.path)![0].toUpperCase()}</span><span className="said">{CHANGED[status.get(node.path)!]}</span></>}
           </div>
         ))}
         {!files.length && <p className="empty">{t("No files")}</p>}

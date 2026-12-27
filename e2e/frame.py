@@ -34,7 +34,7 @@ with sync_playwright() as pw:
     toggle=p.locator('.bar [aria-label="Conversazione"]'); toggle.click(); check('one icon closes the conversation', p.locator('.right').count()==0 and toggle.get_attribute('aria-pressed')=='false'); toggle.click(); check('and opens it, with its draft', p.input_value('#message')=='Una bozza')
     # The state of a file is a letter too, not only a colour.
     p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.cm-content').wait_for(); p.locator('.cm-content').click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('# changed'); row=p.locator('.tree [role=treeitem]',has_text='manage.py').first
-    expect(row.locator('.letter')).to_have_text('M'); check('the letter is said in words', row.get_attribute('aria-label')=="manage.py, Modificato dall'ultimo commit", row.get_attribute('aria-label'))
+    expect(row.locator('.letter')).to_have_text('M'); check('the letter is said in words', p.get_by_role('treeitem',name="manage.py Modificato dall'ultimo commit",exact=True).count()==1, row.aria_snapshot())
     glyph=lambda name: p.locator(f'.side [aria-label="{name}"] path').first.get_attribute('d'); check('to collapse and to hide are two icons', glyph('Comprimi tutto')!=p.locator('.side [title="Nascondi"] path').first.get_attribute('d'))
     for theme in ('light','dark'):
         p.emulate_media(color_scheme=theme); p.wait_for_timeout(250); p.screenshot(path=f'{OUT}/frame-{theme}.png'); close=p.evaluate(CLOSE); check(f'{theme}: commands have room between them', not close, close[:6])
