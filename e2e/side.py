@@ -165,9 +165,11 @@ with sync_playwright() as pw:
     check("beside nothing, the file just opens", halves.count() == 1 and names(0) == ["manage.py"], names(0))
     pick("compose.yaml")
     pick("Dockerfile")
+    # The file at work is not the neighbour of the new one: a tab closed would leave another in sight.
+    tab("compose.yaml").locator("span.name").click()
     from_tree("pyproject.toml")
     seen = p.locator(".half .file-tabs .on span.name").all_inner_texts()
-    check("the file at work stays in sight", seen == ["Dockerfile", "pyproject.toml"], seen)
+    check("the file at work stays in sight", seen == ["compose.yaml", "pyproject.toml"], seen)
     tab("pyproject.toml").locator("button.icon").click()
 
     # What an older Banco had stored.
