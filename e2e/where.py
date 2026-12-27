@@ -39,6 +39,25 @@ with sync_playwright() as pw:
     check('task: the tree says it is a copy', title()=='Copia del task', title())
     check('task: the place stays in sight while the agent asks', words('.composer .place')=='Lavora nella copia del task', words('.composer .place'))
     check('task: why the agent wants the command', 'L\'agente scrive: «Deploy the branch to staging»' in request.inner_text(), request.inner_text()[:160].replace('\n',' | '))
+    check('the request says where the command runs', 'Lavora nella copia del task' in request.inner_text(), request.inner_text()[:120].replace('\n',' | '))
+    # Answered from the list of the tasks, while the folder of the project is open.
+    copy=p.input_value('#task'); p.select_option('#task',label='Cartella del progetto'); expect(p.locator('.composer .place')).to_contain_text('cartella del progetto'); p.keyboard.press('ControlOrMeta+2'); p.locator('.waiting >> text=Rispondi').click(); away=p.locator('.waiting .request'); away.wait_for()
+    check('from the list too, it says where', 'Lavora nella copia del task' in away.inner_text(), away.inner_text()[:120].replace('\n',' | ')); p.screenshot(path=OUT/'where-waiting.png'); p.select_option('#task',value=copy); expect(p.locator('.composer .place')).to_contain_text('copia del task'); expect(request).to_have_count(1)
+    # The other tools: no name of the inside, no JSON.
+    asked=[('mcp__banco__debug_start',{'program':'manage.py test','breakpoints':[{'path':'validations/services.py','line':9}]},'Posso avviare il debugger su manage.py test?','program: manage.py test\nbreakpoints: path: validations/services.py, line: 9'),
+        ('http_request',{'method':'POST','url':'http://localhost:8001/refunds/','headers':{'X-Trace':'1'}},'Posso inviare questa richiesta a localhost:8001?','method: POST\nurl: http://localhost:8001/refunds/\nheaders: X-Trace: 1'),
+        ('mcp__github__create_issue',{'title':'Bug','labels':['a','b']},'Posso usare lo strumento create issue (github)?','title: Bug\nlabels: a; b'),
+        ('NotebookEdit',{'notebook_path':'a.ipynb'},'Posso usare lo strumento Notebook Edit?','notebook path: a.ipynb')]
+    def fake(route):
+        response=route.fetch(); data=response.json(); data['approvals']=[{'id':9000+n,'tool':tool,'payload':payload,'status':'pending'} for n,(tool,payload,*_) in enumerate(asked)]; route.fulfill(response=response,json=data)
+    real=f'**/api/tasks/{copy}/'; p.route(real,fake); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(4)
+    for n,(tool,_,title,body) in enumerate(asked):
+        card=request.nth(n); check(f'{tool}: asked in words', card.locator('h3').inner_text()==title and card.locator('pre').inner_text()==body and 'Lavora nella copia del task' in card.inner_text(), (card.locator('h3').inner_text(), card.locator('pre').inner_text()))
+    for theme in ('light','dark'):
+        p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-tools-{theme}.png')
+        p.set_viewport_size({'width':375,'height':900}); p.wait_for_timeout(300); request.first.scroll_into_view_if_needed(); p.screenshot(path=OUT/f'where-tools-375-{theme}.png'); p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(200)
+    p.unroute(real); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(1)
+    p.keyboard.press('ControlOrMeta+1')  # the phone widths closed the files
     p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.crumbs').wait_for(); check('task: the path over the editor starts from the copy', words('.crumbs .grow')=='Copia del task › manage.py', words('.crumbs .grow'))
     for theme in ('light','dark'):
         p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-task-{theme}.png')

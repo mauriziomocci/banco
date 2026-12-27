@@ -84,7 +84,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   return <label className="field"><b>{label}</b>{children}{hint && <small>{hint}</small>}</label>;
 }
 
-function inline(text: string): ReactNode[] {
+export function inline(text: string): ReactNode[] {
   return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part, index) => {
     if (part.startsWith("`") && part.length > 2) return <code key={index}>{part.slice(1, -1)}</code>;
     if (part.startsWith("**") && part.length > 4) return <strong key={index}>{part.slice(2, -2)}</strong>;
