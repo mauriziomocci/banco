@@ -1,9 +1,9 @@
 import { t } from "./i18n";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type DiffFile, type LogRow, type Task, api } from "./api";
 import { type Operation, oursOf } from "./boxes";
 import { FileIcon, Icon } from "./icons";
-import { BranchColumn, BranchPick } from "./branches";
+import { BranchColumn, BranchPick, useTurn } from "./branches";
 import { Confirm, Letter, moment, useNarrow, useStored } from "./ui";
 
 export type GitAction = (action: string, values?: object, done?: string) => Promise<boolean>;
@@ -57,7 +57,7 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [more, setMore] = useState(false);
   // The last question wins: whoever clicks two branches in a row reads the second one.
-  const question = useRef(0);
+  const question = useRef(0), turn = useTurn();
   const load = async (skip = 0) => {
     const mine = ++question.current;
     setBusy(true); setProblem("");
@@ -69,7 +69,7 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
     } catch (reason) { if (mine === question.current) setProblem((reason as Error).message); }
     if (mine === question.current) setBusy(false);
   };
-  useEffect(() => { void load(); }, [query, ref, path, task.base_commit, task.commit_sha, task.branch]);
+  useEffect(() => { void load(); }, [query, ref, path, task.base_commit, task.commit_sha, task.pushed_sha, task.branch, turn]);
   return { rows, more, busy, problem, load };
 }
 
@@ -78,14 +78,12 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   const [query, setQuery] = useState("");
   const [ref, setRef] = useState(task.in_place ? "*" : "");
   const { rows, more, busy, problem, load } = useLog(task, { query, ref, path });
-  const [sha, setSha] = useState("");
-  // Opened from a line of code: it is shown once, and may be older than the rows read so far.
-  const [opened, setOpened] = useState<LogRow | null>(null);
-  useEffect(() => { if (chosen) { setOpened(chosen); setSha(chosen.sha); onTaken(); } }, [chosen]);
-  const row = useMemo(() => rows?.find((item) => item.sha === sha) ?? (opened?.sha === sha ? opened : undefined), [rows, sha, opened]);
+  // It may be older than the rows read so far, when it comes from a line of code or the history was read again.
+  const [row, setRow] = useState<LogRow | null>(null);
+  useEffect(() => { if (chosen) { setRow(chosen); onTaken(); } }, [chosen]);
   // The branches have a column where there is room for one, and a menu elsewhere.
   const columns = !useNarrow() && tall && task.in_place;
-  const branches = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setSha(""); setRef(name); }, onAct: onBranch, onPush, onManage, onStash };
+  const branches = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setRow(null); setRef(name); }, onAct: onBranch, onPush, onManage, onStash };
   return (
     <div className={`fill history ${tall ? "tall" : ""} ${row ? "reading" : ""}`}>
       <div className="window-tools">
@@ -98,10 +96,10 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
       {problem && <Failure text={problem} onRetry={() => void load()} />}
       <div className="columns">
         {columns && <BranchColumn {...branches} />}
-        <ul className="log-rows">{rows?.map((item) => <li key={item.sha}><button aria-current={item.sha === sha || undefined} onClick={() => setSha(item.sha)}>
+        <ul className="log-rows">{rows?.map((item) => <li key={item.sha}><button aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {rows && !rows.length && <li className="empty">{query ? t("No commits with “{0}”", query) : t("No commits")}</li>}{more && <li><button onClick={() => void load(rows!.length)}>{t("More commits")}</button></li>}</ul>
-        {row ? <Commit key={row.sha} task={task} row={row} path={path} onBack={() => setSha("")} onOpen={onOpen} onAct={onAct} /> : <div className="log-detail"><p className="empty">{t("Select a commit to see what changes")}</p></div>}
+        {row ? <Commit key={row.sha} task={task} row={row} path={path} onBack={() => setRow(null)} onOpen={onOpen} onAct={onAct} /> : <div className="log-detail"><p className="empty">{t("Select a commit to see what changes")}</p></div>}
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Repository, type Task, api, useResource } from "./api";
 import { t } from "./i18n";
 import { Icon } from "./icons";
@@ -10,6 +10,12 @@ type Branch = Repository["local"][number];
 type Kind = "local" | "remote";
 type Work = { task: Task; onAct: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string> };
 type Action = { label: string; run: () => void; primary?: boolean };
+
+// What git did here, in any window: the labels of the history and the lists of branches are read again.
+let turn = 0;
+const waiting = new Set<() => void>();
+const turned = () => { turn += 1; waiting.forEach((tell) => tell()); };
+export const useTurn = () => useSyncExternalStore((tell) => { waiting.add(tell); return () => waiting.delete(tell); }, () => turn);
 
 /** The branches of the repository and what can be done with them: the dialog and the window of git show them in two ways.
  * Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
@@ -27,6 +33,7 @@ function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate
     const failure = action === "push" ? await onPush() : await onAct(action, values);
     setBusy("");
     if (failure) { setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return false; }
+    turned();
     if (leave) onDone(); else await reload();
     return true;
   };
@@ -74,7 +81,8 @@ type Found = ReturnType<typeof useBranches>;
 function useShown({ picked, onPick, onManage, ...work }: Work & Shown) {
   const branches = useBranches(work, () => void branches.reload(), onManage);
   const { data, local, remote, reload } = branches;
-  useEffect(() => { void reload(); }, [work.task.branch, work.task.base_commit]);
+  const turn = useTurn();
+  useEffect(() => { void reload(); }, [work.task.branch, work.task.base_commit, turn]);
   const gone = !!data && !!picked && picked !== "*" && ![...local, ...remote].some((item) => item.name === picked);
   useEffect(() => { if (gone) onPick(""); }, [gone]);
   return branches;

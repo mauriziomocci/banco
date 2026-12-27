@@ -1,0 +1,39 @@
+"""What is done from the window of git: the history follows every action, one commit and its actions, the stash."""
+import os, pathlib, shutil, subprocess
+from playwright.sync_api import sync_playwright, expect
+R=pathlib.Path('/tmp/gitactionsdemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); URL='http://localhost:8799/'; failed=[]; broken=[]
+for old in (R,pathlib.Path(f'{R}.git'),pathlib.Path(f'{R}-ada')): shutil.rmtree(old,ignore_errors=True)
+R.mkdir()
+def g(*a, cwd=R): return subprocess.run(['git',*a],cwd=cwd,text=True,capture_output=True,check=True).stdout.strip()
+def commit(message, cwd=R, **files):
+    for name,text in files.items(): (cwd/name.replace('_','.')).write_text(text)
+    g('add','-A',cwd=cwd); g('commit','-qm',message,cwd=cwd); return g('rev-parse','HEAD',cwd=cwd)
+def me(cwd, name): g('config','user.name',name,cwd=cwd); g('config','user.email','dev@example.com',cwd=cwd)
+def check(name, ok, seen=''):
+    print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
+    if not ok: failed.append(name)
+g('init','-q','-b','main'); me(R,'Dev One'); first=commit('feat: basket',basket_py='def total(lines):\n    return sum(lines)\n',plain_txt='Plain.\n')
+g('init','-q','--bare','-b','main',f'{R}.git'); g('remote','add','origin',f'{R}.git'); g('push','-qu','origin','main')
+g('switch','-qc','feature/coupons'); coupon=commit('feat: coupons',coupons_py='RATE = 10\n'); clash=commit('feat: coupons on the total',basket_py='def total(lines, coupon=0):\n    return sum(lines) - coupon\n')
+g('switch','-q','main'); rounded=commit('fix: round the total',basket_py='def total(lines):\n    return round(sum(lines), 2)\n'); notes=commit('docs: notes',notes_md='# Notes\n')
+A=pathlib.Path(f'{R}-ada'); g('clone','-q',f'{R}.git',str(A)); me(A,'Ada')
+with sync_playwright() as pw:
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':URL}]); p.set_default_timeout(10000); expect.set_options(timeout=10000); p.on('pageerror',lambda e:broken.append(str(e)))
+    def within(ok, seconds=3):
+        for _ in range(seconds*10):
+            if ok(): return True
+            p.wait_for_timeout(100)
+        return False
+    p.goto(URL); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.tree [role=treeitem]').first.wait_for()
+    under=p.locator('.under'); rows=p.locator('.log-rows button[data-row]'); column=p.locator('.branch-column'); detail=p.locator('.log-detail'); menu=p.locator('.menu[role=menu]'); box=p.locator('dialog')
+    branch=lambda name: column.locator('li',has_text=name); titles=lambda: p.locator('.log-rows .subject').all_inner_texts(); has=lambda text: any(text in x for x in titles()); chosen=lambda where: p.locator(f'{where} [aria-current]')
+    def reopen(): p.reload(); p.locator('.log-rows .subject').first.wait_for()
+    p.locator('.stripe [aria-label^="Git"]').click(); p.locator('.log-rows .subject').first.wait_for(); branch('feature/coupons').wait_for()
+    # The history follows what was done, without asking for it again.
+    commit('feat: from Ada',cwd=A,ada_txt='Ada.\n'); g('push','-q',cwd=A); under.get_by_role('button',name='Fetch').click(); check('after Fetch the history has what came', within(lambda: has('from Ada')), titles())
+    commit('feat: more from Ada',cwd=A,ada_txt='Ada, again.\n'); g('push','-q',cwd=A); p.locator('.status .branch').click(); box.get_by_role('button',name='Fetch').click(); within(lambda: not box.locator('.pulse').count()); p.keyboard.press('Escape'); expect(box).to_have_count(0); check('also from the window of the branches', within(lambda: has('more from Ada')), titles())
+    # --- next
+    b.close()
+check('no error in the page', not broken, broken)
+print('failed:',failed)
