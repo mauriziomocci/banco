@@ -90,16 +90,16 @@ def kill_group(process: asyncio.subprocess.Process) -> None:
 
 
 _started: dict[asyncio.subprocess.Process, str] = {}
-_serving = False
+_sweeping = False
 
 
-def serve() -> None:
+def sweep_at_exit() -> None:
     """This process is Banco itself: when it ends, every container of this Banco ends too.
 
     A command given beside it, like `./banco password`, shares the home and must not touch them.
     """
-    global _serving
-    _serving = True
+    global _sweeping
+    _sweeping = True
 
 
 def container_flags() -> list[str]:
@@ -109,12 +109,13 @@ def container_flags() -> list[str]:
 
 
 def _remove_containers(label: str) -> None:
-    """`./banco stop` waits ten seconds for the whole shutdown: Docker gets eight of them."""
+    """`./banco stop` waits ten seconds: two are for the loop, six at most for Docker."""
     found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
     try:
-        names = subprocess.run(found, capture_output=True, text=True, timeout=3).stdout.split()
-        if names:
-            subprocess.run(["docker", "rm", "-f", *names], capture_output=True, timeout=5)
+        listed = subprocess.run(found, capture_output=True, text=True, timeout=2, check=True)
+        if names := listed.stdout.split():
+            remove = ["docker", "rm", "-f", *names]
+            subprocess.run(remove, capture_output=True, timeout=4, check=True)
     except FileNotFoundError:
         return  # without Docker there is nothing to remove
     except (OSError, subprocess.SubprocessError) as error:
@@ -169,12 +170,11 @@ def end(process: asyncio.subprocess.Process) -> None:
 def _end_started() -> None:
     # First the loop: a session that saw its own program die would not be resumed.
     runtime.stand_still()
-    left = [process for process in _started if _goes_on(process)]
-    for process in left:
-        kill_group(process)
-    labels = [container_flags()[1]] if _serving else [_started[process] for process in left]
-    for label in filter(None, labels):
-        _remove_containers(label)
+    for process in list(_started):
+        if _goes_on(process):
+            kill_group(process)
+    if _sweeping:
+        _remove_containers(container_flags()[1])
 
 
 async def stream(

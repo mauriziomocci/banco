@@ -23,7 +23,7 @@ import os, signal, sys, threading, time
 import django
 django.setup()
 from workbench.services.runtime import runtime
-runtime.loop
+runtime.loop  # started before `shell` is imported: the order of the end must not depend on it
 from workbench.services.shell import container_flags, stream
 said = threading.Event()
 def on_output(text):
@@ -50,8 +50,8 @@ case "$1" in ps) sleep 0.4; echo c0ffee ;; run) echo started; exec sleep 300 ;; 
 """
 
 
-def serve(tmp_path: Path, command: str, *how: str) -> str:
-    """Run a server that starts a command, or some, and ends. Returns what they said."""
+def serve(tmp_path: Path, commands: str, *how: str) -> str:
+    """Run a server that starts one command after the other, and ends. Returns what they said."""
     docker = tmp_path / "docker"
     docker.write_text(DOCKER)
     docker.chmod(0o755)
@@ -61,7 +61,7 @@ def serve(tmp_path: Path, command: str, *how: str) -> str:
         "PATH": f"{tmp_path}:{os.environ['PATH']}",
         "DOCKER_LOG": str(tmp_path / "docker.log"),
     }
-    line = [sys.executable, "-c", SERVER, command if command[0] == "(" else f"[{command}]", *how]
+    line = [sys.executable, "-c", SERVER, f"[{commands}]", *how]
     return subprocess.run(line, env=env, capture_output=True, text=True, timeout=30).stdout
 
 
@@ -92,13 +92,16 @@ def test_what_a_command_left_behind_ends_with_banco(tmp_path, output) -> None:
 
 
 def test_a_silent_one_is_remembered_when_others_start(tmp_path) -> None:
-    said = serve(tmp_path, "('sleep 300 >/dev/null 2>&1 & echo $!', 'echo later; sleep 300')")
+    said = serve(tmp_path, "'sleep 300 >/dev/null 2>&1 & echo $!', 'echo later; sleep 300'")
+    assert "later" in said
     ended(int(said.split()[0]))
 
 
 def test_nobody_reacts_to_the_end_of_its_program(tmp_path) -> None:
     """A session that saw its program die would be marked as failed, and not resumed."""
-    assert "reacted" not in serve(tmp_path, "'echo $$; exec sleep 300'")
+    said = serve(tmp_path, "'echo $$; exec sleep 300'", "hangup")
+    assert said and "reacted" not in said
+    assert (tmp_path / "docker.log").exists()  # it took the time in which one could react
 
 
 def test_a_number_taken_by_somebody_else_is_left_alone() -> None:
@@ -126,6 +129,22 @@ def test_a_command_beside_the_server_leaves_its_containers_alone(tmp_path) -> No
     """`./banco password`, given while Banco works, shares its home and nothing else."""
     serve(tmp_path, "'echo done'")
     assert not (tmp_path / "docker.log").exists()
+
+
+@pytest.mark.parametrize("fails", ["ps", "rm"])
+def test_the_log_says_which_containers_may_be_left(tmp_path, monkeypatch, caplog, fails) -> None:
+    docker = tmp_path / "docker"
+    docker.write_text(f'#!/bin/sh\n[ "$1" = {fails} ] && exit 1\necho c0ffee\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/bin")
+    shell._remove_containers("banco.server=x")
+    assert "banco.server=x may still be running" in caplog.text
+
+
+def test_without_docker_there_is_nothing_to_say(tmp_path, monkeypatch, caplog) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    shell._remove_containers("banco.server=x")
+    assert not caplog.text
 
 
 def test_only_a_run_gets_a_label_of_its_own() -> None:
