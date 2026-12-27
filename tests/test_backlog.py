@@ -270,6 +270,13 @@ def test_a_copy_without_a_common_history_is_shown_beside_the_folder(project, spe
     assert shown(project) == [("001-refunds", ""), ("001-refunds", "Alone"), FOLDER[1]]
 
 
+def test_a_copy_on_a_branch_without_commits_does_not_stop_the_list(project, specs, make_task):
+    task = make_task(title="Alone")
+    run(Path(task.worktree), "git", "checkout", "-q", "--orphan", "alone")
+    tick(task.worktree, "T001")
+    assert shown(project) == [("001-refunds", ""), ("001-refunds", "Alone"), ("002-offline", "")]
+
+
 def test_a_copy_whose_folder_is_gone_is_left_out(project, specs, make_task) -> None:
     copy = make_task(title="Gone")
     Task.objects.filter(pk=copy.pk).update(worktree=f"{copy.worktree}-gone")

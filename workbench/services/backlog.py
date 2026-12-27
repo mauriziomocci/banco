@@ -173,7 +173,8 @@ def _ahead(copy: Path, root: Path, here: Texts) -> tuple[set[str], set[str]]:
 def _changed(root: Path, other: Path, names: set[str]) -> set[str]:
     """The ones of these epics that changed in a copy since it and another one parted."""
     files = [f":(glob)specs/*/{document}" for document in DOCUMENTS]
-    tip = git(other, "rev-parse", "HEAD").strip()
+    # A branch without commits has no tip: like two copies without a history in common.
+    tip = capture(["git", "rev-parse", "--verify", "HEAD"], other).stdout.strip()
     since = ["git", "diff", "--name-only", "--no-renames", "-z", "--merge-base", tip, "--", *files]
     tracked = capture(since, root)
     if tracked.returncode:
