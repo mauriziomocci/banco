@@ -231,7 +231,15 @@ class EpicItemsSerializer(serializers.Serializer):
 class LineSerializer(serializers.Serializer):
     """What to do to one line of a `tasks.md`, as the user read it."""
 
-    NEEDS = {"add": "text", "edit": "text", "move": "step", "tick": "state", "remove": "line"}
+    # What each action needs to know besides the line.
+    NEEDS = {
+        "add": "text",
+        "edit": "text",
+        "move": "step",
+        "tick": "state",
+        "remove": "line",
+        "take": "line",
+    }
 
     action = serializers.ChoiceField(list(NEEDS))
     path = serializers.CharField()

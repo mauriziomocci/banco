@@ -263,13 +263,22 @@ class Change:
 
 def changed(task: Task, path: str, change: Change) -> tuple[str, str]:
     """The tasks.md as it is, and as it becomes: only the lines of one item are different."""
+    before = as_read(task, path, change)
+    return before, _changed_text(before, change)
+
+
+def as_read(task: Task, path: str, change: Change) -> str:
+    """The tasks.md, if this line is still the one the user read and nobody is merging it."""
     if path not in {f"specs/{name}" for name in _texts(Path(task.worktree))}:
         raise WorkbenchError(_("This specification is gone."))
     file = f"{path}/tasks.md"
     if file in repository.conflicts(task):
         raise WorkbenchError(_("There are still conflicts to resolve in: ") + file)
-    before = read_file(task.worktree, file)
-    return before, _changed_text(before, change)
+    text = read_file(task.worktree, file)
+    if text.split("\n")[change.line - 1 : change.line] != [change.expected]:
+        message = _("The file has changed in the meantime: reopen it before saving.")
+        raise WorkbenchError(message)
+    return text
 
 
 def save(task: Task, path: str, before: str, after: str) -> None:
@@ -280,9 +289,6 @@ def save(task: Task, path: str, before: str, after: str) -> None:
 
 def _changed_text(text: str, change: Change) -> str:
     lines = text.split("\n")
-    if lines[change.line - 1 : change.line] != [change.expected]:
-        message = _("The file has changed in the meantime: reopen it before saving.")
-        raise WorkbenchError(message)
     groups = read(text)
     for group in groups:
         if group.line == change.line and change.action == "add":

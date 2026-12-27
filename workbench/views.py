@@ -533,13 +533,19 @@ class TaskViewSet(
 
     @action(detail=True, methods=["post"])
     def backlog(self, request: Request, pk: str) -> Response:
-        """Change one item of an epic in the copy of this conversation."""
+        """Change one item of an epic in the copy of this conversation, or give it to the agent."""
         task = self.get_object()
         serializer = LineSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         values = dict(serializer.validated_data)
         path = values.pop("path")
-        board.write(task, path, Change(**values))
+        change = Change(**values)
+        if change.action == "take":
+            self._idle(task)
+            manager.send(task, *board.take(task, request.user, path, change))
+        else:
+            board.write(task, path, change)
+        task.refresh_from_db()
         return Response(board.read(task, path))
 
     @action(detail=True, methods=["get", "post"])

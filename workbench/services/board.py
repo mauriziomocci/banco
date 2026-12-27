@@ -15,7 +15,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Project, Task, WorkComment, WorkItem
-from workbench.services import backlog
+from workbench.services import backlog, speckit
 from workbench.services.backlog import Change, Epic, Group, Item
 from workbench.services.runtime import hub
 
@@ -119,6 +119,17 @@ class Placed(NamedTuple):
     evidence: list[Evidence]
 
 
+def counts(card: WorkItem, task: Task | None, epic: Epic, tips: dict[Path, str]) -> bool:
+    """Whether what was done to this card in the copy of the task is in this copy too."""
+    root = epic.root.resolve()
+    home = Path(task.worktree if task else card.project.path).resolve()
+    if home == root:
+        return True
+    # A copy that git no longer knows has no commit, and nothing in common with the others.
+    pair = sorted((tips.get(root, ""), tips.get(home, "")))
+    return card.key in backlog.done_when_parted(card.project.path, epic.path, *pair)
+
+
 def placed(
     epic: Epic, groups: list[Group], cards: dict[str, WorkItem], tips: dict[Path, str]
 ) -> Iterator[Placed]:
@@ -128,25 +139,15 @@ def placed(
     """
     items = [item for group in groups for item in group.items]
     times = Counter(item.text for item in items)
-    root = epic.root.resolve()
-
-    def counts(card: WorkItem, task: Task | None) -> bool:
-        home = Path(task.worktree if task else card.project.path).resolve()
-        if home == root:
-            return True
-        # A copy that git no longer knows has no commit, and nothing in common with the others.
-        pair = sorted((tips.get(root, ""), tips.get(home, "")))
-        return card.key in backlog.done_when_parted(card.project.path, epic.path, *pair)
-
     for item in items:
         card = cards.get(item.text)
         if card is None:
             yield Placed(item, None, column(item, None), [])
             continue
         held = bool(epic.task and epic.task.doing_id == card.pk)
-        decided = card.state if counts(card, card.task) else WorkItem.State.TODO
+        decided = card.state if counts(card, card.task, epic, tips) else WorkItem.State.TODO
         where = column(item, decided, held=held, twice=times[item.text] > 1)
-        proofs = [it for it in card.evidence.all() if counts(card, it.task)]
+        proofs = [it for it in card.evidence.all() if counts(card, it.task, epic, tips)]
         yield Placed(item, card, where, proofs)
 
 
@@ -164,17 +165,20 @@ def bring(
         found = dict(there.values_list("key", "pk"))
         # The last one written is the first of the board: they keep the order of the file.
         for key in reversed([key for key in lines if key not in found]):
-            card = project.work_items.create(
-                epic=path,
-                key=key,
-                number=lines[key].id,
-                state=WorkItem.State.TODO,
-                task=epic.task,
-                author=author,
-            )
-            found[key] = card.pk
+            found[key] = _new_card(project, author, epic, lines[key]).pk
     hub.publish(CHANGED)
     return list(found.values())
+
+
+def _new_card(project: Project, author: AbstractBaseUser, epic: Epic, item: Item) -> WorkItem:
+    return project.work_items.create(
+        epic=epic.path,
+        key=item.text,
+        number=item.id,
+        state=WorkItem.State.TODO,
+        task=epic.task,
+        author=author,
+    )
 
 
 def _allowed(card: WorkItem, values: dict[str, Any]) -> dict[str, Any]:
@@ -198,6 +202,10 @@ def _check_column(item: Item, column: str) -> None:
     if item.done != (column == state.DONE):
         message = _("The file has changed in the meantime: reopen it before saving.")
         raise WorkbenchError(message)
+    _check_waits(item)
+
+
+def _check_waits(item: Item) -> None:
     if item.waits:
         message = _("{item} waits for {others}.")
         raise WorkbenchError(message.format(item=item.id, others=", ".join(item.waits)))
@@ -300,7 +308,6 @@ def write(task: Task, path: str, change: Change) -> None:
         backlog.save(task, path, before, after)
     if card:
         _apply(card, values)
-        task.refresh_from_db(fields=["doing"])
     elif before != after:
         hub.publish(CHANGED)
 
@@ -344,6 +351,42 @@ def _check_alone(epic: Epic, card: WorkItem) -> None:
             else:
                 message = _("“{task}” has this item too: bring the two copies together first.")
             raise WorkbenchError(message.format(task=other.task))
+
+
+# --- an item for the agent -------------------------------------------------------------------
+TAKEN = """\
+Do only {item} of {path}/tasks.md: {text}
+Read the rest of that file to understand the item, and leave the other items to their turn. \
+Do not change tasks.md, whatever the step below says: Banco ticks the item.
+"""
+
+
+def take(task: Task, author: AbstractBaseUser, path: str, change: Change) -> tuple[str, str]:
+    """Put an item in the hands of this conversation. What its agent receives, and what is shown.
+
+    Whoever calls has checked that the agent is free.
+    """
+    if task.lead_id:
+        message = _("The agent of “{task}” works here: write to that one.")
+        raise WorkbenchError(message.format(task=task.lead))
+    epic = Epic(path, Path(task.worktree), task)
+    items = _flat(backlog.read(backlog.as_read(task, path, change)))
+    item = next((item for item in items if item.line == change.line), None)
+    if not item:
+        raise WorkbenchError(_("Unknown action."))
+    _find(items, item.text)
+    _check_waits(item)
+    speckit.choose(task, path)
+    steps, shown = speckit.prompt(task, "implement", f"{item.id} {item.text}")
+    card = task.project.work_items.filter(epic=path, key=item.text).first()
+    card = card or _new_card(task.project, author, epic, item)
+    tips = backlog.tips(task.project)
+    if card.state == WorkItem.State.DONE and counts(card, card.task, epic, tips):
+        # Done again, it is to be reviewed again.
+        WorkItem.objects.filter(pk=card.pk).update(state=WorkItem.State.TODO)
+    Task.objects.filter(pk=task.pk).update(doing=card)
+    hub.publish(CHANGED)
+    return f"{TAKEN.format(item=item.id, path=path, text=item.text)}\n{steps}", shown
 
 
 # --- the whole board -------------------------------------------------------------------------
