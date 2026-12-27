@@ -3,7 +3,7 @@ import { t } from "./i18n";
 import { LOCAL, RunConfigs, RunControls, debuggable } from "./run";
 import { type Bottom, type Left, type Right, Strip, TITLES } from "./strip";
 import { Talk } from "./talk";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, api, useResource } from "./api";
 import { type EditAction, Editor, type EditorHandle, placeComment } from "./editor";
 import { beside, closed, Halves, moved, renamed, shown, useOpenFiles, useRoom } from "./halves";
@@ -20,11 +20,11 @@ import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
 import { ReadAgain } from "./reread";
 import { readConflicts } from "./conflicts";
-import { Branches, MergeRequest, StashDialog } from "./branches";
+import { Branches, MergeRequest, type Outcome, StashDialog, halted } from "./branches";
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
-import { Confirm, Dialog, Field, Window, useAction, useStored } from "./ui";
+import { Confirm, Dialog, Field, Notice, Window, useAction, useStored } from "./ui";
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
@@ -169,7 +169,7 @@ export function Ide(props: Props) {
 }
 
 function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onNew, onProject, onProjectChange, onRefresh, menu, general, notice }: Props & { task: Task; onRefresh: () => Promise<void> }) {
-  const { busy, run } = useAction();
+  const { busy, run } = useAction(), notify = useContext(Notice);
   const [left, putLeft] = useStored<Left | null>("banco-left", "files");
   const [right, putRight] = useStored<Right | null>("banco-right", "agent");
   const [bottom, putBottom] = useStored<Bottom | null>("banco-bottom", null);
@@ -243,20 +243,25 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (annotated) void api<BlameLine[]>(`tasks/${task.id}/blame/?path=${encodeURIComponent(annotated)}`).then((lines) => { if (current) setBlame(lines); }).catch(() => setBlame(null)); else setBlame(null);
     return () => { current = false; };
   }, [annotated, task.gate.tree, task.base_commit]);
-  const gitAction = async (path: string, body: object): Promise<string> => {
+  const gitAction = async (path: string, body: object): Promise<Outcome> => {
     const before = new Set(files);
     try {
       await Promise.all(open.tabs.map(open.flush));
-      await api(`tasks/${task.id}/${path}/`, "POST", body);
-      return "";
-    } catch (reason) { return (reason as Error).message; } finally {
+      return { failure: "", found: await api<Task>(`tasks/${task.id}/${path}/`, "POST", body) };
+    } catch (reason) { return { failure: (reason as Error).message }; } finally {
       await onRefresh();
       const after = new Set(await api<string[]>(`tasks/${task.id}/files/`).catch(() => files));
       // Files that exist only on the other branch lose their tab, like in any IDE.
       open.tabs.forEach((item) => { if (before.has(item) && !after.has(item)) open.close(item, false); });
     }
   };
-  const git: GitAction = (action, values = {}, done) => run(async () => { const failure = await gitAction("git", { action, ...values }); if (failure) throw new Error(failure); }, done);
+  const git: GitAction = async (action, values = {}, done) => {
+    let found: Task | undefined;
+    const well = await run(async () => { const end = await gitAction("git", { action, ...values }); if (end.failure) throw new Error(end.failure); found = end.found; });
+    // A version chosen is chosen, with other conflicts still open. A commit is not made until the last one.
+    if (well && done && (!halted(found) || action === "rollback")) notify(done);
+    return well;
+  };
   const askFor = (text: string) => {
     setMessage((old) => old ? `${old}\n\n${text}` : text); setRight("agent");
     setTimeout(() => { const box = document.getElementById("message") as HTMLTextAreaElement | null; box?.focus(); box?.setSelectionRange(box.value.length, box.value.length); }, 60);

@@ -9,7 +9,11 @@ import { Confirm, Dialog, Notice, moment, useAction } from "./ui";
 const never = () => false;
 type Branch = Repository["local"][number];
 type Kind = "local" | "remote";
-type Work = { task: Task; onAct: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string> };
+/** How a command of git ended: refused, with its words, or done, with the task as it is now. */
+export type Outcome = { failure: string; found?: Task };
+/** Git may do well and stop halfway, on a conflict: the band above the code tells it, and nothing else is told. */
+export const halted = (found?: Task) => !!found?.repository && (!!found.repository.operation || found.repository.conflicts.length > 0);
+type Work = { task: Task; onAct: (action: string, values?: object) => Promise<Outcome>; onPush: () => Promise<Outcome> };
 export type Action = { label: string; run: () => void; primary?: boolean };
 
 // What git did here, in any window: the labels of the history and the lists of branches are read again.
@@ -87,7 +91,7 @@ function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate
   const [force, setForce] = useState("");
   const go = async (action: string, values: object = {}, label = t("One moment…"), leave = false) => {
     setBusy(label); setProblem("");
-    const failure = action === "push" ? await onPush() : await onAct(action, values);
+    const { failure } = action === "push" ? await onPush() : await onAct(action, values);
     setBusy("");
     if (failure) { setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return false; }
     turned();

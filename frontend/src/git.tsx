@@ -5,7 +5,7 @@ import { type DiffFile, type LogRow, type Task, api } from "./api";
 import { type Operation, oursOf } from "./boxes";
 import { DiffText } from "./changes";
 import { FileIcon, Icon } from "./icons";
-import { type Action, BranchColumn, BranchPick, type Found, type Menu, Refusal, arrows, useShown, useTurn } from "./branches";
+import { type Action, BranchColumn, BranchPick, type Found, type Menu, type Outcome, Refusal, arrows, useShown, useTurn } from "./branches";
 import { ContextMenu } from "./menubar";
 import { Confirm, Letter, moment, useNarrow, useStored } from "./ui";
 
@@ -45,7 +45,7 @@ export function OneVersion({ doing, path, text, onAct, onDelete }: { doing: Oper
 
 type HistoryProps = {
   task: Task; path: string; chosen: LogRow | null; /** As large as the page, with the branches next to it. */ tall: boolean; onTaken: () => void; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction;
-  onBranch: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string>; onManage: (from?: string) => void; onStash: () => void;
+  onBranch: (action: string, values?: object) => Promise<Outcome>; onPush: () => Promise<Outcome>; onManage: (from?: string) => void; onStash: () => void;
   /** The files not committed yet, and the window where they are. */ changed: number; onCommit: () => void;
 };
 
