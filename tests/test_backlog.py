@@ -63,10 +63,16 @@ def test_an_item_waits_for_the_open_ones_it_names() -> None:
     assert waits["T005"] == []  # it is done itself
     after = backlog.read("- [ ] T001 a\n- [ ] T002 b\n- [ ] T003 after T001 and T002\n")
     assert after[0].items[2].waits == ["T001", "T002"]
-    alone = backlog.read("- [ ] T001 Dividere T001, poi T001a e T0012\n- [ ] T001a Resto\n")
-    assert alone[0].items[0].waits == ["T001a"]
+    alone = backlog.read("- [ ] T001a Resto\n- [ ] T001 Dividere T001, poi T001a e T0012\n")
+    assert alone[0].items[1].waits == ["T001a"]
     twice = backlog.read("- [ ] T001 a\n- [ ] T002 dopo T001, sempre T001\n")
     assert twice[0].items[1].waits == ["T001"]
+
+
+def test_an_item_never_waits_for_one_below_it() -> None:
+    """The order of the lines is the order of the work: two that name each other must not stop."""
+    first, second = backlog.read("- [ ] T001 con T002\n- [ ] T002 con T001\n")[0].items
+    assert (first.waits, second.waits) == ([], ["T001"])
 
 
 def test_the_title_of_a_story_is_what_people_wrote() -> None:

@@ -76,8 +76,11 @@ def _name_story(group: Group) -> None:
 
 
 def _find_waits(items: list[Item]) -> None:
-    """An item that names another waits for it, until that one is done."""
-    still_open = {item.id for item in items if item.id and not item.done}
-    for item in (item for item in items if not item.done):
+    """An item waits for the open ones it names, if they come first: the file is in work order."""
+    open_before: set[str] = set()
+    for item in items:
+        if item.done:
+            continue
         named = dict.fromkeys(NUMBER.findall(item.text))
-        item.waits = [key for key in named if key in still_open and key != item.id]
+        item.waits = [key for key in named if key in open_before]
+        open_before.add(item.id)
