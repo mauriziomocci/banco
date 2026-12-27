@@ -75,6 +75,10 @@ with sync_playwright() as pw:
         p.screenshot(path=OUT/'gitactions-stash.png'); check('looking takes nothing back', g('stash','list')==kept and not (R/'brand new.txt').exists())
         stash('no new files').locator('button[aria-expanded]').click(); other=stash('no new files').locator('.stashed'); check('the other has its own', within(lambda: other.locator('summary b').all_inner_texts()==['plain.txt']) and '+later' in other.inner_text(), other.all_inner_texts()); check('one at a time', inside.count()==0); stash('no new files').locator('button[aria-expanded]').click(); check('a second click closes it', within(lambda: other.count()==0))
     p.keyboard.press('Escape'); g('stash','drop','-q'); g('stash','drop','-q'); reopen()
+    # Where the detail takes the place of the list, the menu of a row does not take the list away.
+    p.set_viewport_size({'width':768,'height':1024}); p.wait_for_timeout(300)
+    if not under.count(): p.locator('.stripe [aria-label^="Git"]').click()
+    rows.nth(1).click(button='right'); menu.wait_for(); p.wait_for_timeout(300); check('small, the menu of a commit leaves the list', rows.nth(1).is_visible()); p.keyboard.press('Escape'); p.set_viewport_size({'width':1440,'height':900})
     # --- next
     b.close()
 check('no error in the page', not broken, broken)

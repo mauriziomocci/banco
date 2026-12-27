@@ -103,7 +103,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   useEffect(() => { if (chosen) { setRow(chosen); onTaken(); } }, [chosen]);
   const shown = !!row && !!rows?.some((item) => item.sha === row.sha);
   // The branches have a column where there is room for one, and a menu elsewhere.
-  const columns = !useNarrow() && tall && task.in_place;
+  const narrow = useNarrow(), columns = !narrow && tall && task.in_place;
   const view = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setRow(null); setRef(name); } };
   const branches = useShown({ ...view, onAct: onBranch, onPush, onManage });
   const { actionsOf, question } = useCommit(task, branches, onManage, onAct);
@@ -121,7 +121,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
       <div className="columns">
         {columns && <BranchColumn {...view} branches={branches} onManage={onManage} onStash={onStash} />}
         <ul className="log-rows" aria-label={t("Commits")} onKeyDown={arrows}>{rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref) && <li className="mine"><button onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
-          {rows?.map((item, index) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); setRow(item); if (!branches.busy) setMenu({ x: event.clientX, y: event.clientY, items: actionsOf(item) }); }}><button data-row tabIndex={(shown ? item.sha === row!.sha : !index) ? 0 : -1} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
+          {rows?.map((item, index) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) setMenu({ x: event.clientX, y: event.clientY, items: actionsOf(item) }); }}><button data-row tabIndex={(shown ? item.sha === row!.sha : !index) ? 0 : -1} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {rows && !rows.length && <li className="empty">{query ? t("No commits with “{0}”", query) : t("No commits")}</li>}{more && <li><button onClick={older}>{t("More commits")}</button></li>}</ul>
         {row ? <Commit key={row.sha} task={task} row={row} path={path} actions={actionsOf(row)} onBack={() => setRow(null)} onOpen={onOpen} /> : <div className="log-detail"><p className="empty">{t("Select a commit to see what changes")}</p></div>}
