@@ -1431,6 +1431,10 @@ msgstr "Primero hace falta {file}: ejecuta el paso anterior."
 msgid "{host} is a Docker Compose service and is not reachable from here. Start it, and check that it publishes port {port} (ports in the Compose file)."
 msgstr "{host} es un servicio de Docker Compose y no responde desde aquí. Arráncalo y comprueba que publica el puerto {port} (ports en el archivo Compose)."
 
+#: workbench/services/finishing.py
+msgid "{file} cannot be read, and its closed items stay so: {error}"
+msgstr "{file} no se puede leer, y sus elementos cerrados siguen así: {error}"
+
 #: workbench/services/integrations.py
 msgid "{label} did not return data: check the address."
 msgstr "{label} no ha respondido con datos: comprueba la dirección."

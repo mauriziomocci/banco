@@ -18,6 +18,7 @@ from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Pro
 from workbench.services import (
     agent_tools,
     agents,
+    finishing,
     git,
     handoff,
     language,
@@ -409,6 +410,7 @@ class SessionManager:
                     "updated_at",
                 ]
             )
+        finishing.reopen(task)
         if _restored_unheard(task):
             prompt = f"{RESTORED}\n\n{prompt}"
         chosen = set(task.team)

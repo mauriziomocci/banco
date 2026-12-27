@@ -1,9 +1,15 @@
-"""The end of an item: its agent says it is done, and Banco checks the evidence it has seen."""
+"""The end of an item: its agent says it is done, and Banco checks the evidence it has seen.
 
+An item that was closed and is undone starts again from the beginning.
+"""
+
+from collections import defaultdict
 from pathlib import Path
 
+from django.utils.translation import gettext as _
+
 from workbench.errors import WorkbenchError
-from workbench.models import Evidence, Task, WorkItem
+from workbench.models import Evidence, Message, Task, WorkItem
 from workbench.services import backlog, board, git
 from workbench.services.backlog import Change, Epic
 from workbench.services.runtime import hub
@@ -47,3 +53,38 @@ def _tick(task: Task, card: WorkItem) -> None:
     line = board.line_of(backlog.flat(backlog.content(epic)), card.key)
     done = Change("tick", line.line, line.raw, state=WorkItem.State.DONE)
     backlog.save(task, card.epic, *backlog.changed(task, card.epic, done))
+
+
+def reopen(task: Task) -> None:
+    """Before a turn, open the closed items whose box is empty again in this copy.
+
+    Otherwise, ticked by the agent once more, they would be closed without anybody looking.
+    """
+    closed: dict[str, list[WorkItem]] = defaultdict(list)
+    cards = task.project.work_items.filter(state=WorkItem.State.DONE).exclude(epic="")
+    for card in cards.select_related("project", "task"):
+        closed[card.epic].append(card)
+    undone: list[int] = []
+    for path, group in closed.items():
+        try:
+            undone += _undone(Epic(path, Path(task.worktree), task), group)
+        except WorkbenchError as error:
+            message = _("{file} cannot be read, and its closed items stay so: {error}")
+            Message.objects.create(
+                task=task,
+                role=Message.Role.SYSTEM,
+                author="Banco",
+                text=message.format(file=f"{path}/tasks.md", error=error),
+            )
+    if undone:
+        WorkItem.objects.filter(pk__in=undone).update(state=WorkItem.State.TODO)
+        hub.publish(board.CHANGED)
+
+
+def _undone(epic: Epic, cards: list[WorkItem]) -> list[int]:
+    if backlog.in_conflict(epic):
+        return []
+    to_do = {item.text for item in backlog.flat(backlog.content(epic)) if not item.done}
+    found = [card for card in cards if card.key in to_do]
+    tips = backlog.tips(cards[0].project) if found else {}
+    return [card.pk for card in found if board.counts(card, card.task, epic, tips)]
