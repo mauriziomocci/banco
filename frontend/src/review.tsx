@@ -289,6 +289,8 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const others = providers.filter((p) => p.id !== task.provider);
   const chosen = reviewer || others[0]?.id || task.provider;
   const some = chosenFiles.length > 0 || !!operation;
+  // One answer for the two buttons and for the key.
+  const committable = !busy && !unsaved && gate.ready && !!message.trim() && some;
   // One filled button: the next step of what is ticked.
   const next = drafts ? "comments" : gate.changed && some ? "commit" : "push";
   const row = (file: DiffFile) => {
@@ -314,14 +316,14 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
         <button disabled={busy || working || task.reviewing} onClick={() => call("review", { provider: chosen })}>{task.reviewing ? t("Review in progress…") : t("Request review")}</button>
       </div>}
       {gate.changed ? <>
-        <textarea id="commit" className="mono" rows={5} aria-label={t("Commit message")} placeholder={t("Say what changes: the commit needs it")} value={message} onChange={(e) => setMessage(e.target.value)} />
+        <textarea id="commit" className="mono" rows={5} aria-label={t("Commit message")} placeholder={t("Say what changes: the commit needs it")} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={submitKey(() => { if (committable) void commit(false); })} />
         <ul className="gates">
           <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{working ? t("The agent is working") : checkText(gate.checks)}</button></li>
           <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? t("1 open comment") : t("{0} open comments", gate.open_comments) : t("No open comments")}</li>
           {unsaved && <li className="warn">{t("Saving")}</li>}
         </ul>
-        <button className={next === "commit" ? "primary" : ""} disabled={busy || unsaved || !gate.ready || !message.trim() || !some} onClick={() => void commit(false)}>{t("Commit")}</button>
-        {task.in_place && <div className="row"><button disabled={busy || unsaved || !gate.ready || !message.trim() || !some || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
+        <button className={next === "commit" ? "primary" : ""} title={t("Commit ({0})", keys("⌘↩"))} disabled={!committable} onClick={() => void commit(false)}>{t("Commit")}</button>
+        {task.in_place && <div className="row"><button disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
           {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
       </> : <p className="empty">{gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>}
       <div className="row">
