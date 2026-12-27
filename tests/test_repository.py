@@ -135,7 +135,12 @@ def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, det
     call("abort")
     assert (repo / "pytest.ini").read_text() == "main\n"
     call("merge", name="other")
+    (repo / "pytest.ini").write_text("<<<<<<< HEAD\nhalf done\n")
+    assert detail()["repository"]["conflicts"] == ["pytest.ini"]
     (repo / "pytest.ini").write_text("both\n")
+    # Corrected, not yet added to git: the operation waits only to go on.
+    state = detail()["repository"]
+    assert (state["operation"], state["conflicts"]) == ("merge", [])
     (repo / "private.txt").write_text("not part of the merge")
     state = call("continue")["repository"]
     assert (state["operation"], state["conflicts"]) == ("", [])
@@ -145,7 +150,7 @@ def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, det
     assert sh(repo, "log", "-1", "--format=%B").strip() == "Merge branch 'other'"
 
 
-def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call) -> None:
+def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call, detail) -> None:
     """Git leaves one version in the folder and says nothing: going on would drop the other."""
     files = ["logo.bin", "old.txt", "kept.lock"]
     (repo / ".gitattributes").write_text("*.lock -merge\n")
@@ -170,6 +175,7 @@ def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call) -> No
     # Each way to choose: change it, delete it, or say that this version is the right one.
     (repo / "logo.bin").write_bytes(b"\0both\n")
     (repo / "old.txt").unlink()
+    assert detail()["repository"]["conflicts"] == ["kept.lock"]
     refused = str(call("continue", 409))
     assert "kept.lock" in refused
     assert "logo.bin" not in refused
@@ -179,6 +185,23 @@ def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call) -> No
     assert (state["operation"], state["conflicts"]) == ("", [])
     assert sh(repo, "show", "HEAD:kept.lock") == "main"
     assert not (repo / "old.txt").exists()
+
+
+def test_a_merge_stopped_on_what_git_remembers_still_waits_to_go_on(repo, folder, call) -> None:
+    """With rerere git writes the old correction and stops: nothing is left to correct."""
+    run(repo, "git", "config", "rerere.enabled", "true")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("both\n")
+    call("continue")
+    run(repo, "git", "reset", "-q", "--hard", "HEAD~1")
+    state = call("merge", name="other")["repository"]
+    assert (state["operation"], state["conflicts"]) == ("merge", [])
+    assert call("continue")["repository"]["operation"] == ""
+    assert (repo / "pytest.ini").read_text() == "both\n"
 
 
 def test_choosing_one_side_of_a_text_is_a_choice(repo, folder, call) -> None:

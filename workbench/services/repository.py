@@ -104,8 +104,9 @@ def operation(task: Task) -> str:
 
 
 def conflicts(task: Task) -> list[str]:
-    raw = core.git(task.worktree, "diff", "--name-only", "--diff-filter=U", "-z")
-    return sorted(filter(None, raw.split("\0")))
+    """The files still to correct or to choose, added to git or not."""
+    left, waiting = _unresolved(task)
+    return sorted(left + waiting)
 
 
 def brought(task: Task) -> list[str]:
@@ -115,7 +116,8 @@ def brought(task: Task) -> list[str]:
     revert. Other changes in the folder are not part of it.
     """
     raw = core.git(task.worktree, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")
-    return sorted({*conflicts(task), *filter(None, raw.split("\0"))})
+    # A file still in conflict is listed too.
+    return sorted(filter(None, raw.split("\0")))
 
 
 def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) -> str:
@@ -223,7 +225,7 @@ def _interruptible(task: Task, *args: str) -> None:
     try:
         run(task, *args, timeout=300)
     except WorkbenchError:
-        if not conflicts(task):
+        if not _stages(task):
             raise
 
 
@@ -243,16 +245,9 @@ def _resume(task: Task) -> None:
 def refuse_markers(task: Task) -> None:
     """Committing a file with conflict markers inside is never what one wants.
 
-    Nor is dropping one of two versions without a word: where git cannot write
-    markers, it leaves one version in the folder and the user has to choose.
+    Nor is dropping one of two versions without a word.
     """
-    left, waiting = [], []
-    for path, stages in _stages(task).items():
-        file = Path(task.worktree, path)
-        if file.is_file() and re.search(rb"^(<{7}|>{7}) ", file.read_bytes(), re.MULTILINE):
-            left.append(path)
-        elif (file.exists() or file.is_symlink()) and _untouched(task, path, stages):
-            waiting.append(path)
+    left, waiting = _unresolved(task)
     if left:
         raise WorkbenchError(_("There are still conflicts to resolve in: ") + ", ".join(left))
     if waiting:
@@ -264,6 +259,21 @@ def refuse_markers(task: Task) -> None:
                 "is no longer needed, delete it."
             ).format(files=", ".join(waiting), names=names)
         )
+
+
+def _unresolved(task: Task) -> tuple[list[str], list[str]]:
+    """The files with conflict markers, and the ones where nobody has chosen yet.
+
+    Where git cannot write markers, it leaves one version in the folder and the user has to choose.
+    """
+    left, waiting = [], []
+    for path, stages in _stages(task).items():
+        file = Path(task.worktree, path)
+        if file.is_file() and re.search(rb"^(<{7}|>{7}) ", file.read_bytes(), re.MULTILINE):
+            left.append(path)
+        elif (file.exists() or file.is_symlink()) and _untouched(task, path, stages):
+            waiting.append(path)
+    return left, waiting
 
 
 def _stages(task: Task) -> dict[str, dict[str, str]]:
