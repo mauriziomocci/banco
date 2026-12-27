@@ -96,6 +96,10 @@ msgstr "Como máximo cinco intentos a la vez."
 msgid "Banco could not save its copy of this conversation's memory: {error}"
 msgstr "Banco no ha podido guardar su copia de la memoria de esta conversación: {error}"
 
+#: workbench/services/sessions.py
+msgid "Banco was closed while the agent worked."
+msgstr "Banco se cerró mientras el agente trabajaba."
+
 #: workbench/services/history.py
 msgid "Before: {label}"
 msgstr "Antes de: {label}"
@@ -481,6 +485,10 @@ msgstr "Se necesita Node instalado."
 #: workbench/services/sessions.py
 msgid "Not read, because you stopped the agent:"
 msgstr "No leído, porque has detenido al agente:"
+
+#: workbench/services/sessions.py
+msgid "Not read:"
+msgstr "No leído:"
 
 #: workbench/services/sessions.py
 msgid "Not run, because the agent stopped before your answer:"

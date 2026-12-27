@@ -1,8 +1,10 @@
 """The memory of a Claude conversation is a file of Claude Code, which deletes it after a month.
 
 Banco keeps a copy of it for as long as the task exists, and puts it back when it is missing.
+Not part of `Engine`: the copy belongs to the task, and is made and deleted when no engine runs.
 """
 
+import logging
 import os
 import shutil
 from collections.abc import Iterator
@@ -11,6 +13,7 @@ from pathlib import Path
 from claude_agent_sdk import project_key_for_directory
 from django.conf import settings
 
+logger = logging.getLogger(__name__)
 # Of Banco, next to the copies: a longer session of before, and a copy that was cut short.
 PREVIOUS, PART = ".previous", ".part"
 
@@ -44,13 +47,19 @@ def put_back(task_id: int, worktree: str, session_id: str) -> None:
             _copy(copy, original)
     for original in _files(place, session_id):
         os.utime(original)
-        copy = copies / original.relative_to(place)
-        if copy.exists() and copy.stat().st_size == original.stat().st_size:
-            shutil.copystat(original, copy)
+        copy, now = copies / original.relative_to(place), original.stat()
+        if copy.exists() and copy.stat().st_size == now.st_size:
+            # The date alone: the copy stays readable by its owner only.
+            os.utime(copy, ns=(now.st_atime_ns, now.st_mtime_ns))
 
 
 def forget(task_id: int) -> None:
-    shutil.rmtree(_copies(task_id), ignore_errors=True)
+    try:
+        shutil.rmtree(_copies(task_id))
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        logger.warning("Task %s: its copy is still in %s: %s", task_id, _copies(task_id), error)
 
 
 def _original(worktree: str) -> Path:

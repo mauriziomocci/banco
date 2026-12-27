@@ -232,7 +232,9 @@ def main():
                 flush=True,
             )
         elif message.get("type") == "user":
-            if "--resume=gone-late" in arguments:
+            if "--resume=gone-working" in arguments:
+                assistant({"type": "text", "text": "Working"})
+            if "--resume=gone-late" in arguments or "--resume=gone-working" in arguments:
                 emit(**REFUSED)
                 continue
             content = message["message"]["content"]

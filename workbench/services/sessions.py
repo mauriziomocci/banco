@@ -195,6 +195,12 @@ def _note(task_id: int, parts: list[str]) -> None:
     )
 
 
+def _unread(task_id: int, waiting: int) -> list[str]:
+    """The last messages of the user as the conversation shows them: the queue has longer ones."""
+    written = Message.objects.filter(task=task_id, role=Message.Role.USER).order_by("-pk")
+    return [handoff.fenced(item.text) for item in reversed(written[:waiting])]
+
+
 def _expire(approvals: QuerySet[Approval]) -> None:
     """A stop, an error or a restart: nobody can answer these questions any more."""
     waiting = approvals.filter(status=Approval.Status.PENDING)
@@ -306,6 +312,9 @@ class SessionManager:
             CheckRun.objects.filter(Q(status=CheckRun.Status.RUNNING) | Q(tree="")).delete()
             busy = Task.objects.filter(status__in=[Task.Status.WORKING, Task.Status.QUEUED])
             if not settings.BANCO_AUTO_RESUME:
+                for pk, queue in busy.values_list("pk", "queue"):
+                    lost = [_("Not read:"), *_unread(pk, len(queue))] if queue else []
+                    _note(pk, [_("Banco was closed while the agent worked."), *lost])
                 busy.update(status=Task.Status.IDLE, active_prompt="", queue=[])
                 return []
             for task in busy.exclude(active_prompt=""):
@@ -321,7 +330,8 @@ class SessionManager:
             return list(busy.values_list("pk", flat=True))
 
         def keep_all() -> None:
-            for pk in Task.objects.exclude(session_id="").values_list("pk", flat=True):
+            kept = Task.objects.exclude(session_id="").order_by("pk")
+            for pk in kept.values_list("pk", flat=True):
                 self._keep(pk)
 
         try:
@@ -438,12 +448,23 @@ class SessionManager:
             # Read again: the task may be gone by now, deleted while its agent worked.
             if dropped := Task.objects.filter(pk=task_id).values_list("queue", flat=True).first():
                 why = _("Not read, because you stopped the agent:")
-                _note(task_id, [why, *map(handoff.fenced, dropped)])
+                _note(task_id, [why, *_unread(task_id, len(dropped))])
             fields["queue"] = []
         Task.objects.filter(pk=task_id).update(**fields)
         hub.task_changed(task_id)
         for pk in Task.objects.filter(lead=task_id).values_list("pk", flat=True):
             hub.task_changed(pk)
+
+    async def _work(self, job: Job) -> None:
+        hub.task_changed(job.task_id)
+        engine = self._engines[job.task_id] = engine_for(job.kind)
+        try:
+            await in_thread(self._put_back)(job)
+            final = await engine.run(job, TaskSink(job.task_id, self._waiting))
+            await in_thread(plans.settle)(job, final)
+        finally:
+            await agent_tools.release(job.task_id)
+            await in_thread(self._keep)(job.task_id)
 
     async def _run(self, task_id: int) -> None:
         from workbench.services import checks
@@ -454,15 +475,7 @@ class SessionManager:
         try:
             async with self._slots:
                 while job := await in_thread(self._next_job)(task_id):
-                    hub.task_changed(task_id)
-                    engine = self._engines[task_id] = engine_for(job.kind)
-                    try:
-                        await in_thread(self._put_back)(job)
-                        final = await engine.run(job, TaskSink(task_id, self._waiting))
-                        await in_thread(plans.settle)(job, final)
-                    finally:
-                        await agent_tools.release(task_id)
-                        await in_thread(self._keep)(task_id)
+                    await self._work(job)
                     await close(task_id, Task.Status.WORKING)
             hub.task_changed(task_id)
             await checks.run_after_turn(task_id)

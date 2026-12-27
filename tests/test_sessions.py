@@ -158,6 +158,39 @@ def test_a_message_dropped_by_the_stop_is_not_left_as_if_it_was_read(task, fake_
     )
 
 
+def test_what_the_stop_dropped_is_told_as_the_user_saw_it(task, fake_claude) -> None:
+    manager.send(task, "slow job")
+    wait_for(lambda: task.messages.filter(text="Working").exists())
+    manager.send(task, "Long instructions for the agent", shown="Approve the plan")
+    manager.stop(task.pk)
+    settled(task)
+    assert task.messages.last().text.endswith("\n\n```\nApprove the plan\n```")
+
+
+def test_a_restart_that_resumes_nothing_says_what_was_lost(make_task, settings) -> None:
+    settings.BANCO_AUTO_RESUME = False
+    task = make_task(status="working", active_prompt="First", queue=["Second"])
+    alone = make_task(title="Other", status="working", active_prompt="First")
+    for text in ("First", "Second"):
+        Message.objects.create(task=task, role="user", text=text)
+    manager.recover()
+    settled(task, "idle")
+    settled(alone, "idle")
+    assert task.queue == []
+    assert task.messages.last().text == (
+        "Banco was closed while the agent worked.\n\nNot read:\n\n```\nSecond\n```"
+    )
+    assert alone.messages.last().text == "Banco was closed while the agent worked."
+
+
+def test_a_refusal_after_the_work_does_not_do_it_twice(make_task, fake_claude) -> None:
+    """The words of the refusal may be in what the agent was reading."""
+    task = make_task(session_id="gone-working")
+    manager.send(task, "Fix the bug")
+    settled(task, "failed")
+    assert "No conversation found" in task.error
+
+
 class Refused(dict[int, asyncio.Future[Decision]]):
     """Whoever answers says no at once."""
 

@@ -6,6 +6,7 @@ import re
 import shutil
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -124,9 +125,27 @@ def test_only_what_changed_is_copied_again(tmp_path, folder, monkeypatch) -> Non
 
 
 def test_the_copy_is_for_its_owner_only(tmp_path, folder, home) -> None:
+    copy = home / "sessions" / "7" / f"{SESSION}.jsonl"
     (folder / f"{SESSION}.jsonl").chmod(0o644)
     keep(tmp_path)
-    assert (home / "sessions" / "7" / f"{SESSION}.jsonl").stat().st_mode & 0o077 == 0
+    assert copy.stat().st_mode & 0o077 == 0
+    put_back(tmp_path)
+    assert copy.stat().st_mode & 0o077 == 0
+
+
+def test_a_copy_that_stays_is_said(tmp_path, folder, home, caplog) -> None:
+    """The guides say that it goes away with its task."""
+    keep(tmp_path)
+    kept = home / "sessions" / "7"
+    kept.chmod(0o500)
+    try:
+        transcripts.forget(7)
+    finally:
+        kept.chmod(0o700)
+    assert str(kept) in caplog.text
+    caplog.clear()
+    transcripts.forget(8)
+    assert not caplog.text
 
 
 @pytest.mark.django_db(transaction=True)
@@ -210,6 +229,17 @@ class TestTurns:
         manager.recover()
         kept = settings.BANCO_HOME / "sessions" / str(good.pk) / f"{SESSION}.jsonl"
         wait_for(kept.exists)
+        assert "Permission denied" in broken.messages.get().text
+
+    def test_a_copy_that_does_not_come_back_does_not_stop_the_turn(
+        self, task, fake_claude, monkeypatch
+    ) -> None:
+        def refuse(*where: Any) -> None:
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(transcripts, "put_back", refuse)
+        manager.send(task, "Fix the bug")
+        settled(task)
 
     def test_deleting_a_task_deletes_its_copy(self, api, task, fake_claude, home) -> None:
         manager.send(task, "Fix the bug")

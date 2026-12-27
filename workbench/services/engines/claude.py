@@ -176,6 +176,7 @@ def banco_server(job: Job) -> Any:
 class ClaudeEngine(Engine):
     def __init__(self) -> None:
         self._client: ClaudeSDKClient | None = None
+        self._answered = False
         self._names: dict[str, str] = {}
         self._calls: dict[str, str] = {}
 
@@ -185,7 +186,9 @@ class ClaudeEngine(Engine):
             return await self._turn(job, sink, job.session_id, errors)
         except (ClaudeSDKError, EngineError) as error:
             # Said at the start or by the first answer, sometimes among other lines.
-            if job.session_id and "No conversation found" in "\n".join([*errors, str(error)]):
+            # After the work has begun, starting again would do it twice.
+            refused = job.session_id and not self._answered
+            if refused and "No conversation found" in "\n".join([*errors, str(error)]):
                 if told := await sink.lost():
                     job = replace(job, prompt=in_front(told, job.prompt))
                 else:
@@ -261,6 +264,7 @@ class ClaudeEngine(Engine):
                         raise EngineError(self._explain(message, errors))
                     final = message.result or final
                 else:
+                    self._answered |= isinstance(message, AssistantMessage)
                     final = await self._handle(message, job, sink) or final
             return final
         finally:
