@@ -113,15 +113,12 @@ def test_an_empty_conversation_changes_connection_in_silence(api, task, local) -
     assert not task.messages.exists()
 
 
-def test_a_folder_that_is_gone_does_not_stop_the_change(
-    api, task, subscription, endpoint, prompts
-) -> None:
+def test_a_folder_that_is_gone_does_not_stop_the_change(api, task, local, prompts) -> None:
     prompts("Decided.")
     ask(task, "Which error?")
     shutil.rmtree(task.worktree)
-    change = {"kind": "openai", "base_url": endpoint.url, "model": "m"}
-    answer = api.patch(f"/api/providers/{subscription.pk}/", change, format="json")
-    assert answer.status_code == 200
+    # The page of a task without its folder is refused, and the change is made all the same.
+    api.patch(f"/api/tasks/{task.pk}/", {"provider": local.pk}, format="json")
     assert "could not be read" in handoff.read(rows(task)[0])
 
 
@@ -182,7 +179,8 @@ def test_the_type_of_a_connection_changes_its_conversations(
     assert api.patch(f"/api/providers/{provider.pk}/", change, format="json").status_code == 200
     task.refresh_from_db()
     assert (task.session_id, task.history, task.model, task.effort) == ("", [], "", "")
-    assert len(rows(task)) == 1
+    # Not for every conversation at once: git would read the folder of each of them.
+    assert not rows(task)
     ask(task, "Go on")
     got = sent(endpoint.requests[-1]) if to_openai else received[-1]
     assert got.count("Decided: a 409.") == 1

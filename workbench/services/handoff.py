@@ -116,12 +116,11 @@ def new_connection(task: Task) -> None:
 
 
 def new_kind(provider: Provider) -> None:
-    """The engines of the two kinds do not read each other's memory."""
+    """The engines of the two kinds do not read each other's memory.
+
+    Each conversation gets its handoff with the next message: here there may be hundreds.
+    """
     provider.tasks.update(session_id="", history=[], model="", effort="")
-    for task in provider.tasks.select_related("provider", "lead", "project"):
-        # The turn that is running still has something to say: the next one writes the handoff.
-        if not task.is_busy:
-            new_connection(task)
 
 
 def _forgotten() -> str:
