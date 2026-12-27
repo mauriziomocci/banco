@@ -60,6 +60,7 @@ from workbench.services import (
     folders,
     git,
     gitlab,
+    handoff,
     history,
     inspections,
     integrations,
@@ -75,6 +76,7 @@ from workbench.services import (
     releases,
     repository,
     speckit,
+    transcripts,
     tree,
     vault,
 )
@@ -202,6 +204,12 @@ class ProviderViewSet(viewsets.ModelViewSet):
     queryset = Provider.objects.all()
     serializer_class = ProviderSerializer
 
+    def perform_update(self, serializer: Any) -> None:
+        before = serializer.instance.keeps_history
+        provider = serializer.save()
+        if provider.keeps_history != before:
+            handoff.new_kind(provider)
+
     def perform_destroy(self, provider: Provider) -> None:
         if provider.tasks.exists():
             raise WorkbenchError(_("Some tasks use this provider: delete or change those first."))
@@ -234,6 +242,7 @@ def discard(task: Task) -> None:
     containers.forget(task)
     git.remove_worktree(task)
     tree.close_gap(task)
+    transcripts.forget(task.pk)
     task.delete()
 
 
@@ -404,6 +413,7 @@ class TaskViewSet(
                 model=serializer.validated_data.get("model", ""),
                 effort=serializer.validated_data.get("effort", ""),
             )
+            handoff.new_connection(serializer.instance)
         else:
             serializer.save()
         hub.task_changed(old.pk)

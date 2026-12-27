@@ -25,7 +25,7 @@ It runs in the browser, on your computer or on your own server, with a Claude su
 - **Spec Kit included.** Specification, clarification, plan, tasks and implementation with [GitHub Spec Kit](https://github.com/github/spec-kit), in every project and with any model.
 - **Plan first.** The agent reads the code and proposes a plan: you edit it, comment on it and approve it, and only then does the code change.
 - **Evidence.** The agent uses the real debugger, HTTP requests and a browser. What it ran stays next to the diff, marked with the version of the code it refers to.
-- **Durable sessions.** Turns interrupted by a shutdown resume when you restart Banco.
+- **Durable sessions.** Turns interrupted by a shutdown resume when you restart Banco. Claude Code deletes its conversations after a month: Banco keeps a copy of those of its tasks in `~/.banco/sessions` for as long as the task exists, and puts it back when it is missing. The copy holds what the agent has read, and goes away with the task; the original in `~/.claude/projects` stays until Claude Code cleans it up. A broken disk is not covered.
 
 ## Install
 

@@ -14,15 +14,26 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, CheckRun, Comment, Message, Provider, Task
-from workbench.services import agent_tools, agents, git, language, plans, vault
+from workbench.services import (
+    agent_tools,
+    agents,
+    git,
+    handoff,
+    language,
+    plans,
+    transcripts,
+    vault,
+)
 from workbench.services.engines import engine_for
 from workbench.services.engines.base import (
+    HANDOFF,
     PLANNING,
     Decision,
     Engine,
     EngineError,
     Job,
     describe_tool,
+    in_front,
 )
 from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import hub, in_thread, runtime
@@ -30,6 +41,7 @@ from workbench.services.runtime import hub, in_thread, runtime
 logger = logging.getLogger(__name__)
 COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
 ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
+RESTORED = "Note: I restored the files to an earlier state. Read them again."
 RESUME = (
     "The previous turn was interrupted because the machine or the server stopped. Check the "
     "current state of the files, then finish this request:\n\n{prompt}"
@@ -51,6 +63,7 @@ class TaskSink:
     def __init__(self, task_id: int, waiting: dict[int, asyncio.Future[Decision]]) -> None:
         self.task_id = task_id
         self._waiting = waiting
+        self.was_compacted = False
 
     async def _write(self, operation: Any, *args: Any, **kwargs: Any) -> Any:
         result = await in_thread(operation)(*args, **kwargs)
@@ -59,6 +72,15 @@ class TaskSink:
 
     async def session(self, session_id: str) -> None:
         await self._write(Task.objects.filter(pk=self.task_id).update, session_id=session_id)
+
+    async def lost(self) -> str:
+        return await self._write(handoff.lost, self.task_id)
+
+    async def compacted(self) -> None:
+        self.was_compacted = True
+
+    async def overflow(self) -> str:
+        return await self._write(handoff.cut, self.task_id)
 
     async def history(self, history: list[dict[str, Any]]) -> None:
         await self._write(Task.objects.filter(pk=self.task_id).update, history=history)
@@ -119,8 +141,10 @@ class TaskSink:
             decision = await future
         finally:
             self._waiting.pop(approval.pk, None)
-        if not decision.allowed and "questions" not in payload:
-            # Written before the agent goes on, so that its answer comes after.
+        # Written before the agent goes on, so that its answer comes after.
+        if decision.answers:
+            await self._write(_note_answers, approval, decision.answers)
+        elif not decision.allowed and "questions" not in payload:
             await self._write(_note_denied, approval, decision.message)
         return decision
 
@@ -132,7 +156,13 @@ def _note_denied(approval: Approval, reason: str) -> None:
         parts = [_("Not run, because you denied it:"), _quoted(approval)]
     if reason.strip():
         parts.append(_("You told the agent: “{reason}”").format(reason=reason.strip()))
-    _note(approval, parts)
+    _note(approval.task_id, parts)
+
+
+def _note_answers(approval: Approval, answers: dict[str, str]) -> None:
+    """A decision of the user: without this only the engine would know it."""
+    pairs = [part for question, answer in answers.items() for part in (f"**{question}**", answer)]
+    _note(approval.task_id, [_("You answered:"), *pairs])
 
 
 def _quoted(approval: Approval) -> str:
@@ -140,17 +170,42 @@ def _quoted(approval: Approval) -> str:
     line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
     if command := approval.payload.get("command"):
         line = f"{approval.tool}: {command}"
-    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", line)), default=0))
-    return f"{fence}\n{line}\n{fence}"
+    return handoff.fenced(line)
 
 
-def _note(approval: Approval, parts: list[str]) -> None:
+def _remembering(task: Task, prompt: str, waiting: int) -> tuple[str, list[dict[str, Any]]]:
+    """The message and the history of a turn, with the handoff when the model needs one."""
+    note = handoff.for_turn(task, waiting)
+    if note is None:
+        return prompt, task.history
+    text = handoff.read(note)
+    if not task.provider.keeps_history:
+        return in_front(text, prompt), []
+    entry = {"role": "user", "content": text, HANDOFF: note.pk}
+    return prompt, [entry, *(item for item in task.history if HANDOFF not in item)]
+
+
+def _restored_unheard(task: Task) -> bool:
+    """Whether the files went back and the agent has done nothing since: it does not know."""
+    told = Q(role=Message.Role.SYSTEM) & ~Q(checkpoint="")
+    acted = Q(role__in=[Message.Role.ASSISTANT, Message.Role.TOOL])
+    last = task.messages.filter(told | acted).last()
+    return last is not None and last.role == Message.Role.SYSTEM
+
+
+def _note(task_id: int, parts: list[str]) -> None:
     Message.objects.create(
-        task_id=approval.task_id,
+        task_id=task_id,
         role=Message.Role.SYSTEM,
         author="Banco",
         text="\n\n".join(parts),
     )
+
+
+def _unread(task_id: int, waiting: int) -> list[str]:
+    """The last messages of the user as the conversation shows them: the queue has longer ones."""
+    written = Message.objects.filter(task=task_id, role=Message.Role.USER).order_by("-pk")
+    return [handoff.fenced(item.text) for item in reversed(written[:waiting])]
 
 
 def _expire(approvals: QuerySet[Approval]) -> None:
@@ -159,7 +214,7 @@ def _expire(approvals: QuerySet[Approval]) -> None:
     for approval in waiting.select_related("task"):
         if not approval.payload.keys() & {"plan", "questions"}:
             why = _("Not run, because the agent stopped before your answer:")
-            _note(approval, [why, _quoted(approval)])
+            _note(approval.task_id, [why, _quoted(approval)])
     waiting.update(status=Approval.Status.EXPIRED)
 
 
@@ -192,16 +247,10 @@ class SessionManager:
                         task=locked.lead
                     )
                 )
-            last = locked.messages.last()
-            if last and last.role == Message.Role.SYSTEM and last.checkpoint:
-                note = "Note: I restored the files to an earlier state. Read them again.\n\n"
-            else:
-                note = ""
             saved = "" if locked.is_busy else git.checkpoint(locked)
             Message.objects.create(
                 task=locked, role=Message.Role.USER, text=shown or text, checkpoint=saved
             )
-            text = note + text
             locked.queue = [*locked.queue, text]
             start = not locked.is_busy
             if start:
@@ -270,6 +319,9 @@ class SessionManager:
             CheckRun.objects.filter(Q(status=CheckRun.Status.RUNNING) | Q(tree="")).delete()
             busy = Task.objects.filter(status__in=[Task.Status.WORKING, Task.Status.QUEUED])
             if not settings.BANCO_AUTO_RESUME:
+                for pk, queue in busy.values_list("pk", "queue"):
+                    lost = [_("Not read:"), *_unread(pk, len(queue))] if queue else []
+                    _note(pk, [_("Banco was closed while the agent worked."), *lost])
                 busy.update(status=Task.Status.IDLE, active_prompt="", queue=[])
                 return []
             for task in busy.exclude(active_prompt=""):
@@ -284,9 +336,15 @@ class SessionManager:
                 )
             return list(busy.values_list("pk", flat=True))
 
+        def keep_all() -> None:
+            kept = Task.objects.exclude(session_id="").order_by("pk")
+            for pk in kept.values_list("pk", flat=True):
+                self._keep(pk)
+
         try:
             if task_ids := await in_thread(interrupted)():
                 await asyncio.sleep(settings.BANCO_RESUME_DELAY)
+            await in_thread(keep_all)()
             for task_id in task_ids:
                 await self._launch(task_id)
         except Exception:
@@ -304,9 +362,27 @@ class SessionManager:
             # A resumed turn may be interrupted again: keep the original request, not the wrapper.
             original = prompt.removeprefix(RESUME.split("{prompt}", 1)[0])
             task.status, task.active_prompt, task.queue = Task.Status.WORKING, original, rest
-            task.save(update_fields=["status", "active_prompt", "queue", "updated_at"])
+            # A turn that ran while the connection changed kind left the memory of the other one.
+            if task.provider.keeps_history:
+                task.session_id = ""
+            else:
+                task.history = []
+            task.save(
+                update_fields=[
+                    "status",
+                    "active_prompt",
+                    "queue",
+                    "session_id",
+                    "history",
+                    "updated_at",
+                ]
+            )
+        if _restored_unheard(task):
+            prompt = f"{RESTORED}\n\n{prompt}"
         chosen = set(task.team)
         provider = task.provider
+        # Out of the transaction: it reads the files with git.
+        prompt, history = _remembering(task, prompt, len(rest) + 1)
         planning = task.plan_state in {Task.PlanState.WRITING, Task.PlanState.DRAFT}
         return Job(
             task_id=task.pk,
@@ -329,9 +405,36 @@ class SessionManager:
             instructions="\n\n".join(
                 filter(None, [task.project.instructions, Interpreter(task).advice()])
             ),
-            history=task.history,
+            history=history,
             team=[item for item in agents.available(task.project.path) if item.name in chosen],
         )
+
+    @staticmethod
+    def _keep(task_id: int) -> None:
+        """A copy that fails is said, and is not a reason to fail the turn."""
+        task = Task.objects.filter(pk=task_id).first()
+        if task is None:  # deleted while its agent worked
+            return
+        try:
+            longer = transcripts.keep(task_id, task.worktree, task.session_id)
+        except OSError as error:
+            logger.warning("Task %s: no copy of its session: %s", task_id, error)
+            why = _("Banco could not save its copy of this conversation's memory: {error}")
+            _note(task_id, [why.format(error=error)])
+            return
+        if longer:
+            why = _(
+                "Claude Code made its file of this conversation shorter: the model may remember "
+                "less. The longer copy is in `{path}`."
+            )
+            _note(task_id, [why.format(path=longer)])
+
+    @staticmethod
+    def _put_back(job: Job) -> None:
+        try:
+            transcripts.put_back(job.task_id, job.worktree, job.session_id)
+        except OSError as error:  # the engine says it, if the session is gone
+            logger.warning("Task %s: its session was not put back: %s", job.task_id, error)
 
     @staticmethod
     def _close(task_id: int, status: str, error: str = "") -> None:
@@ -349,11 +452,29 @@ class SessionManager:
         if status != Task.Status.WORKING:
             fields["active_prompt"] = ""
         if status == Task.Status.IDLE:
+            # Read again: the task may be gone by now, deleted while its agent worked.
+            if dropped := Task.objects.filter(pk=task_id).values_list("queue", flat=True).first():
+                why = _("Not read, because you stopped the agent:")
+                _note(task_id, [why, *_unread(task_id, len(dropped))])
             fields["queue"] = []
         Task.objects.filter(pk=task_id).update(**fields)
         hub.task_changed(task_id)
         for pk in Task.objects.filter(lead=task_id).values_list("pk", flat=True):
             hub.task_changed(pk)
+
+    async def _work(self, job: Job) -> None:
+        hub.task_changed(job.task_id)
+        engine = self._engines[job.task_id] = engine_for(job.kind)
+        sink = TaskSink(job.task_id, self._waiting)
+        try:
+            await in_thread(self._put_back)(job)
+            final = await engine.run(job, sink)
+            await in_thread(plans.settle)(job, final)
+        finally:
+            await agent_tools.release(job.task_id)
+            await in_thread(self._keep)(job.task_id)
+            if sink.was_compacted:
+                await in_thread(handoff.compacted)(job.task_id)
 
     async def _run(self, task_id: int) -> None:
         from workbench.services import checks
@@ -364,13 +485,7 @@ class SessionManager:
         try:
             async with self._slots:
                 while job := await in_thread(self._next_job)(task_id):
-                    hub.task_changed(task_id)
-                    engine = self._engines[task_id] = engine_for(job.kind)
-                    try:
-                        final = await engine.run(job, TaskSink(task_id, self._waiting))
-                        await in_thread(plans.settle)(job, final)
-                    finally:
-                        await agent_tools.release(task_id)
+                    await self._work(job)
                     await close(task_id, Task.Status.WORKING)
             hub.task_changed(task_id)
             await checks.run_after_turn(task_id)

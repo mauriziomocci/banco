@@ -84,9 +84,21 @@ msgstr "Aggiungi la colonna vuota e riempila a blocchi."
 msgid "An https address is required: the token must not travel in clear text."
 msgstr "Serve un indirizzo https: il token non deve viaggiare in chiaro."
 
+#: workbench/services/handoff.py
+msgid "Answer"
+msgstr "Risposta"
+
 #: workbench/views.py
 msgid "At most five attempts at once."
 msgstr "Al massimo cinque tentativi insieme."
+
+#: workbench/services/sessions.py
+msgid "Banco could not save its copy of this conversation's memory: {error}"
+msgstr "Banco non è riuscito a salvare la sua copia della memoria di questa conversazione: {error}"
+
+#: workbench/services/sessions.py
+msgid "Banco was closed while the agent worked."
+msgstr "Banco è stato chiuso mentre l'agente lavorava."
 
 #: workbench/services/history.py
 msgid "Before: {label}"
@@ -145,6 +157,10 @@ msgstr "Celery non risponde:\n{detail}"
 msgid "Change the name and the folder in two separate steps."
 msgstr "Cambia il nome e la cartella in due passaggi."
 
+#: workbench/services/handoff.py
+msgid "Changed files"
+msgstr "File cambiati"
+
 #: workbench/services/refactoring.py
 msgid "Changing the signature is currently possible only in Python."
 msgstr "Cambiare la firma per ora si può solo in Python."
@@ -156,6 +172,10 @@ msgstr "Cambiare tipo di solito riscrive tutta la tabella e i suoi indici."
 #: workbench/services/migrations.py
 msgid "Check that no service uses it and that there is a backup."
 msgstr "Controlla che nessun servizio la usi e che ci sia un backup."
+
+#: workbench/services/handoff.py
+msgid "Checks"
+msgstr "Verifiche"
 
 #: workbench/services/migrations.py
 msgid "Checks all existing rows, blocking writes on the linked table too."
@@ -188,6 +208,10 @@ msgstr "Serve Chrome, Chromium, Edge o Brave installato su questa macchina."
 #: workbench/services/engines/claude.py
 msgid "Claude Code is not connected to your subscription on this machine. In the Banco folder, run: ./banco login"
 msgstr "Claude Code non è collegato al tuo abbonamento su questa macchina. Nella cartella di Banco esegui: ./banco login"
+
+#: workbench/services/sessions.py
+msgid "Claude Code made its file of this conversation shorter: the model may remember less. The longer copy is in `{path}`."
+msgstr "Claude Code ha accorciato il suo file di questa conversazione: il modello potrebbe ricordare meno. La copia più lunga è in `{path}`."
 
 #: workbench/services/shell.py
 msgid "Command or folder not found: {name}"
@@ -254,6 +278,10 @@ msgstr "Non blocca"
 msgid "During the release, the old code still looks for the previous name."
 msgstr "Durante il rilascio il codice vecchio cerca ancora il nome di prima."
 
+#: workbench/services/handoff.py
+msgid "Earlier messages left out: {count}."
+msgstr "Messaggi più vecchi lasciati fuori: {count}."
+
 #: workbench/services/signatures.py
 msgid "Empty"
 msgstr "Vuoto"
@@ -273,6 +301,10 @@ msgstr "Scrivi il nome del file."
 #: workbench/services/gitlab.py
 msgid "Enter the merge request title."
 msgstr "Scrivi il titolo della merge request."
+
+#: workbench/services/handoff.py
+msgid "Evidence"
+msgstr "Prove"
 
 #: workbench/services/plans.py
 msgid "Evidence:\n{proof}"
@@ -326,9 +358,17 @@ msgstr "Per UNIQUE crea prima l'indice in modo concorrente; per CHECK usa NOT VA
 msgid "For the map, write a single query."
 msgstr "Per la mappa scrivi una sola query."
 
+#: workbench/services/handoff.py
+msgid "From here {connection} answers. It starts from this handoff."
+msgstr "Da qui risponde {connection}. Riparte da questo riepilogo."
+
 #: workbench/services/gitlab.py
 msgid "GitLab is not connected: add it from the integrations."
 msgstr "GitLab non è collegato: aggiungilo dalle integrazioni."
+
+#: workbench/services/handoff.py
+msgid "Handoff of the conversation up to {when}, written by Banco for a model that does not remember it. The files may have changed since then: read them again."
+msgstr "Riepilogo della conversazione fino al {when}, scritto da Banco per un modello che non la ricorda. Da allora i file possono essere cambiati: rileggili."
 
 #: workbench/services/migrations.py
 msgid "Holds the locks until the end of the migration."
@@ -418,6 +458,14 @@ msgstr "Lavoro manuale"
 msgid "New table"
 msgstr "Tabella nuova"
 
+#: workbench/services/handoff.py
+msgid "No answer before the next request."
+msgstr "Nessuna risposta prima della richiesta seguente."
+
+#: workbench/services/handoff.py
+msgid "No answer."
+msgstr "Senza risposta."
+
 #: workbench/services/debug.py
 msgid "No debugger listening on {host}:{port}."
 msgstr "Nessun debugger in ascolto su {host}:{port}."
@@ -433,6 +481,14 @@ msgstr "Il debug di Node e Java per ora gira solo su questa macchina: nella conf
 #: workbench/services/debug.py
 msgid "Node must be installed."
 msgstr "Serve Node installato."
+
+#: workbench/services/sessions.py
+msgid "Not read, because you stopped the agent:"
+msgstr "Non letto, perché hai fermato l'agente:"
+
+#: workbench/services/sessions.py
+msgid "Not read:"
+msgstr "Non letto:"
 
 #: workbench/services/sessions.py
 msgid "Not run, because the agent stopped before your answer:"
@@ -470,6 +526,10 @@ msgstr "Metti il cursore su un nome."
 msgid "Place the caret on the name of a function, where it is defined."
 msgstr "Metti il cursore sul nome di una funzione, dove è definita."
 
+#: workbench/services/handoff.py
+msgid "Plan"
+msgstr "Piano"
+
 #: workbench/views.py
 msgid "Plan approved: go ahead."
 msgstr "Piano approvato: procedi."
@@ -501,6 +561,10 @@ msgstr "Legge la tabella senza fermare le scritture."
 #: workbench/services/maps.py
 msgid "Repeated stop: {key}"
 msgstr "Fermata ripetuta: {key}"
+
+#: workbench/services/handoff.py
+msgid "Request"
+msgstr "Richiesta"
 
 #: workbench/services/django_tools.py
 msgid "Request failed: {error}"
@@ -666,6 +730,14 @@ msgstr "La connessione è in sola lettura: per scrivere, attiva la scrittura.\n{
 msgid "The constraint applies only to new rows: the lock lasts a moment."
 msgstr "Il vincolo vale solo per le righe nuove: il blocco dura un attimo."
 
+#: workbench/services/handoff.py
+msgid "The conversation is long: the model gets the recent part in full and the rest in this handoff, which Banco keeps up to date."
+msgstr "La conversazione è lunga: il modello riceve intera la parte recente e il resto in questo riepilogo, che Banco aggiorna."
+
+#: workbench/services/handoff.py
+msgid "The conversation was long and Claude Code summarized it to make room. The model also gets this handoff."
+msgstr "La conversazione era lunga e Claude Code l'ha riassunta per fare spazio. Il modello riceve anche questo riepilogo."
+
 #: workbench/services/migrations.py
 msgid "The data is lost, and pods still running the old code start failing."
 msgstr "I dati si perdono, e i pod ancora con il codice vecchio vanno in errore."
@@ -763,6 +835,10 @@ msgstr "La mappa legge solo database PostgreSQL con PostGIS."
 msgid "The model did not finish within {steps} steps."
 msgstr "Il modello non ha concluso entro {steps} passaggi."
 
+#: workbench/services/handoff.py
+msgid "The model does not remember this conversation. It starts from this handoff."
+msgstr "Il modello non ricorda questa conversazione. Riparte da questo riepilogo."
+
 #: workbench/services/tree.py
 #: workbench/views.py
 msgid "The model is working: wait or stop it."
@@ -775,6 +851,10 @@ msgstr "Il nome è rimasto uguale."
 #: workbench/services/refactoring.py
 msgid "The name is not valid."
 msgstr "Il nome non è valido."
+
+#: workbench/services/handoff.py
+msgid "The next answers may belong to more than one request."
+msgstr "Le risposte che seguono possono riguardare più di una richiesta."
 
 #: workbench/services/browser.py
 msgid "The page does not open: {problem}"
@@ -855,6 +935,10 @@ msgstr "La firma non si riesce a leggere."
 #: workbench/services/signatures.py
 msgid "The signature has not changed."
 msgstr "La firma è rimasta uguale."
+
+#: workbench/services/handoff.py
+msgid "The state of the files could not be read."
+msgstr "Stato dei file non leggibile."
 
 #: workbench/services/folders.py
 msgid "The system does not allow reading {folder}. On a Mac, you can allow it in System Settings, Privacy & Security, Files and Folders."
@@ -1125,6 +1209,10 @@ msgstr "Scrivi il commento."
 msgid "Wrong username or password."
 msgstr "Nome utente o password errati."
 
+#: workbench/services/sessions.py
+msgid "You answered:"
+msgstr "Hai risposto:"
+
 #: workbench/services/git.py
 msgid "You are not on a branch: create one before pushing."
 msgstr "Non sei su un branch: creane uno prima di inviare."
@@ -1162,6 +1250,7 @@ msgid "edits in the editor"
 msgstr "modifiche nell'editor"
 
 #: workbench/services/evidence.py
+#: workbench/services/handoff.py
 msgid "failed"
 msgstr "fallita"
 
@@ -1190,6 +1279,7 @@ msgid "not sure it is this function"
 msgstr "non so se è questa funzione"
 
 #: workbench/services/evidence.py
+#: workbench/services/handoff.py
 msgid "passed"
 msgstr "superata"
 

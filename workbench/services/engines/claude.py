@@ -6,6 +6,7 @@ import contextlib
 import re
 import time
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,7 @@ from workbench.services.engines.base import (
     Job,
     Sink,
     describe_tool,
+    in_front,
 )
 from workbench.services.runtime import in_thread
 from workbench.services.shell import project_env
@@ -174,6 +176,7 @@ def banco_server(job: Job) -> Any:
 class ClaudeEngine(Engine):
     def __init__(self) -> None:
         self._client: ClaudeSDKClient | None = None
+        self._answered = False
         self._names: dict[str, str] = {}
         self._calls: dict[str, str] = {}
 
@@ -181,12 +184,19 @@ class ClaudeEngine(Engine):
         errors: deque[str] = deque(maxlen=20)
         try:
             return await self._turn(job, sink, job.session_id, errors)
-        except ClaudeSDKError as error:
-            detail = "\n".join(errors) or str(error)
-            if job.session_id and "No conversation found" in detail:
-                await sink.say(_("The saved session is gone: starting a new one."), "Banco")
-                return await self._turn(job, sink, "", errors)
-            raise EngineError(detail[-2000:]) from error
+        except (ClaudeSDKError, EngineError) as error:
+            # Said at the start or by the first answer, sometimes among other lines.
+            # After the work has begun, starting again would do it twice.
+            refused = job.session_id and not self._answered
+            if refused and "No conversation found" in "\n".join([*errors, str(error)]):
+                if told := await sink.lost():
+                    job = replace(job, prompt=in_front(told, job.prompt))
+                else:
+                    await sink.say(_("The saved session is gone: starting a new one."), "Banco")
+                return await self._turn(job, sink, "", deque(maxlen=20))
+            if isinstance(error, EngineError):
+                raise
+            raise EngineError(("\n".join(errors) or str(error))[-2000:]) from error
 
     def _options(self, job: Job, sink: Sink, resume: str, errors: deque[str]) -> ClaudeAgentOptions:
         async def can_use_tool(
@@ -254,6 +264,7 @@ class ClaudeEngine(Engine):
                         raise EngineError(self._explain(message, errors))
                     final = message.result or final
                 else:
+                    self._answered |= isinstance(message, AssistantMessage)
                     final = await self._handle(message, job, sink) or final
             return final
         finally:
@@ -263,7 +274,7 @@ class ClaudeEngine(Engine):
 
     @staticmethod
     def _explain(message: ResultMessage, errors: deque[str]) -> str:
-        text = message.result or "\n".join(errors) or message.subtype
+        text = message.result or "\n".join(message.errors or errors) or message.subtype
         if "login" in text.lower():
             return _(
                 "Claude Code is not connected to your subscription on this machine. In the "
@@ -297,6 +308,10 @@ class ClaudeEngine(Engine):
                     await sink.agent_finished(call, FINAL_STATUS.get(message.status, "stopped"))
             case SystemMessage(subtype="init"):
                 await sink.session(message.data["session_id"])
+            case SystemMessage(subtype="compact_boundary") if not message.data.get(
+                "parent_tool_use_id"
+            ):
+                await sink.compacted()
         return ""
 
     async def _assistant(self, message: AssistantMessage, job: Job, sink: Sink) -> str:

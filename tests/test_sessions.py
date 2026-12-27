@@ -15,7 +15,7 @@ from workbench.services import vault
 from workbench.services.engines.base import Decision, EngineError
 from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.runtime import runtime
-from workbench.services.sessions import RESUME, TaskSink, extract_commit, manager
+from workbench.services.sessions import RESUME, TaskSink, extract_commit, manager, restore
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -133,6 +133,64 @@ def test_a_command_nobody_answered_is_not_left_as_if_it_ran(api, task, fake_clau
     )
 
 
+def test_an_answer_stays_written(api, task, fake_claude) -> None:
+    """It is a decision of the user: nothing else in the conversation says it."""
+    manager.send(task, "ask a question")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    body = {"allow": True, "answers": {"Which code?": "409"}}
+    api.post(f"/api/approvals/{approval.pk}/", body, format="json")
+    settled(task)
+    [note] = task.messages.filter(role="system")
+    assert note.text == "You answered:\n\n**Which code?**\n\n409"
+    replies = task.messages.exclude(role="user").values_list("role", flat=True)
+    assert list(replies)[:2] == ["system", "assistant"]
+
+
+def test_a_message_dropped_by_the_stop_is_not_left_as_if_it_was_read(task, fake_claude) -> None:
+    manager.send(task, "slow job")
+    wait_for(lambda: task.messages.filter(text="Working").exists())
+    manager.send(task, "Fix the bug")
+    manager.stop(task.pk)
+    settled(task)
+    assert task.queue == []
+    assert task.messages.last().text == (
+        "Not read, because you stopped the agent:\n\n```\nFix the bug\n```"
+    )
+
+
+def test_what_the_stop_dropped_is_told_as_the_user_saw_it(task, fake_claude) -> None:
+    manager.send(task, "slow job")
+    wait_for(lambda: task.messages.filter(text="Working").exists())
+    manager.send(task, "Long instructions for the agent", shown="Approve the plan")
+    manager.stop(task.pk)
+    settled(task)
+    assert task.messages.last().text.endswith("\n\n```\nApprove the plan\n```")
+
+
+def test_a_restart_that_resumes_nothing_says_what_was_lost(make_task, settings) -> None:
+    settings.BANCO_AUTO_RESUME = False
+    task = make_task(status="working", active_prompt="First", queue=["Second"])
+    alone = make_task(title="Other", status="working", active_prompt="First")
+    for text in ("First", "Second"):
+        Message.objects.create(task=task, role="user", text=text)
+    manager.recover()
+    settled(task, "idle")
+    settled(alone, "idle")
+    assert task.queue == []
+    assert task.messages.last().text == (
+        "Banco was closed while the agent worked.\n\nNot read:\n\n```\nSecond\n```"
+    )
+    assert alone.messages.last().text == "Banco was closed while the agent worked."
+
+
+def test_a_refusal_after_the_work_does_not_do_it_twice(make_task, fake_claude) -> None:
+    """The words of the refusal may be in what the agent was reading."""
+    task = make_task(session_id="gone-working")
+    manager.send(task, "Fix the bug")
+    settled(task, "failed")
+    assert "No conversation found" in task.error
+
+
 class Refused(dict[int, asyncio.Future[Decision]]):
     """Whoever answers says no at once."""
 
@@ -234,11 +292,51 @@ def test_missing_login_explains_what_to_do(task, fake_claude) -> None:
     assert "./banco login" in task.error
 
 
-def test_lost_session_starts_a_new_one(make_task, fake_claude) -> None:
-    task = make_task(session_id="gone")
+@pytest.mark.parametrize("session", ["gone", "gone-noisy", "gone-late"])
+def test_lost_session_starts_a_new_one(make_task, fake_claude, session) -> None:
+    """Claude Code refuses at the start, with other lines around, or when the turn begins."""
+    task = make_task(session_id=session)
     manager.send(task, "Fix the bug")
     settled(task)
-    assert task.session_id != "gone"
+    assert task.session_id != session
+
+
+def test_the_first_message_to_start_says_that_the_files_were_restored(task, monkeypatch) -> None:
+    """After a failure the queue is still there, and the new message is not the first one."""
+    read: list[str] = []
+
+    async def fail(engine, job, sink) -> str:
+        read.append(job.prompt)
+        await sink.session("s1")
+        raise EngineError("limit reached")
+
+    monkeypatch.setattr(ClaudeEngine, "run", fail)
+    manager.send(task, "First")
+    settled(task, "failed")
+    Task.objects.filter(pk=task.pk).update(queue=["Fix A"])
+    restore(task, task.messages.filter(role="user").first())
+    manager.send(task, "Fix B")
+    settled(task, "failed")
+    manager.send(task, "Fix C")
+    settled(task, "failed")
+    # Said again: nobody answered the one who heard it.
+    assert read[0] == "First"
+    assert [text.split(".")[0] for text in read[1:]] == [
+        "Note: I restored the files to an earlier state",
+        "Note: I restored the files to an earlier state",
+    ]
+    assert read[1].endswith("\n\nFix A")
+
+    async def answer(engine, job, sink) -> str:
+        read.append(job.prompt)
+        await sink.say("Done")
+        return "Done"
+
+    monkeypatch.setattr(ClaudeEngine, "run", answer)
+    manager.send(task, "Fix D")
+    settled(task)
+    assert read[3].startswith("Note: I restored")
+    assert read[4:] == ["Fix D"]
 
 
 def test_recovery_resumes_an_interrupted_turn(make_task, fake_claude: Path) -> None:

@@ -25,7 +25,7 @@ Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude,
 - **Spec Kit incluso.** Specifica, chiarimenti, piano, attività e realizzazione con [GitHub Spec Kit](https://github.com/github/spec-kit), in ogni progetto e con qualunque modello.
 - **Prima un piano.** L'agente legge il codice e propone un piano: lo modifichi, lo commenti, lo approvi, e solo dopo si tocca il codice.
 - **Prove.** L'agente usa il debugger vero, le richieste HTTP e un browser. Quello che ha eseguito resta accanto al diff, con l'indicazione di quale versione del codice riguarda.
-- **Sessioni persistenti.** I turni interrotti da uno spegnimento riprendono quando riavvii Banco.
+- **Sessioni persistenti.** I turni interrotti da uno spegnimento riprendono quando riavvii Banco. Claude Code cancella le sue conversazioni dopo un mese: Banco tiene una copia di quelle dei suoi task in `~/.banco/sessions` finché il task esiste, e la rimette al suo posto quando manca. La copia contiene ciò che l'agente ha letto e sparisce con il task; l'originale in `~/.claude/projects` resta finché Claude Code non lo pulisce. Un disco rotto resta scoperto.
 
 ## Installazione
 

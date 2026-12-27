@@ -122,15 +122,15 @@ def test_the_agent_knows_of_a_restore_made_in_another_language(task, monkeypatch
     monkeypatch.setattr(manager, "_launch", wait)
     write(task.worktree, {"mine.txt": "keep\n"})
     manager.send(task, "Fix the bug")
-    type(task).objects.filter(pk=task.pk).update(status="idle", queue=[])
+    type(task).objects.filter(pk=task.pk).update(status="idle", queue=[], session_id="s1")
     with translation.override("it"):
         restore(task, task.messages.filter(role="user").get())
     with translation.override("de"):
         manager.send(task, "Again")
     task.refresh_from_db()
-    assert task.queue == [
-        "Note: I restored the files to an earlier state. Read them again.\n\nAgain"
-    ]
+    job = manager._next_job(task.pk)
+    assert job
+    assert job.prompt == "Note: I restored the files to an earlier state. Read them again.\n\nAgain"
 
 
 def test_git_answers_in_english_whatever_the_machine_speaks(repo, monkeypatch) -> None:
