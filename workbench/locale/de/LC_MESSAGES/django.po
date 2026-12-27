@@ -1326,12 +1326,12 @@ msgid "This item is in progress, or is still to be reviewed: finish that first."
 msgstr "Dieser Eintrag ist in Arbeit oder noch zu prüfen: Schließen Sie das zuerst ab."
 
 #: workbench/services/board.py
-msgid "{copy} has this item too: bring the two copies together first."
-msgstr "{copy} hat diesen Eintrag auch: Führen Sie zuerst die beiden Kopien zusammen."
+msgid "The project folder has this item too: bring the two copies together first."
+msgstr "Der Projektordner hat diesen Eintrag auch: Führen Sie zuerst die beiden Kopien zusammen."
 
 #: workbench/services/board.py
-msgid "The project folder"
-msgstr "Der Projektordner"
+msgid "“{task}” has this item too: bring the two copies together first."
+msgstr "„{task}“ hat diesen Eintrag auch: Führen Sie zuerst die beiden Kopien zusammen."
 
 #: workbench/views.py
 msgid "edits in the editor"

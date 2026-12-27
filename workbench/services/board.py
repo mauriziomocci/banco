@@ -337,10 +337,13 @@ def _check_alone(epic: Epic, card: WorkItem) -> None:
     for other in backlog.epics(card.project):
         elsewhere = other.path == epic.path and other.root != epic.root
         if elsewhere and any(item.text == card.key for item in _items(other)):
-            message = _("{copy} has this item too: bring the two copies together first.")
-            in_place = not other.task or other.task.in_place
-            copy = _("The project folder") if in_place else f"“{other.task}”"
-            raise WorkbenchError(message.format(copy=copy))
+            if not other.task or other.task.in_place:
+                message = _(
+                    "The project folder has this item too: bring the two copies together first."
+                )
+            else:
+                message = _("“{task}” has this item too: bring the two copies together first.")
+            raise WorkbenchError(message.format(task=other.task))
 
 
 # --- the whole board -------------------------------------------------------------------------

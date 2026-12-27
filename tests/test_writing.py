@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from django.db import OperationalError
+from django.utils import translation
 
 from tests.test_copies import EPIC, KEY, card, tick
 from tests.test_copies import root as root  # the project with an epic
@@ -104,6 +105,8 @@ def test_a_text_that_another_copy_has_too_does_not_change(
     tick(b.worktree, 2)
     item = card(project, a)
     refused(a, "edit", line, "“B” has this item too", text=NEW)
+    with translation.override("fr"):
+        refused(a, "edit", line, "^« B » a aussi", text=NEW)
     tick(root, 3)
     b.delete()
     refused(a, "edit", line, "The project folder has this item too", text=NEW)
