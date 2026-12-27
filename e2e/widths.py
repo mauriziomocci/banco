@@ -8,6 +8,7 @@ def check(name, ok, seen=''):
     print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
     if not ok: failed.append(name)
 subprocess.run(['git','switch','-qc','feature/a-branch-with-quite-a-long-name-to-read'],cwd=SAMPLE,check=True); (SAMPLE/'manage.py').write_text((SAMPLE/'manage.py').read_text()+'# changed\n')
+deep='validations/a_module_with_quite_a_long_name_that_somebody_chose_for_good_reasons.py'; long='reject_a_ticket_that_somebody_has_already_validated_somewhere_else'; (SAMPLE/deep).write_text(f'def {long}():\n    return {long}\n')
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','widths'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
@@ -36,6 +37,8 @@ with sync_playwright() as pw:
         if name=='Git': p.locator('.log-rows button').first.click(); p.locator('.log-detail h3').wait_for()
         if name=='Kubernetes': p.select_option('#k8s-context','prod-eks'); p.locator('.rows .of-row').first.wait_for()
         measure(name)
+        if name=='Kubernetes': sides=p.locator('.rows .link').evaluate_all('all => all.map(e => getComputedStyle(e).textAlign)'); check('a name on two lines starts on the left', sides and set(sides)=={'left'}, sides)
+        if name=='Database' and p.locator('.sql').count(): tall=p.locator('.sql').bounding_box()['height']; check('the query leaves room to the results', tall<=110, tall)
         if name=='Debug': p.set_viewport_size({'width':320,'height':800}); p.wait_for_timeout(200); box=p.locator('.debug .window-tools .muted').bounding_box(); check('320: the command of the debugger ends inside', box['x']+box['width']<=320, box); p.set_viewport_size({'width':1440,'height':900})
     p.keyboard.press('ControlOrMeta+Shift+F12')
     for title,item in (('Naviga','Vai al file…'),('Git','Branch…'),('Esegui','Modifica configurazioni…'),('Aiuto','Scorciatoie da tastiera'),('File','Aggiungi progetto…'),('File','Nuovo task…'),('File','Impostazioni del progetto…')):
@@ -45,6 +48,8 @@ with sync_playwright() as pw:
         if item.startswith('Impost'): check('the dialog has the name of its command', p.locator('dialog h2').inner_text().startswith('Impostazioni di '), p.locator('dialog h2').inner_text())
         tight=p.evaluate(TIGHT); check(f'{item}: the parts are apart', not tight, tight or '')
         measure(item.rstrip('…')); p.keyboard.press('Escape'); expect(p.locator('dialog')).to_have_count(0)
+    # The occurrences of a long name, in a file with a long path.
+    p.keyboard.press('ControlOrMeta+Shift+N'); p.fill('#quick','a_module_with'); p.locator('dialog button',has_text='a_module_with').first.wait_for(); p.press('#quick','Enter'); p.locator('.cm-line:visible',has_text=long).first.click(position={'x':120,'y':8}); menu('Refactor','Rinomina…'); p.fill('#refactor-name','refuse'); p.locator('.refactor .primary').click(); p.locator('.refactor .hits label').first.wait_for(); measure('rename'); p.keyboard.press('Escape'); expect(p.locator('dialog')).to_have_count(0)
     # Where the bar of the menus has no room, one button opens the same menus.
     every=p.locator('.menubar > div > [data-menu]').all_inner_texts(); bar=p.locator('.menubar')
     for width,height in ((720,450),(375,800),(320,800)):
