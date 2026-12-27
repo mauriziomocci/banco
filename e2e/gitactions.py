@@ -151,6 +151,13 @@ with sync_playwright() as pw:
     p.add_init_script("const plain = fetch; window.fetch = async (...asked) => { if (sessionStorage.late && String(asked[0]).includes('/log/')) await new Promise((done) => setTimeout(done, 1500)); return plain(...asked); }"); p.evaluate('sessionStorage.late = 1'); p.reload(); column.wait_for()
     reading=p.locator('.log-rows').get_by_text('Leggo la storia'); check('the history says it is being read', within(reading.count)); check('and does not ask to choose a commit yet', p.locator('.log-detail').get_by_text('Scegli un commit').count()==0); p.screenshot(path=OUT/'gitactions-reading.png'); p.locator('.log-rows .subject').first.wait_for(); check('then it is gone', reading.count()==0)
     line('feat: basket').locator('button').click(); check('so do the files of a commit', within(lambda: detail.get_by_text('Leggo i file').count()==1)); detail.locator('.folders .name').first.wait_for(); check('and then they are there', detail.get_by_text('Leggo i file').count()==0); p.evaluate('sessionStorage.clear()'); reopen(); quiet()
+    # After a command the keyboard is where it was: the button is off while git works, and the browser would forget it.
+    at=lambda: p.evaluate("document.activeElement.closest('dialog, .branch-column, body').className + '|' + (document.activeElement.getAttribute('aria-label') || document.activeElement.textContent)")
+    quietly=lambda: within(lambda: not p.locator('.pulse').count())
+    column.get_by_role('button',name='Fetch').focus(); p.keyboard.press('Enter'); within(lambda: 'Fetch finito' in done()); check('the keyboard is still on Fetch', within(lambda: at()=='branch-column|Fetch'), at())
+    branch('feature/coupons').locator('.icon').focus(); p.keyboard.press('Enter'); menu.wait_for(); p.keyboard.press('Enter'); within(lambda: g('branch','--show-current')=='feature/coupons'); quietly(); check('from the menu, on its three dots', within(lambda: at()=='branch-column|Azioni su feature/coupons'), at())
+    branch('main').first.locator('.name').focus(); p.keyboard.press('Enter'); column.locator('.row').last.get_by_role('button').first.focus(); p.keyboard.press('Enter'); within(lambda: g('branch','--show-current')=='main'); quietly(); check('a button with nothing left to do gives it to the list', within(lambda: at().startswith('branch-column|main')), at())
+    p.locator('.status .branch').click(); box.get_by_role('button',name='Fetch').focus(); p.keyboard.press('Enter'); within(lambda: 'Fetch finito' in box.inner_text()); check('in the dialog too', within(lambda: at().endswith('|Fetch')), at()); p.keyboard.press('Escape'); expect(box).to_have_count(0)
     # --- next
     b.close()
 check('no error in the page', not broken, broken)

@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Repository, type Task, api, useResource } from "./api";
 import { Stashed } from "./changes";
 import { t } from "./i18n";
@@ -35,6 +35,20 @@ export function arrows(event: KeyboardEvent<HTMLElement>, choose = true) {
 
 /** What is said while git works and when it is done, and whether the dialog has then done its job. */
 type Told = { label?: string; done: (found: Task) => string; leave?: boolean };
+
+/** Where the keyboard was when git started. Its button is off meanwhile, and the browser forgets the place: it is given back,
+ * or the list has it when the button has nothing left to do. */
+function useFocusBack(busy: string) {
+  const from = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const back = from.current;
+    if (busy || !back) return;
+    from.current = null;
+    if (document.activeElement !== document.body && document.activeElement !== back) return;
+    (back.isConnected && !back.matches(":disabled") ? back : document.querySelector<HTMLElement>('.branch-column [data-row][tabindex="0"]'))?.focus();
+  }, [busy]);
+  return () => { from.current ??= document.activeElement as HTMLElement; };
+}
 type Go = (action: string, values: object, told: Told) => Promise<boolean>;
 
 type Fresh = { found: Task; data: Repository };
@@ -99,7 +113,9 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
   /** The branch to rebase onto, once it is confirmed. */
   const [onto, setOnto] = useState("");
   const notify = useContext(Notice);
+  const hold = useFocusBack(busy);
   const go: Go = async (action, values, { label = t("One moment…"), done, leave }) => {
+    hold();
     setBusy(label); setEnded(""); setProblem("");
     const { failure, found } = action === "push" ? await onPush() : await onAct(action, values);
     setBusy("");
@@ -107,12 +123,12 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
     turned();
     const words = halted(found) ? "" : done(found!);
     if (leave && onDone) { onDone(); notify(words); return true; }
-    await reload();
     setEnded(words);
+    await reload();
     return true;
   };
   const read = async () => {
-    setBusy(t("One moment…")); setEnded(""); setProblem("");
+    hold(); setBusy(t("One moment…")); setEnded(""); setProblem("");
     try { return await readNow(task.id); } catch (reason) {
       setProblem(`${t("The state of git could not be read, so nothing has changed.")}\n${(reason as Error).message}`);
       return null;
@@ -276,11 +292,14 @@ export function BranchColumn({ task, picked, branches, onPick, onNew, onStash }:
   // One stop of Tab for the list, on what is chosen. On no branch, on the first row.
   const at = picked || task.branch, stop = [...local, ...remote].some((item) => item.name === at) ? at : "*";
   const row = (item: Branch, kind: Kind) => {
-    const current = kind === "local" && item.name === task.branch, open = (x: number, y: number) => setMenu({ x, y, items: actionsOf(item, kind).flatMap((action) => action.apart ? ["-" as const, action] : [action]) });
+    const current = kind === "local" && item.name === task.branch, open = (from: HTMLElement, x: number, y: number) => setMenu({ x, y, items: actionsOf(item, kind).flatMap((action) => {
+      const chosen = { ...action, run: () => { from.focus(); action.run(); } };
+      return action.apart ? ["-" as const, chosen] : [chosen];
+    }) });
     return (
-      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); if (!busy) open(event.clientX, event.clientY); }}><button className="name" data-row tabIndex={stop === item.name ? 0 : -1} title={item.name} aria-current={(picked ? picked === item.name : current) || undefined} onClick={() => onPick(item.name)} onDoubleClick={() => { if (!busy) actionsOf(item, kind).find((action) => action.primary)?.run(); }}>
+      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); if (!busy) open(event.currentTarget.querySelector<HTMLElement>("[data-row]")!, event.clientX, event.clientY); }}><button className="name" data-row tabIndex={stop === item.name ? 0 : -1} title={item.name} aria-current={(picked ? picked === item.name : current) || undefined} onClick={() => onPick(item.name)} onDoubleClick={() => { if (!busy) actionsOf(item, kind).find((action) => action.primary)?.run(); }}>
         <Icon name="branch" /><span>{current ? <b>{item.name}</b> : item.name}</span>{current ? <em>{t("current")}</em> : <small>{trackOf(item)}</small>}</button>
-        <button className="icon" tabIndex={stop === item.name ? 0 : -1} aria-haspopup="menu" title={t("Actions on {0}", item.name)} aria-label={t("Actions on {0}", item.name)} disabled={!!busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); open(left, bottom); }}><Icon name="dots" /></button></li>);
+        <button className="icon" tabIndex={stop === item.name ? 0 : -1} aria-haspopup="menu" title={t("Actions on {0}", item.name)} aria-label={t("Actions on {0}", item.name)} disabled={!!busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); open(event.currentTarget, left, bottom); }}><Icon name="dots" /></button></li>);
   };
   return (
     <div className="branch-column"><div className="row"><Sync task={task} branches={branches} /></div>
