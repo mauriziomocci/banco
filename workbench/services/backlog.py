@@ -4,6 +4,7 @@ import re
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 from django.utils.translation import gettext as _
@@ -27,6 +28,7 @@ STORY = re.compile(r"\[(US\d+)\]")
 PRIORITY = re.compile(r"\s*\([^()]*\b(P\d)\).*$")
 NUMBER = re.compile(r"\bT\d+\w*")
 DIGITS = re.compile(r"T(\d+)")
+NAME = re.compile(r"^# +(.+?)\s*$", re.MULTILINE)
 BOX = re.compile(r"\[[ xX]\]")
 
 
@@ -149,6 +151,30 @@ def epics(project: Project) -> list[Epic]:
     return sorted(found, key=lambda it: (it.path, it.root != root, it.task and it.task.pk))
 
 
+def content(epic: Epic) -> list[Group]:
+    """The items of an epic. None until its tasks.md is written: that is not an error."""
+    if not (epic.root / epic.path / "tasks.md").exists():
+        return []
+    return read(read_file(str(epic.root), f"{epic.path}/tasks.md"))
+
+
+def title(epic: Epic) -> str:
+    """The name in spec.md, after the words of the template: «# Feature Specification: Refunds»."""
+    try:
+        found = NAME.search(read_file(str(epic.root), f"{epic.path}/spec.md"))
+    except WorkbenchError:
+        found = None
+    if not found:
+        return epic.path.removeprefix("specs/")
+    return found[1].partition(": ")[2] or found[1]
+
+
+def in_conflict(epic: Epic) -> bool:
+    # The folder has no conversation until the user opens it, and git is asked by folder.
+    task = epic.task or Task(worktree=str(epic.root))
+    return f"{epic.path}/tasks.md" in repository.conflicts(task)
+
+
 def _texts(root: Path) -> Texts:
     """What the documents of each epic say. The other files of its folder are not in the list."""
     base = root.resolve()
@@ -196,20 +222,30 @@ def _changed(root: Path, other: Path, names: set[str]) -> set[str]:
     return names & {Path(path).parent.name for path in paths.split("\0") if path}
 
 
-def done_when_parted(epic: Epic, other: Path) -> set[str]:
-    """The items that were already done when this copy and another one parted.
+def tips(project: Project) -> dict[Path, str]:
+    """The last commit of the project folder and of every copy, in two questions to git."""
+    # Git lists the folder of a submodule, and of any repository kept elsewhere, by another name.
+    own = capture(["git", "rev-parse", "--verify", "HEAD"], project.path).stdout.strip()
+    found = {Path(project.path).resolve(): own}
+    for copy in git(project.path, "worktree", "list", "--porcelain").split("\n\n"):
+        said = dict(line.partition(" ")[::2] for line in copy.split("\n"))
+        if "HEAD" in said:
+            found[Path(said["worktree"]).resolve()] = said["HEAD"]
+    return found
+
+
+# Two commits always parted at the same point, and what it says never changes.
+@lru_cache(maxsize=4096)
+def done_when_parted(root: str, path: str, tip: str, other: str) -> frozenset[str]:
+    """The items of an epic that were already done when two copies parted.
 
     What is done in one is then in the other too. Git cannot tell it after a squash or a rebase.
     """
-    if not other.is_dir():
-        return set()
-    tip = capture(["git", "rev-parse", "--verify", "HEAD"], other).stdout.strip()
-    base = capture(["git", "merge-base", "HEAD", tip], epic.root)
+    base = capture(["git", "merge-base", tip, other], root)
     if base.returncode:
-        return set()
-    file = f"{base.stdout.strip()}:{epic.path}/tasks.md"
-    text = capture(["git", "show", file], epic.root).stdout
-    return {item.text for group in read(text) for item in group.items if item.done}
+        return frozenset()
+    text = capture(["git", "show", f"{base.stdout.strip()}:{path}/tasks.md"], root).stdout
+    return frozenset(item.text for group in read(text) for item in group.items if item.done)
 
 
 # --- writing one item ------------------------------------------------------------------------

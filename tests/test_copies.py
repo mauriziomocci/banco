@@ -58,10 +58,11 @@ def take(task: Task, item: WorkItem) -> None:
 def seen(project: Project, number: str = "T001") -> dict[str, str]:
     """The column of an item in each copy on the board."""
     cards = {item.key: item for item in project.work_items.filter(epic=EPIC)}
+    tips = backlog.tips(project)
     found = {}
     for epic in backlog.epics(project):
         groups = backlog.read((epic.root / EPIC / "tasks.md").read_text())
-        for item, _card, column in board.placed(epic, groups, cards):
+        for item, _card, column, _proofs in board.placed(epic, groups, cards, tips):
             if item.id == number:
                 name = "folder" if epic.root == Path(project.path) else epic.task.title
                 found[name] = column
@@ -185,8 +186,11 @@ def test_a_copy_without_a_common_history_has_nothing_of_the_others(
     a, b = make_task(title="A"), make_task(title="B")
     tick(a.worktree, 1)
     card(project, a)
+    tick(root, 1)
+    save(root)
     run(Path(b.worktree), "git", "checkout", "-q", "--orphan", "alone")
     tick(b.worktree, 1)
+    tick(b.worktree, 3)
     assert seen(project)["B"] == "review"
     save(b.worktree)
     assert seen(project)["B"] == "review"
@@ -210,6 +214,22 @@ def test_a_copy_whose_folder_is_gone_says_nothing_to_the_others(project, root, m
     shutil.rmtree(a.worktree)
     tick(root, 1)
     assert seen(project) == {"folder": "review"}
+    run(root, "git", "worktree", "prune")
+    assert seen(project) == {"folder": "review"}
+
+
+def test_a_project_whose_git_folder_is_elsewhere_is_read_like_the_others(
+    project, root, make_task, tmp_path
+) -> None:
+    """As in a submodule: git lists that folder instead of the one of the project."""
+    run(root, "git", "init", "-q", "--separate-git-dir", str(tmp_path / "elsewhere"))
+    a = make_task(title="A")
+    tick(a.worktree, 1)
+    save(a.worktree)
+    card(project, a)
+    merge(root, a.branch)
+    tick(root, 2)
+    assert seen(project) == {"folder": "done"}
 
 
 # --- the copy that has an item in its hands --------------------------------------------------
@@ -262,7 +282,7 @@ def test_a_text_that_is_twice_without_a_card_is_read_as_any_other(project, root)
     assert (seen(project), seen(project, "T004")) == ({"folder": "backlog"}, {"folder": "done"})
 
 
-def test_the_common_point_is_read_once_for_all_the_items(
+def test_the_common_point_of_two_copies_is_asked_once(
     project, root, make_task, monkeypatch
 ) -> None:
     a, b = make_task(title="A"), make_task(title="B")
@@ -270,10 +290,10 @@ def test_the_common_point_is_read_once_for_all_the_items(
     tick(b.worktree, 3)
     for key in (KEY, "Write the view", "Try it"):
         project.work_items.create(epic=EPIC, key=key, state="done", task=a)
-    asked: list[Path] = []
-    real = backlog.done_when_parted
+    asked: list[str] = []
+    real = backlog.capture
     monkeypatch.setattr(
-        backlog, "done_when_parted", lambda epic, other: asked.append(other) or real(epic, other)
+        backlog, "capture", lambda args, *more: asked.append(args[1]) or real(args, *more)
     )
-    seen(project)
-    assert asked == [Path(a.worktree)]
+    assert seen(project) == seen(project) == {"A": "done", "B": "todo"}
+    assert (asked.count("merge-base"), asked.count("show")) == (1, 1)

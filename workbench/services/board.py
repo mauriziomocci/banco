@@ -3,18 +3,18 @@
 The lines of `tasks.md` are read and written in `backlog.py`.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
-from django.db.models import Count, QuerySet
+from django.db.models import Count, Prefetch, QuerySet
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
-from workbench.models import Project, Task, WorkComment, WorkItem
+from workbench.models import Evidence, Project, Task, WorkComment, WorkItem
 from workbench.services import backlog
 from workbench.services.backlog import Epic, Group, Item
 from workbench.services.runtime import hub
@@ -25,7 +25,8 @@ CHANGED = {"type": "tasks"}
 
 def items(project: Project) -> QuerySet[WorkItem]:
     counted = project.work_items.annotate(comment_count=Count("comments"))
-    return counted.select_related("author")
+    # Counting drops the order of the model.
+    return counted.select_related("author").order_by(*WorkItem._meta.ordering)
 
 
 def add(project: Project, author: AbstractBaseUser, values: dict[str, Any]) -> WorkItem:
@@ -94,29 +95,147 @@ def column(item: Item, decided: str | None, *, held: bool = False, twice: bool =
     return state.DOING if decided == state.DOING else state.TODO
 
 
+class Placed(NamedTuple):
+    item: Item
+    card: WorkItem | None
+    column: str
+    evidence: list[Evidence]
+
+
 def placed(
-    epic: Epic, groups: list[Group], cards: dict[str, WorkItem]
-) -> Iterator[tuple[Item, WorkItem | None, str]]:
-    """The items of one copy of an epic, with their card and their column there."""
+    epic: Epic, groups: list[Group], cards: dict[str, WorkItem], tips: dict[Path, str]
+) -> Iterator[Placed]:
+    """The items of one copy of an epic, with their card, their column and their evidence there.
+
+    What was done in another copy counts here only if git says that work is here too.
+    """
     items = [item for group in groups for item in group.items]
     times = Counter(item.text for item in items)
-    homes = {_home(card) for card in cards.values()} - {epic.root}
-    parted = {home: backlog.done_when_parted(epic, home) for home in homes}
+    root = epic.root.resolve()
+
+    def counts(card: WorkItem, task: Task | None) -> bool:
+        home = Path(task.worktree if task else card.project.path).resolve()
+        if home == root:
+            return True
+        # A copy that git no longer knows has no commit, and nothing in common with the others.
+        pair = sorted((tips.get(root, ""), tips.get(home, "")))
+        return card.key in backlog.done_when_parted(card.project.path, epic.path, *pair)
+
     for item in items:
         card = cards.get(item.text)
         if card is None:
-            yield item, None, column(item, None)
+            yield Placed(item, None, column(item, None), [])
             continue
-        # What was decided in another copy counts here only if git says that work is here too.
-        counts = _home(card) == epic.root or card.key in parted[_home(card)]
         held = bool(epic.task and epic.task.doing_id == card.pk)
-        decided = card.state if counts else WorkItem.State.TODO
-        yield item, card, column(item, decided, held=held, twice=times[item.text] > 1)
+        decided = card.state if counts(card, card.task) else WorkItem.State.TODO
+        where = column(item, decided, held=held, twice=times[item.text] > 1)
+        proofs = [it for it in card.evidence.all() if counts(card, it.task)]
+        yield Placed(item, card, where, proofs)
 
 
-def _home(card: WorkItem) -> Path:
-    """The copy where the user decided about this card."""
-    return Path(card.task.worktree if card.task else card.project.path)
+# --- the whole board -------------------------------------------------------------------------
+def overview(project: Project) -> tuple[list[tuple[WorkItem, dict[str, Any]]], list[dict]]:
+    """The cards, each with what it takes from its file, and the epics. Nothing is written."""
+    # The images and the output of the evidence stay in the database.
+    proofs = Evidence.objects.select_related("task")
+    proofs = proofs.only("kind", "passed", "item", "task__worktree")
+    cards = items(project).select_related("author", "task")
+    cards = cards.prefetch_related(Prefetch("evidence", proofs))
+    of_epic: dict[str, dict[str, WorkItem]] = defaultdict(dict)
+    for card in cards:
+        of_epic[card.epic][card.key] = card
+    tips = backlog.tips(project)
+    epics = [_epic(epic, of_epic[epic.path], tips) for epic in backlog.epics(project)]
+    faces = _faces(epics)
+    readable = {epic["path"] for epic in epics} - {epic["path"] for epic in epics if epic["error"]}
+    shown = []
+    for card in cards:
+        if card.pk in faces or not card.epic:
+            shown.append((card, faces.get(card.pk, {})))
+        elif card.epic in readable:
+            shown.append((card, _detached(card)))
+    return shown, epics
+
+
+def _epic(epic: Epic, cards: dict[str, WorkItem], tips: dict[Path, str]) -> dict[str, Any]:
+    task = epic.task
+    row = {
+        "path": epic.path,
+        "title": backlog.title(epic),
+        "task": task and task.pk,
+        "copy": task.title if task and not task.in_place else "",
+        "busy": bool(task and task.is_busy),
+        "conflict": backlog.in_conflict(epic),
+        "error": "",
+        "groups": [],
+    }
+    try:
+        groups = backlog.content(epic)
+    except WorkbenchError as error:
+        return row | {"error": str(error), "state": WorkItem.State.BLOCKED}
+    lines = {it.item.line: _line(it) for it in placed(epic, groups, cards, tips)}
+    row["groups"] = [
+        {
+            "line": group.line,
+            "title": group.title,
+            "story": group.story,
+            "priority": group.priority,
+            "items": [lines[item.line] for item in group.items],
+        }
+        for group in groups
+    ]
+    return row | {"state": _state(list(lines.values()))}
+
+
+def _state(lines: list[dict[str, Any]]) -> str | None:
+    """The column of the epic as one card, or None once the board shows its items instead."""
+    state = WorkItem.State
+    if any(line["card"] and line["state"] != state.DONE for line in lines):
+        return None
+    if not any(line["done"] for line in lines):
+        return state.BACKLOG
+    return state.DONE if all(line["done"] for line in lines) else state.TODO
+
+
+def _line(it: Placed) -> dict[str, Any]:
+    commands = [proof for proof in it.evidence if proof.kind == Evidence.Kind.COMMAND]
+    return {
+        "line": it.item.line,
+        "raw": it.item.raw,
+        "number": it.item.id,
+        "title": it.item.text,
+        "details": it.item.details,
+        "state": it.column,
+        "done": it.item.done,
+        "proven": bool(commands and commands[-1].passed),
+        "evidence": [proof.pk for proof in it.evidence],
+        "waits": it.item.waits,
+        "card": it.card and it.card.pk,
+    }
+
+
+def _faces(epics: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """What a card takes from its line. Its column is in the line: there is one for each copy."""
+    faces: dict[int, dict[str, Any]] = {}
+    for epic in epics:
+        for group in epic["groups"]:
+            for line in group["items"]:
+                face = {
+                    "number": line["number"],
+                    "title": line["title"],
+                    "description": line["details"],
+                    "priority": group["priority"],
+                    "state": None,
+                }
+                faces.setdefault(line["card"], face)
+    return faces
+
+
+def _detached(card: WorkItem) -> dict[str, Any]:
+    """A card whose text is in no copy any more: it waits for the user to say what it was."""
+    state = WorkItem.State
+    column = state.DONE if card.state == state.DONE else state.BLOCKED
+    return {"title": card.key, "state": column, "attached": False}
 
 
 # --- comments --------------------------------------------------------------------------------

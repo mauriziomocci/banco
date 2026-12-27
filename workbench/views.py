@@ -316,6 +316,11 @@ class BacklogViewSet(viewsets.GenericViewSet):
     def get_queryset(self) -> QuerySet[WorkItem]:
         return board.items(get_object_or_404(Project, pk=self.kwargs["project"]))
 
+    def list(self, request: Request, project: str) -> Response:
+        cards, epics = board.overview(get_object_or_404(Project, pk=project))
+        items = [self.get_serializer(card).data | face for card, face in cards]
+        return Response({"items": items, "epics": epics})
+
     def create(self, request: Request, project: str) -> Response:
         found = get_object_or_404(Project, pk=project)
         serializer = self.get_serializer(data=request.data)
