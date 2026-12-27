@@ -15,14 +15,14 @@ with sync_playwright() as pw:
     # No file open: the conversation has all the room, whatever an older Banco had stored, and tells how to begin.
     room=lambda: [round(p.locator(s).bounding_box()['width']) if p.locator(s).is_visible() else 0 for s in ('.editors','.upper > .side:last-child')]
     p.evaluate("localStorage.setItem('banco-size', JSON.stringify({ left: 280, right: 380, bottom: 280 }))"); p.reload(); p.locator('#message').wait_for(); p.wait_for_timeout(500)
-    check('without files the conversation takes the place of the editor', room()[0]==0 and room()[1]>1000, room()); check('and says where to begin', p.locator('.talk .hints').count()==1 and p.locator('.talk .hints').is_visible())
+    check('without files the conversation takes the place of the editor', room()[0]==0 and room()[1]>1000, room()); check('and says where to begin', p.locator('.talk .start').count()==1 and p.locator('.talk .start').is_visible())
     p.keyboard.press('ControlOrMeta+3'); p.wait_for_timeout(200); check('closed, the hints stay', p.locator('.hints:visible').count()==1); p.keyboard.press('ControlOrMeta+3')
     p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.cm-content').first.wait_for()
     for width, least in ((1920,680),(1440,640),(1280,540),(1024,280)):
         p.set_viewport_size({'width':width,'height':900}); p.wait_for_timeout(250); check(f'{width}: room for the code and for the conversation', room()[0]>=least and room()[1]>=360, room())
     p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(250)
     # The edges.
-    for name, target, key, back in (('Larghezza di Agente','.side','ArrowLeft','ArrowRight'),('Larghezza di ticketing-api','.side >> nth=0','ArrowRight','ArrowLeft')):
+    for name, target, key, back in (('Larghezza di Conversazione','.side','ArrowLeft','ArrowRight'),('Larghezza di ticketing-api','.side >> nth=0','ArrowRight','ArrowLeft')):
         edge=p.get_by_role('separator',name=name); found=edge.count()==1; check(f'{name}: the edge has a name', found)
         if not found: continue
         size=lambda: round(p.locator(target).last.bounding_box()['width']); first=size(); edge.focus(); p.keyboard.press(key); p.keyboard.press(key); wider=size(); check(f'{name}: the arrows move it', wider==first+48, (first,wider)); p.wait_for_timeout(150); check(f'{name}: it says its size', edge.get_attribute('aria-valuenow')==str(wider), edge.get_attribute('aria-valuenow'))

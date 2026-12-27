@@ -1,28 +1,27 @@
 import { createPortal } from "react-dom";
 import { t } from "./i18n";
-import { ModelMenu } from "./model";
-import { LOCAL, RunConfigs, debuggable } from "./run";
+import { LOCAL, RunConfigs, RunControls, debuggable } from "./run";
+import { type Bottom, type Left, type Right, Strip, TITLES } from "./strip";
+import { Talk } from "./talk";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, api, useResource, titleOf } from "./api";
+import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, api, useResource } from "./api";
 import { type EditAction, Editor, type EditorHandle, placeComment } from "./editor";
 import { beside, closed, Halves, moved, renamed, shown, useOpenFiles, useRoom } from "./halves";
 import { Splitter } from "./splitter";
 import { Kubernetes } from "./kubernetes";
 import { Preview, previewKind } from "./preview";
-import { FileIcon, Icon, type IconName } from "./icons";
+import { FileIcon, Icon } from "./icons";
 import { MAC, keys } from "./keys";
-import { Agents, Checks, Commit, Conversation, Draft, Note, checkText } from "./review";
+import { Checks, Commit, Draft, Note, checkText } from "./review";
 import { type DebugAction, Debugger, Docker, EMPTY_REQUEST, Endpoints, type FileAction, Files, HttpClient, ManageDialog, QuickOpen, Search } from "./tools";
 import { type ShellCommand, Terminals } from "./terminal";
 import { type Place, RefactorDialog, type Refactoring, SHORTCUTS, type Usages, UsageList, refactorTitle, refactorings } from "./refactor";
 import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
 import { Branches, type GitAction, History, Unfinished } from "./git";
-import { EvidenceList, Plan, SpecKit } from "./method";
+import { EvidenceList } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
-import { Confirm, Dialog, Field, useAction, useStored } from "./ui";
-
-export const MODES: Record<string, string> = { acceptEdits: t("Asks before commands"), default: t("Always asks"), plan: t("Prepares only the plan") };
+import { Confirm, Dialog, Field, Window, useAction, useStored } from "./ui";
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
@@ -147,29 +146,10 @@ function useBuffers(task: Task, changes: DiffFile[]) {
 }
 
 // --- layout -------------------------------------------------------------------------------
-type Left = "files" | "commit" | "tasks" | "search" | "endpoints";
-type Right = "agent" | "spec" | "plan" | "team";
-type Bottom = "evidence" | "database" | "usages" | "git" | "kubernetes" | "terminal" | "debug" | "run" | "checks" | "http";
-const LEFT: [Left, IconName, string][] = [["files", "files", t("Project ({0})", keys("⌘1"))], ["commit", "commit", t("Commit ({0})", keys("⌘K"))], ["tasks", "tasks", t("Task ({0})", keys("⌘2"))], ["search", "search", t("Find in files ({0})", keys("⇧⌘F"))], ["endpoints", "endpoints", t("Endpoints")]];
-const BOTTOM: [Bottom, IconName, string][] = [["git", "branch", t("Git ({0})", keys("⌘9"))], ["database", "database", t("Database")], ["run", "docker", t("Docker")], ["kubernetes", "kubernetes", t("Kubernetes")], ["checks", "checks", t("Checks")], ["evidence", "evidence", t("Evidence")], ["debug", "bug", t("Debug ({0})", keys("⌘5"))], ["terminal", "terminal", t("Terminal ({0})", keys("⌥F12"))]];
-const RIGHT: [Right, IconName, string][] = [["agent", "agent", t("Agent ({0})", keys("⌘3"))], ["spec", "spec", t("Spec Kit ({0})", keys("⌘4"))], ["plan", "plan", t("Plan")], ["team", "team", t("Subagents")]];
-const TITLES: Record<Left | Right | Bottom, string> = { files: t("Project"), commit: t("Commit"), tasks: t("Task"), search: t("Search"), endpoints: t("Endpoints"), agent: t("Agent"), spec: t("Spec Kit"), plan: t("Plan"), evidence: t("Evidence"), team: t("Subagents"), terminal: t("Terminal"), debug: t("Debug"), run: t("Docker"), database: t("Database"), usages: t("Usages"), git: t("Git"), kubernetes: t("Kubernetes"), checks: t("Checks"), http: t("HTTP client") };
-
-function Window({ title, onHide, children, extra, className = "" }: { title: string; onHide: () => void; children: ReactNode; extra?: ReactNode; className?: string }) {
-  return <section className={`window ${className}`} aria-label={title}><header><h2>{title}</h2><span className="grow" />{extra}<button className="icon" title={t("Hide")} aria-label={t("Hide {0}", title)} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
-}
-
+/** Whether Banco runs on the machine one is looking at. */
+const HERE = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname);
 const SIZES = { left: 280, right: 380, bottom: 280 };
 
-const ACTIONS: [string, string][] = [
-  [t("Explain this"), t("Explain to me how {file} works: purpose, flow and delicate points. Do not change anything.")],
-  [t("Write tests"), t("Write the missing tests for {file}, including edge cases and errors. Run them.")],
-  [t("Document"), t("Write the documentation of {file} in docs/, in Markdown, with real usage examples and a Mermaid diagram where it helps.")],
-  [t("Draw the architecture"), t("Create docs/architecture.md with Mermaid diagrams of the project's real architecture: components, request flow and data model. Derive them from the code, without making anything up.")],
-  [t("Update the README"), t("Update the README: installation, configuration, commands and environment variables. Check every command against the code.")],
-  [t("Set up Docker"), t("Create or improve the Dockerfile and compose.yaml: multi-stage build, non-root user, healthcheck and dependencies between services.")],
-  [t("Set up Kubernetes"), t("Create the Kubernetes manifests in k8s/: Deployment with probes, resources and securityContext, Service, ConfigMap and, where needed, Ingress. No plain-text secrets. Do not apply them to the cluster.")],
-];
 export type Commands = Record<"project" | "settings" | "models" | "theme" | "logout", () => void>;
 type Props = {
   general: Commands;
@@ -428,9 +408,6 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const buffer = open.buffers.get(open.active);
   const kind = previewKind(open.active);
   const lookOf = (path: string) => ({ media: "preview" as const, text: views[path] ?? (/\.(md|markdown|mmd|mermaid)$/i.test(path) ? "split" as const : "code" as const) })[previewKind(path) as string] ?? "code";
-  const update = (body: object) => run(() => api(`tasks/${task.id}/`, "PATCH", body));
-  const stripe = <T extends string>(items: [T, IconName, string][], value: T | null, set: (next: T | null) => void, badge?: (key: T) => number | string) => items.map(([key, icon, label]) => (
-    <button key={key} className="icon" title={label} aria-label={badge?.(key) ? `${label}, ${badge(key)}` : label} aria-pressed={value === key} onClick={() => toggle(value, set, key)}><Icon name={icon} />{badge?.(key) ? <span className="badge">{badge(key)}</span> : null}</button>));
 
   // --- one open file: its tab, what is above the code, its preview
   const nodes = useRef(new Map<string, HTMLElement>());
@@ -491,7 +468,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       { label: t("Find and replace in file"), keys: "⌘F", off: !text, run: edit("find") }, { label: t("Find in files"), keys: "⇧⌘F", run: () => setLeft("search") }] },
     { title: t("View"), items: [
       { label: t("Project"), keys: "⌘1", on: left === "files", run: () => toggle(left, setLeft, "files") }, { label: t("Commit"), keys: "⌘K", on: left === "commit", run: () => toggle(left, setLeft, "commit") }, { label: t("Task"), keys: "⌘2", on: left === "tasks", run: () => toggle(left, setLeft, "tasks") }, { label: t("Endpoints"), on: left === "endpoints", run: () => toggle(left, setLeft, "endpoints") }, "-",
-      { label: t("Agent"), keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: t("Expand the conversation"), on: wide, off: !open.tabs.length, run: () => { setRight("agent"); setWide(!wide); } }, { label: t("Spec Kit"), keys: "⌘4", on: right === "spec", run: () => toggle(right, setRight, "spec") }, { label: t("Plan"), on: right === "plan", run: () => toggle(right, setRight, "plan") }, { label: t("Subagents"), on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
+      { label: TITLES.agent, keys: "⌘3", on: right === "agent", run: () => toggle(right, setRight, "agent") }, { label: t("Expand the conversation"), on: wide, off: !open.tabs.length, run: () => { setRight("agent"); setWide(!wide); } }, { label: t("Spec Kit"), keys: "⌘4", on: right === "spec", run: () => toggle(right, setRight, "spec") }, { label: t("Plan"), on: right === "plan", run: () => toggle(right, setRight, "plan") }, { label: t("Subagents"), on: right === "team", run: () => toggle(right, setRight, "team") }, "-",
       { ...asideEntry(open.active), off: open.tabs.length < 2 || alone }, "-", pane("terminal", t("Terminal"), "⌥F12"), pane("git", t("Git"), "⌘9"), pane("debug", t("Debug"), "⌘5"), pane("checks", t("Checks")), pane("evidence", t("Evidence")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes")), "-",
       { label: t("Hide all windows"), keys: "⇧⌘F12", run: hideAll }, { label: dark ? t("Light theme") : t("Dark theme"), run: general.theme }] },
     { title: t("Navigate"), items: [
@@ -516,39 +493,31 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   ];
   const commands = menus.flatMap((menu) => menu.items.flatMap((item) => item === "-" || !item.keys ? [] : [{ menu: menu.title, ...item }]));
 
-  const hints = <div className="hints"><p>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></p><p>{t("Find in files")} <kbd>{keys("⇧⌘F")}</kbd></p><p>{t("Commit")} <kbd>{keys("⌘K")}</kbd></p><p>{t("Agent")} <kbd>{keys("⌘3")}</kbd></p><p>{t("Terminal")} <kbd>{keys("⌥F12")}</kbd></p><p className="muted">{t("Double-click a file to open it")}</p></div>;
+  const hints = <div className="hints"><p>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></p><p>{t("Find in files")} <kbd>{keys("⇧⌘F")}</kbd></p><p>{t("Commit")} <kbd>{keys("⌘K")}</kbd></p><p>{TITLES.agent} <kbd>{keys("⌘3")}</kbd></p><p>{t("Terminal")} <kbd>{keys("⌥F12")}</kbd></p><p className="muted">{t("Double-click a file to open it")}</p></div>;
   return (
     <div className="ide">
-      <MenuBar menus={menus} />
-      <header className="bar">
+      <div className="top"><MenuBar menus={menus} /><header className="bar">
         {projects}
-        <select id="task" className="grow-little" aria-label={t("Task")} value={task.id} onChange={(e) => onPick(Number(e.target.value))}>{tasks.map((item) => <option key={item.id} value={item.id}>{titleOf(item)}</option>)}</select>
-        <button className="icon" title={t("New task")} aria-label={t("New task")} onClick={onNew}><Icon name="plus" /></button>
-        <button className="branch" title={task.in_place ? t("Folder branch") : t("Task branch")} onClick={() => task.in_place ? setDialog("branches") : setBottom("git")}><Icon name="branch" /><span>{task.branch}</span>{task.repository && task.repository.behind > 0 && <small>↓{task.repository.behind}</small>}{task.repository && task.repository.ahead > 0 && <small>↑{task.repository.ahead}</small>}</button>
         <span className="grow" />
-        {working && <span className="pulse">{task.approvals.length ? t("The agent is waiting for you") : t("Agent working")}</span>}
-        <select id="run-config" aria-label={t("Run configuration")} title={config?.command} value={config?.name ?? ""} onChange={(e) => { if (e.target.value === "\n") setDialog("configs"); else setPicked(e.target.value); }}>
-          {!config && <option value="">{t("No configurations")}</option>}{project.run_configs.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}<option value={"\n"}>{t("Edit configurations…")}</option></select>
-        <button className="icon go" title={t("Run ({0})", keys("⇧F10"))} aria-label={t("Run")} disabled={busy} onClick={() => start()}><Icon name="play" /></button>
-        <button className="icon go" title={debuggable(config) ? t("Debug ({0})", keys("⇧F9")) : t("Debugging is available for Python, Node and Java")} aria-label={t("Debug")} disabled={busy || debugging || !debuggable(config)} onClick={() => act("launch")}><Icon name="bug" /></button>
-        <button className="icon halt" title={t("Stop ({0})", keys("⌘F2"))} aria-label={t("Stop")} disabled={!debugging} onClick={() => act("stop")}><Icon name="stop" /></button>
+        {working && right !== "agent" && <span className="pulse">{task.approvals.length ? t("The agent is waiting for you") : t("Agent working")}</span>}
+        <RunControls project={project} config={config} busy={busy} debugging={debugging} onPick={setPicked} onEdit={() => setDialog("configs")} onStart={() => start()} onDebug={() => act("launch")} onStop={() => act("stop")} />
+        <button className="icon" title={t("Conversation ({0})", keys("⌘3"))} aria-label={task.approvals.length ? `${TITLES.agent}, ${task.approvals.length}` : TITLES.agent} aria-pressed={!!right} onClick={() => setRight(right ? null : "agent")}><Icon name="panel" />{task.approvals.length > 0 && <span className="badge">{task.approvals.length}</span>}</button>
         {menu(<>
           <button onClick={() => setDialog("quick")}>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></button><button onClick={() => setDialog("manage")}>{t("manage.py commands")} <kbd>{keys("⌥⌘R")}</kbd></button><button onClick={() => setBottom("http")}>{t("HTTP client")}</button><button onClick={() => setDialog("deleted")}>{t("Recently deleted files")}</button>
           {system?.ide && <button onClick={() => run(() => api(`tasks/${task.id}/open-ide/`, "POST"))}>{t("Open in external IDE")}</button>}<button onClick={() => setDialog("delete")}>{task.in_place ? t("Delete the conversation…") : t("Delete task")}</button></>)}
-      </header>
+      </header></div>
       {notice}
       {task.in_place && <Unfinished task={task} onOpen={(path) => go(path)} onAct={git} onAsk={askFor} />}
       <div className="work">
-        <nav className="stripe" aria-label={t("Windows")}>{stripe(LEFT, left, setLeft, (key) => key === "commit" ? changes.length : key === "tasks" ? waiting : 0)}<span className="grow" />{stripe(BOTTOM, bottom, setBottom, (key) => key === "checks" ? task.gate.checks.failed : 0)}</nav>
+        <Strip left={left} bottom={bottom} onLeft={setLeft} onBottom={setBottom} badges={{ commit: changes.length, tasks: waiting, checks: task.gate.checks.failed }} />
         <div className="center">
           <div className={`upper ${alone ? "talking" : ""}`}>
-            {left && <><div ref={leftSide} className="side" style={{ width: size.left }}><Window title={leftTitle} onHide={() => setLeft(null)}>
-              {left === "files" && <Files name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} onAside={(path) => { open.aside(path); setWide(false); setTarget(null); }} />}
+            {left && <><div ref={leftSide} className="side" style={{ width: size.left }}>{left === "files" ? <Files title={leftTitle} onHide={() => setLeft(null)} name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} onAside={(path) => { open.aside(path); setWide(false); setTarget(null); }} /> : <Window title={leftTitle} onHide={() => setLeft(null)} extra={left === "tasks" && <button className="icon" title={t("New task")} aria-label={t("New task")} onClick={onNew}><Icon name="plus" /></button>}>
               {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
               {left === "tasks" && tree}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
               {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest({ ...request, method, url: `${request.url.match(/^https?:\/\/[^/]+/)?.[0] ?? "http://localhost:8001"}${item.route}` }); setBottom("http"); }} />}
-            </Window></div><Splitter axis="x" label={t("Width of {0}", leftTitle)} min={180} max={700} onSize={(left) => setSize({ ...size, left })} onReset={() => setSize({ ...size, left: SIZES.left })} /></>}
+            </Window>}</div><Splitter axis="x" label={t("Width of {0}", leftTitle)} min={180} max={700} onSize={(left) => setSize({ ...size, left })} onReset={() => setSize({ ...size, left: SIZES.left })} /></>}
             <main className="editors" ref={editors}>
               {open.tabs.length > 0 && <Halves open={open.files} nodeOf={nodeOf} tab={tabOf} top={topOf} after={previewOf} onPick={pick} onClose={(path) => open.close(path)} onMenu={(x, y, path) => setMenuAt({ x, y, items: tabMenu(path) })} />}
               {open.tabs.map((path) => { const b = open.buffers.get(path); return b && !b.error && previewKind(path) !== "media" ? createPortal(
@@ -560,13 +529,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
                   handle={(handle) => { if (handle) handles.current.set(path, handle); else handles.current.delete(path); }} />, nodeOf(path), path) : null; })}
               {!open.tabs.length && !alone && hints}
             </main>
-            {right && <>{!alone && <Splitter axis="x" label={t("Width of {0}", TITLES[right])} min={260} max={900} before {...(right === "agent" ? { onSize: setTalkWidth, onReset: () => setTalkWidth(null) } : { onSize: (right: number) => setSize({ ...size, right }), onReset: () => setSize({ ...size, right: SIZES.right }) })} />}<div ref={rightSide} className={`side ${right === "agent" && !talkWidth ? "free" : ""}`} style={{ width: right !== "agent" ? size.right : talkWidth ?? undefined }}><Window title={TITLES[right]} onHide={() => setRight(null)} className="right" extra={right === "agent" && open.tabs.length > 0 && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => setWide(!wide)}><Icon name="expand" /></button>}>
-              {right === "agent" ? <div className="window-body"><Conversation start={alone && hints} quick={
-                <select id="quick-actions" aria-label={t("Quick actions")} title={t("Quick actions")} value="" onChange={(e) => askFor(e.target.value.replaceAll("{file}", open.active || t("the project")))}><option value="">+</option>{ACTIONS.map(([label, text]) => <option key={label} value={text}>{label}</option>)}</select>} controls={<>
-                <select id="task-mode" aria-label={t("Permissions")} title={t("Permissions")} value={task.permission_mode} disabled={busy} onChange={(e) => update({ permission_mode: e.target.value })}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
-                <ModelMenu key={task.provider} task={task} providers={providers} busy={busy || working} onSave={update} onConnections={general.models} /></>} task={task} text={message} setText={setMessage} /></div> : right === "spec" ? <div className="window-body"><SpecKit task={task} onOpen={(path) => go(path)} onNew={onNew} /></div>
-                : right === "plan" ? <div className="window-body"><Plan key={task.plan_state} task={task} dark={dark} onOpen={(path) => go(path)} /></div> : <div className="window-body"><Agents task={task} available={agents} /></div>}
-            </Window></div></>}
+            {right && <>{!alone && <Splitter axis="x" label={t("Width of {0}", TITLES[right])} min={260} max={900} before {...(right === "agent" ? { onSize: setTalkWidth, onReset: () => setTalkWidth(null) } : { onSize: (right: number) => setSize({ ...size, right }), onReset: () => setSize({ ...size, right: SIZES.right }) })} />}<div ref={rightSide} className={`side ${right === "agent" && !talkWidth ? "free" : ""}`} style={{ width: right !== "agent" ? size.right : talkWidth ?? undefined }}><Talk task={task} tasks={tasks} providers={providers} agents={agents} dark={dark} shown={right} onShow={setRight} wide={open.tabs.length ? wide : undefined} onWide={setWide} draft={message} setDraft={setMessage} file={open.active} onAsk={askFor} onOpen={(path) => go(path)} onPick={onPick} onNew={onNew} onConnections={general.models} /></div></>}
           </div>
           {bottom && <><Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} onReset={() => setSize({ ...size, bottom: SIZES.bottom })} /><div className="under" style={{ height: size.bottom }}><Window title={TITLES[bottom]} onHide={() => setBottom(null)}>
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
@@ -581,12 +544,11 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             {bottom === "http" && <div className="window-body"><HttpClient taskId={task.id} draft={request} setDraft={setRequest} /></div>}
           </Window></div></>}
         </div>
-        <nav className="stripe" aria-label={t("Agent windows")}>{stripe(RIGHT, right, setRight, (key) => key === "agent" ? task.approvals.length : key === "spec" ? 0 : key === "plan" ? (task.plan_state === "draft" ? 1 : 0) : task.agents.filter((a) => a.status === "running").length)}</nav>
       </div>
       <footer className="status">
-        <button onClick={() => task.in_place ? setDialog("branches") : setLeft("commit")} title={t("Branch")}>{task.branch}</button>
+        <button className="branch" title={task.in_place ? t("Folder branch") : t("Task branch")} onClick={() => task.in_place ? setDialog("branches") : setBottom("git")}><Icon name="branch" /><span>{task.branch}</span>{task.repository && task.repository.behind > 0 && <small>↓{task.repository.behind}</small>}{task.repository && task.repository.ahead > 0 && <small>↑{task.repository.ahead}</small>}</button>
         <button className={["passed", "none"].includes(task.gate.checks.state) ? "" : "warn"} onClick={() => setBottom("checks")}>{checkText(task.gate.checks)}</button><span className="grow" />
-        {open.unsaved && <span>{t("Saving…")}</span>}<button className="wide" title={t("Project interpreter")} onClick={onProject}>{project.interpreter === LOCAL ? t("Local Python") : project.interpreter.replace(/^compose:/, t("Compose: ")).replace(/^image:/, t("Docker: "))}</button>{buffer && <span>{cursor.line}:{cursor.column}</span>}<span className="wide">{t("UTF-8")}</span><span>{online ? t("Sessions on {0}", system?.host ?? "…") : t("Connection lost. Retrying…")}</span>
+        {open.unsaved && <span>{t("Saving…")}</span>}<button className="wide" title={t("Project interpreter")} onClick={onProject}>{project.interpreter === LOCAL ? t("Local Python") : project.interpreter.replace(/^compose:/, t("Compose: ")).replace(/^image:/, t("Docker: "))}</button>{buffer && <span>{cursor.line}:{cursor.column}</span>}{!online ? <span>{t("Connection lost. Retrying…")}</span> : !HERE && <span>{t("Sessions on {0}", system?.host ?? "…")}</span>}
       </footer>
       {refactoring && <RefactorDialog taskId={task.id} {...refactoring} files={files} onClose={() => setRefactoring(null)} onDone={async (text) => { setRefactoring(null); await run(onRefresh, text); }} />}
       {menuAt && <ContextMenu at={menuAt} items={menuAt.items} onClose={closeMenu} />}

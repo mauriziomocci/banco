@@ -1,0 +1,53 @@
+"""What is around the code: one row above, one strip of windows, the conversation with its title and its commands. Both themes."""
+import os, sys
+from playwright.sync_api import sync_playwright, expect
+SAMPLE='/tmp/banco-e2e/ticketing-api'; OUT=os.environ.get('E2E_OUT','/tmp')
+failed=[]
+def check(name, ok, seen=''):
+    print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
+    if not ok: failed.append(name)
+# Two commands in a row have eight pixels between them; the parts of a menu, of a tree and of a strip of tabs touch by design.
+CLOSE="""() => { const all = [...document.querySelectorAll('.bar :is(button, select, summary), .window > header :is(button, select), .composer .row > *')]
+    .filter((e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !e.closest('.menu')).map((e) => [e, e.getBoundingClientRect()]);
+  return all.flatMap(([a, r], i) => all.slice(i + 1).filter(([b, s]) => a.parentElement === b.parentElement && s.left - r.right < 7.5 && s.left >= r.right - 1 && s.top < r.bottom && r.top < s.bottom)
+    .map(([b, s]) => `${a.id || a.getAttribute('aria-label')} ${Math.round(s.left - r.right)} ${b.id || b.getAttribute('aria-label')}`)); }"""
+SMALL="""() => [...document.querySelectorAll('button, summary, select, input')].filter((e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).map((e) => [e, e.getBoundingClientRect()])
+  .filter(([, r]) => r.width < 23.5 || r.height < 23.5).map(([e, r]) => (e.getAttribute('aria-label') || e.textContent || e.id).trim().slice(0, 24) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))"""
+COVERED="""() => [...document.querySelectorAll('.top :is(button, select, summary), .right > header :is(button, select), .composer :is(button, select)')].filter((e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !e.closest('.menu')).filter((e) => { const r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !hit || !(e.contains(hit) || hit.contains(e)); }).map((e) => e.id || e.getAttribute('aria-label') || e.textContent)"""
+with sync_playwright() as pw:
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(15000)
+    p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','frame'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); start=p.locator('.talk .start'); start.wait_for()
+    check('an empty conversation asks one thing', start.inner_text()=='Che cosa facciamo?', start.inner_text())
+    for theme in ('light','dark'): p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=f'{OUT}/frame-empty-{theme}.png')
+    # The windows: those of every day have an icon, the others are one click away.
+    icons=lambda: [e.get_attribute('aria-label').split(' (')[0].split(',')[0] for e in p.locator('.stripe .icon').all()]
+    usual=['Progetto','Commit','Task','Cerca nei file','Git','Verifiche','Debug','Terminale','Altre finestre']; check('nine icons, in one strip', icons()==usual and p.locator('.stripe').count()==1, icons())
+    more=p.locator('[aria-label="Altre finestre"]'); more.click(); items=p.locator('.menu [role=menuitem]'); check('the others are in a menu', [x.replace('✓','').strip() for x in items.all_inner_texts()]==['Endpoint','Database','Docker','Kubernetes','Prove'], items.all_inner_texts())
+    p.keyboard.press('Escape'); check('Esc goes back to its button', more.evaluate('e => e === document.activeElement')); more.click(); items.filter(has_text='Prove').click(); p.locator('.under .window').wait_for()
+    check('open, a window has its icon', 'Prove' in icons() and p.locator('.stripe [aria-label="Prove"]').get_attribute('aria-pressed')=='true', icons()); p.locator('.stripe [aria-label="Prove"]').click(); check('closed, it goes back in the menu', icons()==usual and p.locator('.under').count()==0, icons())
+    # The conversation: its title above, its other windows in its place, everything one needs in the box.
+    check('the title of the conversation is above it', p.locator('.right > header #task').count()==1 and p.locator('.top #task').count()==0); check('the branch is said once, below', p.locator('.branch').count()==1 and p.locator('.status .branch').is_visible())
+    p.click('[aria-label="Piano, subagenti e Spec Kit"]'); p.locator('.menu [role=menuitem]',has_text='Subagenti').click(); back=p.locator('.right [aria-label="Torna alla conversazione"]'); check('the subagents take its place, with their name', p.locator('.right h2').inner_text()=='Subagenti'); p.screenshot(path=f'{OUT}/frame-team.png'); back.click(); p.locator('#message').wait_for(); check('and one goes back', p.locator('.right #task').count()==1)
+    send=p.locator('.composer .send'); check('the arrow is called Send', p.get_by_role('button',name='Invia',exact=True).count()==1); check('nothing to send, nothing to press', send.is_disabled()); idle=send.evaluate('e => getComputedStyle(e).backgroundColor'); p.fill('#message','Una bozza'); check('with a text it takes the accent', send.is_enabled() and send.evaluate('e => getComputedStyle(e).backgroundColor')!=idle)
+    inside=p.locator('.composer .box'); check('where it works, the model and the permissions are in the box', all(inside.locator(x).count()==1 for x in ('.place','#task-model','#task-mode','.send','#quick-actions')))
+    toggle=p.locator('.bar [aria-label="Conversazione"]'); toggle.click(); check('one icon closes the conversation', p.locator('.right').count()==0 and toggle.get_attribute('aria-pressed')=='false'); toggle.click(); check('and opens it, with its draft', p.input_value('#message')=='Una bozza')
+    # The state of a file is a letter too, not only a colour.
+    p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.cm-content').wait_for(); p.locator('.cm-content').click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('# changed'); row=p.locator('.tree [role=treeitem]',has_text='manage.py').first
+    expect(row.locator('.letter')).to_have_text('M'); check('the letter is said in words', row.get_attribute('aria-label')=="manage.py, Modificato dall'ultimo commit", row.get_attribute('aria-label'))
+    glyph=lambda name: p.locator(f'.side [aria-label="{name}"] path').first.get_attribute('d'); check('to collapse and to hide are two icons', glyph('Comprimi tutto')!=p.locator('.side [title="Nascondi"] path').first.get_attribute('d'))
+    for theme in ('light','dark'):
+        p.emulate_media(color_scheme=theme); p.wait_for_timeout(250); p.screenshot(path=f'{OUT}/frame-{theme}.png'); close=p.evaluate(CLOSE); check(f'{theme}: commands have room between them', not close, close[:6])
+    small=p.evaluate(SMALL); check('nothing is under 24 pixels', not small, small[:6])
+    # To debug: the way to stop takes the place of the way to start.
+    p.select_option('#run-config','Test'); check('at rest there is nothing to stop', p.locator('.bar [aria-label="Ferma"]').count()==0); p.keyboard.press('Shift+F9'); stop=p.locator('.bar [aria-label="Ferma"]'); stop.wait_for(timeout=40000); check('while it runs, Stop is in the place of Debug', p.locator('.bar [aria-label="Debug"]').count()==0)
+    if stop.count(): stop.click()
+    p.locator('.bar [aria-label="Debug"]').wait_for(timeout=40000)
+    p.locator('.under [title="Nascondi"]').click()
+    for width,height in ((1440,900),(1280,800),(1024,768),(768,1024),(720,450),(375,800),(320,800)):
+        p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(300); over=p.evaluate("[document.documentElement, ...document.querySelectorAll('.top, .bar, .right, .composer .box')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth)"); check(f'{width}: nothing sticks out', not over, over)
+        if not p.locator('.right').count(): p.locator('.bar [aria-label="Conversazione"]').click(); p.wait_for_timeout(200)
+        arrow=p.evaluate("(() => { const box = document.querySelector('.composer .box').getBoundingClientRect(), send = document.querySelector('.send').getBoundingClientRect(); return [Math.round(box.right - send.right), Math.round(box.bottom - send.bottom)]; })()"); check(f'{width}: the arrow is in its corner', max(arrow)<=10, arrow)
+        hidden=p.evaluate(COVERED); check(f'{width}: no command is covered', not hidden, hidden[:6]); p.screenshot(path=f'{OUT}/frame-{width}.png')
+    b.close()
+print('failed:',failed); sys.exit(1 if failed else 0)

@@ -17,7 +17,7 @@ with sync_playwright() as pw:
     p.locator('dialog header button').click(); p.wait_for_timeout(500); check('closing the question adds nothing', projects()==0)
     # A refusal is read where the folder is chosen, not behind the question.
     p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e'); p.locator('dialog form button').click(); yes.click(); p.locator('.notice.bad').wait_for(); check('a refused folder goes back to the choice', yes.count()==0 and p.locator('#path').count()==1 and projects()==0)
-    p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); yes.click(); p.locator('.hints').wait_for(); check('a yes adds the project', projects()==1)
+    p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); yes.click(); p.locator('.talk .start').wait_for(); check('a yes adds the project', projects()==1)
     names=['manage.py','Dockerfile']; before={n:Path(SAMPLE,n).read_text() for n in names}
     for n in names: p.locator('.tree [role=treeitem]',has_text=n).first.dblclick(); p.locator('.cm-content').last.wait_for(); p.wait_for_timeout(300)
     active=lambda: p.evaluate("document.activeElement.id || document.activeElement.getAttribute('aria-label') || document.activeElement.className")

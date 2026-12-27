@@ -103,7 +103,7 @@ with sync_playwright() as pw:
     check("a file that is open already is shown where it is", "manage.py" in names(0) and "manage.py" not in names(1) and halves.nth(0).locator(".file-tabs .on span.name").inner_text() == "manage.py", (names(0), names(1)))
     lit = p.locator(".half.focused")
     check("one half is the one at work", lit.count() == 1 and "manage.py" in lit.inner_text())
-    edges = p.locator(".file-tabs .on").evaluate_all("all => all.map(e => getComputedStyle(e).borderBottomColor)")
+    edges = p.locator(".file-tabs .on").evaluate_all("all => all.map(e => getComputedStyle(e).boxShadow)")
     check("and one sees which", len(edges) == 2 and edges[0] != edges[1], edges)
 
     # The edge in the middle.

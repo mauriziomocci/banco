@@ -3,7 +3,7 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
 import { FileIcon, Icon, type IconName } from "./icons";
-import { Dialog, useAction, moveInTree } from "./ui";
+import { Dialog, Window, useAction, moveInTree } from "./ui";
 
 // --- project files --------------------------------------------------------------------
 type Node = { name: string; path: string; children: Node[] | null };
@@ -34,10 +34,13 @@ function buildTree(files: string[]): Node[] {
   return top;
 }
 
+/** What git says of a file, for who does not tell its colour. */
+const CHANGED: Record<string, string> = { added: t("New since the last commit"), modified: t("Changed since the last commit"), renamed: t("Renamed since the last commit") };
+
 export type FileAction = "create" | "rename" | "delete" | "history" | "local" | "rollback";
 
-export function Files({ name, files, status, active, locked, revertible, onOpen, onAside, onAction }: {
-  name: string; files: string[]; status: Map<string, string>; active: string; locked: boolean; revertible: boolean;
+export function Files({ title, onHide, name, files, status, active, locked, revertible, onOpen, onAside, onAction }: {
+  title: string; onHide: () => void; name: string; files: string[]; status: Map<string, string>; active: string; locked: boolean; revertible: boolean;
   onOpen: (path: string) => void; onAside: (path: string) => void; onAction: (action: FileAction, path: string) => void;
 }) {
   const tree = useMemo(() => buildTree(files), [files]);
@@ -77,20 +80,19 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
     moveInTree(event, rows, row, { select: ({ node }) => setSelected(node.path), toggle: ({ node }) => toggle(node.path), activate: ({ node }) => activate(node) });
   };
   return (
-    <>
-      <div className="window-tools">
+    <Window title={title} onHide={onHide} extra={<>
         <button className="icon" title={t("New file")} aria-label={t("New file")} disabled={locked} onClick={() => onAction("create", parentOf(selected))}><Icon name="plus" /></button>
         <button className="icon" title={t("Show the open file")} aria-label={t("Show the open file")} onClick={() => reveal(active)}><Icon name="target" /></button>
-        <button className="icon" title={t("Collapse all")} aria-label={t("Collapse all")} onClick={() => setOpen(new Set())}><Icon name="hide" /></button>
-      </div>
+        <button className="icon" title={t("Collapse all")} aria-label={t("Collapse all")} onClick={() => setOpen(new Set())}><Icon name="collapse" /></button></>}>
       <div className="tree" role="tree" aria-label={t("Files of {0}", name)} tabIndex={0} ref={list} onKeyDown={key}>
         {rows.map(({ node, depth }) => (
-          <div key={node.path} role="treeitem" aria-selected={selected === node.path} aria-expanded={node.children ? open.has(node.path) : undefined} aria-level={depth + 1}
+          <div key={node.path} role="treeitem" aria-selected={selected === node.path} aria-expanded={node.children ? open.has(node.path) : undefined} aria-level={depth + 1} aria-label={[node.name, node.children ? "" : CHANGED[status.get(node.path) ?? ""]].filter(Boolean).join(", ")}
             className={node.children ? dirtyFolders.has(node.path) ? "modified" : "" : status.get(node.path) ?? ""} style={{ paddingLeft: 8 + depth * 16 }}
             onClick={(e) => { setSelected(node.path); if ((e.nativeEvent as PointerEvent).pointerType === "touch") activate(node); }} onDoubleClick={() => activate(node)}
             onContextMenu={(e) => { e.preventDefault(); setSelected(node.path); setMenu({ x: Math.min(e.clientX, innerWidth - 200), y: Math.min(e.clientY, innerHeight - 180), node }); }}>
             {node.children ? <span className={`arrow ${open.has(node.path) ? "open" : ""}`} onClick={(e) => { e.stopPropagation(); toggle(node.path); }}><Icon name="chevron" /></span> : <span className="arrow" />}
             {node.children ? <Icon name="files" /> : <FileIcon path={node.path} />}<span>{node.name}</span>
+            {!node.children && CHANGED[status.get(node.path) ?? ""] && <><span className="grow" /><span className="letter" title={CHANGED[status.get(node.path)!]}>{status.get(node.path)![0].toUpperCase()}</span></>}
           </div>
         ))}
         {!files.length && <p className="empty">{t("No files")}</p>}
@@ -105,7 +107,7 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
         {revertible && status.has(menu.node.path) && <button role="menuitem" disabled={locked} onClick={() => onAction("rollback", menu.node.path)}>{t("Discard changes")}</button>}
         <button role="menuitem" onClick={() => void navigator.clipboard.writeText(menu.node.path)}>{t("Copy path")}</button>
       </div>}
-    </>
+    </Window>
   );
 }
 

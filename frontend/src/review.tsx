@@ -150,8 +150,8 @@ function useFollow(task: Task) {
   return { talk, fresh, goDown };
 }
 
-export function Conversation({ task, text, setText, start, quick, controls }: {
-  task: Task; text: string; setText: (text: string | ((old: string) => string)) => void; start: ReactNode; quick: ReactNode; controls: ReactNode;
+export function Conversation({ task, text, setText, aside, quick, controls }: {
+  task: Task; text: string; setText: (text: string | ((old: string) => string)) => void; aside: ReactNode; quick: ReactNode; controls: ReactNode;
 }) {
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState<Message | null>(null);
@@ -170,7 +170,7 @@ export function Conversation({ task, text, setText, start, quick, controls }: {
   };
   return (
     <div className="talk" ref={talk}>
-      {!task.messages.length && start}
+      {!task.messages.length && <p className="start">{t("What shall we do?")}</p>}
       {groups.map((group) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} /> : (
         <article key={group[0].id} className={group[0].role}>
           <h3 className={group[0].role === "user" || !group[0].author ? "said" : ""}>{group[0].role === "user" ? t("You") : group[0].author || t("Agent")}</h3>
@@ -188,13 +188,13 @@ export function Conversation({ task, text, setText, start, quick, controls }: {
         {fresh && <button className="fresh" onClick={goDown}>{t("New messages")}</button>}
         {!working && task.queued > 0 && <p className="warn">{task.queued === 1 ? t("One message is still waiting: it goes before the next one you send.") : t("{0} messages are still waiting: they go before the next one you send.", task.queued)}</p>}
         <div className="box">
+        <p className="place"><Icon name="files" /><span className="grow">{place(task)}</span>{aside}</p>
         <textarea id="message" aria-label={t("New instruction")} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
           placeholder={working ? t("It will be read at the end of the current turn") : t("Say what to do. {0} to send", keys("⌘↩"))} />
-        <div className="row">{quick}<span className="grow" />
-          {working && <button disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/stop/`, "POST"))}>{t("Stop")}</button>}
-          <button className="primary" disabled={busy || !text.trim()} onClick={send}>{working ? t("Add to queue") : t("Send")}</button>
+        <div className="row">{quick}{controls}
+          {working && <button className="stop" disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/stop/`, "POST"))}>{t("Stop")}</button>}
+          <button className="primary send" title={`${working ? t("Add to queue") : t("Send")} (${keys("⌘↩")})`} aria-label={working ? t("Add to queue") : t("Send")} disabled={busy || !text.trim()} onClick={send}><Icon name="send" /></button>
         </div></div>
-        <div className="row controls"><p className="place">{place(task)}</p>{controls}</div>
       </div>
       {undoing && <Confirm title={t("Go back to before this point?")} action={t("Restore files")} onClose={() => setUndoing(null)}
         text={t("The task's files go back to how they were. The conversation and the commits stay, and you can undo this restore too.")}

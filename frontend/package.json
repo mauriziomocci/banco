@@ -24,7 +24,6 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
-    "@fontsource-variable/inter-tight": "^6.0.0",
     "@fontsource-variable/jetbrains-mono": "^6.0.0",
     "@lezer/highlight": "^1.2.5",
     "@xterm/addon-fit": "^0.11.0",

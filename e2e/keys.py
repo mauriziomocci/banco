@@ -15,7 +15,7 @@ with sync_playwright() as pw:
         p.locator('#username').wait_for(); p.fill('#username','dev'); p.fill('#password','correct-horse-9')
         p.click('.primary'); p.locator('.welcome button').first.click()
         if first: p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
-        p.locator('.hints').wait_for(); seen=[p.evaluate(SHOWN)]
+        p.locator('.talk .start').wait_for(); seen=[p.evaluate(SHOWN)]
         for n in range(p.locator('.menubar [data-menu]').count()):
             p.locator(f'[data-menu="{n}"]').click(); seen.append(p.evaluate(SHOWN)); p.keyboard.press('Escape')
         p.click('.menubar >> text=Aiuto'); p.click('.menubar .menu >> text=Scorciatoie'); p.wait_for_timeout(200); seen.append(p.locator('dialog').inner_text()); p.locator('dialog header button').click()

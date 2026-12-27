@@ -61,6 +61,11 @@ export function Confirm({ title, text, action, onYes, onClose }: {
   );
 }
 
+/** One window: its title or what stands for it, its commands, and how to put it away. */
+export function Window({ title, head, extra, className = "", onHide, children }: { title: string; head?: ReactNode; extra?: ReactNode; className?: string; onHide: () => void; children: ReactNode }) {
+  return <section className={`window ${className}`} aria-label={title}><header>{head ?? <h2>{title}</h2>}<span className="grow" />{extra}<button className="icon" title={t("Hide")} aria-label={t("Hide {0}", title)} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
+}
+
 /** A strip of open things: a click shows one, its cross or the middle button closes it. */
 export function Tabs({ label, className, items, active, title, closing, onPick, onClose, onMenu, children }: {
   label: string; className: string; items: string[]; active: string; title?: (item: string) => string; closing?: string;

@@ -15,8 +15,8 @@ with sync_playwright() as pw:
     try:
         p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('text=Entra')
         p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R/'shop')); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
-        br=p.locator('.bar .branch'); expect(br).to_contain_text('feature/pagamenti'); expect(p.locator('.tree')).to_contain_text('appunti.txt'); step('opens on the current branch')
-        t=p.locator('.tree'); row=lambda n:t.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'$'))
+        br=p.locator('.status .branch'); expect(br).to_contain_text('feature/pagamenti'); expect(p.locator('.tree')).to_contain_text('appunti.txt'); step('opens on the current branch')
+        t=p.locator('.tree'); row=lambda n:t.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'[MAR]?$'))
         row('validations').dblclick(); row('services.py').dblclick(); expect(p.locator('.cm-content')).to_contain_text('or 1')
         p.click('text=Autori'); expect(p.locator('.author',has_text='Mocci').first).to_be_visible(); shot('blame'); step('blame')
         l=p.locator('.cm-line',has_text='or 1'); l.click(); p.keyboard.press('End'); p.keyboard.type('  # nota'); p.wait_for_timeout(1800); assert '# nota' in f.read_text(); step('edits the real file')

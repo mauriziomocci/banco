@@ -1,6 +1,8 @@
 import { t } from "./i18n";
 import { useState } from "react";
 import { api, useResource, type Interpreter, type Project, type RunConfig } from "./api";
+import { Icon } from "./icons";
+import { keys } from "./keys";
 import { Dialog, Field, useAction } from "./ui";
 
 export const LOCAL = "local";
@@ -54,4 +56,17 @@ export function RunConfigs({ project, selected, onSaved, onClose }: { project: P
       </form>
     </Dialog>
   );
+}
+
+/** What runs, and its two buttons. While something is being debugged, the way to stop it takes the place of the way to start it. */
+export function RunControls({ project, config, busy, debugging, onPick, onEdit, onStart, onDebug, onStop }: {
+  project: Project; config?: RunConfig; busy: boolean; debugging: boolean; onPick: (name: string) => void; onEdit: () => void; onStart: () => void; onDebug: () => void; onStop: () => void;
+}) {
+  return <>
+    <select id="run-config" aria-label={t("Run configuration")} title={config?.command} value={config?.name ?? ""} onChange={(e) => e.target.value === "\n" ? onEdit() : onPick(e.target.value)}>
+      {!config && <option value="">{t("No configurations")}</option>}{project.run_configs.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}<option value={"\n"}>{t("Edit configurations…")}</option></select>
+    <button className="icon go" title={t("Run ({0})", keys("⇧F10"))} aria-label={t("Run")} disabled={busy} onClick={onStart}><Icon name="play" /></button>
+    {debugging ? <button className="icon halt" title={t("Stop ({0})", keys("⌘F2"))} aria-label={t("Stop")} onClick={onStop}><Icon name="stop" /></button>
+      : <button className="icon go" title={debuggable(config) ? t("Debug ({0})", keys("⇧F9")) : t("Debugging is available for Python, Node and Java")} aria-label={t("Debug")} disabled={busy || !debuggable(config)} onClick={onDebug}><Icon name="bug" /></button>}
+  </>;
 }

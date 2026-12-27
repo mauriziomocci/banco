@@ -20,7 +20,7 @@ with sync_playwright() as pw:
     for kind in ('anthropic_compatible','subscription','openai'): p.select_option('#provider-kind',kind)
     check('an address written by hand stays', url.input_value()=='http://localhost:9999', url.input_value())
     p.fill('#provider-name','Claude Code locale'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1298'); p.fill('#provider-model','qwen3-coder-30b'); p.locator('form .primary').click(); p.locator('dialog li',has_text='Claude Code locale').get_by_role('button',name='Modifica').click(); p.select_option('#provider-kind','openai'); check('and so does a saved one', url.input_value()=='http://localhost:1298', url.input_value()); p.locator('dialog header button').click()
-    p.locator('.bar .branch').wait_for(); p.locator('#message').wait_for()
+    p.locator('.status .branch').wait_for(); p.locator('#message').wait_for()
     check('folder: the tree has the name of the project', title()=='ticketing-api', title())
     check('folder: the agent says where it works, before sending', words('.composer .place')=='Lavora nella cartella del progetto, su main', words('.composer .place'))
     for item, primary in (('Branch…',['Nuovo branch']),('Merge…',[])):

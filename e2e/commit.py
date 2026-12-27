@@ -19,10 +19,10 @@ with sync_playwright() as pw:
     box=lambda name: p.locator(f'[aria-label="Includi {name}"]'); filled=lambda: [x for x in p.locator('.commit .primary').all_inner_texts()]; window=lambda name: p.locator(f'.stripe [title^="{name}"]').click()
     look=lambda name: [(p.emulate_media(color_scheme=t), p.wait_for_timeout(150), p.screenshot(path=OUT/f'commit-{name}-{t}.png')) for t in ('light','dark')]
     # A phone shows one window at a time: the conversation makes room, then comes back.
-    narrow=lambda name: (p.locator('[aria-label="Nascondi Agente"]').click(), p.set_viewport_size({'width':375,'height':800}), p.wait_for_timeout(300), look(name+'-375'), p.set_viewport_size({'width':1440,'height':900}), window('Agente'), p.wait_for_timeout(300))
+    narrow=lambda name: (p.locator('[aria-label="Nascondi Conversazione"]').click(), p.set_viewport_size({'width':375,'height':800}), p.wait_for_timeout(300), look(name+'-375'), p.set_viewport_size({'width':1440,'height':900}), p.locator('.bar [aria-label^="Conversazione"]').click(), p.wait_for_timeout(300))
     fresh=lambda: (p.evaluate("window.dispatchEvent(new Event('focus'))"), p.wait_for_timeout(900))
     p.goto('http://localhost:8799/'); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
-    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(S)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.bar .branch').wait_for()
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(S)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.status .branch').wait_for()
     p.keyboard.press('ControlOrMeta+k'); expect(p.locator('.changes')).to_contain_text('notes.txt')
     check('a changed file is ticked, a new one is not', [box(n).is_checked() for n in ('local.txt','feature.py','notes.txt')]==[True,False,False])
     every=p.get_by_role('checkbox',name='Tutti i file nuovi (3)',exact=True); check('the new files are apart, and one tick takes them all', every.count()==1)

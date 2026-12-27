@@ -20,10 +20,10 @@ with sync_playwright() as pw:
         p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
         p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); p.fill('#provider-name','Claude Code locale'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1298'); p.fill('#provider-model','qwen3-coder-30b'); p.locator('form .primary').click()
         expect(p.locator('dialog >> text=Claude Code locale')).to_be_visible(); p.locator('dialog header button').click(); step('setup')
-        p.locator('.bar .branch').wait_for(); p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\nRispondi 409.'); p.select_option('#provider',label='Claude Code locale'); p.click('summary:has-text("Team")'); p.check('.team label:has-text("tester") input'); p.click("text=Avvia l'agente")
+        p.locator('.status .branch').wait_for(); p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\nRispondi 409.'); p.select_option('#provider',label='Claude Code locale'); p.click('summary:has-text("Team")'); p.check('.team label:has-text("tester") input'); p.click("text=Avvia l'agente")
         expect(p.locator('.request')).to_contain_text('make deploy-staging'); p.click('.request >> text=Nega'); expect(p.locator('.talk')).to_contain_text('TicketAlreadyValidated',timeout=60000); step('agent')
         # tree + double click + typing directly
-        tree=p.locator('.tree'); row=lambda n:tree.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'$'))
+        tree=p.locator('.tree'); row=lambda n:tree.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'[MAR]?$'))
         row('validations').dblclick(); row('services.py').dblclick(); line=p.locator('.cm-line',has_text='return len(ticket.validations)'); expect(line).to_be_visible()
         expect(p.locator('.status')).to_contain_text('Tutte le verifiche superate',timeout=60000)
         line.click(); p.keyboard.press('End'); p.keyboard.type('  # quante'); expect(p.locator('.unsaved')).to_have_count(0); p.wait_for_timeout(1500)
@@ -63,7 +63,7 @@ with sync_playwright() as pw:
         # ask agent about selection
         p.keyboard.press('Shift+End'); p.keyboard.press('Alt+Enter'); expect(p.locator('#message')).to_have_value(re.compile('In validations/services.py')); p.fill('#message','')
         # endpoints + http
-        p.click('.stripe [aria-label^=Endpoint]'); expect(p.locator('.endpoints')).to_contain_text('/tickets/<str:code>/validations/',timeout=30000)
+        (p.click('[aria-label="Altre finestre"]'), p.click('.menu [role=menuitem]:has-text("Endpoint")')); expect(p.locator('.endpoints')).to_contain_text('/tickets/<str:code>/validations/',timeout=30000)
         p.click('.endpoints .POST'); p.keyboard.press('Alt+F12'); p.wait_for_timeout(700); p.locator('.shell').click(); p.keyboard.type('python manage.py runserver --noreload 8001\n'); expect(p.locator('.xterm-rows')).to_contain_text('Quit the server',timeout=60000)
         p.click('.endpoints .GET'); p.fill('#http-url','http://localhost:8001/tickets/T-4812/validations/'); p.click('.split .primary'); expect(p.locator('.split')).to_contain_text('200 OK'); shot('06-http'); step('endpoints + http')
         p.keyboard.press('ControlOrMeta+Alt+r'); p.fill('#manage','check'); expect(p.locator('.quick button').first).to_contain_text('check'); p.locator('dialog header button').click()
@@ -86,7 +86,7 @@ with sync_playwright() as pw:
         show('manuale.pdf'); expect(p.locator('.info')).to_contain_text('pagine'); until("(()=>{const c=document.querySelector('.pdf canvas');const d=c.getContext('2d').getImageData(0,0,c.width,Math.min(c.height,400)).data;for(let i=0;i<d.length;i+=4)if(d[i]<100&&d[i+3]>200)return true})()"); shot('11-pdf')
         show('verbale.docx'); expect(p.locator('.page')).to_contain_text('Verbale della riunione'); step('mmd, csv, pdf, docx')
         # kubernetes
-        p.click('.stripe [aria-label^=Kubernetes]'); p.select_option('#k8s-context','prod-eks'); expect(p.locator('.production')).to_be_visible(); expect(p.locator('.under .rows').first).to_contain_text('CrashLoopBackOff'); p.locator('.under li',has_text='web-1').locator('text=Log').click(); expect(p.locator('.under .log')).to_contain_text('done')
+        (p.click('[aria-label="Altre finestre"]'), p.click('.menu [role=menuitem]:has-text("Kubernetes")')); p.select_option('#k8s-context','prod-eks'); expect(p.locator('.production')).to_be_visible(); expect(p.locator('.under .rows').first).to_contain_text('CrashLoopBackOff'); p.locator('.under li',has_text='web-1').locator('text=Log').click(); expect(p.locator('.under .log')).to_contain_text('done')
         p.click('text=Confronta e applica'); expect(p.locator('.diff-text')).to_contain_text('web:1.3'); expect(p.locator('dialog .danger')).to_be_disabled(); shot('12-kubernetes'); p.fill('#k8s-confirm','prod-eks'); p.click('dialog .danger'); expect(p.locator('.under .log')).to_contain_text('apply'); step('kubernetes')
         # commit
         p.keyboard.press('ControlOrMeta+k'); p.click('.stripe [aria-label^=Verifiche]'); p.wait_for_timeout(1500)

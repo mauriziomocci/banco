@@ -108,7 +108,7 @@ def entrance(page: Page, album: Album) -> None:
     album.take("aggiungi-progetto")
     page.locator("dialog form button").click()
     page.click("text=Mi fido, aggiungi")
-    page.locator(".hints").wait_for()
+    page.locator(".talk .start").wait_for()
     album.take("progetto-aperto")
     page.click(".gear summary")
     album.take("menu-ingranaggio")
@@ -123,7 +123,7 @@ def entrance(page: Page, album: Album) -> None:
     page.locator("form .primary").click()
     expect(page.locator("dialog >> text=Claude Code locale")).to_be_visible()
     close_dialog(page)
-    album.attempt("branch", lambda: page.click(".bar .branch"), lambda: page.wait_for_timeout(500))
+    album.attempt("branch", lambda: page.click(".status .branch"), lambda: page.wait_for_timeout(500))
     close_dialog(page)
 
 
@@ -154,7 +154,7 @@ def windows(page: Page, album: Album) -> None:
     show("Progetto")()
     for item in ("Spec Kit", "Piano", "Subagenti"):
         album.attempt(item.lower().replace(" ", "-"), show(item))
-    show("Agente")()
+    show("Conversazione")()
     for item in ("Terminale", "Git", "Debug", "Verifiche", "Prove", "Docker"):
         album.attempt(item.lower(), show(item), lambda: page.wait_for_timeout(1500))
     album.attempt("kubernetes", show("Kubernetes"), lambda: page.select_option("#k8s-context", "prod-eks"), lambda: expect(page.locator(".production")).to_be_visible(), lambda: page.wait_for_timeout(800))

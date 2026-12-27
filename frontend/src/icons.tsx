@@ -30,11 +30,16 @@ const PATHS = {
   diff: "M2 3h5v10H2zM9 3h5v10H9zM11.500 5.500v5M9.500 8h0",
   undo: "M5.500 3L2.500 6l3 3M2.500 6h7a3.500 3.500 0 0 1 0 7H6",
   refresh: "M13 8a5 5 0 1 1-1.500-3.600M13 2.500v2.700h-2.700",
-  more: "M8 3.500h.01M8 8h.01M8 12.500h.01",
+  more: "M7.5 3.5a.5.5 0 1 0 1 0 .5.5 0 1 0-1 0zM7.5 8a.5.5 0 1 0 1 0 .5.5 0 1 0-1 0zM7.5 12.5a.5.5 0 1 0 1 0 .5.5 0 1 0-1 0z",
   spec: "M4 2h6l3 3v9H4zM10 2v3h3M6 8h5M6 10.500h5",
   plan: "M2.500 3.500h11v9h-11zM5 6.500l1 1 1.800-1.800M9.500 6.700h2M5 10l1 1 1.800-1.800M9.500 10.200h2",
   evidence: "M2 4.500h3l1-1.500h4l1 1.500h3v8.500H2zM8 6.200a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z",
   hide: "M3 8h10",
+  send: "M8 13V3M4 7l4-4 4 4",
+  panel: "M2 3h12v10H2zM10 3v10",
+  collapse: "M4.500 2.500L8 6l3.500-3.500M4.500 13.500L8 10l3.500 3.500",
+  sheet: "M4 2h5l3 3v9H4zM9 2v3h3",
+  dots: "M3.0 8a.5.5 0 1 0 1 0 .5.5 0 1 0-1 0zM7.5 8a.5.5 0 1 0 1 0 .5.5 0 1 0-1 0zM12.0 8a.5.5 0 1 0 1 0 .5.5 0 1 0-1 0z",
 };
 export type IconName = keyof typeof PATHS;
 
@@ -52,6 +57,6 @@ const KINDS: [RegExp, string, string][] = [
   [/\.(md|rst|txt)$/, "¶", "grey"], [/\.pdf$/, "pdf", "orange"], [/\.docx$/, "W", "blue"], [/\.(png|jpe?g|gif|webp|svg|ico)$/, "img", "purple"], [/\.(mmd|mermaid)$/, "◇", "teal"], [/\.(csv|tsv)$/, "▦", "teal"], [/\.sql$/, "db", "teal"], [/(^|\/)(Dockerfile|compose.*|docker-compose.*)$/, "dk", "blue"],
 ];
 export function FileIcon({ path }: { path: string }) {
-  const [, label, tone] = KINDS.find(([pattern]) => pattern.test(path)) ?? [null, "·", "grey"];
-  return <i className={`kind ${tone}`} aria-hidden="true">{label}</i>;
+  const [, label, tone] = KINDS.find(([pattern]) => pattern.test(path)) ?? [];
+  return label ? <i className={`kind ${tone}`} aria-hidden="true">{label}</i> : <i className="kind grey" aria-hidden="true"><Icon name="sheet" /></i>;
 }

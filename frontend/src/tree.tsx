@@ -97,7 +97,6 @@ export function TaskTree({ projects, tasks, current, held, onPick, onNew }: {
   const name = (row: Row): ReactNode => <span className="name"><b>{row.title}</b>{row.word && <small className={row.tone}>{row.word}</small>}</span>;
   return (
     <div className="window-body tasks">
-      <button onClick={() => onNew()}>{t("New task")}</button>
       <Waiting projects={projects} tasks={tasks.filter((item) => item.state === "approval" && item.id !== current)} />
       <div className="forest" role="tree" ref={place} aria-label={t("Task")} onKeyDown={(event) => {
         const row = rows.find((item) => item.key === stop);

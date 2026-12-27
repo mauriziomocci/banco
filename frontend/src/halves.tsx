@@ -119,6 +119,6 @@ export function Halves({ open, nodeOf, tab, top, after, onPick, onClose, onMenu 
   };
   return <div className={`halves ${two ? "two" : ""}`} ref={box} style={{ "--share": share, "--rest": 1 - share } as CSSProperties}>
     {half(false)}
-    {two && <><Splitter axis="x" label={t("Width of the files side by side")} min={240} max={(box.current?.offsetWidth ?? 1000) - 240} onSize={(size) => setShare(size / (box.current!.offsetWidth - 4))} onReset={() => setShare(0.5)} />{half(true)}</>}
+    {two && <><Splitter axis="x" label={t("Width of the files side by side")} min={240} max={(box.current?.offsetWidth ?? 1000) - 240} onSize={(size) => setShare(size / (box.current!.offsetWidth - 1))} onReset={() => setShare(0.5)} />{half(true)}</>}
   </div>;
 }

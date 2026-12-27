@@ -15,17 +15,30 @@ CONTRAST="""([selector, property]) => {
   const [a, b] = [light(getComputedStyle(e)[property]), light(getComputedStyle(under).backgroundColor)].sort((x, y) => y - x);
   return Math.round((a + .05) / (b + .05) * 100) / 100;
 }"""
+# "You are here" is a line of the accent over the ground of the element, wherever it is.
+HERE="""(selector) => {
+  const e = document.querySelector(selector), context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const light = (c) => { context.fillStyle = c; context.fillRect(0, 0, 1, 1); return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v / 255).map((v) => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0); };
+  const { boxShadow, backgroundColor } = getComputedStyle(e), line = boxShadow.match(/^(rgba?\\([^)]*\\)).*inset$/);
+  if (!line) return 0;
+  const [a, b] = [light(line[1]), light(backgroundColor)].sort((x, y) => y - x);
+  return Math.round((a + .05) / (b + .05) * 100) / 100;
+}"""
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(15000)
     contrast=lambda selector, what: p.evaluate(CONTRAST,[selector,what])
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','looks'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
-    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.hints').wait_for()
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.talk .start').wait_for()
     p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.cm-content').wait_for()
     CODE="() => [...document.querySelectorAll('.cm-content .cm-line span')].map((e) => [e.textContent, getComputedStyle(e).color]).filter(([text]) => text.trim())"
     message=p.locator('#message'); grow=p.locator('[aria-label="Allarga la conversazione"]'); editors=p.locator('.editors')
     for theme in ['light','dark']:
         p.evaluate("(t) => localStorage.setItem('banco-theme', t)",theme); p.reload(); message.wait_for(); p.locator('.cm-content').first.wait_for(state='attached')
         kinds={colour for _,colour in p.evaluate(CODE)}; check(f'{theme}: the code has its colours', len(kinds)>=4, len(kinds)); check(f'{theme}: a word of the code is read', contrast('.cm-line:not(.cm-activeLine) span','color')>=4.5)
+        p.locator('.tree [role=treeitem]',has_text='manage.py').first.click()
+        for name,where in {'row of the tree':'.tree [aria-selected="true"]','tab':'.half.focused .file-tabs .on','window':'.stripe [aria-pressed="true"]'}.items():
+            line=p.evaluate(HERE,where); check(f'{theme}: the line of the {name} in use is seen', line>=3, line)
+        read=contrast('.tree [aria-selected="true"]','color'); check(f'{theme}: the row in use is read', read>=4.5, read)
         edge=contrast('.composer .box','borderTopColor'); check(f'{theme}: a field has an edge that is seen', edge>=3, edge)
         # The keyboard shows where it is, on the page and on a button of its own colour.
         p.keyboard.press('Shift'); p.locator('.right .icon[title="Nascondi"]').focus(); ring=contrast('.right .icon[title="Nascondi"]:focus-visible','outlineColor'); check(f'{theme}: the ring of the keyboard is seen', ring>=3, ring)
@@ -54,11 +67,11 @@ with sync_playwright() as pw:
     # A field keeps the name written next to it.
     p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.locator('dialog li',has_text='LM Studio').get_by_role('button',name='Modifica').click(); check('the default model has its own name', p.get_by_role('combobox',name='Modello predefinito').count()==1); p.locator('dialog header button').click()
     # Hidden, the conversation comes back on the side: an approval must not cover the file being written.
-    grow.click(); p.locator('[aria-label="Nascondi Agente"]').click(); expect(editors).to_be_visible(); p.keyboard.press('ControlOrMeta+3'); message.wait_for(); check('it comes back on the side', editors.is_visible())
+    grow.click(); p.locator('[aria-label="Nascondi Conversazione"]').click(); expect(editors).to_be_visible(); p.keyboard.press('ControlOrMeta+3'); message.wait_for(); check('it comes back on the side', editors.is_visible())
     p.keyboard.press('Alt+F12'); p.locator('.shell-tabs .tab').wait_for(); inside=p.evaluate("[...document.querySelectorAll('[role=tablist] > :not([role=tab]), [role=tab] button')].length"); check('no tab holds another control', inside==0, inside)
     p.set_viewport_size({'width':375,'height':800}); p.wait_for_timeout(400); check('on a phone there is nothing to widen', not grow.is_visible())
     # A new task starts wide, and the room of the phone is one window at a time.
-    p.set_viewport_size({'width':1440,'height':900}); p.keyboard.press('Escape'); p.click('.bar [aria-label="Nuovo task"]');
+    p.set_viewport_size({'width':1440,'height':900}); p.keyboard.press('Escape'); p.click('.right [aria-label="Nuovo task"]');
     p.click('dialog >> text=Apri senza agente'); p.locator('dialog').wait_for(state='detached',timeout=30000); message.wait_for(); p.wait_for_timeout(500); check('a new task starts from the conversation', not editors.is_visible())
     p.click('.menubar >> text=Vista'); check('without files there is nothing to widen', p.locator('.menubar .menu button',has_text='Allarga').is_disabled()); p.keyboard.press('Escape')
     p.set_viewport_size({'width':375,'height':800}); p.wait_for_timeout(400); check('on a phone the work is still there', message.is_visible(), 'the field' if message.is_visible() else 'nothing'); p.screenshot(path=f'{OUT}/looks-phone.png')
@@ -83,8 +96,8 @@ with sync_playwright() as pw:
     hand=b.new_context(viewport={'width':375,'height':800},has_touch=True,is_mobile=True,storage_state=p.context.storage_state()); t=hand.new_page(); t.set_default_timeout(15000); t.goto('http://localhost:8799/'); t.locator('#message, .cm-content').first.wait_for()
     for width in (375,320):
         t.set_viewport_size({'width':width,'height':800}); t.wait_for_timeout(400)
-        for window in ('Progetto','Commit','Task','Agente'):
-            found=t.locator(f'.stripe [aria-label^="{window}"]').first
+        for window in ('Progetto','Commit','Task','Conversazione'):
+            found=t.locator(f':is(.stripe, .bar) [aria-label^="{window}"]').first
             if found.get_attribute('aria-pressed')!='true': found.click()
             t.wait_for_timeout(500); small=t.evaluate(SMALL); wide=t.evaluate(WIDE); check(f'{width}, {window}: every command has room for a finger', not small, small[:6]); check(f'{width}, {window}: nothing scrolls sideways', not wide, wide)
             for theme in ('light','dark'):
