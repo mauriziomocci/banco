@@ -122,7 +122,7 @@ form { display: flex; flex-direction: column; gap: 12px; } form.row { flex-direc
   .side, .under { position: absolute; inset: 0 0 0 44px; width: auto !important; height: auto !important; z-index: 5; } .splitter { display: none; } button { min-height: 34px; } .tree > div { height: 34px; } .split, .cols { grid-template-columns: 1fr; } .columns { flex-direction: column; } .columns > * { flex: none !important; } .status { gap: 8px; } .status > * { flex: none; } .status .branch { flex: 0 1 auto; }
 }
 /* One button for the menus, next to the project. Where one row is not enough, what runs goes in the second. */
-@media (max-width: 700px) { .top { flex-wrap: nowrap; align-items: flex-start; } .top .menubar { padding-top: 6px; } .top .menubar > div > button { min-height: 34px; } .top .bar { flex: 1 1 0; } }
+@media (max-width: 700px) { .top { flex-wrap: nowrap; align-items: flex-start; } .top .menubar { padding-top: 6px; } .menubar > div > button { min-height: 34px; } .top .bar { flex: 1 1 0; } }
 @media (max-width: 520px) { .bar .grow { display: none; } .bar :is(#project, #run-config) { flex: 1 1 calc(100% - 96px); max-width: none; } .crumbs > .grow { display: none; } .bar > :is(#run-config, #run-config ~ .icon:is(.go, .halt)) { order: 1; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 

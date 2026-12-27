@@ -6,6 +6,9 @@ import { type Reread, reread } from "./conflicts";
 import { LocalHistory, type Version } from "./history";
 import { Dialog, useAction } from "./ui";
 
+/** One request for each: a file without marks, like one deleted on one side, would read them all. */
+const LOOKED_AT = 40;
+
 type Found = { version: string; conflicts: Reread[] };
 
 /** The version with every mark of git still there. A conflict resolved one block at a time leaves versions with fewer marks:
@@ -17,7 +20,7 @@ async function readAgain(taskId: number, path: string): Promise<Found> {
   const file = await api<SourceFile>(`tasks/${taskId}/file/${at}`).catch(() => null);
   if (!file) return best;
   const now = file.content.replaceAll("\r\n", "\n").split("\n");
-  for (const { id } of versions) {
+  for (const { id } of versions.slice(0, LOOKED_AT)) {
     const [change] = await api<DiffFile[]>(`tasks/${taskId}/history/${at}&version=${id}`);
     const conflicts = !change || change.truncated ? [] : reread(change.lines, now);
     if (!conflicts.length && best.version) break;

@@ -33,7 +33,7 @@ with sync_playwright() as pw:
     CODE="() => [...document.querySelectorAll('.cm-content .cm-line span')].map((e) => [e.textContent, getComputedStyle(e).color]).filter(([text]) => text.trim())"
     message=p.locator('#message'); grow=p.locator('[aria-label="Allarga la conversazione"]'); editors=p.locator('.editors')
     for theme in ['light','dark']:
-        p.evaluate("(t) => localStorage.setItem('banco-theme', t)",theme); p.reload(); message.wait_for(); p.locator('.cm-content').first.wait_for(state='attached')
+        p.evaluate("(t) => localStorage.setItem('banco-theme', t)",theme); p.reload(); message.wait_for(); p.locator('.cm-content .cm-line span').first.wait_for(state='attached')  # The colours come after the text.
         kinds={colour for _,colour in p.evaluate(CODE)}; check(f'{theme}: the code has its colours', len(kinds)>=4, len(kinds)); check(f'{theme}: a word of the code is read', contrast('.cm-line:not(.cm-activeLine) span','color')>=4.5)
         p.locator('.tree [role=treeitem]',has_text='manage.py').first.click()
         for name,where in {'row of the tree':'.tree [aria-selected="true"]','tab':'.half.focused .file-tabs .on','window':'.stripe [aria-pressed="true"]'}.items():

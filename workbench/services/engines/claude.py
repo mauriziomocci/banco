@@ -96,15 +96,18 @@ def claude_cli() -> str:
     return str(bundled) if bundled.is_file() else "claude"
 
 
-def told_by_hook(output: str) -> list[str]:
-    """What a hook adds to the conversation, on one short line: its context, or its plain words."""
+def told_by_hook(output: object) -> list[str]:
+    """What a hook adds to the conversation, on one short line: its context, or its plain words.
+
+    A hook is a program of the user, and may answer anything.
+    """
     try:
         text = json.loads(output)["hookSpecificOutput"]["additionalContext"]
     except ValueError:
         text = output
     except (KeyError, TypeError):
         text = ""
-    line = " ".join(text.split())
+    line = " ".join(text.split()) if isinstance(text, str) else ""
     return [line if len(line) <= 200 else f"{line[:199]}…"] if line else []
 
 
@@ -320,7 +323,7 @@ class ClaudeEngine(Engine):
                 if call and message.status in TERMINAL_TASK_STATUSES:
                     await sink.agent_finished(call, FINAL_STATUS.get(message.status, "stopped"))
             case SystemMessage(subtype="hook_response", data={"hook_name": "SessionStart:startup"}):
-                self._hooks += told_by_hook(message.data["output"])
+                self._hooks += told_by_hook(message.data.get("output"))
             case SystemMessage(subtype="init"):
                 await sink.session(message.data["session_id"])
                 await self._say_hooks(sink)

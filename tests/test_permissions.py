@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from workbench.models import Approval
+from workbench.models import Approval, Task
 from workbench.services.engines.base import Decision
 from workbench.services.engines.openai import Toolbox
 from workbench.services.runtime import runtime
@@ -56,6 +56,7 @@ def test_the_same_thing_is_not_asked_twice(task, first, then) -> None:
         (("run_command", RUN), ("run_command", {"command": "make deploy-production"})),
         (("Write", FILE), ("Write", FILE | {"file_path": "/etc/hosts"})),
         (("WebFetch", {"url": "https://a.example"}), ("WebFetch", {"url": "https://b.example"})),
+        (("mcp__log__add", {"description": "A"}), ("mcp__log__add", {"description": "B"})),
     ],
 )
 def test_another_thing_is_asked(task, first, then) -> None:
@@ -66,10 +67,13 @@ def test_a_plain_yes_is_for_once(task) -> None:
     assert asked(TaskSink(task.pk, Answers(always=False)), ("Bash", RUN), ("Bash", RUN)) == 2
 
 
-def test_the_next_turn_asks_again(task) -> None:
-    for _turn in range(2):
-        asked(TaskSink(task.pk, Answers(always=True)), ("Bash", RUN))
-    assert Approval.objects.count() == 2
+def test_the_next_turn_asks_again(api, task, fake_claude) -> None:
+    for turn in range(1, 3):
+        manager.send(task, "run the command")
+        approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+        api.post(f"/api/approvals/{approval.pk}/", {"allow": True, "always": True}, format="json")
+        wait_for(lambda: Task.objects.get(pk=task.pk).status == "idle")
+        assert Approval.objects.count() == turn
 
 
 def test_the_other_models_ask_for_every_command(task) -> None:

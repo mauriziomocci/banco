@@ -163,6 +163,7 @@ WRITERS = {
     "write_file": "path",
     "edit_file": "path",
 }
+COMMANDS = {"Bash", "run_command"}
 
 
 def _what(tool: str, payload: dict[str, Any]) -> str:
@@ -173,7 +174,9 @@ def _what(tool: str, payload: dict[str, Any]) -> str:
     """
     if field := WRITERS.get(tool):
         return f"write {payload.get(field)}"
-    same = {key: value for key, value in payload.items() if key != "description"}
+    # Claude writes next to a command what it is for, each time in other words.
+    aside = {"description"} if tool in COMMANDS else set()
+    same = {key: value for key, value in payload.items() if key not in aside}
     return f"{tool} {json.dumps(same, sort_keys=True)}"
 
 

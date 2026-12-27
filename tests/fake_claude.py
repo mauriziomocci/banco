@@ -125,6 +125,11 @@ def turn(prompt):
         hook("SessionStart:startup", json.dumps(told))
         hook("SessionStart:startup", "")
         hook("SessionStart:startup", json.dumps({"systemMessage": "Only for the user"}))
+        # A hook may answer anything: what is not a text is not said, and the turn goes on.
+        for odd in (None, 7, {"a": "b"}):
+            told = {"hookSpecificOutput": {"additionalContext": odd}}
+            hook("SessionStart:startup", json.dumps(told))
+        hook("SessionStart:startup", None)
         hook("SessionStart:startup", "Plain <b>words</b>\n")
         hook("SessionStart:resume", "Again")
         hook("Stop", "The end")
