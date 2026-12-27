@@ -97,10 +97,32 @@ def sync(task: Task) -> None:
             setattr(task, field, value)
 
 
+def _git_folder(task: Task) -> Path:
+    return Path(task.worktree, core.git(task.worktree, "rev-parse", "--git-dir").strip())
+
+
 def operation(task: Task) -> str:
     """The merge, rebase, cherry-pick or revert left halfway, if any."""
-    folder = Path(task.worktree, core.git(task.worktree, "rev-parse", "--git-dir").strip())
+    folder = _git_folder(task)
     return next((name for file, name in OPERATIONS.items() if (folder / file).exists()), "")
+
+
+def prepared_message(task: Task) -> str:
+    """The message git has ready for the operation under way, without its notes."""
+    file = _git_folder(task) / "MERGE_MSG"
+    if not operation(task) or not file.is_file():
+        return ""
+    text = file.read_text(errors="replace")
+    return core.git(task.worktree, "stripspace", "--strip-comments", stdin=text).strip()
+
+
+def _propose_message(task: Task, before: str) -> None:
+    """Propose the message of git where there is none, and take it back once it is of no use."""
+    if task.commit_message not in ("", before):
+        return
+    if (message := prepared_message(task)) != task.commit_message:
+        task.commit_message = message
+        task.save(update_fields=["commit_message", "updated_at"])
 
 
 def conflicts(task: Task) -> list[str]:
@@ -320,6 +342,14 @@ def rollback(task: Task, path: str) -> None:
 
 
 def act(task: Task, action: str, data: dict[str, Any]) -> None:
+    before = prepared_message(task)
+    try:
+        _perform(task, action, data)
+    finally:
+        _propose_message(task, before)
+
+
+def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
     name = str(data.get("name", "")).strip()
     match action:
         case "switch":

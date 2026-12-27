@@ -420,3 +420,49 @@ def test_task_worktrees_keep_their_branch(api, task) -> None:
     body = {"action": "switch", "name": "main"}
     assert api.post(f"/api/tasks/{task.pk}/git/", body, format="json").status_code == 409
     assert api.get(f"/api/tasks/{task.pk}/log/").status_code == 200
+
+
+def diverge(repo) -> None:
+    """The same file changed on main and on other."""
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+
+
+@pytest.mark.parametrize("end", ["abort", "continue"])
+def test_a_stopped_merge_comes_with_the_message_of_git(repo, folder, call, end) -> None:
+    diverge(repo)
+    assert call("merge", name="other")["commit_message"] == "Merge branch 'other'"
+    (repo / "pytest.ini").write_text("both\n")
+    assert call(end)["commit_message"] == ""
+
+
+@pytest.mark.parametrize("end", ["abort", "continue"])
+def test_a_message_already_proposed_is_left_alone(repo, folder, call, end) -> None:
+    diverge(repo)
+    Task.objects.filter(pk=folder.pk).update(commit_message="feat: mine")
+    assert call("merge", name="other")["commit_message"] == "feat: mine"
+    (repo / "pytest.ini").write_text("both\n")
+    assert call(end)["commit_message"] == "feat: mine"
+
+
+def test_each_stop_of_a_rebase_brings_its_own_message(repo, folder, call) -> None:
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "other\n", "test: first\n\nWhy it changes.")
+    add(repo, "pytest.ini", "again\n", "test: second")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("switch", name="other")
+    assert call("rebase", name="main")["commit_message"] == "test: first\n\nWhy it changes."
+    (repo / "pytest.ini").write_text("both\n")
+    assert call("continue")["commit_message"] == "test: second"
+    (repo / "pytest.ini").write_text("all\n")
+    assert call("continue")["commit_message"] == ""
+
+
+def test_a_message_left_by_the_terminal_is_not_proposed(repo, folder, call) -> None:
+    """``cherry-pick -n`` leaves its message behind, with nothing under way."""
+    diverge(repo)
+    run(repo, "git", "cherry-pick", "-n", "-Xtheirs", "other")
+    assert call("fetch")["commit_message"] == ""

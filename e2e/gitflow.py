@@ -32,6 +32,7 @@ with sync_playwright() as pw:
         for theme in ('light','dark'):
             for width,height in ((1440,900),(375,800)): p.set_viewport_size({'width':width,'height':height}); p.emulate_media(color_scheme=theme); p.evaluate("(t) => document.documentElement.dataset.theme = t",theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'gitflow-merge-{width}-{theme}.png')
         p.set_viewport_size({'width':1440,'height':900}); p.locator('.branches .name',has_text='feature/pagamenti').first.dblclick(); expect(p.locator('.unfinished')).to_contain_text('services.py'); expect(p.locator('.cm-content')).to_contain_text('<<<<<<<'); shot('conflict')
+        p.keyboard.press('ControlOrMeta+k'); expect(p.locator('#commit')).to_have_value("Merge branch 'feature/pagamenti'"); p.screenshot(path=OUT/'gitflow-message.png'); p.keyboard.press('ControlOrMeta+1')
         p.click('.unfinished >> text=Continua'); expect(p.locator('.notice.bad').first).to_contain_text('conflitti da risolvere')
         p.locator('.cm-content').click(); p.keyboard.press('ControlOrMeta+a'); p.keyboard.insert_text(base.replace('return len(ticket.validations)','return len(list(ticket.validations)) or 1')); p.wait_for_timeout(1800)
         expect(p.locator('.unfinished')).to_contain_text('Tutto risolto.'); assert not p.locator('.unfinished .link').count() and not p.locator('.unfinished >> text=Chiedi all\'agente').count()
