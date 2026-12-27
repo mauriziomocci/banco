@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from django.contrib.auth import get_user_model
 
 from tests.conftest import run
 from workbench.models import Project, Task, WorkItem
@@ -205,6 +206,86 @@ def test_a_text_corrected_after_the_copy_left_is_looked_at_again(project, root, 
     file.write_text(file.read_text().replace(KEY, "Add the Refund model"))
     WorkItem.objects.filter(pk=item.pk).update(key="Add the Refund model")
     assert seen(project) == {"A": "review"}
+
+
+NEW = "Add the Refund model"
+
+
+def correct(root: str | Path, project: Project, state: str = "todo") -> WorkItem:
+    """The user corrects the text of an item in this copy, and its card follows."""
+    file = Path(root, EPIC, "tasks.md")
+    file.write_text(file.read_text().replace(KEY, NEW))
+    return project.work_items.create(epic=EPIC, key=NEW, state=state)
+
+
+def test_an_old_text_ticked_in_a_copy_is_to_be_reviewed(project, root, make_task) -> None:
+    """That copy was equal to the folder: nobody saw that it kept the text of before."""
+    a = make_task(title="A")
+    correct(root, project)
+    tick(a.worktree, 2)
+    assert seen(project) == {"folder": "todo", "A": "backlog"}
+    tick(a.worktree, 1)
+    assert seen(project) == {"folder": "todo", "A": "review"}
+    save(a.worktree)
+    assert seen(project)["A"] == "review"
+    assert seen(project, "T002")["A"] == "done"  # Its text is the same everywhere.
+
+
+def test_an_old_text_ticked_in_the_folder_is_to_be_reviewed(project, root, make_task) -> None:
+    a = make_task(title="A")
+    correct(a.worktree, project)
+    tick(root, 1)
+    save(root)
+    assert seen(project)["folder"] == "review"
+
+
+def test_an_old_text_that_was_done_before_the_copies_left_stays_done(
+    project, root, make_task
+) -> None:
+    tick(root, 1)
+    save(root)
+    a = make_task(title="A")
+    correct(root, project)
+    tick(a.worktree, 2)
+    assert seen(project)["A"] == "done"
+
+
+def test_a_text_removed_in_a_copy_that_has_no_card_for_it_is_as_any_other(
+    project, root, make_task
+) -> None:
+    a = make_task(title="A")
+    project.work_items.create(epic=EPIC, key="Gone everywhere", state="todo")
+    file = root / EPIC / "tasks.md"
+    file.write_text(file.read_text().replace(KEY, NEW))
+    tick(a.worktree, 1)
+    assert seen(project)["A"] == "done"
+
+
+def test_a_copy_that_cannot_be_read_does_not_close_the_board(project, root, make_task) -> None:
+    a, b = make_task(title="A"), make_task(title="B")
+    correct(root, project)
+    tick(a.worktree, 1)
+    Path(b.worktree, EPIC, "tasks.md").write_text("x" * 2_000_000)
+    epics = board.overview(project)[1]
+    [found] = [epic for epic in epics if epic["task"] == a.pk]
+    assert found["groups"][0]["items"][0]["state"] == "review"
+
+
+def test_an_old_text_is_closed_once_it_is_on_the_board(api, project, root, make_task) -> None:
+    a = make_task(title="A")
+    correct(root, project)
+    for number in (1, 2, 3):
+        tick(a.worktree, number)
+
+    def epic() -> dict:
+        return next(it for it in board.overview(project)[1] if it["task"] == a.pk)
+
+    assert epic()["state"] is None  # Not done: one of its items is to be reviewed.
+    line = epic()["groups"][0]["items"][0]
+    board.bring(project, get_user_model().objects.get(), EPIC, [KEY], a)
+    assert seen(project)["A"] == "review"
+    board.write(a, EPIC, backlog.Change("tick", line["line"], line["raw"], state="done"))
+    assert seen(project)["A"] == "done"
 
 
 def test_a_copy_whose_folder_is_gone_says_nothing_to_the_others(project, root, make_task) -> None:

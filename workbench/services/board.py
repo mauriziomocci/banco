@@ -139,16 +139,40 @@ def placed(
     """
     items = backlog.flat(groups)
     times = Counter(item.text for item in items)
+    old = _corrected_elsewhere(epic, items, cards, tips)
     for item in items:
         card = cards.get(item.text)
         if card is None:
-            yield Placed(item, None, column(item, None), [])
+            decided = WorkItem.State.TODO if item.text in old else None
+            yield Placed(item, None, column(item, decided), [])
             continue
         held = bool(epic.task and epic.task.doing_id == card.pk)
         decided = card.state if counts(card, card.task, epic, tips) else WorkItem.State.TODO
         where = column(item, decided, held=held, twice=times[item.text] > 1)
         proofs = [it for it in card.evidence.all() if counts(card, it.task, epic, tips)]
         yield Placed(item, card, where, proofs)
+
+
+def _corrected_elsewhere(
+    epic: Epic, items: list[Item], cards: dict[str, WorkItem], tips: dict[Path, str]
+) -> set[str]:
+    """The done items whose card has followed a new text, written in another copy.
+
+    Here they have no card any more, and would be closed without anybody looking.
+    """
+    root, texts = epic.root.resolve(), {item.text for item in items}
+    alone = {item.text for item in items if item.done} - cards.keys()
+    moved = cards.keys() - texts
+    found: set[str] = set()
+    for other, tip in tips.items() if alone and moved else ():
+        try:
+            there = {it.text for it in backlog.flat(backlog.content(Epic(epic.path, other, None)))}
+        except WorkbenchError:
+            continue  # The row of that copy says what is wrong with its file.
+        if moved & there:
+            pair = sorted((tips.get(root, ""), tip))
+            found |= alone - there - backlog.done_when_parted(str(root), epic.path, *pair)
+    return found
 
 
 # --- the cards on those lines ----------------------------------------------------------------
@@ -415,7 +439,7 @@ def _epic(epic: Epic, cards: dict[str, WorkItem], tips: dict[Path, str]) -> dict
 def _state(lines: list[dict[str, Any]]) -> str | None:
     """The column of the epic as one card, or None once the board shows its items instead."""
     state = WorkItem.State
-    if any(line["card"] and line["state"] != state.DONE for line in lines):
+    if any(line["state"] not in (state.BACKLOG, state.DONE) for line in lines):
         return None
     if not any(line["done"] for line in lines):
         return state.BACKLOG
