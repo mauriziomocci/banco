@@ -747,6 +747,7 @@ const it = {
   "The agent is waiting for you": "L'agente aspetta te",
   "The agent is working": "L'agente è al lavoro",
   "The agent reads the code and prepares the plan. If it has doubts, it asks you in the Agent window.": "L'agente legge il codice e prepara il piano. Se ha dubbi te li chiede nella finestra Agente.",
+  "The agent waits for your answer.": "L'agente aspetta la tua risposta.",
   "The agent writes: “{0}”": "L'agente scrive: «{0}»",
   "The branch goes back to how it was before. What you corrected so far stays in the local history of each file.": "Il branch torna com'era prima. Quello che hai corretto finora resta nella storia locale di ogni file.",
   "The changes are not saved yet. They are rolled back automatically in 5 minutes.": "Le modifiche non sono ancora salvate. Tra 5 minuti si annullano da sole.",

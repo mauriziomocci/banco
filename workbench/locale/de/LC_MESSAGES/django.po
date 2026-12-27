@@ -100,6 +100,10 @@ msgstr "Banco konnte seine Kopie des Gedächtnisses dieser Unterhaltung nicht sp
 msgid "Banco was closed while the agent worked."
 msgstr "Banco wurde geschlossen, während der Agent arbeitete."
 
+#: workbench/services/engines/claude.py
+msgid "Before your message, your Claude Code settings (hooks) told the model:"
+msgstr "Vor deiner Nachricht haben deine Einstellungen von Claude Code (die Hooks) dem Modell gesagt:"
+
 #: workbench/services/history.py
 msgid "Before: {label}"
 msgstr "Vor: {label}"

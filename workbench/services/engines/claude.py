@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import contextlib
+import json
 import re
 import time
 from collections import deque
@@ -95,6 +96,18 @@ def claude_cli() -> str:
     return str(bundled) if bundled.is_file() else "claude"
 
 
+def told_by_hook(output: str) -> list[str]:
+    """What a hook adds to the conversation, on one short line: its context, or its plain words."""
+    try:
+        text = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    except ValueError:
+        text = output
+    except (KeyError, TypeError):
+        text = ""
+    line = " ".join(text.split())
+    return [line if len(line) <= 200 else f"{line[:199]}…"] if line else []
+
+
 # The CLI takes a second to start, and its list changes with its release or with the account.
 MODELS_LAST = 600
 MODELS_WAIT = 20
@@ -178,6 +191,7 @@ class ClaudeEngine(Engine):
         self._client: ClaudeSDKClient | None = None
         self._answered = False
         self._names: dict[str, str] = {}
+        self._hooks: list[str] = []
         self._calls: dict[str, str] = {}
 
     async def run(self, job: Job, sink: Sink) -> str:
@@ -305,13 +319,23 @@ class ClaudeEngine(Engine):
                 call = self._calls.get(message.task_id)
                 if call and message.status in TERMINAL_TASK_STATUSES:
                     await sink.agent_finished(call, FINAL_STATUS.get(message.status, "stopped"))
+            case SystemMessage(subtype="hook_response", data={"hook_name": "SessionStart:startup"}):
+                self._hooks += told_by_hook(message.data["output"])
             case SystemMessage(subtype="init"):
                 await sink.session(message.data["session_id"])
+                await self._say_hooks(sink)
             case SystemMessage(subtype="compact_boundary") if not message.data.get(
                 "parent_tool_use_id"
             ):
                 await sink.compacted()
         return ""
+
+    async def _say_hooks(self, sink: Sink) -> None:
+        """The model may answer them before the user: they must be seen."""
+        if self._hooks:
+            title = _("Before your message, your Claude Code settings (hooks) told the model:")
+            await sink.say("\n\n".join([title, *(f"> {text}" for text in self._hooks)]), "Banco")
+            self._hooks.clear()
 
     async def _assistant(self, message: AssistantMessage, job: Job, sink: Sink) -> str:
         parent = message.parent_tool_use_id or ""

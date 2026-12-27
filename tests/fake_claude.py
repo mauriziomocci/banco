@@ -103,6 +103,10 @@ def system(subtype, **fields):
     emit(type="system", subtype=subtype, **fields)
 
 
+def hook(name, output):
+    system("hook_response", hook_name=name, hook_event=name.split(":")[0], output=output)
+
+
 def session_file():
     folder = re.sub("[^a-zA-Z0-9]", "-", os.getcwd())
     return Path(os.environ["CLAUDE_CONFIG_DIR"], "projects", folder, f"{SESSION}.jsonl")
@@ -116,6 +120,14 @@ def turn(prompt):
     session_file().parent.mkdir(parents=True, exist_ok=True)
     with session_file().open("a") as handle:
         handle.write(json.dumps({"type": "user", "content": prompt}) + "\n")
+    if "own hooks" in prompt:
+        told = {"hookSpecificOutput": {"additionalContext": "Say  first\nwhat broke. " + "x" * 400}}
+        hook("SessionStart:startup", json.dumps(told))
+        hook("SessionStart:startup", "")
+        hook("SessionStart:startup", json.dumps({"systemMessage": "Only for the user"}))
+        hook("SessionStart:startup", "Plain <b>words</b>\n")
+        hook("SessionStart:resume", "Again")
+        hook("Stop", "The end")
     system("init", cwd=os.getcwd(), tools=[], model="fake", agents=[], claude_code_version="9.9.9")
     # A handoff in front repeats the old requests: only the new one counts.
     asked = prompt.rsplit("The user now writes:\n\n", 1)[-1]

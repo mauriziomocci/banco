@@ -748,6 +748,7 @@ const de: Record<Phrase, string> = {
   "The agent is waiting for you": "Der Agent wartet auf dich",
   "The agent is working": "Der Agent arbeitet",
   "The agent reads the code and prepares the plan. If it has doubts, it asks you in the Agent window.": "Der Agent liest den Code und erstellt den Plan. Bei Zweifeln fragt er dich im Fenster Agent.",
+  "The agent waits for your answer.": "Der Agent wartet auf deine Antwort.",
   "The agent writes: “{0}”": "Der Agent schreibt: „{0}“",
   "The branch goes back to how it was before. What you corrected so far stays in the local history of each file.": "Der Branch wird auf den vorherigen Stand zurückgesetzt. Was du bisher korrigiert hast, bleibt im lokalen Verlauf jeder Datei.",
   "The changes are not saved yet. They are rolled back automatically in 5 minutes.": "Die Änderungen sind noch nicht gespeichert. In 5 Minuten werden sie automatisch verworfen.",

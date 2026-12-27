@@ -146,6 +146,18 @@ def test_an_answer_stays_written(api, task, fake_claude) -> None:
     assert list(replies)[:2] == ["system", "assistant"]
 
 
+def test_what_the_hooks_of_the_user_told_the_model_is_said(task, fake_claude) -> None:
+    """Otherwise a "hello" gets a command for an answer, and nobody knows why."""
+    manager.send(task, "own hooks")
+    settled(task)
+    [note] = task.messages.filter(role="system")
+    title, *told = note.text.split("\n\n")
+    assert title == "Before your message, your Claude Code settings (hooks) told the model:"
+    assert told == ["> Say first what broke. " + "x" * 177 + "…", "> Plain <b>words</b>"]
+    assert note.author == "Banco"
+    assert list(task.messages.values_list("role", flat=True))[:2] == ["user", "system"]
+
+
 def test_a_message_dropped_by_the_stop_is_not_left_as_if_it_was_read(task, fake_claude) -> None:
     manager.send(task, "slow job")
     wait_for(lambda: task.messages.filter(text="Working").exists())
