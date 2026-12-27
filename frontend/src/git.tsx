@@ -58,21 +58,25 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
   const [problem, setProblem] = useState("");
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [more, setMore] = useState(false);
+  // How many pages were asked, and of which history: another one starts from its first.
+  const about = JSON.stringify([query, ref, path]), [asked, setAsked] = useState({ about, pages: 1 });
+  if (asked.about !== about) setAsked({ about, pages: 1 });
+  const { pages } = asked;
   // The last question wins: whoever clicks two branches in a row reads the second one.
   const question = useRef(0), turn = useTurn();
-  const load = async (skip = 0) => {
+  const load = async () => {
     const mine = ++question.current;
     setBusy(true); setProblem("");
     try {
-      const found = await api<LogRow[]>(`tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String(skip) })}`);
+      const found = await Promise.all(Array.from({ length: pages }, (_, page) => api<LogRow[]>(`tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String(page * 100) })}`)));
       if (mine !== question.current) return;
-      setMore(found.length === 100);
-      setRows((old) => skip ? [...(old ?? []), ...found] : found);
+      setMore(found[pages - 1].length === 100);
+      setRows(found.flat());
     } catch (reason) { if (mine === question.current) setProblem((reason as Error).message); }
     if (mine === question.current) setBusy(false);
   };
-  useEffect(() => { void load(); }, [query, ref, path, task.base_commit, task.commit_sha, task.pushed_sha, task.branch, turn]);
-  return { rows, more, busy, problem, load };
+  useEffect(() => { void load(); }, [about, pages, task.base_commit, task.commit_sha, task.pushed_sha, task.branch, turn]);
+  return { rows, more, busy, problem, load, older: () => setAsked({ about, pages: pages + 1 }) };
 }
 
 /** What can be done with a commit: the same in the menu of its row and in its detail. */
@@ -96,7 +100,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
   const [ref, setRef] = useState(task.in_place ? "*" : "");
-  const { rows, more, busy, problem, load } = useLog(task, { query, ref, path });
+  const { rows, more, busy, problem, load, older } = useLog(task, { query, ref, path });
   // It may be older than the rows read so far, when it comes from a line of code or the history was read again.
   const [row, setRow] = useState<LogRow | null>(null);
   useEffect(() => { if (chosen) { setRow(chosen); onTaken(); } }, [chosen]);
@@ -122,7 +126,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
         <ul className="log-rows" aria-label={t("Commits")} onKeyDown={arrows}>{rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref) && <li className="mine"><button onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
           {rows?.map((item, index) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); setRow(item); if (!branches.busy) setMenu({ x: event.clientX, y: event.clientY, items: actionsOf(item) }); }}><button data-row tabIndex={(shown ? item.sha === row!.sha : !index) ? 0 : -1} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
-          {rows && !rows.length && <li className="empty">{query ? t("No commits with “{0}”", query) : t("No commits")}</li>}{more && <li><button onClick={() => void load(rows!.length)}>{t("More commits")}</button></li>}</ul>
+          {rows && !rows.length && <li className="empty">{query ? t("No commits with “{0}”", query) : t("No commits")}</li>}{more && <li><button onClick={older}>{t("More commits")}</button></li>}</ul>
         {row ? <Commit key={row.sha} task={task} row={row} path={path} actions={actionsOf(row)} onBack={() => setRow(null)} onOpen={onOpen} /> : <div className="log-detail"><p className="empty">{t("Select a commit to see what changes")}</p></div>}
       </div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}{question}{branches.asks}
