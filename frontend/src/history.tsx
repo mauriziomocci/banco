@@ -2,7 +2,7 @@ import { language, t } from "./i18n";
 import { useEffect, useState } from "react";
 import { type DiffFile, api, useResource } from "./api";
 import { FileIcon } from "./icons";
-import { DiffText } from "./git";
+import { DiffText } from "./changes";
 import { Dialog, useAction } from "./ui";
 
 export type Version = { id: string; date: string; label: string };

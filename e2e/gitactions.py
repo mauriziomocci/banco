@@ -59,7 +59,9 @@ with sync_playwright() as pw:
     # A commit is found by its hash too, on whatever branch it is.
     column.locator('.name',has_text='main').first.click(); p.fill('#log-text',clash[:8]); p.keyboard.press('Enter'); check('a commit is found by its hash', within(lambda: [x.split('\n')[-1] for x in titles()]==['feat: coupons on the total']), titles()); p.fill('#log-text','round'); p.keyboard.press('Enter'); check('and by its message', within(lambda: titles()==['fix: round the total']), titles()); p.fill('#log-text',''); p.keyboard.press('Enter'); column.locator('.name',has_text='Tutti i branch').click(); within(lambda: has('from Ada'))
     # Many branches: a filter, that few do not need.
-    check('few branches, no filter', column.locator('input').count()==0); many=[f'team/part-{n}' for n in range(14)]
+    few=[f'few-{n}' for n in range(12-column.locator('li [data-row]').count()+1)]
+    for name in few: g('branch',name)
+    reopen(); check('twelve branches, no filter', within(lambda: column.locator('li [data-row]').count()==13) and column.locator('input').count()==0, column.locator('li [data-row]').count()); g('branch','one-more'); reopen(); check('one more, and there is', within(lambda: column.locator('input').count()==1)); g('branch','-D','one-more',*few); many=[f'team/part-{n}' for n in range(14)]
     for name in many: g('branch',name)
     reopen(); check('many branches have a filter', within(lambda: column.locator('input').count()==1))
     if column.locator('input').count():
@@ -93,6 +95,12 @@ with sync_playwright() as pw:
         p.keyboard.press('Enter'); check('Enter opens it', within(lambda: detail.locator('h3').is_visible() and detail.locator('h3').inner_text()==order[3])); detail.locator('.back-to').focus(); p.keyboard.press('Enter'); check('going back finds the row that was read', within(lambda: focused()==order[3]), focused())
         p.keyboard.press('ArrowDown'); check('and goes on from there', focused()==order[4], focused()); p.keyboard.press('Shift+Tab'); p.keyboard.press('Tab'); check('Tab comes back to it', focused()==order[4], focused())
     p.set_viewport_size({'width':1440,'height':900})
+    # What waits for git waits everywhere, and a count is an arrow only where there is a remote to send to.
+    rows.first.click(); detail.locator('.about > .row button').first.wait_for(); held=[]; p.route('**/git/',lambda r: held.append(r) if r.request.method=='POST' else r.continue_()); under.get_by_role('button',name='Fetch').click(); within(lambda: held)
+    check('the commands of a commit wait for the one under way', within(lambda: detail.locator('.about > .row button:enabled').count()==0), detail.locator('.about > .row button:enabled').all_inner_texts())
+    for route in held: route.continue_()
+    p.unroute_all(); check('and come back', within(lambda: detail.locator('.about > .row button:disabled').count()==0))
+    g('switch','-q','--detach'); g('commit','-q','--allow-empty','-m','chore: on no branch'); reopen(); state=p.locator('.status .branch'); check('on no branch there is nothing to send', within(lambda: 'HEAD' in state.inner_text()) and '↑' not in state.inner_text(), state.inner_text()); g('switch','-q','main'); reopen()
     # --- next
     b.close()
 check('no error in the page', not broken, broken)

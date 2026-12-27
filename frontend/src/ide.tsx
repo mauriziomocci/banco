@@ -573,7 +573,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         </div>
       </div>
       <footer className="status">
-        <button className="branch" title={task.in_place ? t("Folder branch") : t("Task branch")} onClick={() => task.in_place ? setDialog("branches") : openBottom("git")}><Icon name="branch" /><span>{task.branch}</span>{task.repository && task.repository.behind > 0 && <small>↓{task.repository.behind}</small>}{task.repository && task.repository.ahead > 0 && <small>↑{task.repository.ahead}</small>}</button>
+        <button className="branch" title={task.in_place ? t("Folder branch") : t("Task branch")} onClick={() => task.in_place ? setDialog("branches") : openBottom("git")}><Icon name="branch" /><span>{task.branch}</span>{task.repository && task.repository.behind > 0 && <small>↓{task.repository.behind}</small>}{task.repository && task.repository.upstream && task.repository.ahead > 0 && <small>↑{task.repository.ahead}</small>}</button>
         <button className={["passed", "none"].includes(task.gate.checks.state) ? "" : "warn"} onClick={() => setBottom("checks")}>{checkText(task.gate.checks)}</button><span className="grow" />
         {open.unsaved && <span>{t("Saving…")}</span>}<button className="wide" title={t("Project interpreter")} onClick={onProject}>{project.interpreter === LOCAL ? t("Local Python") : project.interpreter.replace(/^compose:/, t("Compose: ")).replace(/^image:/, t("Docker: "))}</button>{buffer && <span>{cursor.line}:{cursor.column}</span>}{!online ? <span>{t("Connection lost. Retrying…")}</span> : !HERE && <span>{t("Sessions on {0}", system?.host ?? "…")}</span>}
       </footer>

@@ -699,19 +699,22 @@ def test_a_new_branch_keeps_the_commits_made_on_none(repo, folder, call, detail)
     assert detail()["repository"]["ahead"] == 0
 
 
+@pytest.mark.parametrize("changed", ["mine.txt", "pytest.ini"])
 @pytest.mark.parametrize("action", ["cherry-pick", "revert"])
 def test_a_commit_that_brings_nothing_leaves_nothing_halfway(
-    repo, folder, call, detail, action
+    repo, folder, call, detail, action, changed
 ) -> None:
+    """Git has other words when a file it knows is changed too."""
+    add(repo, "pytest.ini", "[pytest]\n", "test: ini")
     add(repo, "a.txt", "one", "feat: one")
     made = sh(repo, "rev-parse", "HEAD")
     if action == "revert":
         run(repo, "git", "revert", "--no-edit", made)
     before = sh(repo, "rev-parse", "HEAD")
-    (repo / "mine.txt").write_text("mine")
+    (repo / changed).write_text("mine")
     assert "nothing to bring" in str(call(action, 409, name=made))
     assert detail()["repository"]["operation"] == ""
-    assert (sh(repo, "rev-parse", "HEAD"), (repo / "mine.txt").read_text()) == (before, "mine")
+    assert (sh(repo, "rev-parse", "HEAD"), (repo / changed).read_text()) == (before, "mine")
 
 
 def test_a_commit_is_found_by_its_hash(api, repo, folder) -> None:

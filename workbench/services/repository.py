@@ -52,6 +52,7 @@ HINTS = (
     ("cherry-pick is now empty", NOTHING),
     ("nothing to commit", NOTHING),
     ("nothing added to commit", NOTHING),
+    ("no changes added to commit", NOTHING),
     ("not fully merged", lazy("The branch has commits that are not in the current one")),
     ("Could not read from remote", lazy("The remote is not responding or rejects the credentials")),
     (

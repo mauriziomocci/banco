@@ -9,7 +9,6 @@ import { type Action, BranchColumn, BranchPick, type Found, type Menu, Refusal, 
 import { ContextMenu } from "./menubar";
 import { Confirm, Letter, moment, useNarrow, useStored } from "./ui";
 
-export { DiffText };
 export type GitAction = (action: string, values?: object, done?: string) => Promise<boolean>;
 const OPERATIONS: Record<string, string> = { merge: t("Merge"), rebase: t("Rebase"), "cherry-pick": t("Cherry-pick"), revert: t("Revert") };
 
@@ -62,18 +61,21 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
   const { pages } = asked;
   // The last question wins: whoever clicks two branches in a row reads the second one.
   const question = useRef(0), turn = useTurn();
-  const load = async () => {
+  // What was read, and when: a page more is read alone, a repository that moved is read again whole.
+  const when = [about, task.base_commit, task.commit_sha, task.pushed_sha, task.branch, turn].join(), done = useRef({ when: "", pages: 0 });
+  const load = async (from = 0) => {
     const mine = ++question.current;
     setBusy(true); setProblem("");
     try {
-      const found = await Promise.all(Array.from({ length: pages }, (_, page) => api<LogRow[]>(`tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String(page * 100) })}`)));
+      const found = await Promise.all(Array.from({ length: pages - from }, (_, page) => api<LogRow[]>(`tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String((from + page) * 100) })}`)));
       if (mine !== question.current) return;
-      setMore(found[pages - 1].length === 100);
-      setRows(found.flat());
+      done.current = { when, pages };
+      setMore(found.at(-1)!.length === 100);
+      setRows((old) => [...(old ?? []).slice(0, from * 100), ...found.flat()]);
     } catch (reason) { if (mine === question.current) setProblem((reason as Error).message); }
     if (mine === question.current) setBusy(false);
   };
-  useEffect(() => { void load(); }, [about, pages, task.base_commit, task.commit_sha, task.pushed_sha, task.branch, turn]);
+  useEffect(() => { void load(done.current.when === when ? done.current.pages : 0); }, [when, pages]);
   return { rows, more, busy, problem, load, older: () => setAsked({ about, pages: pages + 1 }) };
 }
 
@@ -136,7 +138,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
           {rows?.map((item) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) setMenu({ x: event.clientX, y: event.clientY, items: actionsOf(item) }); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {rows && !rows.length && <li className="empty">{query ? t("No commits with “{0}”", query) : t("No commits")}</li>}{more && <li><button onClick={older}>{t("More commits")}</button></li>}</ul>
-        {row ? <Commit key={row.sha} task={task} row={row} path={path} actions={actionsOf(row)} onBack={back} onOpen={onOpen} /> : <div className="log-detail"><p className="empty">{t("Select a commit to see what changes")}</p></div>}
+        {row ? <Commit key={row.sha} task={task} row={row} path={path} actions={actionsOf(row)} busy={!!branches.busy} onBack={back} onOpen={onOpen} /> : <div className="log-detail"><p className="empty">{t("Select a commit to see what changes")}</p></div>}
       </div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}{question}{branches.asks}
     </div>
@@ -152,7 +154,7 @@ const Failure = ({ text, onRetry }: { text: string; onRetry: () => void }) =>
   <div className="notice bad" role="alert"><span className="grow">{text}</span><button onClick={onRetry}>{t("Try again")}</button></div>;
 
 /** One commit: what it says, its files, and the changes of one file at a time. */
-function Commit({ task, row, path, actions, onBack, onOpen }: { task: Task; row: LogRow; path: string; actions: Action[]; onBack: () => void; onOpen: (path: string) => void }) {
+function Commit({ task, row, path, actions, busy, onBack, onOpen }: { task: Task; row: LogRow; path: string; actions: Action[]; busy: boolean; onBack: () => void; onOpen: (path: string) => void }) {
   const [detail, setDetail] = useState<{ message: string; files: DiffFile[] } | null>(null);
   const [problem, setProblem] = useState("");
   const [picked, setPicked] = useState(path);
@@ -167,7 +169,7 @@ function Commit({ task, row, path, actions, onBack, onOpen }: { task: Task; row:
     <div className="log-detail"><div className="about">
       <button className="text back-to" onClick={onBack}>{t("Back to the history")}</button>
       <h3>{subject}</h3>{body.length > 0 && <p className="plain">{body.join("\n").trim()}</p>}<p className="muted"><code>{row.sha.slice(0, 10)}</code> {row.author}, {moment(row.date)}</p>
-      <div className="row">{actions.map((action) => <button key={action.label} onClick={action.run}>{action.label}</button>)}</div>
+      <div className="row">{actions.map((action) => <button key={action.label} disabled={busy} onClick={action.run}>{action.label}</button>)}</div>
       {problem && <Failure text={problem} onRetry={() => void load()} />}
       <ul className="folders" aria-label={t("Files")}>{detail?.files.map((item) => <li key={item.path}><button className="name" title={item.path} aria-current={item === file || undefined} onClick={() => setPicked(item.path)} onDoubleClick={() => onOpen(item.path)}><FileIcon path={item.path} /><span className={item.status}>{item.path}</span><Letter status={item.status} /><small className="count">+{item.added} −{item.removed}</small></button></li>)}</ul></div>
       {file && <div className="one-file"><p><b>{file.path}</b><button className="text" onClick={() => onOpen(file.path)}>{t("Open the file as it is now")}</button></p><DiffText file={file} /></div>}
