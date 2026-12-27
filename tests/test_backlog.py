@@ -2,6 +2,7 @@
 
 import difflib
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -272,6 +273,21 @@ def test_a_copy_without_a_common_history_is_shown_beside_the_folder(project, spe
 def test_a_copy_whose_folder_is_gone_is_left_out(project, specs, make_task) -> None:
     copy = make_task(title="Gone")
     Task.objects.filter(pk=copy.pk).update(worktree=f"{copy.worktree}-gone")
+    assert shown(project) == FOLDER
+
+
+def test_a_project_whose_folder_is_gone_is_not_an_empty_list(project, specs) -> None:
+    shutil.rmtree(specs)
+    with pytest.raises(WorkbenchError, match="folder does not exist"):
+        backlog.epics(project)
+
+
+def test_a_document_that_links_out_of_the_project_is_not_read(project, specs, tmp_path) -> None:
+    outside = tmp_path / "outside.md"
+    outside.write_text("- [ ] T001 secret\n")
+    folder = specs / "specs/003-link"
+    folder.mkdir()
+    (folder / "tasks.md").symlink_to(outside)
     assert shown(project) == FOLDER
 
 

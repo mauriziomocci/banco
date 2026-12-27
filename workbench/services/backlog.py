@@ -124,6 +124,8 @@ def epics(project: Project) -> list[Epic]:
     An epic changed in two places has two rows: choosing one would hide the work of the other.
     """
     root = Path(project.path)
+    if not root.is_dir():
+        raise WorkbenchError(_("The folder does not exist on the machine where Banco runs."))
     own = project.tasks.filter(in_place=True).select_related("lead").first()
     here = _texts(root)
     copies = list(project.tasks.filter(in_place=False, archived=False).select_related("lead"))
@@ -139,13 +141,20 @@ def epics(project: Project) -> list[Epic]:
 
 def _texts(root: Path) -> Texts:
     """What the documents of each epic say. The other files of its folder are not in the list."""
-    names = {file.parent.name for name in DOCUMENTS for file in root.glob(f"specs/*/{name}")}
+    base = root.resolve()
+    files = {
+        file.relative_to(root)
+        for name in DOCUMENTS
+        for file in root.glob(f"specs/*/{name}")
+        # A link may lead out of the project: that file is not ours to show.
+        if file.is_file() and file.resolve().is_relative_to(base)
+    }
     return {
         name: tuple(
-            file.read_bytes() if file.is_file() else b""
-            for file in (root / "specs" / name / document for document in DOCUMENTS)
+            (root / file).read_bytes() if file in files else b""
+            for file in (Path("specs", name, document) for document in DOCUMENTS)
         )
-        for name in names
+        for name in {file.parent.name for file in files}
     }
 
 
