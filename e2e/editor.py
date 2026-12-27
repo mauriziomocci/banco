@@ -23,7 +23,7 @@ with sync_playwright() as pw:
         if not tab.count(): row.dblclick()
         expect(page).to_have_text(text)
     close=lambda: tab.locator('.icon').first.click()
-    reading=re.compile(r'/file/\?path=prices\.txt'); held=[]; slow=[False]; p.route(reading, lambda route: route.abort() if slow[0]=='down' else hold(route) if slow[0] else route.continue_())
+    reading=re.compile(r'/file/\?path=prices\.txt'); held=[]; down=[]; slow=[False]; p.route(reading, lambda route: (down.append(1), route.abort()) if slow[0]=='down' else hold(route) if slow[0] else route.continue_())
     def hold(route): held.append((route,route.fetch()))  # the server has read the file, and its answer is still on its way
     def late(pause=1500): p.wait_for_timeout(pause); [route.fulfill(response=answer) for route,answer in held]; held.clear(); p.wait_for_timeout(500)
     # An answer that arrives after a newer one is old news.
@@ -33,7 +33,7 @@ with sync_playwright() as pw:
     # A tab does not close over what could not be saved.
     begin('eight'); detail=re.compile(r'/api/tasks/\d+/$')
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)
-    p.route(detail,checking); look(); p.wait_for_timeout(1500); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('during the checks'); slow[0]='down'; (R/'more.txt').write_text('x\n'); look(); p.wait_for_timeout(1500); slow[0]=False; check('a reading that fails leaves what was written', 'during the checks' in page.inner_text() if page.count() else False); close(); p.wait_for_timeout(700)
+    p.route(detail,checking); look(); p.wait_for_timeout(1500); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('during the checks'); slow[0]='down'; (R/'more.txt').write_text('x\n'); look(); check('a reading fails', comes(lambda: down)); p.wait_for_timeout(300); slow[0]=False; check('a reading that fails leaves what was written', 'during the checks' in page.inner_text() if page.count() else False); close(); p.wait_for_timeout(700)
     check('a tab that cannot be saved stays open', tab.count()==1 and 'during the checks' in page.inner_text(), tab.count()); check('and Banco says why', p.locator('.notice',has_text='prices.txt non è ancora salvato').count()==1); p.screenshot(path=OUT/'editor-unsaved.png')
     p.unroute(detail,checking); look(); check('it is saved when the checks end', comes(lambda: 'during the checks' in F.read_text()), F.read_text())
     if not tab.count(): row.dblclick()
@@ -41,13 +41,17 @@ with sync_playwright() as pw:
     check('a tab with two versions waits for a choice', tab.count()==1 and band.count()==1 and 'my line' in page.inner_text(), tab.count())
     if band.count(): p.get_by_role('button',name='Tieni la mia versione').click(); check('the version kept is on the disk', comes(lambda: 'my line' in F.read_text()), F.read_text()); expect(band).to_have_count(0)
     # A file that is gone is a conflict like the others: what was written waits for a choice.
-    gone=p.locator('text=Il file non è più sul disco'); write=lambda text: (page.click(), p.keyboard.press('ControlOrMeta+End'), p.keyboard.type(text))
+    gone=p.locator('.notice.bad',has_text=re.compile('Il file non è più sul disco|Il file non esiste')); write=lambda text: (page.click(), p.keyboard.press('ControlOrMeta+End'), p.keyboard.type(text))
     def lose(name, text): row.dblclick() if not tab.count() else None; begin(name); write(text); F.unlink(); look(); return comes(lambda: gone.count()==1) and text in page.inner_text()
     check('a file deleted by somebody else keeps what was written', lose('ten','kept words')); p.screenshot(path=OUT/'editor-gone.png')
     if gone.count(): p.get_by_role('button',name='Tieni la mia versione').click(); check('and keeping it writes the file again', comes(lambda: F.exists() and 'kept words' in F.read_text())); expect(gone).to_have_count(0)
     lose('eleven','thrown away')
     if gone.count(): p.locator('.notice.bad').get_by_role('button',name='Chiudi la scheda').click(); expect(tab).to_have_count(0); check('or it goes with its tab', not F.exists())
     F.write_text('twelve\n'); look(); row.wait_for(); row.dblclick(); expect(page).to_have_text('twelve')
+    # What is there and cannot be read is not called gone.
+    write('mine'); F.write_bytes(b'\0'*9); look(); check('a file that cannot be read is called so', comes(lambda: p.locator('.notice.bad',has_text='File binario').count()==1) and 'mine' in page.inner_text(), p.locator('.notice.bad').all_inner_texts()); F.write_text('twelve\n'); look(); check('and the text is saved when it can be', comes(lambda: 'mine' in F.read_text()), F.read_text())
+    begin('thirteen'); sent=[]; put=lambda route: sent.append((route,route.fetch())) if route.request.method=='PUT' and not sent else route.fallback(); p.route('**/file/',put); write('one'); comes(lambda: sent); p.keyboard.type(' two'); (R/'own.txt').write_text('x\n'); look(); p.wait_for_timeout(1500); [r.fulfill(response=a) for r,a in sent]
+    check('its own saving is not a conflict', comes(lambda: 'one two' in F.read_text()) and band.count()==0, (F.read_text(),band.count())); p.unroute('**/file/',put); begin('twelve')
     # The choice is the last word, whatever is still on its way.
     write('mine'); F.write_text('theirs\n'); band.wait_for(); slow[0]=True; look(); (R/'last.txt').write_text('x\n'); look(); check('a reading waits', comes(lambda: held)); slow[0]=False; F.write_text('theirs again\n'); p.get_by_role('button',name='Ricarica dal disco').click(); expect(page).to_have_text('theirs again'); late(0); check('an older reading does not undo the choice', page.inner_text().strip()=='theirs again', page.inner_text().strip())
     # Neither a new name nor another branch takes it away.

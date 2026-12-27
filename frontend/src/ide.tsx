@@ -28,7 +28,7 @@ import { Confirm, Dialog, Field, Notice, useAction, useStored, Window } from "./
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
-  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "gone";
+  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string;
   uses: string[]; usedBy: string[];
 };
 
@@ -36,7 +36,10 @@ const unsavedIn = (buffer?: Buffer) => buffer !== undefined && buffer.text !== b
 
 /** A text still to save meets the disk: the same words are no conflict, whoever wrote them. */
 function meet(buffer: Buffer, source: SourceFile | ApiError | null) {
-  if (!source || source instanceof ApiError) { buffer.conflict = "gone"; return; }
+  if (!source || source instanceof ApiError) {
+    Object.assign(buffer, { conflict: "unread", why: source?.message ?? t("The file is no longer on the disk.") });
+    return;
+  }
   if (source.content === buffer.text) buffer.disk = source.content;
   buffer.conflict = source.content === buffer.disk ? "" : "changed";
 }
@@ -76,7 +79,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const began = ++count.current;
     const old = buffers.current.get(path);
     const change = latestFiles.current.find((item) => item.path === path);
-    const base = { text: "", disk: "", original: "", diff: wantDiff ?? (old ? old.diff && !old.deleted : false), deleted: false, error: "", conflict: "" as const, uses: [] as string[], usedBy: [] as string[] };
+    const base = { text: "", disk: "", original: "", diff: wantDiff ?? (old ? old.diff && !old.deleted : false), deleted: false, error: "", conflict: "" as const, why: "", uses: [] as string[], usedBy: [] as string[] };
     if (previewKind(path) === "media") {
       buffers.current.set(path, { ...base, loaded: { text: "" } });
       refresh();
@@ -89,7 +92,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       if (!landed(path, began)) return;
       const now = buffers.current.get(path);
       const links = source && !(source instanceof ApiError) ? { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by } : {};
-      if (now && unsavedIn(now)) { Object.assign(now, links, { original }); meet(now, source); }
+      if (now && unsavedIn(now)) { Object.assign(now, links, { original }); meet(now, source); if (!now.conflict) schedule(path); }
       else if (!source) buffers.current.set(path, { ...base, original, deleted: true, diff: true, loaded: { text: "" } });
       else if (source instanceof ApiError) throw source;
       else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original });
@@ -105,13 +108,13 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     clearTimeout(timers.current.get(path));
     while (saves.current.has(path)) await saves.current.get(path);
     const buffer = buffers.current.get(path);
-    if (!buffer || buffer.conflict || buffer.text === buffer.disk || blocked.current) return;
+    if (!buffer || buffer.conflict || !unsavedIn(buffer) || blocked.current) return;
     const saving = save(path, buffer);
     saves.current.set(path, saving);
     await saving;
     saves.current.delete(path);
     refresh();
-    if (buffer.text !== buffer.disk && !buffer.conflict) schedule(path);
+    if (unsavedIn(buffer) && !buffer.conflict) schedule(path);
   };
   const save = async (path: string, buffer: Buffer): Promise<void> => {
     const { text } = buffer;
@@ -135,10 +138,10 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   const change = (path: string, text: string) => {
     const buffer = buffers.current.get(path);
     if (!buffer) return;
-    const before = buffer.text !== buffer.disk;
+    const before = unsavedIn(buffer);
     buffer.text = text;
     schedule(path);
-    if (before !== (text !== buffer.disk) || previewKind(path)) refresh();
+    if (before !== unsavedIn(buffer) || previewKind(path)) refresh();
   };
   const open = useCallback((path: string, wantDiff?: boolean) => {
     setFiles((old) => shown(old, path));
@@ -181,7 +184,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   useEffect(() => { tabs.forEach((path) => { if (!buffers.current.has(path)) void load(path); }); }, [tabs]);
   // The tree hash changes with every edit on disk, ours or the agent's.
   useEffect(() => { void Promise.all(tabs.map((path) => load(path))).then(() => { origin.current = task.base_commit; }); }, [task.gate.tree, task.base_commit, changes]);
-  useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (b && b.text !== b.disk) schedule(path); }); }, [task.status, task.gate.checks.state]);
+  useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (unsavedIn(b)) schedule(path); }); }, [task.status, task.gate.checks.state]);
   const unsaved = tabs.some((path) => { return unsavedIn(buffers.current.get(path)); });
   useEffect(() => {
     if (!unsaved) return;
@@ -506,7 +509,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (buffer.error) return <>{version(false)}<p className="empty">{buffer.error}</p></>;
     const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
     return <>{crumbsOf(path, buffer)}
-      {buffer.conflict && <div className="notice bad"><span className="grow">{buffer.conflict === "gone" ? t("The file is no longer on the disk.") : t("The file changed on disk while you were editing it.")}</span><button onClick={() => run(() => open.resolve(path, false))}>{buffer.conflict === "gone" ? t("Close tab") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
+      {buffer.conflict && <div className="notice bad"><span className="grow">{buffer.conflict === "unread" ? buffer.why : t("The file changed on disk while you were editing it.")}</span><button onClick={() => run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Close tab") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
       {/* As it was read from the disk: a choice made here takes the marks away before the server knows. */}
       {!buffer.deleted && !readConflicts(buffer.loaded.text.split("\n")).length && !/^<{7,} /m.test(buffer.loaded.text) && version(previewKind(path) !== "media")}
       {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}</>;

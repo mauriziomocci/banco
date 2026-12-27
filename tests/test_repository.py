@@ -193,6 +193,28 @@ def test_a_commit_pushed_to_an_address_is_public(api, repo, remote, folder, deta
     assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 409
 
 
+def test_a_push_is_remembered_where_git_does_not_follow_it(api, repo, remote, folder, detail):
+    """A clone of one branch only: git keeps no trace of the others, not even after a push."""
+    run(repo, "git", "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+    for name in ("deep", "deep/er"):  # the second takes the place of the first, on the remote too
+        run(repo, "git", "switch", "-qC", name)
+        (repo / "c.txt").write_text(name)
+        body = {"message": f"feat: {name}", "tree": detail()["gate"]["tree"]}
+        assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 200
+        assert api.post(f"/api/tasks/{folder.pk}/push/").status_code == 200
+        (repo / "c.txt").write_text("again")
+        gate = detail()["gate"]
+        assert not gate["can_undo"]
+        body = {"message": "x", "tree": gate["tree"], "amend": True}
+        answer = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+        assert answer.status_code == 409
+        run(repo, "git", "restore", "c.txt")
+        run(repo, "git", "push", "-q", "origin", "--delete", name)
+        assert detail()["gate"]["can_push"]  # gone from there, it can be sent again
+        run(repo, "git", "switch", "-q", "main")
+        run(repo, "git", "branch", "-qD", name)
+
+
 def test_without_a_remote_the_push_says_so(folder, repo) -> None:
     run(repo, "git", "config", "remote.pushDefault", "fork")
     with pytest.raises(WorkbenchError, match="no remote configured"):

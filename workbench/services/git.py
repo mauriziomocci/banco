@@ -18,7 +18,7 @@ from workbench.services.shell import capture
 
 MAX_LINES_PER_FILE = 3000
 READS = 5
-PUSHED = "refs/banco/pushed/"  # of a push to a bare address git keeps no trace
+PUSHED = "refs/banco/pushed/"
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$")
 
 
@@ -323,14 +323,30 @@ def commit(
 
 
 def is_pushed(task: Task) -> bool:
-    """Public is public, also where the user pushes to a remote and follows another one."""
-    places = (
-        "@{upstream}",
-        f"refs/remotes/{_target(task)}/{task.branch}",
-        PUSHED + task.branch,
-    )
-    command = ["git", "merge-base", "--is-ancestor", "HEAD"]
-    return any(capture([*command, place], task.worktree).returncode == 0 for place in places)
+    """Whether the last commit is public: nobody may write it again.
+
+    Git does not follow every place a push goes to, as a bare address: Banco marks its own pushes.
+    """
+    return is_sent(task) or _is_in(task, _mark(task))
+
+
+def is_sent(task: Task) -> bool:
+    """Whether there is nothing to push. A branch deleted on the remote can be sent again."""
+    target = _target(task)
+    if target not in git(task.worktree, "remote").split() and _is_in(task, _mark(task)):
+        return True
+    places = "@{upstream}", f"refs/remotes/{target}/{task.branch}"
+    return any(_is_in(task, place) for place in places)
+
+
+def _is_in(task: Task, place: str) -> bool:
+    command = ["git", "merge-base", "--is-ancestor", "HEAD", place]
+    return capture(command, task.worktree).returncode == 0
+
+
+def _mark(task: Task) -> str:
+    """In one word: git has no room for "a" beside "a/b"."""
+    return PUSHED + quote(task.branch, safe="")
 
 
 def undo_commit(task: Task) -> None:
@@ -353,8 +369,7 @@ def push(task: Task) -> str:
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
     follow = [] if _followed(task) else ["-u"]
     git(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
-    if remote not in git(task.worktree, "remote").split():
-        git(task.worktree, "update-ref", PUSHED + task.branch, "HEAD")
+    git(task.worktree, "update-ref", _mark(task), "HEAD")
     return remote
 
 
@@ -376,7 +391,11 @@ def _home(task: Task) -> str:
 
 
 def goes_to_a_fork(task: Task) -> bool:
-    """Whether the branch goes to another project of the same server. Two servers are no fork."""
+    """Whether the branch goes to another project of the same server. Two servers are no fork.
+
+    When the remote of the project is itself the fork, nothing tells them apart: the request is
+    born in the fork.
+    """
     (host, name), (home, own) = remote_project(task), _project_at(task, _home(task))
     return host == home and name != own
 
