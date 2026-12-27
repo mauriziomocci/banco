@@ -10,7 +10,7 @@ It runs in the browser, on your computer or on your own server, with a Claude su
 
 ## Features
 
-- **Editor.** Type straight into the file and it saves itself. Completion, go to definition, search, and diffs you can edit in place.
+- **Editor.** Type straight into the file and it saves itself. Python, TypeScript, Java, HTML, CSS, JSON, YAML, SQL and Markdown have their colours, the same in every language, in a light and a dark theme. Completion, go to definition, search, and diffs you can edit in place.
 - **Local or container interpreter.** Run, debug, tests, checks and `manage.py` use the virtualenv, a Docker Compose service or a Docker image.
 - **Refactoring.** Rename, extract, inline, move, change signature, with a preview of every change.
 - **Debugger.** Python, Node and Java: breakpoints, stepping, variables and expressions. Python inside containers too.

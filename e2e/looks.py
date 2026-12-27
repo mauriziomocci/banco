@@ -21,9 +21,11 @@ with sync_playwright() as pw:
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','looks'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.hints').wait_for()
     p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.cm-content').wait_for()
+    CODE="() => [...document.querySelectorAll('.cm-content .cm-line span')].map((e) => [e.textContent, getComputedStyle(e).color]).filter(([text]) => text.trim())"
     message=p.locator('#message'); grow=p.locator('[aria-label="Allarga la conversazione"]'); editors=p.locator('.editors')
     for theme in ['light','dark']:
         p.evaluate("(t) => localStorage.setItem('banco-theme', t)",theme); p.reload(); message.wait_for(); p.locator('.cm-content').first.wait_for(state='attached')
+        kinds={colour for _,colour in p.evaluate(CODE)}; check(f'{theme}: the code has its colours', len(kinds)>=4, len(kinds)); check(f'{theme}: a word of the code is read', contrast('.cm-line:not(.cm-activeLine) span','color')>=4.5)
         edge=contrast('.composer .box','borderTopColor'); check(f'{theme}: a field has an edge that is seen', edge>=3, edge)
         # The keyboard shows where it is, on the page and on a button of its own colour.
         p.keyboard.press('Shift'); p.locator('.right .icon[title="Nascondi"]').focus(); ring=contrast('.right .icon[title="Nascondi"]:focus-visible','outlineColor'); check(f'{theme}: the ring of the keyboard is seen', ring>=3, ring)
