@@ -1,6 +1,7 @@
 """The list of work. What Spec Kit wrote stays in its tasks.md: here it is read, never copied."""
 
 import re
+import textwrap
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +43,8 @@ class Item:
     done: bool
     story: str
     waits: list[str] = field(default_factory=list)
+    # The lines below it that are further to the right.
+    details: str = ""
 
 
 @dataclass
@@ -58,7 +61,8 @@ class Group:
 def read(text: str) -> list[Group]:
     """The sections that have items, in the order of the file. Any other line is left alone."""
     groups = [Group(0, "")]
-    for number, line in enumerate(text.split("\n"), 1):
+    lines = text.split("\n")
+    for number, line in enumerate(lines, 1):
         if found := HEADING.match(line):
             groups.append(Group(number, found[1]))
         elif found := ITEM.match(line):
@@ -66,7 +70,11 @@ def read(text: str) -> list[Group]:
     groups = [group for group in groups if group.items]
     for group in groups:
         _name_story(group)
-    _find_waits([item for group in groups for item in group.items])
+    items = [item for group in groups for item in group.items]
+    for item in items:
+        below = "\n".join(line.rstrip() for line in lines[_block(lines, item)][1:])
+        item.details = textwrap.dedent(below)
+    _find_waits(items)
     return groups
 
 

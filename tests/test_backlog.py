@@ -99,6 +99,20 @@ def test_a_link_at_the_start_is_not_a_mark() -> None:
     assert (item.story, item.text) == ("US1", "[guida](docs/x.md) da scrivere")
 
 
+def test_the_details_of_an_item_are_the_lines_further_to_the_right() -> None:
+    text = (
+        "- [ ] T001 a\n  - in shop.py\n    with its reason\n  - [ ] T002 b\n"
+        "- [ ] T003 c\r\n    first\r\n    second\r\n\n  not of T003\n- [ ] T004 d"
+    )
+    items = backlog.read(text)[0].items
+    assert [item.details for item in items] == [
+        "- in shop.py\n  with its reason",
+        "",
+        "first\nsecond",
+        "",
+    ]
+
+
 def test_a_file_written_badly_loses_nothing_that_can_be_read() -> None:
     text = (
         "- [] rotta\n- [ ] senza numero\n"
