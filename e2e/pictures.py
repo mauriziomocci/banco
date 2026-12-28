@@ -230,13 +230,19 @@ def git_window(page: Page, album: Album) -> None:
     commit("feat: refund a ticket that was not used")
     git("switch", "-q", "main")
     page.set_viewport_size({"width": 1440, "height": 900})
-    page.reload()
     menu(page, "Vista", "Nascondi tutte")
     menu(page, "Vista", "Git")
     line = page.locator(".log-rows button[data-row]", has_text="lower the price")
-    album.attempt("git-finestra", line.click, lambda: expect(page.locator(".log-detail")).to_contain_text("coupons.py"))
-    album.attempt("git-menu-commit", lambda: line.click(button="right"), lambda: page.locator(".menu[role=menu]").wait_for())
-    page.keyboard.press("Escape")
+    # The chapter is in two languages: the English pictures have no suffix, as the chapter.
+    for language, suffix in (("it", ".it"), ("en", "")):
+        page.context.add_cookies([{"name": "banco_language", "value": language, "url": URL}])
+        page.reload()
+        page.emulate_media(color_scheme="light")
+        album.attempt(f"git-finestra-{language}", line.click, lambda: expect(page.locator(".log-detail")).to_contain_text("coupons.py"), lambda: page.screenshot(path=f"git-window{suffix}.png"))
+        album.attempt(f"git-menu-commit-{language}", lambda: line.click(button="right"), lambda: page.locator(".menu[role=menu]").wait_for(), lambda: page.screenshot(path=f"git-commit-menu{suffix}.png"))
+        page.keyboard.press("Escape")
+    page.context.add_cookies([{"name": "banco_language", "value": "it", "url": URL}])
+    page.reload()
 
 
 def connection(page: Page) -> None:

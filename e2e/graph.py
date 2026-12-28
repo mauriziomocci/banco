@@ -41,6 +41,8 @@ with sync_playwright() as pw:
     check('what is in the branch is told from the rest', [mine(x) for x in ('docs: notes','feat: coupons on the total','fix: round the total','feat: more work 3','feat: work 3')]==[True,True,True,False,False]); check('also without colours: a full dot, and an empty one', line('docs: notes').locator('circle').evaluate('e => getComputedStyle(e).fill')!=line('feat: work 3').locator('circle').evaluate('e => getComputedStyle(e).fill'))
     check('the branch goes down straight, first of all', {column(x) for x in ('docs: notes','Merge branch','fix: round the total','chore: step 89')}=={7.0} and column('feat: coupons on the total')>7, [column(x) for x in ('docs: notes','Merge branch','fix: round the total','feat: coupons on the total')])
     check('who does not see the lines hears of a merge', 'Commit di merge' in line('Merge branch').text_content() and lines.first.get_attribute('aria-hidden')=='true' and 'Commit di merge' not in line('docs: notes').text_content(), line('Merge branch').text_content())
+    # What is read aloud, as the browser gives it: the words do not run into each other.
+    heard=line('Merge branch').aria_snapshot(); check('its words are read apart', "Commit di merge Merge branch" in heard, heard); heard=line('docs: notes').aria_snapshot(); check('also after the name of a branch', 'main docs: notes' in heard, heard)
     # Many branches together: the title keeps its room.
     wide=lines.first.bounding_box()['width']; check('ten branches do not push the titles away', wide<=98, wide); check('the lines without a place of their own are dashed', p.locator('.lines path[stroke-dasharray]').count()>0)
     # The line that left at the first commit goes on when the older ones come.
