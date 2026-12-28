@@ -299,10 +299,21 @@ def answering(**values):
 
 def warnings(page: Page, album: Album) -> None:
     """What the page says when a text is not saved, and what it asks before something runs or leaves."""
+    project_folder(page)
     unsaved(page, album)
     request(page, album)
     database_form(page, album)
     merge_request(page, album)
+
+
+def project_folder(page: Page) -> None:
+    """These scenes change the files of the project: the ones before may have left the page in a copy."""
+    token = next(c["value"] for c in page.context.cookies() if c["name"] == "banco_csrf")
+    project = page.request.get(f"{URL}api/tasks/").json()[0]["project"]
+    opened = page.request.post(f"{URL}api/projects/{project}/open/", headers={"X-CSRFToken": token})
+    page.goto("about:blank")
+    page.goto(f"{URL}#task-{opened.json()['id']}")
+    expect(page.locator(".status .branch")).to_be_visible()
 
 
 def unsaved(page: Page, album: Album) -> None:
