@@ -105,6 +105,7 @@ class TypeServer:
         self._files = await in_thread(self._stamps)()
         self._roots = await in_thread(_import_roots)(self.root, self._files)
         self._configuration = await in_thread(self._configure)(path)
+        await in_thread(self._write_configuration)()
         self._process = await start(
             [
                 str(Path(sys.executable).parent / "pyrefly"),
@@ -139,15 +140,21 @@ class TypeServer:
         """
         if own := _own_configuration(self.root):
             return str(own), own.read_text()
-        folder = settings.BANCO_HOME / "types"
-        folder.mkdir(exist_ok=True)
-        path = folder / f"{hashlib.sha256(str(self.root).encode()).hexdigest()[:16]}.toml"
+        path = (
+            settings.BANCO_HOME
+            / "types"
+            / f"{hashlib.sha256(str(self.root).encode()).hexdigest()[:16]}.toml"
+        )
         # These are also the words of TOML for a list of texts.
         roots = json.dumps(_search_path(self.root, self._roots, file), ensure_ascii=False)
         files = json.dumps([f"{self.root}/**/*.py*"], ensure_ascii=False)
-        text = f"search-path = {roots}\nproject-includes = {files}\n"
-        path.write_text(text)
-        return str(path), text
+        return str(path), f"search-path = {roots}\nproject-includes = {files}\n"
+
+    def _write_configuration(self) -> None:
+        path, text = Path(self._configuration[0]), self._configuration[1]
+        if self.root not in path.parents:  # the one of the project is there already
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
 
     def _options(self) -> dict[str, Any]:
         own = {"displayTypeErrors": "force-on", "configPath": self._configuration[0]}

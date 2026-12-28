@@ -188,8 +188,9 @@ def test_a_module_named_as_one_of_python_does_not_take_its_place(project) -> Non
 
 
 def test_a_folder_may_have_any_name(project) -> None:
-    path, text = sells(Path(project.worktree), "servi\U0001f6d2/shop", "sell")
-    assert len(type_servers.problems(project, path, text.replace("sell", "refund"))) == 1
+    sells(Path(project.worktree), "servi\U0001f6d2/shop", "sell")
+    text = "from goods import desk\n\ndesk.refund()\n"
+    assert len(type_servers.problems(project, "caller.py", text)) == 1
 
 
 @pytest.mark.parametrize(
