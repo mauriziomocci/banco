@@ -26,30 +26,43 @@ RECHECK = 3
 UNRESOLVED = {"import-error", "missing-import", "missing-source", "untyped-import"}
 CREATED, CHANGED, DELETED = 1, 2, 3
 SEVERITY = {1: "error", 2: "warning"}
-# With these words in its name, a setting of Pyrefly makes it run a program.
-PROGRAMS = ("interpreter", "conda", "build")
+# What a project may say about its types: how to check them. None of these takes a path or a
+# command, in the help of Pyrefly 1.5.3, and a setting that is not here does not count.
+RULES = (
+    "preset",
+    "errors",
+    "python-version",
+    "python-platform",
+    "check-unannotated-defs",
+    "untyped-def-behavior",
+    "infer-return-types",
+    "infer-with-first-use",
+    "ignore-missing-imports",
+    "replace-imports-with-any",
+    "permissive-ignores",
+    "enabled-ignores",
+)
 
 
-def _names_a_program(value: Any) -> bool:
-    if isinstance(value, list):
-        return any(map(_names_a_program, value))
-    if not isinstance(value, dict):
-        return False
-    named = any(word in name for name in value for word in PROGRAMS)
-    return named or any(map(_names_a_program, value.values()))
+def _toml(value: Any) -> str:
+    """A value in the words of TOML: those of JSON, but for a table."""
+    if isinstance(value, dict):
+        pairs = ", ".join(f"{json.dumps(name)} = {_toml(item)}" for name, item in value.items())
+        return f"{{{pairs}}}"
+    return json.dumps(value, default=str)
 
 
-def _own_configuration(root: Path) -> Path | None:
-    """The one of the project, if it only says how to check."""
+def _rules(root: Path) -> str:
+    """How the project wants its types checked, without the rest of its configuration."""
     for name, section in (("pyrefly.toml", ()), ("pyproject.toml", ("tool", "pyrefly"))):
         try:
             table: Any = tomllib.loads((root / name).read_text())
             for key in section:
                 table = table[key]
+            return "".join(f"{rule} = {_toml(table[rule])}\n" for rule in RULES if rule in table)
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        return None if _names_a_program(table) else root / name
-    return None
+    return ""
 
 
 def _outermost(root: Path, file: Path) -> Path:
@@ -107,8 +120,7 @@ class TypeServer:
         self._roots = await in_thread(_import_roots)(self.root, self._files)
         self._folder = await in_thread(tempfile.TemporaryDirectory)(prefix="banco-types-")
         self._configuration = await in_thread(self._configure)(path)
-        if self._configuration[0].startswith(self._folder.name):
-            await in_thread(Path(self._configuration[0]).write_text)(self._configuration[1])
+        await in_thread(Path(self._configuration[0]).write_text)(self._configuration[1])
         self._process = await start(
             [
                 str(Path(sys.executable).parent / "pyrefly"),
@@ -141,15 +153,13 @@ class TypeServer:
         It looks for one in every folder, at any time, and runs the programs that it names: a file
         of the project, written by an agent or by a stranger, must not choose them.
         """
-        if own := _own_configuration(self.root):
-            return str(own), own.read_text()
         assert self._folder
         # These are also the words of TOML for a list of texts.
         roots = json.dumps(_search_path(self.root, self._roots, file), ensure_ascii=False)
         files = json.dumps([f"{self.root}/**/*.py*"], ensure_ascii=False)
         return (
             f"{self._folder.name}/pyrefly.toml",
-            f"search-path = {roots}\nproject-includes = {files}\n",
+            f"search-path = {roots}\nproject-includes = {files}\n{_rules(self.root)}",
         )
 
     def _options(self) -> dict[str, Any]:

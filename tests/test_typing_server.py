@@ -9,7 +9,6 @@ import pytest
 from workbench.services.typing_server import (
     RECHECK,
     TypeServer,
-    _own_configuration,
     type_servers,
 )
 
@@ -128,19 +127,23 @@ def test_nor_when_banco_keeps_its_data_inside_the_project(project, program, sett
     assert not (program.parent / "ran").exists()
 
 
-def test_nor_whenever_a_file_of_the_project_changes(project, program, settings) -> None:
+@pytest.mark.parametrize("home", ["inside", "elsewhere"])
+def test_nor_while_a_file_of_the_project_changes(project, program, settings, home) -> None:
     """An agent may write any file of the project, also while Pyrefly is reading them."""
-    root = Path(project.worktree)
-    settings.BANCO_HOME = root / ".banco"
-    settings.BANCO_HOME.mkdir()
+    root, harmless = Path(project.worktree), "[errors]\nunbound-name = false\n"
+    (root / "pyrefly.toml").write_text(harmless)
+    if home == "inside":
+        settings.BANCO_HOME = root / ".banco"
+        settings.BANCO_HOME.mkdir()
     assert missing(project)
-    kept = Path(type_servers._servers[project.worktree]._configuration[0]).read_text()
     over = threading.Event()
 
     def write() -> None:
         while not over.is_set():
-            for file in root.rglob("*.toml"):
-                file.write_text(INTERPRETER.format(program=program) + kept)
+            for text in (INTERPRETER.format(program=program) + harmless, harmless):
+                for file in root.rglob("*.toml"):
+                    file.write_text(text)
+                time.sleep(0.01)
 
     writer = threading.Thread(target=write)
     writer.start()
@@ -241,12 +244,22 @@ def test_a_folder_may_have_any_name(project) -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        'python-interpreter-path = "x"',
-        'conda-environment = "x"',
-        'build-system = { type = "custom" }',
-        '[[sub-config]]\nmatches = "a"\nfallback-python-interpreter-name = "x"',
+        'python-interpreter-find-command = ["{program}"]',
+        'fallback-python-interpreter-name = "{program}"',
+        'script-command = ["{program}"]',
+        'errors = 3\npython-interpreter-path = "{program}"',
+        'python-version = "\\u007f"\npython-interpreter-path = "{program}"',
+        'preset = nan\npython-interpreter-path = "{program}"',
+        '[[sub-config]]\nmatches = "**"\npython-interpreter-path = "{program}"',
+        "not = [toml",
     ],
 )
-def test_a_configuration_that_names_a_program_is_not_used(tmp_path, line) -> None:
-    (tmp_path / "pyrefly.toml").write_text(line)
-    assert _own_configuration(tmp_path) is None
+def test_of_a_strange_configuration_only_the_rules_are_read(project, program, line) -> None:
+    root = Path(project.worktree)
+    (root / "pyrefly.toml").write_text(line.replace("{program}", str(program)) + "\n")
+    (root / "script.py").write_text("# /// script\n# dependencies = []\n# ///\n" + CALLER)
+    type_servers.problems(project, "script.py", CALLER)
+    look_everywhere(project)
+    time.sleep(1)
+    assert not (program.parent / "ran").exists()
+    assert missing(project)  # and the types are there all the same
