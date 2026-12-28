@@ -393,7 +393,7 @@ const named = (files: DiffFile[], phrase: (names: string) => string) => {
 };
 
 export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
-  task: Task; files: DiffFile[]; providers: Provider[]; unsaved: boolean; onOpen: (path: string) => void; onChecks: () => void;
+  task: Task; files: DiffFile[]; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void;
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
@@ -451,7 +451,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
         <ul className="gates">
           <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{working ? t("The agent is working") : checkText(gate.checks)}</button></li>
           <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? t("1 open comment") : t("{0} open comments", gate.open_comments) : t("No open comments")}</li>
-          {unsaved && <li className="warn">{t("Saving")}</li>}
+          {unsaved && <li className="warn">{unsaved}</li>}
         </ul>
         <button className={next === "commit" ? "primary" : ""} title={t("Commit ({0})", keys("⌘↩"))} disabled={!committable} onClick={() => void commit(false)}>{t("Commit")}</button>
         {task.in_place && <div className="row"><button disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>

@@ -44,7 +44,7 @@ with sync_playwright() as pw:
         if name=='Database' and p.locator('.sql').count(): tall=p.locator('.sql').bounding_box()['height']; check('the query leaves room to the results', tall<=110, tall)
         if name=='Database':
             for width,height in ((720,450),(844,390),(320,800)):
-                p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(200); listed=p.locator('.db-tables').bounding_box()['height']; check(f'{width}x{height}: the tables can be read', listed>=96, listed)
+                p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(200); listed=p.locator('.db-tables').bounding_box()['height']; check(f'{width}x{height}: the tables can be read', listed>=96, listed); shown=p.locator('.db-table > .link').first.evaluate('e => getComputedStyle(e).opacity'); check(f'{width}x{height}: what opens a table is there without a mouse over it', shown=='1', shown)
             p.set_viewport_size({'width':1440,'height':900})
         if name=='Debug': p.set_viewport_size({'width':320,'height':800}); p.wait_for_timeout(200); box=p.locator('.debug .window-tools .muted').bounding_box(); check('320: the command of the debugger ends inside', box['x']+box['width']<=320, box); p.set_viewport_size({'width':1440,'height':900})
     p.keyboard.press('ControlOrMeta+Shift+F12')

@@ -33,6 +33,8 @@ type Buffer = {
 };
 
 const unsavedIn = (buffer?: Buffer) => buffer !== undefined && buffer.text !== buffer.disk;
+/** Why a text is not on the disk yet, the gravest first. */
+const PENDING = ["refused", "later", "saving"] as const;
 
 /** The open files of each task: what is not saved yet waits here while the user is in another one. */
 const byTask = new Map<number, Map<string, Buffer>>();
@@ -166,7 +168,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const buffer = buffers.current.get(path);
     if (keep && buffer && unsavedIn(buffer)) {  // closing would throw away what was written
       setFiles((old) => shown(old, path));
-      if (!buffer.conflict) say(t("{0} is not saved yet: its tab stays open.", path));
+      if (!buffer.conflict) say(t("{0} stays open. {1}", path, unsavedAs(path)));
       return;
     }
     settle(path);
@@ -197,14 +199,25 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   // The tree hash changes with every edit on disk, ours or the agent's.
   useEffect(() => { void Promise.all(tabs.map((path) => load(path))).then(() => { origin.current = task.base_commit; }); }, [task.gate.tree, task.base_commit, changes]);
   useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (unsavedIn(b)) schedule(path); }); }, [task.status, task.gate.checks.state]);
-  const unsaved = tabs.some((path) => unsavedIn(buffers.current.get(path)));
+  const pendingIn = (path: string) => {
+    const buffer = buffers.current.get(path);
+    if (!buffer || !unsavedIn(buffer)) return null;
+    return buffer.conflict ? "refused" : blocked.current ? "later" : buffer.refused ? "refused" : "saving";
+  };
+  const inWords = (state?: typeof PENDING[number] | null) => state ? {
+    refused: t("Not saved"), later: task.gate.checks.state === "running" ? t("Saves when the checks end") : t("Saves at the end of the turn"), saving: t("Saving…"),
+  }[state] : "";
+  /** What to tell about a text that is not on the disk yet, or nothing. */
+  const unsavedAs = (path: string) => inWords(pendingIn(path));
+  const pending = tabs.map(pendingIn);
+  const unsaved = inWords(PENDING.find((state) => pending.includes(state)));
   // Going to another task: what can be saved is saved now, the rest waits for the user to come back.
   useEffect(() => () => buffers.current.forEach((buffer, path) => {
     if (!unsavedIn(buffer)) return buffers.current.delete(path);
     buffer.loaded = { text: buffer.text };  // what the next editor starts with
     void flush(path);
   }), []);
-  return { buffers: buffers.current, files, tabs, active, pick: (path: string) => setFiles((old) => shown(old, path)), move: (path: string) => setFiles((old) => moved(old, path)), aside: (path: string) => setFiles((old) => beside(old, path)), open, close, retry: flush, isUnsaved: (path: string) => unsavedIn(buffers.current.get(path)), change, flush, resolve, rename, unsaved, toggleDiff: (path: string) => { const b = buffers.current.get(path); if (b) { b.diff = !b.diff; refresh(); } } };
+  return { buffers: buffers.current, files, tabs, active, pick: (path: string) => setFiles((old) => shown(old, path)), move: (path: string) => setFiles((old) => moved(old, path)), aside: (path: string) => setFiles((old) => beside(old, path)), open, close, retry: flush, unsavedAs, change, flush, resolve, rename, unsaved, toggleDiff: (path: string) => { const b = buffers.current.get(path); if (b) { b.diff = !b.diff; refresh(); } } };
 }
 
 // --- layout -------------------------------------------------------------------------------
@@ -477,7 +490,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (action === "rollback") { setFileDialog(null); void git("rollback", { paths: [path] }, t("Changes discarded.")); return; }
     void run(async () => {
       await open.flush(path);
-      if (action === "rename" && open.isUnsaved(path)) throw new Error(t("{0} is not saved yet: its tab stays open.", path));
+      if (action === "rename" && open.unsavedAs(path)) throw new Error(t("{0} stays open. {1}", path, open.unsavedAs(path)));
       await api(`tasks/${task.id}/files/`, "POST", action === "create" ? { action, path: to } : { action, path, to, imports: action === "rename" && fixImports });
       setFileDialog(null);
       await listing.reload();
@@ -501,8 +514,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const two = open.files.aside.length > 0;
   const asideEntry = (path: string) => ({ label: two ? t("Move to the other side") : t("Open beside"), off: open.tabs.length < 2, run: () => open.move(path) });
   const tabMenu = (path: string): MenuItem[] => [asideEntry(path), "-", { label: t("Close tab"), run: () => open.close(path) }];
-  const tabOf = (path: string) => { const b = open.buffers.get(path); return <>
-    <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{b && b.text !== b.disk && <span className="unsaved" title={t("Saving")} />}</>; };
+  const tabOf = (path: string) => { const unsaved = open.unsavedAs(path); return <>
+    <FileIcon path={path} /><span className={`name ${status.get(path) ?? ""}`}>{path.split("/").pop()}</span>{unsaved && <span className="unsaved" title={unsaved} />}</>; };
   const related = (title: string, paths: string[]) => paths.length > 0 && <><b>{title}</b>{paths.map((path) => <button key={path} onClick={() => go(path)}>{path}</button>)}</>;
   const crumbsOf = (path: string, buffer: Buffer) => {
     const code = !buffer.deleted && previewKind(path) !== "media", look = lookOf(path);
@@ -522,8 +535,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (buffer.error) return <>{version(false)}<p className="empty">{buffer.error}</p></>;
     const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
     return <>{crumbsOf(path, buffer)}
-      {buffer.conflict && <div className="notice bad"><span className="grow">{buffer.conflict === "unread" ? buffer.why : t("The file changed on disk while you were editing it.")}</span><button onClick={() => buffer.conflict === "unread" ? setDiscarding(path) : void run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Delete my text…") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
-      {buffer.refused && unsavedIn(buffer) && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused)}</span><button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
+      {buffer.conflict && <div className="notice bad" role="alert"><span className="grow">{buffer.conflict === "unread" ? `${buffer.why} ${t("What you wrote is still here.")}` : t("The file changed on disk while you were editing it.")}</span><button onClick={() => buffer.conflict === "unread" ? setDiscarding(path) : void run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Delete my text…") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
+      {buffer.refused && unsavedIn(buffer) && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad" role="alert"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused)}</span><button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
       {/* As it was read from the disk: a choice made here takes the marks away before the server knows. */}
       {!buffer.deleted && !readConflicts(buffer.loaded.text.split("\n")).length && !/^<{7,} /m.test(buffer.loaded.text) && version(previewKind(path) !== "media")}
       {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}</>;
@@ -637,7 +650,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       <footer className="status">
         <button className="branch" title={task.in_place ? t("Folder branch") : t("Task branch")} onClick={() => task.in_place ? setDialog("branches") : openBottom("git")}><Icon name="branch" /><span>{task.branch}</span>{task.repository && task.repository.behind > 0 && <small>↓{task.repository.behind}</small>}{task.repository && task.repository.ahead > 0 && <small>↑{task.repository.ahead}</small>}</button>
         <button className={["passed", "none"].includes(task.gate.checks.state) ? "" : "warn"} onClick={() => setBottom("checks")}>{checkText(task.gate.checks)}</button><span className="grow" />
-        {open.unsaved && <span>{t("Saving…")}</span>}<button className="wide" title={t("Project interpreter")} onClick={onProject}>{project.interpreter === LOCAL ? t("Local Python") : project.interpreter.replace(/^compose:/, t("Compose: ")).replace(/^image:/, t("Docker: "))}</button>{buffer && <span>{cursor.line}:{cursor.column}</span>}{!online ? <span>{t("Connection lost. Retrying…")}</span> : !HERE && <span>{t("Sessions on {0}", system?.host ?? "…")}</span>}
+        {open.unsaved && <span className="save-state">{open.unsaved}</span>}<button className="wide" title={t("Project interpreter")} onClick={onProject}>{project.interpreter === LOCAL ? t("Local Python") : project.interpreter.replace(/^compose:/, t("Compose: ")).replace(/^image:/, t("Docker: "))}</button>{buffer && <span className="cursor">{cursor.line}:{cursor.column}</span>}{!online ? <span>{t("Connection lost. Retrying…")}</span> : !HERE && <span>{t("Sessions on {0}", system?.host ?? "…")}</span>}
       </footer>
       {refactoring && <RefactorDialog taskId={task.id} {...refactoring} files={files} onClose={() => setRefactoring(null)} onDone={async (text) => { setRefactoring(null); await run(onRefresh, text); }} />}
       {menuAt && <ContextMenu at={menuAt} items={menuAt.items} onClose={closeMenu} />}

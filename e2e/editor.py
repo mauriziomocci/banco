@@ -1,6 +1,7 @@
 """What is written in the editor is never lost, and what it shows is what is on the disk."""
 import os, pathlib, re, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
+from measure import COVERED
 R=pathlib.Path('/tmp/editordemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); shutil.rmtree(R,ignore_errors=True); R.mkdir()
 def g(*a): return subprocess.run(['git',*a],cwd=R,text=True,capture_output=True,check=True).stdout.strip()
 F=R/'prices.txt'; g('init','-q','-b','main'); g('config','user.name','Dev'); g('config','user.email','dev@example.com'); F.write_text('start\n'); g('add','-A'); g('commit','-qm','chore: start'); g('switch','-qc','bare'); g('rm','-q','prices.txt'); g('commit','-qm','chore: no prices'); g('switch','-q','main')
@@ -22,7 +23,12 @@ with sync_playwright() as pw:
         F.write_text(text+'\n'); look()
         if not tab.count(): row.dblclick()
         expect(page).to_have_text(text)
-    close=lambda: tab.locator('.icon').first.click()
+    close=lambda: tab.locator('.icon').first.click(); state=p.locator('footer.status'); alert=p.get_by_role('alert').filter(visible=True)
+    def told(name):  # the warning over the code, for who listens and for who has a narrow window
+        check(f'{name}: it is announced', alert.count()==1, alert.all_inner_texts())
+        p.keyboard.press('ControlOrMeta+Shift+F12')  # below 900 pixels a window covers the editor
+        for width in (375,320): p.set_viewport_size({'width':width,'height':800}); p.wait_for_timeout(300); shown=p.locator('.notice.bad > .grow').is_visible(); check(f'{name}: at {width} its text is not under the buttons', shown and p.evaluate(COVERED)==[], (shown,p.evaluate(COVERED))); p.screenshot(path=OUT/f'editor-{name}-{width}.png')
+        p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(300); p.keyboard.press('ControlOrMeta+1'); p.locator('.tree').wait_for(); p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Conversazione').first.click()
     reading=re.compile(r'/file/\?path=prices\.txt'); held=[]; down=[]; slow=[False]; p.route(reading, lambda route: (down.append(1), route.abort()) if slow[0]=='down' else hold(route) if slow[0] else route.continue_())
     def hold(route): held.append((route,route.fetch()))  # the server has read the file, and its answer is still on its way
     def late(pause=1500): p.wait_for_timeout(pause); [route.fulfill(response=answer) for route,answer in held]; held.clear(); p.wait_for_timeout(500)
@@ -34,16 +40,17 @@ with sync_playwright() as pw:
     begin('eight'); detail=re.compile(r'/api/tasks/\d+/$')
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)
     p.route(detail,checking); look(); p.wait_for_timeout(1500); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('during the checks'); slow[0]='down'; (R/'more.txt').write_text('x\n'); look(); check('a reading fails', comes(lambda: down)); p.wait_for_timeout(300); slow[0]=False; check('a reading that fails leaves what was written', 'during the checks' in page.inner_text() if page.count() else False); close(); p.wait_for_timeout(700)
-    check('a tab that cannot be saved stays open', tab.count()==1 and 'during the checks' in page.inner_text(), tab.count()); check('and Banco says why', p.locator('.notice',has_text='prices.txt non è ancora salvato').count()==1); p.screenshot(path=OUT/'editor-unsaved.png')
+    check('a tab that cannot be saved stays open', tab.count()==1 and 'during the checks' in page.inner_text(), tab.count()); check('and Banco says why', p.locator('.notice',has_text='prices.txt resta aperto. Si salva alla fine delle verifiche').count()==1); check('and the state says when it is saved', 'Si salva alla fine delle verifiche' in state.inner_text() and 'Salvo' not in state.inner_text(), state.inner_text()); p.screenshot(path=OUT/'editor-unsaved.png')
     p.unroute(detail,checking); look(); check('it is saved when the checks end', comes(lambda: 'during the checks' in F.read_text()), F.read_text())
     if not tab.count(): row.dblclick()
     begin('nine'); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('my line'); F.write_text('another hand\n'); band=p.locator('text=Il file è cambiato su disco'); band.wait_for(); close(); p.wait_for_timeout(700)
     check('a tab with two versions waits for a choice', tab.count()==1 and band.count()==1 and 'my line' in page.inner_text(), tab.count())
+    told('changed'); check('nobody says it is being saved', 'Non salvato' in state.inner_text() and 'Salvo' not in state.inner_text(), state.inner_text()); check('nor does its tab', tab.locator('.unsaved').get_attribute('title')=='Non salvato', tab.locator('.unsaved').get_attribute('title'))
     if band.count(): p.get_by_role('button',name='Tieni la mia versione').click(); check('the version kept is on the disk', comes(lambda: 'my line' in F.read_text()), F.read_text()); expect(band).to_have_count(0)
     # A file that is gone is a conflict like the others: what was written waits for a choice.
     gone=p.locator('.notice.bad',has_text=re.compile('Il file non è più sul disco|Il file non esiste')); write=lambda text: (page.click(), p.keyboard.press('ControlOrMeta+End'), p.keyboard.type(text))
     def lose(name, text): row.dblclick() if not tab.count() else None; begin(name); write(text); F.unlink(); look(); return comes(lambda: gone.count()==1) and text in page.inner_text()
-    check('a file deleted by somebody else keeps what was written', lose('ten','kept words')); p.screenshot(path=OUT/'editor-gone.png')
+    check('a file deleted by somebody else keeps what was written', lose('ten','kept words')); p.screenshot(path=OUT/'editor-gone.png'); told('gone'); check('a file that is gone does not take the text with it', 'Quello che hai scritto è ancora qui' in gone.inner_text(), gone.inner_text()); check('and nobody says it is being saved', 'Non salvato' in state.inner_text() and 'Salvo' not in state.inner_text(), state.inner_text())
     if gone.count(): p.get_by_role('button',name='Tieni la mia versione').click(); check('and keeping it writes the file again', comes(lambda: F.exists() and 'kept words' in F.read_text())); expect(gone).to_have_count(0)
     lose('eleven','thrown away')
     if gone.count(): p.locator('.notice.bad').get_by_role('button',name='Elimina il mio testo').click(); check('deleting what was written is asked first', p.locator('dialog[open]').count()==1 and tab.count()==1); p.locator('dialog[open] .danger, dialog[open] .primary').first.click(); expect(tab).to_have_count(0); check('or it goes with its tab', not F.exists())
@@ -75,7 +82,8 @@ with sync_playwright() as pw:
     else: write('only here')
     check('and it can be saved', comes(lambda: 'only here' in F.read_text()), F.read_text())
     # A file that cannot be written: the reason is on the page, and nobody tries for ever.
-    puts=[]; p.on('request',lambda r: puts.append(r) if r.method=='PUT' else None); F.chmod(0o444); write('stuck'); why=p.locator('.notice.bad',has_text='non è salvato'); check('why it is not saved', comes(lambda: why.count()==1 and 'Permission denied' in why.inner_text()), p.locator('.notice.bad').all_inner_texts()); p.wait_for_timeout(2500); check('it does not try for ever', len(puts)<=2, len(puts))
+    # Leaving the editor tries once more: what the page says is read when that attempt is over.
+    puts=[]; p.on('request',lambda r: puts.append(r) if r.method=='PUT' else None); F.chmod(0o444); write('stuck'); why=p.locator('.notice.bad',has_text='non è salvato'); check('why it is not saved', comes(lambda: why.count()==1 and 'Permission denied' in why.inner_text()), p.locator('.notice.bad').all_inner_texts()); p.wait_for_timeout(1500); before=len(puts); p.wait_for_timeout(2500); check('it does not try for ever', len(puts)==before, (before,len(puts))); told('refused'); check('a refused text is not being saved', comes(lambda: 'Non salvato' in state.inner_text() and 'Salvo' not in state.inner_text()), state.inner_text()); page.click()
     p.keyboard.press('ControlOrMeta+z'); check('with nothing left to save, nothing is said', comes(lambda: 'stuck' not in page.inner_text()) and comes(lambda: why.count()==0) and not asks(), page.inner_text()); write('stuck'); p.wait_for_timeout(200); check('an old refusal does not come back before a new one', why.count()==0); comes(lambda: why.count()==1)
     # Leaving the editor saves too: the button is tried from outside it.
     p.evaluate('document.activeElement.blur()'); p.wait_for_timeout(700); F.chmod(0o644); check('it waits for the button', 'stuck' not in F.read_text() and why.count()==1); (why.get_by_role('button',name='Riprova').click() if why.count() else None); check('trying again saves', comes(lambda: 'stuck' in F.read_text() and why.count()==0), F.read_text())
