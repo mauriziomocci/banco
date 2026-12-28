@@ -204,6 +204,8 @@ with sync_playwright() as pw:
     for width,height in ((1024,768),(1280,800),(1440,900)):
         p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(300); shown=p.evaluate("() => { const edge = document.querySelector('.about').getBoundingClientRect().bottom; return [...document.querySelectorAll('.about .folders li')].filter((e) => e.getBoundingClientRect().bottom <= edge + 1).length; }"); p.screenshot(path=OUT/f'gitactions-files-{width}.png'); check(f'{width}: the files of a commit are in sight', shown>=3, f'{shown} of 4')
     p.set_viewport_size({'width':1440,'height':900}); g('reset','-q','--hard',base); reopen(); quiet()
+    # The word on the current branch stays next to its name, however long is what is written under it.
+    ahead=commit('feat: ahead',ahead_txt='1\n'); reopen(); quiet(); p.locator('.status .branch').click(); here=box.locator('.branches li',has=p.locator('em')).first; here.wait_for(); gap=here.evaluate("e => { const text = document.createRange(); text.selectNodeContents(e.querySelector('.name span')); return e.querySelector('em').getBoundingClientRect().left - text.getBoundingClientRect().right; }"); check('«attuale» is next to the name', gap<=12 and 'avanti' in here.inner_text(), (gap,here.inner_text())); p.screenshot(path=OUT/'gitactions-current.png'); p.keyboard.press('Escape'); expect(box).to_have_count(0); g('reset','-q','--hard',base); reopen(); quiet()
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)
