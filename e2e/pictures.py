@@ -1,14 +1,17 @@
 """Takes and measures every window and dialog in both themes, at 200% and on a phone, and the editor at every width.
 
 AXE is the path of axe.min.js (npm pack axe-core). Pictures and measures.json go to the current folder.
+PARTS chooses some of the parts, as in PARTS=warnings: the entrance is always there.
 """
 
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
+from measure import COVERED as UNDER
 from measure import CUT
 from playwright.sync_api import Page, expect, sync_playwright
 
@@ -17,6 +20,7 @@ PROJECT = "/tmp/banco-e2e/ticketing-api"
 WIDTHS = [320, 375, 768, 1024, 1280, 1440]
 # 200% of a common screen, and a phone.
 NARROW = [(720, 450), (375, 800)]
+SHORT = [(720, 450), (844, 390), (375, 800), (320, 800)]
 MEASURE = """async () => {
   const seen = [...document.querySelectorAll('button, a, input, select, textarea, summary, [role=tab], [role=treeitem]')].filter((e) => e.checkVisibility() && !e.closest('.cm-editor'));
   const box = (e) => e.getBoundingClientRect();
@@ -72,6 +76,22 @@ class Album:
             self.cut += [f"FAIL {name}-{width}: {what}" for what in self.page.evaluate(CUT)]
         self.page.set_viewport_size({"width": 1440, "height": 900})
         self.page.wait_for_timeout(150)
+
+    def everywhere(self, name: str, sizes: list[tuple[int, int]]) -> None:
+        """A scene that costs a mistake when it is not read: every size, both themes, axe at each."""
+        for width, height in sizes:
+            self.page.set_viewport_size({"width": width, "height": height})
+            for theme in ("light", "dark"):
+                self.page.emulate_media(color_scheme=theme)
+                self.page.wait_for_timeout(350)
+                scene = f"{name}-{width}x{height}-{theme}"
+                self.page.screenshot(path=f"{scene}.png")
+                self.page.evaluate(self.axe)
+                self.measures[scene] = self.page.evaluate(MEASURE)
+                self.cut += [f"FAIL {scene}: {what}" for what in self.page.evaluate(CUT) + self.page.evaluate(UNDER)]
+        self.page.set_viewport_size({"width": 1440, "height": 900})
+        self.page.wait_for_timeout(150)
+        print("·", name, flush=True)
 
     def violations(self) -> list[str]:
         """What axe found. A button behind an open menu is not small: it is covered."""
@@ -179,7 +199,7 @@ def windows(page: Page, album: Album) -> None:
     album.attempt("client-http", lambda: menu(page, "Strumenti", "Client HTTP"))
     album.attempt("database-vuoto", show("Database"))
     album.attempt("database-connessione", lambda: page.click('[aria-label="Aggiungi connessione"]'), lambda: connection(page))
-    album.attempt("database", lambda: page.click("dialog >> text=Salva"), lambda: page.select_option("#db-connection", label="Biglietti locale"), lambda: page.locator(".db-tables summary", has_text="line").hover(), lambda: page.locator('.db-table:has(summary:has-text("line")) > .link').click(), lambda: expect(page.locator(".grid")).to_contain_text("PF"))
+    album.attempt("database", lambda: page.click("dialog >> text=Salva"), lambda: page.select_option("#db-connection", label="Biglietti locale"), lambda: page.locator(".db-tables summary", has_text="line").hover(), lambda: page.locator('.db-table:has(summary:has-text("line")) > .link').click(), lambda: expect(page.locator(".grid")).to_contain_text("Linea A"))
     menu(page, "Vista", "Nascondi tutte")
     album.alone = True
     album.attempt("debug-fermo", lambda: stopped(page), lambda: page.wait_for_timeout(500))
@@ -257,6 +277,96 @@ def widths(page: Page, album: Album) -> None:
         album.attempt(f"larghezza-{width}")
 
 
+
+def warnings(page: Page, album: Album) -> None:
+    """What the page says when a text is not saved, and what it asks before something runs or leaves."""
+    file = Path(PROJECT, "validations/services.py")
+    detail = re.compile(r"/api/tasks/\d+/$")
+    look = lambda: page.evaluate("window.dispatchEvent(new Event('focus'))")
+    aside = lambda label: (page.locator(".file-tabs .on").last.click(button="right"), page.locator(".menu[role=menu] >> text=" + label).click())
+    everywhere = [(1440, 900), (720, 450), (375, 800), (320, 800)]
+
+    def told(name: str, says: str) -> None:
+        expect(page.get_by_role("alert").filter(has_text=says)).to_be_visible()
+        album.everywhere(name, everywhere)
+        aside("Apri a lato")
+        album.everywhere(f"{name}-a-lato", [(1440, 900)])
+        aside("Sposta dall'altra parte")
+
+    def write(text: str) -> None:
+        page.locator(".cm-content:visible").first.click()
+        page.keyboard.press("ControlOrMeta+End")
+        page.keyboard.type(text)
+
+    def refuse(route) -> None:
+        route.fulfill(status=409, json={"detail": "Permission denied"}) if route.request.method == "PUT" else route.continue_()
+
+    open_file(page, "models.py")
+    open_file(page, "services.py")
+    menu(page, "Vista", "Nascondi tutte")  # below 900 pixels a window covers the editor
+    page.route("**/file/", refuse)
+    write("# mine")
+    told("avviso-rifiutato", "Permission denied")
+    page.unroute("**/file/", refuse)
+    page.click("text=Riprova")
+    expect(page.get_by_role("alert")).to_have_count(0)
+    text = file.read_text()
+    write("# mine")
+    file.write_text(text + "# another hand\n")
+    look()
+    told("avviso-cambiato", "cambiato su disco")
+    page.click("text=Ricarica dal disco")
+    expect(page.get_by_role("alert")).to_have_count(0)
+    write("# mine")
+    file.unlink()
+    look()
+    told("avviso-sparito", "Quello che hai scritto è ancora qui")
+    page.click("text=Tieni la mia versione")
+    expect(page.get_by_role("alert")).to_have_count(0)
+
+    question = {"id": 9001, "tool": "Bash", "status": "pending", "payload": {"command": "make deploy-staging", "description": "Deploy the branch to staging"}}
+
+    def faked(**values):
+        def route(route) -> None:
+            if route.request.method != "GET":
+                return route.continue_()
+            response = route.fetch()
+            route.fulfill(response=response, json=response.json() | values)
+        return route
+
+    menu(page, "Vista", "Conversazione")
+    for size in [(1440, 900), *SHORT]:  # the question arrives at each size: where the page stops is what is looked at
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        asks = faked(approvals=[question])
+        page.route(detail, asks)
+        look()
+        expect(page.locator(".request")).to_be_visible()
+        album.everywhere("richiesta", [size])
+        page.unroute(detail, asks)
+        look()
+        expect(page.locator(".request")).to_have_count(0)
+
+    menu(page, "Vista", "Nascondi tutte")
+    menu(page, "Vista", "Database")
+    page.click('[aria-label="Aggiungi connessione"]')
+    connection(page)
+    album.everywhere("nuova-connessione", everywhere)
+    page.click("dialog >> text=Salva")
+    page.select_option("#db-connection", label="Biglietti locale")
+    page.locator(".db-tables summary", has_text="line").wait_for()
+    album.everywhere("database", [(1440, 900), *SHORT])
+    menu(page, "Vista", "Nascondi tutte")
+
+    subprocess.run(["git", "switch", "-qc", "feature/coupons"], cwd=PROJECT, check=True)
+    page.route("**/merge-request/", lambda route: route.fulfill(json={"title": "feat: coupons", "description": "What changes.", "target": "main"}))
+    page.route(detail, faked(gitlab=True, request_url=""))
+    page.reload()
+    expect(page.locator(".status .branch")).to_contain_text("feature/coupons")
+    menu(page, "Git", "Apri merge request")
+    expect(page.locator("#request-title")).to_have_value("feat: coupons")
+    album.everywhere("merge-request", everywhere)
+
+
 def main() -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -266,7 +376,10 @@ def main() -> None:
         expect.set_options(timeout=20000)
         album = Album(page)
         try:
-            for part in (entrance, agent, windows, one_at_a_time, dialogs, widths):
+            chosen = os.environ.get("PARTS", "").split()
+            for part in (entrance, agent, windows, one_at_a_time, dialogs, widths, warnings):
+                if chosen and part is not entrance and part.__name__ not in chosen:
+                    continue
                 album.alone = part is not windows
                 part(page, album)
         finally:
