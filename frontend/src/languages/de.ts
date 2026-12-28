@@ -771,6 +771,7 @@ const de: Record<Phrase, string> = {
   "Switch to another branch": "Zu einem anderen Branch wechseln",
   "Switch to {0}": "Zu {0} wechseln",
   "Switching branch…": "Branch wird gewechselt…",
+  "tag {0}": "Tag {0}",
   "Target file": "Zieldatei",
   "Task": "Aufgabe",
   "Task ({0})": "Aufgabe ({0})",

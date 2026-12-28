@@ -766,6 +766,16 @@ def test_history_and_blame(api, repo, folder) -> None:
     assert (lines[0]["sha"], lines[1]["author"]) == ("", "Dev")
 
 
+def test_all_the_branches_come_with_the_commits_that_only_a_tag_reaches(api, repo, folder) -> None:
+    run(repo, "git", "switch", "-q", "--detach")
+    add(repo, "old.txt", "old\n", "feat: released and left")
+    run(repo, "git", "tag", "v1.0.0")
+    run(repo, "git", "switch", "-q", "main")
+    log = f"/api/tasks/{folder.pk}/log/"
+    assert [row["refs"] for row in api.get(log, {"ref": "*"}).json()] == [["tag: v1.0.0"], ["main"]]
+    assert [row["refs"] for row in api.get(log).json()] == [["main"]]
+
+
 def test_task_worktrees_keep_their_branch(api, task) -> None:
     body = {"action": "switch", "name": "main"}
     assert api.post(f"/api/tasks/{task.pk}/git/", body, format="json").status_code == 409

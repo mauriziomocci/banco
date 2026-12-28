@@ -770,6 +770,7 @@ const it = {
   "Switch to another branch": "Passa a un altro branch",
   "Switch to {0}": "Passa a {0}",
   "Switching branch…": "Cambio branch…",
+  "tag {0}": "tag {0}",
   "Target file": "File di arrivo",
   "Task": "Task",
   "Task ({0})": "Task ({0})",

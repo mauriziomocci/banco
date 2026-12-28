@@ -771,6 +771,7 @@ const es: Record<Phrase, string> = {
   "Switch to another branch": "Cambiar a otro branch",
   "Switch to {0}": "Cambiar a {0}",
   "Switching branch…": "Cambiando de branch…",
+  "tag {0}": "tag {0}",
   "Target file": "Archivo de destino",
   "Task": "Tarea",
   "Task ({0})": "Tarea ({0})",

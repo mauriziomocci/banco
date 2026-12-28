@@ -557,7 +557,7 @@ def log(
     elif text:
         args += ["-i", "-F", f"--grep={text}"]
     if ref == "*":
-        args += ["--branches", "--remotes", "HEAD"]
+        args += ["--branches", "--remotes", "--tags", "HEAD"]
     elif ref:
         args.append(valid_revision(task, ref))
     if path:

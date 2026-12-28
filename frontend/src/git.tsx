@@ -154,9 +154,15 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   );
 }
 
-/** One label for each row: the title of the commit is what is read. */
-function Refs({ names: [name, ...others] }: { names: string[] }) {
-  return name && <span className="refs" title={[name, ...others].join(", ")}><em>{name}</em>{others.length > 0 && <><em aria-hidden="true">+{others.length}</em><span className="said">{others.join(", ")}</span></>}</span>;
+/** One branch for each row, and its tags: the title of the commit is what is read. The rest is counted, for a commit with a dozen of names. */
+function Refs({ names }: { names: string[] }) {
+  // Where the remote points is not a branch.
+  const real = names.filter((name) => !name.endsWith("/HEAD")), tags = real.filter((name) => name.startsWith("tag: ")).map((name) => name.slice(5));
+  const [branch, ...others] = real.filter((name) => !name.startsWith("tag: ")), called = (name: string) => t("tag {0}", name);
+  const left = [...others, ...tags.slice(2).map(called)];
+  return real.length > 0 && <span className="refs" title={[branch, ...tags.map(called), ...others].filter(Boolean).join(", ")}>{branch && <em>{branch}</em>}
+    {tags.slice(0, 2).map((name) => <em key={name} className="tag"><Icon name="tag" /><span className="said">{called(name)}</span><span aria-hidden="true">{name}</span></em>)}
+    {left.length > 0 && <><em aria-hidden="true">+{left.length}</em><span className="said">{left.join(", ")}</span></>}</span>;
 }
 
 const Failure = ({ text, onRetry }: { text: string; onRetry: () => void }) =>
