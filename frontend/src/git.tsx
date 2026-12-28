@@ -1,5 +1,5 @@
 import { t } from "./i18n";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type DiffFile, type LogRow, type Task, api } from "./api";
 import { type Operation, oursOf } from "./boxes";
@@ -7,6 +7,7 @@ import { DiffText } from "./changes";
 import { FileIcon, Icon } from "./icons";
 import { type Action, BranchColumn, BranchPick, type Found, OPERATIONS, type Outcome, Refusal, arrows, toResolve, useShown, useTurn } from "./branches";
 import { ContextMenu } from "./menubar";
+import { type Cell, graphOf } from "./graph";
 import { Confirm, Letter, moment, useNarrow, useStored } from "./ui";
 
 export type GitAction = (action: string, values?: object, done?: string) => Promise<boolean>;
@@ -54,6 +55,8 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
   const [problem, setProblem] = useState("");
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [more, setMore] = useState(false);
+  /** Whose the rows are. With a search, or the commits of one file, the parents are not all there: there is no line to draw. */
+  const [whose, setWhose] = useState<string | null>(null);
   const about = JSON.stringify([query, ref, path]), page = (skip: number) => api<LogRow[]>(`tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String(skip) })}`);
   // How many rows were asked, and of which history: another one starts from its first hundred.
   const asked = useRef({ about, count: 100 });
@@ -65,7 +68,7 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
     try {
       const [found, others] = await ask();
       if (mine !== question.current) return;
-      setRows(found); setMore(others);
+      setRows(found); setMore(others); setWhose(query || path ? null : ref);
     } catch (reason) { if (mine === question.current) setProblem((reason as Error).message); }
     if (mine === question.current) setBusy(false);
   };
@@ -81,7 +84,7 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
   const load = () => read(whole);
   const older = () => { asked.current.count += 100; void read(() => busy ? whole() : next(rows!)); };
   useEffect(() => { if (asked.current.about !== about) asked.current = { about, count: 100 }; void load(); }, [about, task.base_commit, task.commit_sha, task.pushed_sha, task.branch, turn]);
-  return { rows, more, busy, problem, load, older };
+  return { rows, whose, more, busy, problem, load, older };
 }
 
 /** What can be done with a commit: one menu, from its row or from its detail. */
@@ -117,7 +120,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   const [query, setQuery] = useState("");
   const [ref, setRef] = useState(task.in_place ? "*" : "");
   const search = (words: string) => { setText(words); if (!words.trim()) setQuery(""); };
-  const { rows, more, busy, problem, load, older } = useLog(task, { query, ref, path });
+  const { rows, whose, more, busy, problem, load, older } = useLog(task, { query, ref, path });
   // It may be older than the rows read so far, when it comes from a line of code or the history was read again.
   const [row, setRow] = useState<LogRow | null>(null);
   useEffect(() => { if (chosen) { setRow(chosen); onTaken(); } }, [chosen]);
@@ -130,6 +133,10 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   // It opens when the branches are read, and then it stays as it is: a command that comes later would move the others under the mouse.
   const [menu, setMenu] = useState<{ x: number; y: number; row: LogRow } | null>(null), read = !task.in_place || !!branches.data || !!branches.error;
   const items = useMemo(() => menu && read ? actionsOf(menu.row) : null, [menu, read]);
+  // Under 1024 the names of the branches and the titles need the room.
+  const tight = useNarrow(1023), graph = useMemo(() => rows && whose !== null && !tight ? graphOf(rows, whose === "*" ? task.branch : "") : null, [rows, whose, tight, task.branch]);
+  const widest = useMemo(() => graph?.reduce((most, { lane, lines }) => Math.max(most, lane, ...lines.map((line) => line.to)), 0) ?? 0, [graph]);
+  const room = graph?.length ? 14 + LANE * Math.min(LANES, widest) : 0;
   const show = (row: LogRow) => (x: number, y: number) => setMenu({ x, y, row });
   return (
     <div className={`fill history ${tall ? "tall" : ""} ${row ? "reading" : ""}`}>
@@ -143,9 +150,9 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
       {problem && <Failure text={problem} onRetry={() => void load()} />}{branches.error && <Refusal text={branches.error} onStash={onStash} />}
       <div className="columns">
         {columns && <BranchColumn {...view} branches={branches} onNew={onNew} onStash={onStash} />}
-        <ul ref={list} className="log-rows" aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref) && <li className="mine"><button onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
-          {rows?.map((item) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) show(item)(event.clientX, event.clientY); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
-          <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
+        <ul ref={list} className="log-rows" style={{ "--graph": `${room}px` } as CSSProperties} aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref) && <li className="mine"><button onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
+          {rows?.map((item, at) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) show(item)(event.clientX, event.clientY); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
+          {graph && <Lines cell={graph[at]} room={room} />}<span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} />{item.merge && <span className="said">{t("Merge commit")}</span>}<span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {!rows && !problem && <li className="empty"><span role="status">{t("Reading the history…")}</span></li>}{rows && !rows.length && <li className="empty">{query ? <>{t("No commits with “{0}”", query)} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button onClick={older}>{t("More commits")}</button></li>}</ul>
         {row ? <Commit key={row.sha} task={task} row={row} path={path} busy={!!branches.busy} onActions={show(row)} onBack={back} onOpen={onOpen} /> : <div className="log-detail">{rows && rows.length > 0 && <p className="empty">{t("Select a commit to see what changes")}</p>}</div>}
       </div>
@@ -153,6 +160,17 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
     </div>
   );
 }
+
+/** How far a line is from the next one, and how many have a place of their own: the others share the last one, dashed, and the title keeps its room. */
+const LANE = 12, LANES = 7;
+
+/** The piece of the graph of one row, 26 high as the row. A full dot is a commit that is in the branch one is on, or in the one chosen. */
+const Lines = memo(function Lines({ cell, room }: { cell: Cell; room: number }) {
+  const x = (lane: number) => 7 + LANE * Math.min(lane, LANES);
+  const path = ({ from, to, part }: Cell["lines"][number]) => `M${x(from)} ${part === "bottom" ? 13 : 0}` + (part === "top" ? "V13" : from === to ? "V26" : `V13C${x(from)} 20 ${x(to)} 19 ${x(to)} 26`);
+  // The line of the branch is drawn last, over the others.
+  return <svg className="lines" aria-hidden="true" width={room} height="26">{[...cell.lines].sort((a, b) => +a.mine - +b.mine).map((line, at) => <path key={at} className={line.mine ? "mine" : ""} strokeDasharray={Math.max(line.from, line.to) >= LANES ? "2 3" : undefined} d={path(line)} />)}<circle className={cell.mine ? "mine" : ""} cx={x(cell.lane)} cy="13" r="3.5" /></svg>;
+});
 
 /** One branch for each row, and its tags: the title of the commit is what is read. The rest is counted, for a commit with a dozen of names. */
 function Refs({ names }: { names: string[] }) {

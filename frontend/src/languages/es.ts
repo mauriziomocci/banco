@@ -442,6 +442,7 @@ const es: Record<Phrase, string> = {
   "Medium": "Medio",
   "Menu": "Menú",
   "Merge": "Merge",
+  "Merge commit": "Commit de merge",
   "Merge finished: {0} is in {1}.": "Merge terminado: {0} está en {1}.",
   "Merge into {0}": "Fusionar en {0}",
   "Merge request of {0}": "Merge request de {0}",

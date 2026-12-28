@@ -766,6 +766,23 @@ def test_history_and_blame(api, repo, folder) -> None:
     assert (lines[0]["sha"], lines[1]["author"]) == ("", "Dev")
 
 
+def test_a_row_of_the_history_says_its_parents(api, repo, folder) -> None:
+    start = capture(["git", "rev-parse", "HEAD"], repo).stdout.strip()
+    run(repo, "git", "switch", "-qc", "side")
+    add(repo, "side.txt", "side\n", "feat: side")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "own.txt", "own\n", "feat: own")
+    run(repo, "git", "merge", "-q", "--no-edit", "side")
+    rows = api.get(f"/api/tasks/{folder.pk}/log/").json()
+    # The shape is a contract: a field more, or less, is decided by who owns it.
+    assert set(rows[0]) == {"sha", "merge", "parents", "author", "date", "refs", "subject"}
+    found = {row["subject"]: row for row in rows}
+    own, side = found["feat: own"], found["feat: side"]
+    assert (rows[0]["merge"], rows[0]["parents"]) == (True, [own["sha"], side["sha"]])
+    assert (own["merge"], own["parents"], side["parents"]) == (False, [start], [start])
+    assert found["chore: start"]["parents"] == []
+
+
 def test_all_the_branches_come_with_the_commits_that_only_a_tag_reaches(api, repo, folder) -> None:
     run(repo, "git", "switch", "-q", "--detach")
     add(repo, "old.txt", "old\n", "feat: released and left")

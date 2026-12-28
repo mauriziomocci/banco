@@ -441,6 +441,7 @@ const it = {
   "Medium": "Medio",
   "Menu": "Menu",
   "Merge": "Merge",
+  "Merge commit": "Commit di merge",
   "Merge finished: {0} is in {1}.": "Merge finito: {0} è in {1}.",
   "Merge into {0}": "Unisci in {0}",
   "Merge request of {0}": "Merge request di {0}",

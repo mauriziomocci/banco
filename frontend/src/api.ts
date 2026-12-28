@@ -61,7 +61,7 @@ export type DiffFile = {
 };
 type Branch = { name: string; upstream: string; track: string; date: string };
 export type Repository = { current: string; local: Branch[]; remote: Branch[]; stashes: { ref: string; text: string; date: string }[] };
-export type LogRow = { sha: string; merge: boolean; author: string; date: string; refs: string[]; subject: string };
+export type LogRow = { sha: string; merge: boolean; parents: string[]; author: string; date: string; refs: string[]; subject: string };
 export type BlameLine = { sha: string; author: string; time: string; summary: string };
 export type SourceFile = {
   path: string; content: string; uses: { line: number; path: string }[]; used_by: string[];

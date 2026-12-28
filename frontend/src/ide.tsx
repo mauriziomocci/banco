@@ -434,7 +434,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   /** The commit that wrote a line, next to the code it explains. */
   const showCommit = (path: string, { sha, author, time, summary }: BlameLine) => {
     setPast(path); setBottom("git");
-    setCommit({ sha, author, date: new Date(Number(time) * 1000).toISOString(), subject: summary, merge: false, refs: [] });
+    setCommit({ sha, author, date: new Date(Number(time) * 1000).toISOString(), subject: summary, merge: false, parents: [], refs: [] });
   };
   const commitOfLine = (path: string, line: number) => run(async () => {
     await open.flush(path);

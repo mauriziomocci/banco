@@ -574,6 +574,7 @@ def log(
             {
                 "sha": sha,
                 "merge": " " in parents,
+                "parents": parents.split(),
                 "author": author,
                 "date": date,
                 "refs": [item.removeprefix("HEAD -> ") for item in refs.split(", ") if item],
