@@ -236,7 +236,7 @@ def bring_ignored_file(call, repo: Path, action: str) -> None:
     if action == "pull":
         sh(repo, "push", "-q", "origin", "theirs:main")
         sh(repo, "branch", "-qD", "theirs")
-    if action == "rebase":  # the commits of this branch are the ones that bring it
+    if action in {"rebase", "pull again"}:  # the commits of this branch are the ones that bring it
         sh(repo, "switch", "-q", "theirs")
         sh(repo, "rm", "-q", ".env")
         sh(repo, "commit", "-qm", "chore: take the settings away")
@@ -244,12 +244,28 @@ def bring_ignored_file(call, repo: Path, action: str) -> None:
         add(repo, "c.txt", "c", "feat: something else")
         sh(repo, "switch", "-q", "theirs")
     (repo / ".env").write_text("KEY=mine\n")
+    if action == "pull again":
+        sh(repo, "push", "-q", "origin", "main")
+        sh(repo, "branch", "-q", "-u", "origin/main")
+        call("pull", mode="rebase")
+        return
     target = {"rebase": "main", "revert": "HEAD", "create": "new"}.get(action, "theirs")
     call(action, name=target, **({"base": "theirs"} if action == "create" else {}))
 
 
 @pytest.mark.parametrize(
-    "action", ["switch", "create", "merge", "pull", "rebase", "cherry-pick", "revert", "unstash"]
+    "action",
+    [
+        "switch",
+        "create",
+        "merge",
+        "pull",
+        "rebase",
+        "cherry-pick",
+        "revert",
+        "unstash",
+        "pull again",
+    ],
 )
 def test_an_ignored_file_that_git_writes_over_can_be_had_back(
     api, call, folder, repo, remote, action
@@ -297,6 +313,83 @@ def test_a_branch_with_a_submodule_can_be_reached_again(call, folder, repo, tmp_
     assert not folder.project.versions.exists()
 
 
+def test_a_repository_that_gives_way_to_a_file_can_be_had_back(call, folder, repo) -> None:
+    """Git deletes it whole, when it is ignored and the other branch has a file with its name."""
+    (repo / ".gitignore").write_text("library\n")
+    sh(repo, "add", ".gitignore")
+    sh(repo, "commit", "-qm", "chore: ignore the library")
+    sh(repo, "switch", "-qc", "theirs")
+    (repo / "library").write_text("theirs\n")
+    sh(repo, "add", "-f", "library")
+    sh(repo, "commit", "-qm", "feat: a file")
+    sh(repo, "switch", "-q", "main")
+    run(repo, "git", "init", "-q", "library")
+    (repo / "library/notes.txt").write_text("mine\n")
+    call("switch", name="theirs")
+    assert (repo / "library").is_file()  # git has not asked
+    [kept] = folder.project.versions.all()
+    assert history.content(folder, "library/notes.txt", f"v{kept.pk}") == "mine\n"
+
+
+def test_a_link_in_the_way_is_not_followed(call, folder, repo, tmp_path) -> None:
+    """What it leads to stays where it is, and may be anything of this machine."""
+    (tmp_path / "secret").write_text("KEY=elsewhere\n")
+    sh(repo, "switch", "-qc", "theirs")
+    (repo / ".env").write_text("KEY=theirs\n")
+    sh(repo, "add", "-f", ".env")
+    sh(repo, "commit", "-qm", "chore: add the settings")
+    sh(repo, "switch", "-q", "main")
+    (repo / ".env").symlink_to(tmp_path / "secret")
+    call("switch", name="theirs")
+    assert not folder.project.versions.exists()
+
+
+@pytest.mark.parametrize(
+    "started, ended", [("merge", "abort"), ("rebase", "abort"), ("rebase", "continue")]
+)
+def test_what_was_written_while_git_was_waiting_can_be_had_back(call, folder, repo, started, ended):
+    """Going back, or on, brings files as going to a branch does."""
+    add(repo, "c.txt", "start", "feat: c")
+    sh(repo, "switch", "-qc", "theirs")
+    add(repo, "c.txt", "theirs", "feat: theirs")
+    if started == "merge":
+        sh(repo, "switch", "-q", "main")
+    (repo / ".env").write_text("KEY=committed\n")
+    sh(repo, "add", "-f", ".env")
+    sh(repo, "commit", "-qm", "chore: add the settings")
+    if started == "merge":
+        sh(repo, "switch", "-q", "theirs")
+        add(repo, "d.txt", "d", "feat: d")
+        sh(repo, "switch", "-q", "main")
+        sh(repo, "switch", "-qc", "mine", "main~1")
+        (repo / ".env").write_text("KEY=committed\n")
+        sh(repo, "add", "-f", ".env")
+        sh(repo, "commit", "-qm", "chore: add the settings")
+        add(repo, "c.txt", "mine", "feat: mine")
+        sh(repo, "switch", "-q", "theirs")
+        sh(repo, "merge", "-q", "--no-edit", "main")
+        sh(repo, "rm", "-q", ".env")
+        sh(repo, "commit", "-qm", "chore: take the settings away")
+        sh(repo, "switch", "-q", "mine")
+        sh(repo, "merge", "-q", "--no-edit", "-s", "ours", "main")
+        other = "theirs"
+    else:
+        sh(repo, "switch", "-q", "main")
+        add(repo, "c.txt", "mine", "feat: mine")
+        sh(repo, "switch", "-q", "theirs")
+        other = "main"
+    call(started, name=other)
+    assert repository.operation(folder) == started and not (repo / ".env").exists()
+    (repo / ".env").write_text("KEY=mine\n")
+    if ended == "continue":
+        (repo / "c.txt").write_text("both\n")
+        sh(repo, "add", "c.txt")
+    call(ended)
+    assert (repo / ".env").read_text() == "KEY=committed\n"  # git has not asked
+    [kept] = folder.project.versions.filter(path=".env")
+    assert history.content(folder, ".env", f"v{kept.pk}") == "KEY=mine\n"
+
+
 def test_a_local_branch_is_the_one_that_counts(call, folder, repo, remote) -> None:
     """The name of the remote leads to the local branch, that may have files of its own."""
     sh(repo, "push", "-q", "origin", "main:theirs")
@@ -316,7 +409,8 @@ def test_every_git_operation_says_what_it_brings() -> None:
     source = inspect.getsource(repository._perform)
     actions = {name for line in re.findall(r"case (.+):", source) for name in line.split('"')[1::2]}
     brings = {"switch", "create", "pull", "merge", "rebase", "cherry-pick", "revert", "unstash"}
-    nothing = {"delete", "fetch", "continue", "abort", "stash", "drop", "rollback"}
+    brings |= {"continue", "abort", "stash"}
+    nothing = {"delete", "fetch", "drop", "rollback"}
     assert actions == brings | nothing
     named = inspect.getsource(repository._brings)
     assert {name for name in actions if f'"{name}"' in named} == brings

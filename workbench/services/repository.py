@@ -257,25 +257,30 @@ def _brings(task: Task, action: str, data: dict[str, Any]) -> str:
             return str(data.get("base", "")).strip()
         case "pull":
             return "@{upstream}"
+        case "continue" | "abort" | "stash":
+            # A rebase keeps aside where the branch was: it goes back there, or takes what is left.
+            started = (_git_folder(task) / name / "orig-head" for name in OPERATIONS)
+            return next((file.read_text().strip() for file in started if file.is_file()), "HEAD")
     return ""
 
 
 def _keep_ignored(task: Task, revision: str, *, replayed: bool) -> None:
     """Git writes over the files that it ignores without a word: the local history has them first.
 
-    A rebase also writes again, one by one, the commits of this branch (`replayed`): they may bring
-    files that the last one no longer has.
+    A rebase also writes again, one by one, the commits of the branch (`replayed`): they may bring
+    files that the last one no longer has. A submodule brings no file: git leaves its folder there.
     """
     known = ["git", "rev-parse", "-q", "--verify", "--end-of-options", f"{revision}^{{commit}}"]
     if not revision or capture(known, task.worktree).returncode:
         return
-    brought = core.git(task.worktree, "ls-tree", "-r", "--name-only", "-z", revision)
+    rows = core.git(task.worktree, "ls-tree", "-r", "-z", revision).split("\0")
+    brought = {row.partition("\t")[2] for row in rows if not row.startswith("160000 ")}
     if replayed:
-        own = "--format=", "--name-only", "--no-renames", "--relative", "-z"
-        brought += "\0" + core.git(task.worktree, "log", *own, f"{revision}..HEAD")
+        own = "--format=", "--name-only", "--no-renames", "--relative", "--ignore-submodules", "-z"
+        brought |= set(core.git(task.worktree, "log", *own, f"{revision}...HEAD").split("\0"))
     tracked = set(core.git(task.worktree, "ls-files", "-z").split("\0"))
     root = Path(task.worktree).resolve()
-    for name in sorted(set(brought.split("\0")) - tracked):
+    for name in sorted(brought - tracked - {""}):
         for file in _in_the_way(root, root / name):
             path = str(file.relative_to(root))
             if path not in tracked:
@@ -284,10 +289,7 @@ def _keep_ignored(task: Task, revision: str, *, replayed: bool) -> None:
 
 def _in_the_way(root: Path, target: Path) -> list[Path]:
     """What goes away to make room: a file, the whole folder that has its name, or a file that
-    has the name of one of its folders. Of a link only the link is lost, and a folder that is a
-    repository of its own, as a submodule, stays where it is."""
-    if (target / ".git").exists():
-        return []
+    has the name of one of its folders. Of a link only the link is lost."""
     if target.is_dir():
         found = [file for file in target.rglob("*") if not inside_git(file.relative_to(root))]
     else:
@@ -447,12 +449,20 @@ def act(task: Task, action: str, data: dict[str, Any]) -> None:
     before = prepared_message(task)
     if action == "pull":
         run(task, "fetch", timeout=180)  # What comes has to be here, to say which files it brings.
-    replayed = action == "rebase" or data.get("mode") == "rebase"
+    replayed = "rebase" in {action, data.get("mode"), operation(task)}
     _keep_ignored(task, _brings(task, action, data), replayed=replayed)
     try:
         _perform(task, action, data)
     finally:
         _propose_message(task, before)
+
+
+def _abort(task: Task) -> None:
+    if not (current := operation(task)):
+        raise WorkbenchError(_("There is nothing to abort."))
+    for path in _stages(task) | _stages(task, "--resolve-undo"):
+        history.remember(task, path, noop("giving up the operation"))
+    run(task, current, "--abort", timeout=180)
 
 
 def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
@@ -484,11 +494,7 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "continue":
             _resume(task)
         case "abort":
-            if not (current := operation(task)):
-                raise WorkbenchError(_("There is nothing to abort."))
-            for path in _stages(task) | _stages(task, "--resolve-undo"):
-                history.remember(task, path, noop("giving up the operation"))
-            run(task, current, "--abort", timeout=180)
+            _abort(task)
         case "stash":
             run(task, "stash", "push", "-u", "-m", name or "Banco", timeout=180)
         case "unstash" | "drop":
