@@ -6,7 +6,15 @@ R=pathlib.Path('/tmp/editordemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/t
 def g(*a): return subprocess.run(['git',*a],cwd=R,text=True,capture_output=True,check=True).stdout.strip()
 F=R/'prices.txt'; g('init','-q','-b','main'); g('config','user.name','Dev'); g('config','user.email','dev@example.com'); F.write_text('start\n'); g('add','-A'); g('commit','-qm','chore: start'); g('switch','-qc','bare'); g('rm','-q','prices.txt'); g('commit','-qm','chore: no prices'); g('switch','-q','main')
 # What of the bar at the bottom is cut, or ends out of it. A text may not lean on its ellipsis: nowhere else is it said.
-BAR="""() => { const bar = document.querySelector('footer.status'), edge = bar.getBoundingClientRect(); return [...bar.querySelectorAll('*')].filter((e) => e.checkVisibility() && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).filter((e) => { const text = document.createRange(); text.selectNodeContents(e); const box = text.getBoundingClientRect(); return e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' || box.right > edge.right + 1 || box.bottom > edge.bottom + 1; }).map((e) => e.textContent); }"""
+# What of the bar cannot be read: cut, out of the bar, or under another text.
+BAR="""() => {
+  const bar = document.querySelector('footer.status'), edge = bar.getBoundingClientRect();
+  const texts = [...bar.querySelectorAll('*')].filter((e) => e.checkVisibility() && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).map((e) => { const text = document.createRange(); text.selectNodeContents(e); return [e, text.getBoundingClientRect()]; });
+  const covers = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  return texts.filter(([e, box]) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' || box.right > edge.right + 1 || box.bottom > edge.bottom + 1 || texts.some(([other, its]) => !e.contains(other) && !other.contains(e) && covers(box, its))).map(([e]) => e.textContent);
+}"""
+# WCAG 1.4.12: whoever needs more space between the letters loses nothing.
+SPACED="* { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; }"
 failed=[]
 def check(name, ok, seen=''):
     print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
@@ -43,10 +51,12 @@ with sync_playwright() as pw:
             if gone[0]: ws.close()
             else: ws.connect_to_server(); sockets.append(ws)
         q.route_web_socket('**/ws/',socket); q.route(detail,checking); q.goto(p.url); text=q.locator('.cm-content:visible'); text.wait_for(); text.click(); q.keyboard.press('ControlOrMeta+End'); q.keyboard.type('waiting'); before=q.locator('.save-state').inner_text(); q.unroute(detail,checking); q.route(detail,turning); q.evaluate("window.dispatchEvent(new Event('focus'))"); expect(q.locator('.save-state')).not_to_have_text(before); gone[0]=True; [ws.close() for ws in sockets]; q.wait_for_function("document.querySelector('footer.status').lastElementChild.textContent.endsWith('…')"); q.keyboard.press('ControlOrMeta+Shift+F12'); lost={}
-        for width in (1440,1024,899,768,720,640,512,481,480,375,320):
-            q.set_viewport_size({'width':width,'height':800}); q.wait_for_timeout(120)
-            if cut:=q.evaluate(BAR): lost[width]=cut
-            if width in (640,512,320): q.screenshot(path=OUT/f'editor-lost-{language}-{width}.png')
+        for spacing in ('','spaced'):
+            if spacing: q.add_style_tag(content=SPACED)
+            for width in (1440,1280,1024,960,899,768,720,640,512,481,480,375,320):
+                q.set_viewport_size({'width':width,'height':800}); q.wait_for_timeout(120)
+                if cut:=q.evaluate(BAR): lost[f'{width}{spacing}']=cut
+                if width in (960,640,512,320): q.screenshot(path=OUT/f'editor-lost-{language}-{width}{spacing}.png')
         check(f'{language}: nothing of the bar is lost at any width', not lost, lost); context.close()
     reading=re.compile(r'/file/\?path=prices\.txt'); held=[]; down=[]; slow=[False]; p.route(reading, lambda route: (down.append(1), route.abort()) if slow[0]=='down' else hold(route) if slow[0] else route.continue_())
     def hold(route): held.append((route,route.fetch()))  # the server has read the file, and its answer is still on its way
