@@ -76,7 +76,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [problem, setProblem] = useState("");
   const [key, setKey] = useState(() => localStorage.getItem(`banco-db-${taskId}`) ?? "");
-  const [tables, setTables] = useState<Table[]>([]);
+  const [tables, setTables] = useState<Table[] | null>(null);
   const [filter, setFilter] = useState("");
   const [text, setText] = useState(() => ({ text: localStorage.getItem(`banco-sql-${taskId}`) ?? "" }));
   const current = useRef(text.text);
@@ -96,7 +96,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   };
   useEffect(() => { void run(async () => take(await api(url))); }, [taskId]);
   const loadSchema = () => run(async () => setTables(await send<Table[]>("schema")));
-  useEffect(() => { setTables([]); setView(null); if (!key || !connections) return; localStorage.setItem(`banco-db-${taskId}`, key); void loadSchema(); }, [key, connections === null]);
+  useEffect(() => { setTables(null); setView(null); if (!key || !connections) return; localStorage.setItem(`banco-db-${taskId}`, key); void loadSchema(); }, [key, connections === null]);
   const write = (value: string) => { current.current = value; localStorage.setItem(`banco-sql-${taskId}`, value); };
   const settle = async (name: "commit" | "rollback") => { await run(() => api(url, "POST", { action: name, token: answer!.pending }), name === "commit" ? t("Changes saved to the database.") : t("Changes discarded.")); setAnswer((old) => old && { ...old, pending: "" }); };
   const execute = (query: string) => {
@@ -108,7 +108,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   const show = (next: View) => { if (answer?.pending) return; setView(next); void run(async () => { const found = await send<Answer>("table", next); setAnswer(found); }); };
   const save = () => run(async () => { take(await api(url, "POST", { action: "save", ...form })); setForm(null); }, t("Connection saved."));
   const setWritable = (writable: boolean) => run(async () => { take(await send("write", { writable, confirm: typed })); setConfirming(null); setTyped(""); });
-  const table = view && tables.find((item) => item.schema === view.schema && item.name === view.table);
+  const table = view && tables?.find((item) => item.schema === view.schema && item.name === view.table);
   // A changed cell becomes a query to look at, not a silent write.
   const edit = (row: Cell[], index: number) => {
     const primary = table?.columns.filter((column) => column.pk) ?? [];
@@ -124,7 +124,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 5000);
   });
-  const shown = tables.filter((item) => `${item.schema}.${item.name}`.toLowerCase().includes(filter.toLowerCase()));
+  const shown = (tables ?? []).filter((item) => `${item.schema}.${item.name}`.toLowerCase().includes(filter.toLowerCase()));
   const draw = () => {
     const chosen = shown.filter((item) => item.kind === "table").slice(0, 40);
     const id = (name: string) => name.replace(/\W/g, "_");
@@ -137,7 +137,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   return (
     <div className="database">
       <div className="db-side">
-        <div className="row"><select id="db-connection" className="grow" aria-label={t("Connection")} value={key} onChange={(e) => setKey(e.target.value)}>{!connections?.length && <option value="">{t("No connections")}</option>}{connections?.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}</select>
+        <div className="row"><select id="db-connection" className="grow" aria-label={t("Connection")} disabled={busy} value={key} onChange={(e) => setKey(e.target.value)}>{!connections?.length && <option value="">{t("No connections")}</option>}{connections?.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}</select>
           <button className="icon" title={t("Add connection")} aria-label={t("Add connection")} onClick={() => setForm(BLANK)}><Icon name="plus" /></button><button className="icon" title={t("Refresh schema")} aria-label={t("Refresh schema")} disabled={busy || !key} onClick={() => void loadSchema()}><Icon name="refresh" /></button></div>
         {active && <div className="row db-state">{active.production && <span className="production">{t("Production")}</span>}<label className="check"><input id="db-write" type="checkbox" checked={active.writable} onChange={(e) => e.target.checked ? active.production ? setConfirming("write") : void setWritable(true) : void setWritable(false)} /> {t("Write")}</label>
           {active.origin === "saved" && <><button className="link" onClick={() => setForm({ ...BLANK, ...active, connection: active.key })}>{t("Edit")}</button><button className="link" onClick={() => setConfirming("remove")}>{t("Delete")}</button></>}</div>}
@@ -147,12 +147,12 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
           <div key={item.name} className="db-table"><details><summary onDoubleClick={() => show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 })}><span className={item.kind === "view" ? "muted" : ""}>{item.name}</span>{item.rows > 0 && <small>{item.rows.toLocaleString(language)}</small>}</summary>
             <ul>{item.columns.map((column) => <li key={column.name} title={column.fk ? t("Reference to {0}", column.fk) : undefined}>{column.pk ? <b>{column.name}</b> : column.name} <small>{column.type}{column.null ? "" : t(" not null")}{column.fk && ` → ${column.fk.split(".").slice(1).join(".")}`}</small></li>)}{item.indexes.map((index) => <li key={index.name} title={index.text}><small>{t("index {0}", index.name)}</small></li>)}</ul></details>
             <button className="link" onClick={() => { show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 }); }}>{t("Data")}</button></div>))}</div>)}
-          {key && !busy && !shown.length && (filter ? <p className="empty">{t("No tables with “{0}”", filter)}</p>
+          {key && !busy && !shown.length && (!tables ? <div className="empty stack"><p>{t("The tables were not read.")}</p><button onClick={() => void loadSchema()}>{t("Retry")}</button></div> : filter ? <p className="empty">{t("No tables with “{0}”", filter)}</p>
             : <div className="empty stack"><p>{t("{0} has no tables yet.", active?.name ?? "")}</p>{active?.origin === "django" && <button onClick={onMigrate}>{t("Run the migrations…")}</button>}</div>)}</div>
         <div className="row"><button disabled={!shown.length} onClick={draw}>{t("Diagram")}</button><button disabled={!shown.length} title={t("Prepare a request with the schema, without data")} onClick={() => onAsk(describe())}>{t("To agent")}</button></div>
       </div>
       <div className="db-main">
-        <Console value={text} dark={dark} tables={tables} engine={active?.engine ?? "postgres"} onRun={execute} onChange={write} />
+        <Console value={text} dark={dark} tables={tables ?? []} engine={active?.engine ?? "postgres"} onRun={execute} onChange={write} />
         <div className="row db-tools"><button className="primary" disabled={busy || !key || !!answer?.pending} onClick={() => execute(current.current)} title={t("{0}. With a selection, runs only the selection", keys("⌘↩"))}>{t("Run")}</button>
           <button disabled={busy || !key || !!answer?.pending} onClick={() => execute(`EXPLAIN ${active?.engine === "sqlite" ? "QUERY PLAN " : "(ANALYZE, BUFFERS) "}${current.current}`)}>{t("Explain")}</button>
           {token && <button onClick={() => void api(url, "POST", { action: "cancel", token })}>{t("Interrupt")}</button>}

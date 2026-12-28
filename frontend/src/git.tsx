@@ -11,7 +11,7 @@ import { Confirm, Letter, moment, useNarrow, useStored } from "./ui";
 
 export type GitAction = (action: string, values?: object, done?: string) => Promise<boolean>;
 
-const agentText = (operation: string, files: string[]) => t("Resolve the conflicts of this {0} in {1}.\n\nFor each one, look at what the two branches wanted, in their history too, and keep both intents. Then run the tests.\n\nDo not run git add and do not close the operation: I will, after reading. At the end tell me, file by file, what you chose and why.", operation || OPERATIONS.merge, files.join(", "));
+const agentText = (files: string[]) => t("Resolve the conflicts in {0}.\n\nFor each one, look at what the two branches wanted, in their history too, and keep both intents. Then run the tests.\n\nDo not run git add and do not close the operation: I will, after reading. At the end tell me, file by file, what you chose and why.", files.join(", "));
 
 type UnfinishedProps = { task: Task; /** A command is under way: another one would be dropped. */ busy: boolean; /** Without a model to ask, nothing is offered to ask. */ asking: boolean; onOpen: (path: string) => void; onReview: (path: string) => void; onAct: GitAction; onAsk: (text: string) => void };
 
@@ -27,7 +27,7 @@ export function Unfinished({ task, busy, asking, onOpen, onReview, onAct, onAsk 
   return (
     <section aria-label={title} className={`notice unfinished ${left ? "waits" : ""}`}><div className="grow"><b>{title}</b><span>{left ? `${toResolve(left)}.` : t("All resolved.")} {left ? asking ? t("Choose in the code, write it by hand or ask the agent.") : t("Choose in the code or write it by hand.") : operation === "rebase" ? t("Continuing applies the remaining commits. Nothing is sent.") : operation && t("Continuing creates the commit on {0}. Nothing is sent.", task.branch)}</span>
       <ul>{[...new Set([...met, ...conflicts])].map((path) => { const open = conflicts.includes(path); return <li key={path}><button className="link" title={open ? path : t("See the two versions and what came out of them")} onClick={() => open ? onOpen(path) : onReview(path)}>{path}</button><small className={open ? "warn" : "ok"}>{open ? t("to resolve") : t("resolved")}</small></li>; })}</ul></div>
-      {left > 0 && asking && <button onClick={() => onAsk(agentText(operation, conflicts))}>{t("Resolve with the agent")}</button>}
+      {left > 0 && asking && <button onClick={() => onAsk(agentText(conflicts))}>{t("Resolve with the agent")}</button>}
       {operation && <><button disabled={busy} onClick={() => setLeaving(true)}>{t("Abort {0}", operation)}…</button><button className="primary" disabled={busy || left > 0} title={left ? t("First resolve the files in the list") : undefined} onClick={() => void onAct("continue")}>{t("Continue {0}", operation)}</button></>}
       {leaving && <Confirm title={t("Abort {0}?", operation)} text={t("The branch goes back to how it was before. What you corrected so far stays in the local history of each file.")} action={t("Abort {0}", operation)} onClose={() => setLeaving(false)} onYes={() => { setLeaving(false); void onAct("abort", {}, t("{0} aborted.", name)); }} />}
     </section>

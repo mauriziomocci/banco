@@ -1418,3 +1418,7 @@ msgstr "{tool} est nécessaire et se télécharge la première fois, mais le ré
 #: workbench/services/repository.py
 msgid "a git operation"
 msgstr "une opération de git"
+
+#: workbench/services/modules.py
+msgid "Cannot write it: {error}"
+msgstr "Impossible de l'écrire : {error}"

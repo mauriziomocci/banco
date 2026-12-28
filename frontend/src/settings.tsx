@@ -78,7 +78,7 @@ function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone:
       <div className="row"><button className="primary" disabled={busy}>{t("Save")}</button>
         {provider && <button type="button" disabled={busy} onClick={() => setRemoving(true)}>{t("Delete")}</button>}</div>
       {removing && <Confirm title={t("Delete this model?")} text={t("{0} and its key are removed from Banco.", provider!.name)} action={t("Delete")} onClose={() => setRemoving(false)}
-        onYes={() => run(() => api(`providers/${provider!.id}/`, "DELETE"), t("Model deleted.")).then((ok) => { setRemoving(false); if (ok) onDone(); })} />}
+        onYes={() => run(() => api(`providers/${provider!.id}/`, "DELETE"), t("Model deleted.")).then((ok) => { if (ok) onDone(); })} />}
     </form>
   );
 }
@@ -131,7 +131,7 @@ export function ProjectSettings({ project, onChange, onClose }: { project: Proje
         <div className="row"><button className="primary" disabled={busy}>{t("Save")}</button><button type="button" onClick={() => setRemoving(true)}>{t("Remove from Banco")}</button></div>
       </form>
       {removing && <Confirm title={t("Remove the project?")} text={t("The repository on disk stays as it is.")} action={t("Remove")} onClose={() => setRemoving(false)}
-        onYes={() => run(() => api(`projects/${project.id}/`, "DELETE"), t("Project removed.")).then((ok) => { setRemoving(false); if (ok) { onChange(); onClose(); } })} />}
+        onYes={() => run(() => api(`projects/${project.id}/`, "DELETE"), t("Project removed.")).then((ok) => { if (ok) { onChange(); onClose(); } })} />}
     </Dialog>
   );
 }

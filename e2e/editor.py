@@ -9,7 +9,7 @@ def check(name, ok, seen=''):
     print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
     if not ok: failed.append(name)
 with sync_playwright() as pw:
-    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.on('pageerror',lambda e: check('no error in the page',False,str(e))); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','editor'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.talk .start').wait_for()
     row=p.locator('.tree [role=treeitem]',has_text='prices.txt'); page=p.locator('.cm-content:visible'); tab=p.locator('.file-tabs .on'); look=lambda: p.evaluate("window.dispatchEvent(new Event('focus'))")
@@ -46,7 +46,7 @@ with sync_playwright() as pw:
     check('a file deleted by somebody else keeps what was written', lose('ten','kept words')); p.screenshot(path=OUT/'editor-gone.png')
     if gone.count(): p.get_by_role('button',name='Tieni la mia versione').click(); check('and keeping it writes the file again', comes(lambda: F.exists() and 'kept words' in F.read_text())); expect(gone).to_have_count(0)
     lose('eleven','thrown away')
-    if gone.count(): p.locator('.notice.bad').get_by_role('button',name='Chiudi la scheda').click(); expect(tab).to_have_count(0); check('or it goes with its tab', not F.exists())
+    if gone.count(): p.locator('.notice.bad').get_by_role('button',name='Elimina il mio testo').click(); check('deleting what was written is asked first', p.locator('dialog[open]').count()==1 and tab.count()==1); p.locator('dialog[open] .danger, dialog[open] .primary').first.click(); expect(tab).to_have_count(0); check('or it goes with its tab', not F.exists())
     F.write_text('twelve\n'); look(); row.wait_for(); row.dblclick(); expect(page).to_have_text('twelve')
     # What is there and cannot be read is not called gone.
     write('mine'); F.write_bytes(b'\0'*9); look(); check('a file that cannot be read is called so', comes(lambda: p.locator('.notice.bad',has_text='File binario').count()==1) and 'mine' in page.inner_text(), p.locator('.notice.bad').all_inner_texts())
@@ -66,5 +66,20 @@ with sync_playwright() as pw:
     check('the branch has changed', comes(lambda: g('branch','--show-current')=='bare'), g('branch','--show-current')); check('nor taken away by another branch', comes(lambda: gone.count()==1) and 'to keep' in page.inner_text(), tab.count())
     if gone.count(): p.get_by_role('button',name='Tieni la mia versione').click(); comes(lambda: F.exists())
     page.click(); p.keyboard.type('last words'); close(); check('closing saves what was just written', comes(lambda: 'last words' in F.read_text()) , F.read_text()); expect(tab).to_have_count(0)
+    # Another task, and back: what is not saved yet is still there.
+    head={'X-CSRFToken':next(x['value'] for x in p.context.cookies() if x['name']=='banco_csrf')}; first=p.request.get('http://localhost:8799/api/tasks/').json()[0]
+    made=p.request.post('http://localhost:8799/api/tasks/',data={'project':first['project'],'provider':p.request.get('http://localhost:8799/api/providers/').json()[0]['id'],'prompt':''},headers=head); check('a second conversation', made.ok, made.text()[:200]); picker=p.locator('.right #task')
+    begin('fourteen'); write('only here'); F.write_text('by others\n'); look(); check('two versions', comes(lambda: p.locator('.notice.bad').count()==1)); expect(picker.locator('option')).to_have_count(2)
+    picker.select_option(str(made.json()['id'])); p.wait_for_timeout(600); picker.select_option(str(first['id'])); page.wait_for(); check('going to another task loses nothing', comes(lambda: 'only here' in page.inner_text()) and p.locator('.notice.bad').count()==1, page.inner_text())
+    if p.locator('.notice.bad').count(): p.get_by_role('button',name='Tieni la mia versione').click()
+    else: write('only here')
+    check('and it can be saved', comes(lambda: 'only here' in F.read_text()), F.read_text())
+    # A file that cannot be written: the reason is on the page, and nobody tries for ever.
+    puts=[]; p.on('request',lambda r: puts.append(r) if r.method=='PUT' else None); F.chmod(0o444); write('stuck'); why=p.locator('.notice.bad',has_text='non è salvato'); check('why it is not saved', comes(lambda: why.count()==1 and 'Permission denied' in why.inner_text()), p.locator('.notice.bad').all_inner_texts()); p.wait_for_timeout(2500); check('it does not try for ever', len(puts)<=2, len(puts))
+    F.chmod(0o644); (why.get_by_role('button',name='Riprova').click() if why.count() else None); check('trying again saves', comes(lambda: 'stuck' in F.read_text()) and why.count()==0, F.read_text())
+    # A database that did not answer is not an empty one.
+    one={'key':'django:default','name':'shop','engine':'postgresql','origin':'django','production':False,'writable':False}
+    p.route('**/databases/',lambda route: route.fulfill(json={'connections':[one],'problem':''}) if route.request.method=='GET' else route.fulfill(status=409,json={'detail':'Il server non risponde.'}))
+    p.locator('.menubar >> text=Vista').click(); p.locator('.menu [role=menuitem]',has_text='Database').click(); side=p.locator('.db-tables'); check('tables that were not read are not said to be none', comes(lambda: 'non sono state lette' in side.inner_text()) and 'ancora tabelle' not in side.inner_text(), side.inner_text()); p.screenshot(path=OUT/'editor-database.png')
     b.close()
 print('failed:', failed); raise SystemExit(bool(failed))

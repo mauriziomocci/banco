@@ -28,11 +28,18 @@ import { Confirm, Dialog, Field, Notice, Window, useAction, useStored } from "./
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
-  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string;
+  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string; /** Why the last save was refused. */ refused: string;
   uses: string[]; usedBy: string[];
 };
 
 const unsavedIn = (buffer?: Buffer) => buffer !== undefined && buffer.text !== buffer.disk;
+
+/** The open files of each task: what is not saved yet waits here while the user is in another one. */
+const byTask = new Map<number, Map<string, Buffer>>();
+const buffersOf = (id: number) => { if (!byTask.has(id)) byTask.set(id, new Map()); return byTask.get(id)!; };
+/** Of a task that is no more nothing is to save. */
+export const forgetBuffers = (id: number) => { byTask.delete(id); };
+window.addEventListener("beforeunload", (event) => { if ([...byTask.values()].some((open) => [...open.values()].some(unsavedIn))) event.preventDefault(); });
 
 /** A text still to save meets the disk: the same words are no conflict, whoever wrote them. */
 function meet(buffer: Buffer, source: SourceFile | ApiError | null) {
@@ -45,7 +52,7 @@ function meet(buffer: Buffer, source: SourceFile | ApiError | null) {
 }
 
 function useBuffers(task: Task, changes: DiffFile[]) {
-  const buffers = useRef(new Map<string, Buffer>());
+  const buffers = useRef(buffersOf(task.id));
   const timers = useRef(new Map<string, number>());
   const saves = useRef(new Map<string, Promise<void>>());
   // Answers may come out of order: what began before the last news of a file is old.
@@ -79,7 +86,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const began = ++count.current;
     const old = buffers.current.get(path);
     const change = latestFiles.current.find((item) => item.path === path);
-    const base = { text: "", disk: "", original: "", diff: wantDiff ?? (old ? old.diff && !old.deleted : false), deleted: false, error: "", conflict: "" as const, why: "", uses: [] as string[], usedBy: [] as string[] };
+    const base = { text: "", disk: "", original: "", diff: wantDiff ?? (old ? old.diff && !old.deleted : false), deleted: false, error: "", conflict: "" as const, why: "", refused: "", uses: [] as string[], usedBy: [] as string[] };
     if (previewKind(path) === "media") {
       buffers.current.set(path, { ...base, loaded: { text: "" } });
       refresh();
@@ -114,10 +121,11 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     await saving;
     saves.current.delete(path);
     refresh();
-    if (unsavedIn(buffer) && !buffer.conflict) schedule(path);
+    if (unsavedIn(buffer) && !buffer.conflict && !buffer.refused) schedule(path);
   };
   const save = async (path: string, buffer: Buffer): Promise<void> => {
     const { text } = buffer;
+    buffer.refused = "";
     try {
       await api(url, "PUT", { path, content: text, expected: buffer.disk });
       buffer.disk = text;
@@ -126,8 +134,9 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     } catch (error) {
       // Either the file changed on disk, or a turn or check has just started: tell them apart.
       const source = await read(path).catch(() => undefined);
-      if (source !== undefined) meet(buffer, source);
-      void error;
+      if (source === undefined) return;  // no server: it is tried again
+      meet(buffer, source);
+      if (!buffer.conflict) buffer.refused = (error as Error).message;
     }
   };
   const schedule = (path: string) => {
@@ -165,9 +174,10 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const buffer = buffers.current.get(path)!;
     const source = await read(path);
     const gone = source instanceof ApiError;
-    if (gone && !mine) return close(path, false);
+    if (gone && source.status !== 409) throw source;
+    if (gone && !mine) { meet(buffer, source); return refresh(); }  // it went away before the answer
     if (gone) await api(`tasks/${task.id}/files/`, "POST", { action: "create", path })
-      .catch((error: Error) => { throw new Error(`${error.message} ${t("Rename or move the file on the disk, then keep your version.")}`); });
+      .catch((error: Error) => { throw blocked.current ? error : new Error(`${error.message} ${t("Rename or move the file on the disk, then keep your version.")}`); });
     buffer.conflict = "";
     buffer.disk = gone ? "" : source.content;
     if (mine) await flush(path);
@@ -185,14 +195,14 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   // The tree hash changes with every edit on disk, ours or the agent's.
   useEffect(() => { void Promise.all(tabs.map((path) => load(path))).then(() => { origin.current = task.base_commit; }); }, [task.gate.tree, task.base_commit, changes]);
   useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (unsavedIn(b)) schedule(path); }); }, [task.status, task.gate.checks.state]);
-  const unsaved = tabs.some((path) => { return unsavedIn(buffers.current.get(path)); });
-  useEffect(() => {
-    if (!unsaved) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [unsaved]);
-  return { buffers: buffers.current, files, tabs, active, pick: (path: string) => setFiles((old) => shown(old, path)), move: (path: string) => setFiles((old) => moved(old, path)), aside: (path: string) => setFiles((old) => beside(old, path)), open, close, isUnsaved: (path: string) => unsavedIn(buffers.current.get(path)), change, flush, resolve, rename, unsaved, toggleDiff: (path: string) => { const b = buffers.current.get(path); if (b) { b.diff = !b.diff; refresh(); } } };
+  const unsaved = tabs.some((path) => unsavedIn(buffers.current.get(path)));
+  // Going to another task: what can be saved is saved now, the rest waits for the user to come back.
+  useEffect(() => () => buffers.current.forEach((buffer, path) => {
+    if (!unsavedIn(buffer)) return buffers.current.delete(path);
+    buffer.loaded = { text: buffer.text };  // what the next editor starts with
+    void flush(path);
+  }), []);
+  return { buffers: buffers.current, files, tabs, active, pick: (path: string) => setFiles((old) => shown(old, path)), move: (path: string) => setFiles((old) => moved(old, path)), aside: (path: string) => setFiles((old) => beside(old, path)), open, close, retry: flush, isUnsaved: (path: string) => unsavedIn(buffers.current.get(path)), change, flush, resolve, rename, unsaved, toggleDiff: (path: string) => { const b = buffers.current.get(path); if (b) { b.diff = !b.diff; refresh(); } } };
 }
 
 // --- layout -------------------------------------------------------------------------------
@@ -269,6 +279,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [fileDialog, setFileDialog] = useState<{ action: FileAction; path: string; to: string } | null>(null);
   const handles = useRef(new Map<string, EditorHandle>());
   const working = task.status === "working" || task.status === "queued";
+  const [discarding, setDiscarding] = useState<string | null>(null);
   const view = debug.data;
   const debugging = view ? ["starting", "running", "stopped"].includes(view.state) : false;
   const status = useMemo(() => new Map(changes.map((item) => [item.path, item.status])), [changes]);
@@ -516,7 +527,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (buffer.error) return <>{version(false)}<p className="empty">{buffer.error}</p></>;
     const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
     return <>{crumbsOf(path, buffer)}
-      {buffer.conflict && <div className="notice bad"><span className="grow">{buffer.conflict === "unread" ? buffer.why : t("The file changed on disk while you were editing it.")}</span><button onClick={() => run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Close tab") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
+      {buffer.conflict && <div className="notice bad"><span className="grow">{buffer.conflict === "unread" ? buffer.why : t("The file changed on disk while you were editing it.")}</span><button onClick={() => buffer.conflict === "unread" ? setDiscarding(path) : void run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Delete my text…") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
+      {buffer.refused && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused)}</span><button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
       {/* As it was read from the disk: a choice made here takes the marks away before the server knows. */}
       {!buffer.deleted && !readConflicts(buffer.loaded.text.split("\n")).length && !/^<{7,} /m.test(buffer.loaded.text) && version(previewKind(path) !== "media")}
       {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}</>;
@@ -644,8 +656,9 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
       {dialog === "keys" && <Dialog title={t("Keyboard shortcuts")} onClose={() => setDialog(null)}><ul className="keys">{commands.map((item) => <li key={`${item.menu}-${item.label}`}><span>{item.label}</span><kbd>{keys(item.keys!)}</kbd></li>)}</ul><p className="muted">{t("In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.")}</p>{!MAC && <p className="muted">{t("In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.")}</p>}</Dialog>}
       {dialog === "manage" && <ManageDialog taskId={task.id} asked={asked ?? ""} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={() => { setDialog(null); setAsked(null); }} />}
+      {discarding && <Confirm title={t("Delete what you wrote?")} text={t("What you wrote in {0} is only here: it is not on the disk.", discarding)} action={t("Delete my text")} onClose={() => setDiscarding(null)} onYes={() => { void open.close(discarding, false); setDiscarding(null); }} />}
       {dialog === "delete" && <Confirm title={task.in_place ? t("Delete the conversation?") : t("Delete the task?")} action={task.in_place ? t("Delete the conversation") : t("Delete task")} onClose={() => setDialog(null)} text={task.in_place ? t("The conversation with the agent will be lost. Your files and branches stay as they are.") : t("The conversation and the uncommitted changes will be lost.{0}", task.gate.committed || task.commit_sha ? t(" The branch {0} stays in the repository with its commits.", task.branch) : "")}
-        onYes={() => run(() => api(`tasks/${task.id}/`, "DELETE"), t("Task deleted.")).then((ok) => { setDialog(null); if (ok) onPick(null); })} />}
+        onYes={() => run(() => api(`tasks/${task.id}/`, "DELETE"), t("Task deleted.")).then((ok) => { if (!ok) return; forgetBuffers(task.id); setDialog(null); onPick(null); })} />}
       {fileDialog?.action === "delete" && <Confirm title={t("Delete the file?")} text={fileDialog.path} action={t("Delete")} onYes={applyFile} onClose={() => setFileDialog(null)} />}
       {fileDialog?.action === "rollback" && <Confirm title={t("Discard the changes?")} text={t("{0} goes back to how it was in the last commit. If it is a new file, it is deleted.", fileDialog.path)} action={t("Discard changes")} onYes={applyFile} onClose={() => setFileDialog(null)} />}
       {fileDialog && ["create", "rename"].includes(fileDialog.action) && <Dialog title={fileDialog.action === "create" ? t("New file") : t("Rename or move")} onClose={() => setFileDialog(null)}>

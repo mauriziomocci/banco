@@ -2,7 +2,7 @@ import re
 from playwright.sync_api import sync_playwright, expect
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_context(viewport={'width':1440,'height':900},color_scheme='dark',locale='it-IT').new_page(); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(20000); expect.set_options(timeout=60000)
-    errs=[]; p.on('pageerror',lambda e:errs.append(str(e)))
+    errs=[]; p.on('pageerror',lambda e:errs.append('PAGE '+str(e)))
     try:
         p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('text=Entra')
         p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')

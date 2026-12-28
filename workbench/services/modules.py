@@ -85,7 +85,11 @@ def write_file(root: str, relative: str, content: str, expected: str) -> None:
     path = safe_path(root, relative)
     if read_file(root, relative) != expected:
         raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
-    path.write_bytes(content.encode())
+    try:
+        path.write_bytes(content.encode())
+    except OSError as error:
+        text = _("Cannot write it: {error}").format(error=error.strerror)
+        raise WorkbenchError(text) from error
 
 
 def create_file(root: str, relative: str) -> None:

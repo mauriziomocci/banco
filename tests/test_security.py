@@ -151,3 +151,12 @@ def test_project_commands_do_not_see_the_secrets_of_banco(tmp_path, monkeypatch)
     for name in ("BANCO_USER", "BANCO_PASSWORD", "BANCO_SECRET_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
         monkeypatch.setenv(name, "private")
     assert "private" not in project_env(str(tmp_path)).values()
+
+
+def test_a_file_that_cannot_be_written_says_why(api, task) -> None:
+    file = Path(task.worktree) / "locked.txt"
+    file.write_text("one\n")
+    file.chmod(0o444)
+    body = {"path": "locked.txt", "content": "two\n", "expected": "one\n"}
+    answer = api.put(f"/api/tasks/{task.pk}/file/", body, format="json")
+    assert (answer.status_code, "Permission denied" in answer.json()["detail"]) == (409, True)
