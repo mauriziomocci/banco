@@ -120,7 +120,7 @@ La striscia a sinistra ha le finestre che servono di più; i tre puntini in fond
 
 Tutto si raggiunge anche dai menu in alto, con la scorciatoia accanto. **Aiuto** le elenca.
 
-Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo.
+Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo. Per i tipi Banco legge la configurazione di Pyrefly nella radice del progetto, non quelle delle cartelle interne. Se nomina un programma, come un interprete, Banco la ignora tutta e usa l'ambiente virtuale del progetto: un file del progetto non deve avviare programmi.
 
 ### Refactoring
 

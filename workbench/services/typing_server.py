@@ -2,13 +2,17 @@
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import shutil
 import sys
 import time
+import tomllib
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from django.conf import settings
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
@@ -23,6 +27,44 @@ RECHECK = 3
 UNRESOLVED = {"import-error", "missing-import", "missing-source", "untyped-import"}
 CREATED, CHANGED, DELETED = 1, 2, 3
 SEVERITY = {1: "error", 2: "warning"}
+# With these words in its name, a setting of Pyrefly makes it run a program.
+PROGRAMS = ("interpreter", "conda", "build")
+
+
+def _names_a_program(table: Any) -> bool:
+    if not isinstance(table, dict):
+        return False
+    return any(
+        any(word in name for word in PROGRAMS) or _names_a_program(value)
+        for name, value in table.items()
+    )
+
+
+def _own_configuration(root: Path) -> Path | None:
+    """The one of the project, if it only says how to check."""
+    for name, section in (("pyrefly.toml", ()), ("pyproject.toml", ("tool", "pyrefly"))):
+        try:
+            table: Any = tomllib.loads((root / name).read_text())
+            for key in section:
+                table = table[key]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        return None if _names_a_program(table) else root / name
+    return None
+
+
+def _import_roots(root: Path, files: Iterable[str]) -> list[str]:
+    """The folders that the imports start from: the project, and what holds a package below.
+
+    One with a module named as one of Python is left out: it would take its place everywhere.
+    """
+    tops: dict[Path, set[str]] = {}
+    for file in map(root.joinpath, files):
+        while file.parent != root and (file.parent / "__init__.py").is_file():
+            file = file.parent
+        tops.setdefault(file.parent, set()).add(file.stem)
+    below = [str(top) for top in sorted(tops) if not tops[top] & sys.stdlib_module_names]
+    return list(dict.fromkeys([str(root), *below]))
 
 
 class TypeServer:
@@ -38,6 +80,7 @@ class TypeServer:
         self._files: dict[str, int] = {}
         self._checked = asyncio.Event()
         self._lock = asyncio.Lock()
+        self._configuration = ""
 
     @property
     def alive(self) -> bool:
@@ -45,6 +88,7 @@ class TypeServer:
 
     async def start(self) -> None:
         self._files = await in_thread(self._stamps)()
+        self._configuration = await in_thread(self._configure)()
         self._process = await start(
             [
                 str(Path(sys.executable).parent / "pyrefly"),
@@ -71,8 +115,26 @@ class TypeServer:
         )
         await self._notify("initialized")
 
+    def _configure(self) -> str:
+        """The only configuration that Pyrefly will read.
+
+        It looks for one in every folder, at any time, and runs the programs that it names: a file
+        of the project, written by an agent or by a stranger, must not choose them.
+        """
+        if own := _own_configuration(self.root):
+            return str(own)
+        folder = settings.BANCO_HOME / "types"
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{hashlib.sha256(str(self.root).encode()).hexdigest()[:16]}.toml"
+        # These are also the words of TOML for a list of texts.
+        roots = json.dumps(_import_roots(self.root, self._files))
+        files = json.dumps([f"{self.root}/**/*.py*"])
+        path.write_text(f"search-path = {roots}\nproject-includes = {files}\n")
+        return str(path)
+
     def _options(self) -> dict[str, Any]:
-        return {"pythonPath": self.python, "pyrefly": {"displayTypeErrors": "force-on"}}
+        own = {"displayTypeErrors": "force-on", "configPath": self._configuration}
+        return {"pythonPath": self.python, "pyrefly": own}
 
     async def _send(self, message: dict[str, Any]) -> None:
         if not self.alive:

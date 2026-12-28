@@ -120,7 +120,7 @@ The strip on the left has the windows used most; the three dots at its bottom op
 
 Everything is also in the menus at the top, with its shortcut. **Help** lists them.
 
-Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next.
+Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next. For the types Banco reads the Pyrefly configuration at the root of the project, not those of the folders below. If it names a program, as an interpreter, Banco leaves the whole of it out and uses the virtual environment of the project: a file of the project must not start programs.
 
 ### Refactoring
 
