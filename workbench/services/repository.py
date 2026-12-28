@@ -449,7 +449,7 @@ def act(task: Task, action: str, data: dict[str, Any]) -> None:
     before = prepared_message(task)
     if action == "pull":
         run(task, "fetch", timeout=180)  # What comes has to be here, to say which files it brings.
-    replayed = "rebase" in {action, data.get("mode"), operation(task)}
+    replayed = "rebase" in (action, data.get("mode"), operation(task))
     _keep_ignored(task, _brings(task, action, data), replayed=replayed)
     try:
         _perform(task, action, data)
