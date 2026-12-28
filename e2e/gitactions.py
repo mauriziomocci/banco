@@ -206,6 +206,10 @@ with sync_playwright() as pw:
     p.set_viewport_size({'width':1440,'height':900}); g('reset','-q','--hard',base); reopen(); quiet()
     # The word on the current branch stays next to its name, however long is what is written under it.
     ahead=commit('feat: ahead',ahead_txt='1\n'); reopen(); quiet(); p.locator('.status .branch').click(); here=box.locator('.branches li',has=p.locator('em')).first; here.wait_for(); gap=here.evaluate("e => { const text = document.createRange(); text.selectNodeContents(e.querySelector('.name span')); return e.querySelector('em').getBoundingClientRect().left - text.getBoundingClientRect().right; }"); check('«attuale» is next to the name', gap<=12 and 'avanti' in here.inner_text(), (gap,here.inner_text())); p.screenshot(path=OUT/'gitactions-current.png'); p.keyboard.press('Escape'); expect(box).to_have_count(0); g('reset','-q','--hard',base); reopen(); quiet()
+    # The ring of the keyboard is seen whole: a list that scrolls cuts what sticks out of it.
+    rows.first.click(); detail.locator('.folders .name').first.wait_for()
+    for name,item in (('a commit',rows.first),('a branch',column.locator('[data-row]').first),('a file',detail.locator('.folders .name').first)):
+        p.keyboard.press('Tab'); item.focus(); cut=item.evaluate("e => { const look = getComputedStyle(e), out = parseFloat(look.outlineOffset) + parseFloat(look.outlineWidth), own = e.getBoundingClientRect(); let list = e.parentElement; while (getComputedStyle(list).overflowY === 'visible') list = list.parentElement; const edge = list.getBoundingClientRect(); return look.outlineStyle === 'none' ? 'no ring' : [edge.left - own.left + out, edge.top - own.top + out, own.right + out - edge.right].map(Math.round).filter((n) => n > 0).join(' '); }"); check(f'the ring on {name} is whole', not cut, cut)
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)
