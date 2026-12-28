@@ -78,9 +78,9 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   const tip = useRef(task.base_commit);
   tip.current = task.base_commit;
 
-  /** The file, or why the server does not give it. Without a server it fails. */
+  /** The file, or why it cannot be shown. Without a server, or with one that breaks, it fails. */
   const read = (path: string) => api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`)
-    .catch((error) => { if (error instanceof ApiError && error.status) return error; throw error; });
+    .catch((error) => { if (error instanceof ApiError && error.status === 409) return error; throw error; });
 
   const load = async (path: string, wantDiff?: boolean) => {
     const began = ++count.current;
@@ -133,10 +133,12 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       settle(path);
     } catch (error) {
       // Either the file changed on disk, or a turn or check has just started: tell them apart.
-      const source = await read(path).catch(() => undefined);
-      if (source === undefined) return;  // no server: it is tried again
-      meet(buffer, source);
-      if (!buffer.conflict) buffer.refused = (error as Error).message;
+      try {
+        meet(buffer, await read(path));
+      } catch (reason) {
+        if (!(reason instanceof ApiError && reason.status)) return;  // no server: it is tried again
+      }
+      if (!buffer.conflict && unsavedIn(buffer)) buffer.refused = (error as Error).message;
     }
   };
   const schedule = (path: string) => {
@@ -149,6 +151,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     if (!buffer) return;
     const before = unsavedIn(buffer);
     buffer.text = text;
+    if (!before) buffer.refused = "";  // that was about another text
     schedule(path);
     if (before !== unsavedIn(buffer) || previewKind(path)) refresh();
   };
@@ -174,7 +177,6 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const buffer = buffers.current.get(path)!;
     const source = await read(path);
     const gone = source instanceof ApiError;
-    if (gone && source.status !== 409) throw source;
     if (gone && !mine) { meet(buffer, source); return refresh(); }  // it went away before the answer
     if (gone) await api(`tasks/${task.id}/files/`, "POST", { action: "create", path })
       .catch((error: Error) => { throw blocked.current ? error : new Error(`${error.message} ${t("Rename or move the file on the disk, then keep your version.")}`); });
@@ -521,7 +523,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
     return <>{crumbsOf(path, buffer)}
       {buffer.conflict && <div className="notice bad"><span className="grow">{buffer.conflict === "unread" ? buffer.why : t("The file changed on disk while you were editing it.")}</span><button onClick={() => buffer.conflict === "unread" ? setDiscarding(path) : void run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Delete my text…") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
-      {buffer.refused && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused)}</span><button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
+      {buffer.refused && unsavedIn(buffer) && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused)}</span><button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
       {/* As it was read from the disk: a choice made here takes the marks away before the server knows. */}
       {!buffer.deleted && !readConflicts(buffer.loaded.text.split("\n")).length && !/^<{7,} /m.test(buffer.loaded.text) && version(previewKind(path) !== "media")}
       {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}</>;
