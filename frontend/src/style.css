@@ -102,6 +102,8 @@ input:not([type="checkbox"]), select, textarea { width: 100%; min-height: 28px; 
 /* Room for a long request: four lines, then it grows with the text, up to half of the window. */
 .composer .box { display: flex; flex-direction: column; border: 1px solid var(--field); border-radius: var(--radius-box); background: var(--bg); } .composer .box { overflow: hidden; } .composer .box:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); } .composer .box > .row { justify-content: flex-end; padding: 0 8px 8px; font-size: 13px; }
 #message { min-height: 100px; max-height: min(50vh, 100vh - 380px); padding: 10px 14px 2px; border: 0; outline: none; background: none; resize: none; field-sizing: content; font-size: 15px; line-height: 22px; } @supports not (field-sizing: content) { #message { min-height: 168px; resize: vertical; } }
+/* On a short window, or at 200%, the command that waits for an answer needs the room more than the next message. */
+@media (max-height: 560px) { .window-body:has(.request) + .composer #message:placeholder-shown { min-height: 44px; max-height: 44px; } }
 /* The words of the conversation are the brightest thing of the page. */
 :root[data-theme="dark"] :is(.talk, .composer) { --ink: #ebecee; color: var(--ink); }
 .composer { display: flex; flex-direction: column; gap: 6px; flex: none; align-self: center; width: min(626px, 100% - 24px); padding: 8px 0 12px; } .pulse { display: flex; align-items: center; gap: 8px; color: var(--mute); } .spin { flex: none; width: 14px; height: 14px; border: 1.5px dashed currentColor; border-radius: 50%; animation: spin 3s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } }

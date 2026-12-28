@@ -1,5 +1,5 @@
 """Where the agent works and where one is writing: the project folder or the copy of the task. Marks of the margin too."""
-import os, sys
+import os, re, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 SAMPLE=Path('/tmp/banco-e2e/ticketing-api'); OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out'))
@@ -73,6 +73,16 @@ with sync_playwright() as pw:
     for theme in ('light','dark'):
         p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-task-{theme}.png')
     for width in (320,375,768,1024,1280): p.set_viewport_size({'width':width,'height':812}); p.wait_for_timeout(150); over=p.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"); check(f'nothing sticks out at {width}', over<=0, over)
-    p.screenshot(path=OUT/'where-1280.png'); p.set_viewport_size({'width':1440,'height':900}); p.fill('.request input','Niente deploy.'); p.click('.request >> text=Nega'); note=p.locator('.talk',has_text='Non eseguito, perché'); expect(note).to_be_visible()
+    p.screenshot(path=OUT/'where-1280.png'); p.set_viewport_size({'width':1440,'height':900}); 
+    # The command is in sight when the question arrives, next to the button that allows it: on a short window, and at 200%, too.
+    any_task=re.compile(r'/api/tasks/\d+/$')
+    def quiet(route): response=route.fetch(); route.fulfill(response=response,json=response.json()|{'approvals':[]})
+    INSIDE="(e) => { const r = e.getBoundingClientRect(), b = e.closest('.window-body').getBoundingClientRect(); return r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1; }"
+    for width,height in ((720,450),(844,390),(640,400),(375,800)):
+        p.route(any_task,quiet); p.set_viewport_size({'width':width,'height':height}); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(0); p.unroute(any_task,quiet); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(1); p.wait_for_timeout(400)
+        seen=[p.locator('.request pre').evaluate(INSIDE), p.locator('.request .primary').evaluate(INSIDE)]; check(f'{width}x{height}: the command and its button are seen together', seen==[True,True], seen); p.wait_for_timeout(1500); check(f'{width}x{height}: and they stay there', p.locator('.request pre').evaluate(INSIDE)); p.screenshot(path=OUT/f'where-asked-{width}x{height}.png')
+    p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(200)
+    # An empty answer decides nothing: Enter denies when it says what to do instead.
+    p.press('.request input','Enter'); p.wait_for_timeout(600); check('Enter on an empty answer does not deny', request.count()==1, request.count()); p.fill('.request input','Niente deploy.'); p.press('.request input','Enter'); note=p.locator('.talk',has_text='Non eseguito, perché'); expect(note).to_be_visible()
     talk=p.locator('.talk').inner_text(); check('the denied command is written, with the reason', '\nmake deploy-staging' in talk and 'Bash' not in talk and 'Eseguito' not in talk and "Hai scritto all'agente: «Niente deploy.»" in talk); p.screenshot(path=OUT/'where-denied.png'); b.close()
 print('failed:',failed); sys.exit(1 if failed else 0)
