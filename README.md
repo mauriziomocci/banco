@@ -93,7 +93,9 @@ The **Spec Kit** window (Cmd/Ctrl + 4) leads one step at a time: specify, clarif
 
 ### Backlog
 
-The **Backlog** window (Cmd/Ctrl + 7, or **Backlog** in the first page of a project) shows the work of the project in six columns: backlog, to do, in progress, blocked, to review, done. An epic of Spec Kit, that is a folder of `specs/`, is one card until its items are at work; then each item has its own. An item says its number, what it waits for, and whether it has a proof. When an epic was changed in a task and in the project folder too, each card says in which copy it is. For now the window is only to read: items cannot be written or moved from here.
+The **Backlog** window (Cmd/Ctrl + 7, or **Backlog** in the first page of a project) shows the work of the project in six columns: backlog, to do, in progress, blocked, to review, done. An epic of Spec Kit, that is a folder of `specs/`, is one card until its items are at work; then each item has its own. An item says its number, what it waits for, and whether it has a proof. When an epic was changed in a task and in the project folder too, each card says in which copy it is.
+
+**New item** writes one by hand: a line and Enter are enough. A click on it opens its card, with the description, the priority, the column and the comments; what is written there and not yet saved stays, even if the card is closed. For now an item of a specification is only to read.
 
 ### Evidence
 

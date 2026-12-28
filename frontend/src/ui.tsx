@@ -45,19 +45,21 @@ export function LanguageField({ bare = false }: { bare?: boolean }) {
   return bare ? select : <label className="language">{t("Language")}{select}</label>;
 }
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** The `close` of a dialog inside this one comes up to here too: only its own counts.
+    `head` stands for the title in the row above, for a dialog that writes it elsewhere, on what has `data-first`. */
+export function Dialog({ title, head, className, onClose, children }: { title: string; head?: ReactNode; className?: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     ref.current!.showModal();
     // The browser starts from the first control, which is "Chiudi": start from what the user came for.
-    ref.current!.querySelector<HTMLElement>("input, textarea, select")?.focus();
+    (ref.current!.querySelector<HTMLElement>("[data-first]") ?? ref.current!.querySelector<HTMLElement>("input, textarea, select"))?.focus();
     // Once the dialog is gone, and only if nothing else has taken the keyboard.
     return () => queueMicrotask(() => { if (document.activeElement === document.body) before?.focus(); });
   }, []);
   return (
-    <dialog ref={ref} onClose={onClose} aria-label={title}>
-      <header><h2>{title}</h2><button onClick={onClose}>{t("Close")}</button></header>
+    <dialog ref={ref} className={className} onClose={(event) => { if (event.target === event.currentTarget) onClose(); }} aria-label={title}>
+      <header>{head ? <>{head}<button className="icon" title={t("Close")} aria-label={t("Close")} onClick={onClose}><Icon name="close" /></button></> : <><h2>{title}</h2><button onClick={onClose}>{t("Close")}</button></>}</header>
       {children}
     </dialog>
   );

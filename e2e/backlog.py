@@ -1,45 +1,17 @@
 """The board of a project: what is in each column, the search, the copies, from the menu and from the first page."""
-import json, os, subprocess, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
-URL=os.environ.get('E2E_URL','http://localhost:8799/'); SAMPLE=Path(os.environ.get('E2E_SAMPLE','/tmp/banco-e2e/ticketing-api')); OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out')); AXE=os.environ.get('AXE',''); failed=[]
-def check(name, ok, seen=''):
-    print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''),flush=True)
-    if not ok: failed.append(name)
-def git(*args): subprocess.run(['git',*args],cwd=SAMPLE,check=True,capture_output=True)
-def epic(name, title, text):
-    folder=SAMPLE/'specs'/name; folder.mkdir(parents=True); (folder/'spec.md').write_text(f'# Feature Specification: {title}\n'); (folder/'tasks.md').write_text(text)
-TASKS="""# Tasks
-
-## Phase 1: Setup
-
-- [x] T001 Write the migration of the refunds
-- [ ] T002 Refuse the refund of a used ticket in validations/services.py
-- [ ] T003 Add POST /refunds/ in validations/views.py, after T002
-- [ ] T004 Remove the old module
-- [ ] T005 Warn when a refund is paid
-"""
-CALL="""async ([path, method, body]) => { const { csrf } = await (await fetch('/api/auth/')).json(); const r = await fetch('/api/' + path, { method, headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: body ? JSON.stringify(body) : undefined }); const text = await r.text(); if (!r.ok) throw new Error(path + ' ' + r.status + ' ' + text); return text ? JSON.parse(text) : null }"""
-# Texts out of their box, targets too small, and a page that moves sideways. The words for a screen reader are out of sight on purpose.
-MEASURE="""() => { const bad = [], root = document.querySelector('.backlog');
-  if (document.documentElement.scrollWidth > innerWidth) bad.push('the page scrolls sideways');
-  for (const e of root.querySelectorAll('h3, .card-text, .label span, .foot span, button, select')) if (e.checkVisibility() && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis' && getComputedStyle(e).display !== 'inline') bad.push('cut: ' + e.textContent.slice(0, 40));
-  for (const e of root.querySelectorAll('button, input, select')) { const { width, height } = e.getBoundingClientRect(); if (e.checkVisibility() && Math.min(width, height) < (matchMedia('(pointer: coarse)').matches ? 44 : 24)) bad.push('small: ' + (e.textContent || e.placeholder)); }
-  return bad; }"""
+from board import EPIC, OUT, SAMPLE, URL, check, done, epics, git, sound, start
 with sync_playwright() as pw:
-    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':URL}]); p.set_default_timeout(10000); expect.set_options(timeout=10000)
-    noise=[]; p.on('console',lambda m: m.type=='error' and noise.append(m.text)); p.on('pageerror',lambda e: noise.append(str(e)))
-    call=lambda path, method='GET', body=None: p.evaluate(CALL,[path,method,body])
-    p.goto(URL); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra'); p.locator('.welcome button').first.wait_for(); noise.clear()
-    pk=call('projects/','POST',{'path':str(SAMPLE)})['id']; p.reload(); board=p.locator('.backlog'); lane=lambda name: board.get_by_role('region',name=name,exact=True); card=lambda text: board.locator('.card',has_text=text)
+    expect.set_options(timeout=10000); p,noise,call,pk=start(pw); board=p.locator('.backlog'); lane=lambda name: board.get_by_role('region',name=name,exact=True); card=lambda text: board.locator('.card',has_text=text)
     titles=lambda name: lane(name).locator('.card-text').all_inner_texts()
     # Empty, from the page of a project that has no conversation yet.
     p.locator('.welcome >> text=Backlog').click(); expect(board).to_contain_text('Il backlog è vuoto'); check('an empty board says what to do', board.get_by_role('button',name='Apri la cartella').count()==1)
     p.get_by_label('Nascondi Backlog').click(); expect(p.locator('.welcome h1')).to_be_visible(); check('it can be put away', board.count()==0)
     folder=call(f'projects/{pk}/open/','POST')['id']; p.goto(f'{URL}#task-{folder}'); p.reload(); p.locator('#message').wait_for(); p.keyboard.press('ControlOrMeta+7')
     board.get_by_role('button',name='Scrivi una specifica').click(); p.wait_for_timeout(300); check('in a conversation it leads to Spec Kit, in sight', p.locator('.right').is_visible() and 'Spec Kit' in p.locator('.right').inner_text())
-    epic('001-refunds','Rimborsi dei biglietti',TASKS); epic('002-offline','Validare un biglietto senza rete','# Tasks\n\n## Phase 1: Setup\n\n- [ ] T001 Keep the tickets\n- [ ] T002 Send them later\n'); git('add','-A'); git('commit','-qm','docs: the epics')
-    path='specs/001-refunds'
+    epics()
+    path=EPIC
     line=lambda number: next(i for e in call(f'projects/{pk}/backlog/')['epics'] if e['path']==path for g in e['groups'] for i in g['items'] if i['number']==number)
     call(f'projects/{pk}/backlog/','POST',{'epic':path,'keys':[line(n)['title'] for n in ('T002','T003','T004')],'task':folder})
     model=call('providers/','POST',{'name':'Claude Code locale','kind':'anthropic_compatible','base_url':'http://localhost:1298','model':'m'})['id']
@@ -98,9 +70,7 @@ with sync_playwright() as pw:
     for theme in ('light','dark'):
         p.evaluate(f"document.documentElement.dataset.theme='{theme}'")
         for width in (320,375,768,1024,1280,1440):
-            resize(width); bad=p.evaluate(MEASURE); check(f'{width} {theme}: nothing cut, small or sideways', not bad, bad or '')
-            if AXE:
-                p.evaluate(Path(AXE).read_text()); found=p.evaluate("async () => (await axe.run('.backlog', { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice'] })).violations.map((v) => v.id + ': ' + v.nodes[0].html.slice(0, 120))"); check(f'{width} {theme}: axe', not found, found or '')
+            resize(width); sound(p,f'{width} {theme}')
             p.screenshot(path=OUT/f'backlog-{width}-{theme}.png')
     resize(375); check('narrow, one column at a time', board.locator('.lane:visible').count()==1); board.get_by_label('Colonna').select_option('blocked'); expect(lane('Bloccate').locator('.card')).to_be_visible(); expect(card('Esportare')).to_be_hidden(); check('and its name is chosen above', True)
     # The other languages, where the words are longer, and the first page.
@@ -110,9 +80,8 @@ with sync_playwright() as pw:
         for width in (320,1280):
             p.set_viewport_size({'width':width,'height':800}); p.reload(); p.locator('.ide .bar').wait_for(); p.wait_for_timeout(600)
             if not board.count(): p.keyboard.press('ControlOrMeta+7')
-            expect(card('Esportare')).to_have_count(1); bad=p.evaluate(MEASURE); check(f'{width} {language}: nothing cut, small or sideways', not bad, bad or ''); p.screenshot(path=OUT/f'backlog-{width}-{language}.png')
+            expect(card('Esportare')).to_have_count(1); sound(p,f'{width} {language}'); p.screenshot(path=OUT/f'backlog-{width}-{language}.png')
     p.context.add_cookies([{'name':'banco_language','value':'it','url':URL}]); p.evaluate("localStorage.removeItem('banco-task')"); p.set_viewport_size({'width':375,'height':800}); p.goto('about:blank'); p.goto(URL); p.locator('.welcome >> text=Backlog').click(); expect(card('Esportare')).to_have_count(1)
-    bad=p.evaluate(MEASURE); check('the first page, narrow: nothing cut, small or sideways', not bad, bad or ''); p.screenshot(path=OUT/'backlog-first-375.png'); p.set_viewport_size({'width':1280,'height':800}); p.wait_for_timeout(300); p.screenshot(path=OUT/'backlog-first-1280.png')
-    if not AXE: print('axe was not run: set AXE to axe.min.js')
+    sound(p,'the first page, narrow'); p.screenshot(path=OUT/'backlog-first-375.png'); p.set_viewport_size({'width':1280,'height':800}); p.wait_for_timeout(300); p.screenshot(path=OUT/'backlog-first-1280.png')
     noise=[n for n in noise if '409' not in n]; check('no errors in the console', not noise, noise or '')
-print('failed:',failed); sys.exit(bool(failed))
+done()

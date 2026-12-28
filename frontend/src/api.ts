@@ -16,8 +16,10 @@ export type Project = {
 export type WorkState = "backlog" | "todo" | "doing" | "blocked" | "review" | "done";
 /** A card. The column of one that has a line in tasks.md is null: it is in the line. */
 export type WorkItem = {
-  id: number; epic: string; number: string; title: string; description: string; state: WorkState | null; task: number | null; attached: boolean;
+  id: number; epic: string; number: string; title: string; description: string; state: WorkState | null; priority: string; task: number | null; attached: boolean;
+  author: string; comments: number; created_at: string;
 };
+export type WorkComment = { id: number; author: string; body: string; mine: boolean; created_at: string };
 export type EpicLine = { line: number; number: string; title: string; details: string; state: WorkState; done: boolean; proven: boolean; waits: string[]; card: number | null };
 /** An epic in one copy. Its column is null once the board shows its items. */
 export type Epic = {
