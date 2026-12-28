@@ -418,7 +418,7 @@ def test_putting_aside_brings_back_the_files_of_the_last_commit(call, folder, re
 
 
 @pytest.mark.parametrize("mode", [[], {}, None, 1])
-def test_a_way_to_pull_that_does_not_exist_is_the_usual_one(call, repo, remote, mode) -> None:
+def test_any_body_for_a_pull_is_answered(call, repo, remote, mode) -> None:
     call("pull", mode=mode)
 
 
