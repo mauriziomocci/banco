@@ -1,11 +1,11 @@
 import { t } from "./i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type DiffFile, type LogRow, type Task, api } from "./api";
 import { type Operation, oursOf } from "./boxes";
 import { DiffText } from "./changes";
 import { FileIcon, Icon } from "./icons";
-import { type Action, BranchColumn, BranchPick, type Found, type Menu, OPERATIONS, type Outcome, Refusal, arrows, toResolve, useShown, useTurn } from "./branches";
+import { type Action, BranchColumn, BranchPick, type Found, OPERATIONS, type Outcome, Refusal, arrows, toResolve, useShown, useTurn } from "./branches";
 import { ContextMenu } from "./menubar";
 import { Confirm, Letter, moment, useNarrow, useStored } from "./ui";
 
@@ -127,8 +127,10 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   const view = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setRow(null); setRef(name); } };
   const branches = useShown({ ...view, onAct: onBranch, onPush, onNew });
   const { actionsOf, question } = useCommit(task, branches, onNew, onAct);
-  const [menu, setMenu] = useState<Menu | null>(null);
-  const show = (item: LogRow) => (x: number, y: number) => setMenu({ x, y, items: actionsOf(item) });
+  // It opens when the branches are read, and then it stays as it is: a command that comes later would move the others under the mouse.
+  const [menu, setMenu] = useState<{ x: number; y: number; row: LogRow } | null>(null), read = !task.in_place || !!branches.data || !!branches.error;
+  const items = useMemo(() => menu && read ? actionsOf(menu.row) : null, [menu, read]);
+  const show = (row: LogRow) => (x: number, y: number) => setMenu({ x, y, row });
   return (
     <div className={`fill history ${tall ? "tall" : ""} ${row ? "reading" : ""}`}>
       <div className="window-tools">
@@ -147,7 +149,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
           {!rows && !problem && <li className="empty"><span role="status">{t("Reading the history…")}</span></li>}{rows && !rows.length && <li className="empty">{query ? <>{t("No commits with “{0}”", query)} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button onClick={older}>{t("More commits")}</button></li>}</ul>
         {row ? <Commit key={row.sha} task={task} row={row} path={path} busy={!!branches.busy} onActions={show(row)} onBack={back} onOpen={onOpen} /> : <div className="log-detail">{rows && rows.length > 0 && <p className="empty">{t("Select a commit to see what changes")}</p>}</div>}
       </div>
-      {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}{question}{branches.asks}
+      {menu && items && <ContextMenu at={menu} items={items} onClose={() => setMenu(null)} />}{question}{branches.asks}
     </div>
   );
 }
