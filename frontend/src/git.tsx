@@ -84,7 +84,7 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
   return { rows, more, busy, problem, load, older };
 }
 
-/** What can be done with a commit: the same in the menu of its row and in its detail. */
+/** What can be done with a commit: one menu, from its row or from its detail. */
 function useCommit(task: Task, { local, remote, switchTo }: Found, onNew: (from: string) => void, onAct: GitAction) {
   const [asking, setAsking] = useState<{ action: "cherry-pick" | "revert"; row: LogRow } | null>(null);
   const actionsOf = (row: LogRow): Action[] => {
@@ -128,6 +128,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   const branches = useShown({ ...view, onAct: onBranch, onPush, onNew });
   const { actionsOf, question } = useCommit(task, branches, onNew, onAct);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const show = (item: LogRow) => (x: number, y: number) => setMenu({ x, y, items: actionsOf(item) });
   return (
     <div className={`fill history ${tall ? "tall" : ""} ${row ? "reading" : ""}`}>
       <div className="window-tools">
@@ -141,10 +142,10 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
       <div className="columns">
         {columns && <BranchColumn {...view} branches={branches} onNew={onNew} onStash={onStash} />}
         <ul ref={list} className="log-rows" aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref) && <li className="mine"><button onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
-          {rows?.map((item) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) setMenu({ x: event.clientX, y: event.clientY, items: actionsOf(item) }); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
+          {rows?.map((item) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) show(item)(event.clientX, event.clientY); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {!rows && !problem && <li className="empty"><span role="status">{t("Reading the history…")}</span></li>}{rows && !rows.length && <li className="empty">{query ? <>{t("No commits with “{0}”", query)} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button onClick={older}>{t("More commits")}</button></li>}</ul>
-        {row ? <Commit key={row.sha} task={task} row={row} path={path} actions={actionsOf(row)} busy={!!branches.busy} onBack={back} onOpen={onOpen} /> : <div className="log-detail">{rows && rows.length > 0 && <p className="empty">{t("Select a commit to see what changes")}</p>}</div>}
+        {row ? <Commit key={row.sha} task={task} row={row} path={path} busy={!!branches.busy} onActions={show(row)} onBack={back} onOpen={onOpen} /> : <div className="log-detail">{rows && rows.length > 0 && <p className="empty">{t("Select a commit to see what changes")}</p>}</div>}
       </div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}{question}{branches.asks}
     </div>
@@ -160,7 +161,7 @@ const Failure = ({ text, onRetry }: { text: string; onRetry: () => void }) =>
   <div className="notice bad" role="alert"><span className="grow">{text}</span><button onClick={onRetry}>{t("Try again")}</button></div>;
 
 /** One commit: what it says, its files, and the changes of one file at a time. */
-function Commit({ task, row, path, actions, busy, onBack, onOpen }: { task: Task; row: LogRow; path: string; actions: Action[]; busy: boolean; onBack: () => void; onOpen: (path: string) => void }) {
+function Commit({ task, row, path, busy, onActions, onBack, onOpen }: { task: Task; row: LogRow; path: string; busy: boolean; onActions: (x: number, y: number) => void; onBack: () => void; onOpen: (path: string) => void }) {
   const [detail, setDetail] = useState<{ message: string; files: DiffFile[] } | null>(null);
   const [problem, setProblem] = useState("");
   const [picked, setPicked] = useState(path);
@@ -174,8 +175,9 @@ function Commit({ task, row, path, actions, busy, onBack, onOpen }: { task: Task
   return (
     <div className="log-detail"><div className="about">
       <button className="text back-to" onClick={onBack}>{t("Back to the history")}</button>
-      <h3>{subject}</h3>{body.length > 0 && <p className="plain">{body.join("\n").trim()}</p>}<p className="muted"><code>{row.sha.slice(0, 10)}</code> {row.author}, {moment(row.date)}</p>
-      <div className="row">{actions.map((action) => <button key={action.label} disabled={busy} onClick={action.run}>{action.label}</button>)}</div>
+      <h3>{subject}</h3>{body.length > 0 && <p className="plain">{body.join("\n").trim()}</p>}
+      <div className="row"><p className="muted"><code>{row.sha.slice(0, 10)}</code> {row.author}, {moment(row.date)}</p>
+        <button aria-haspopup="menu" disabled={busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); onActions(left, bottom); }}>{t("Actions")}</button></div>
       {problem && <Failure text={problem} onRetry={() => void load()} />}
       {!detail && !problem && <p className="muted" role="status">{t("Reading the files…")}</p>}
       <ul className="folders" aria-label={t("Files")}>{detail?.files.map((item) => <li key={item.path}><button className="name" title={item.path} aria-current={item === file || undefined} onClick={() => setPicked(item.path)} onDoubleClick={() => onOpen(item.path)}><FileIcon path={item.path} /><span className={item.status}>{item.path}</span><Letter status={item.status} /><small className="count">+{item.added} −{item.removed}</small></button></li>)}</ul></div>

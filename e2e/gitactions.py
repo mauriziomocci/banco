@@ -48,7 +48,7 @@ with sync_playwright() as pw:
     g('checkout','-q','--','plain.txt'); (R/'new.txt').unlink(); reopen()
     # One commit: the right click says what the detail says, and a label leads to its branch.
     line=lambda text: p.locator('.log-rows li',has_text=text).first
-    line('feat: coupons on the total').locator('button').click(button='right'); items=menu.get_by_role('menuitem').all_inner_texts(); check('the menu of a commit', items==['Copia hash','Nuovo branch da qui','Passa a feature/coupons','Cherry-pick','Revert'], items); check('the same in its detail', detail.locator('.about > .row button').all_inner_texts()==items, detail.locator('.about > .row button').all_inner_texts())
+    line('feat: coupons on the total').locator('button').click(button='right'); items=menu.get_by_role('menuitem').all_inner_texts(); check('the menu of a commit', items==['Copia hash','Nuovo branch da qui','Passa a feature/coupons','Cherry-pick','Revert'], items); p.keyboard.press('Escape'); act=detail.get_by_role('button',name='Azioni'); act.focus(); p.keyboard.press('Enter'); same=menu.get_by_role('menuitem').all_inner_texts(); check('the same in its detail', same==items, same); p.keyboard.press('Escape'); check('and the keyboard goes back to its button', act.evaluate('e => e === document.activeElement')); line('feat: coupons on the total').locator('button').click(button='right')
     if items:
         p.screenshot(path=OUT/'gitactions-menu.png'); menu.get_by_text('Passa a feature/coupons').click(); check('to the branch of the label', within(lambda: g('branch','--show-current')=='feature/coupons')); within(lambda: not column.locator('.pulse').count()); g('switch','-q','main'); reopen()
         line('fix: round the total').locator('button').click(button='right'); menu.get_by_text('Nuovo branch da qui').click(); box.locator('code',has_text=rounded[:10]).wait_for(); p.fill('#new-branch','from-here'); p.keyboard.press('Enter'); check('a branch from a commit', within(lambda: 'from-here' in g('branch')) and g('rev-parse','from-here')==rounded); expect(box).to_have_count(0); within(lambda: not column.locator('.pulse').count()); g('switch','-q','main'); g('branch','-D','from-here'); reopen()
@@ -199,6 +199,11 @@ with sync_playwright() as pw:
     # Two weights of letters, and the steps of 4 and 8 pixels.
     rows.first.click(); css=lambda where,name: p.locator(where).first.evaluate('(e, name) => getComputedStyle(e)[name]',name); check('the title of a commit has the weight of the others', css('.about h3','fontWeight')=='600', css('.about h3','fontWeight'))
     check('a label keeps the steps of the page', css('.refs em','paddingLeft')=='4px' and css('.branch-column .head','paddingTop')=='8px', (css('.refs em','paddingLeft'),css('.branch-column .head','paddingTop'))); g('push','-q','origin',':late')
+    # The files are what one opens a commit for: they are in sight on a small laptop too, under a title of two lines.
+    base=g('rev-parse','HEAD'); commit('feat: coupons on the total of the basket, with a title that has to be read whole and takes more than one line',**{f'part_{n}':f'{n}\n' for n in range(4)}); reopen(); quiet(); rows.first.click(); detail.locator('.folders li').nth(3).wait_for()
+    for width,height in ((1024,768),(1280,800),(1440,900)):
+        p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(300); shown=p.evaluate("() => { const edge = document.querySelector('.about').getBoundingClientRect().bottom; return [...document.querySelectorAll('.about .folders li')].filter((e) => e.getBoundingClientRect().bottom <= edge + 1).length; }"); p.screenshot(path=OUT/f'gitactions-files-{width}.png'); check(f'{width}: the files of a commit are in sight', shown>=3, f'{shown} of 4')
+    p.set_viewport_size({'width':1440,'height':900}); g('reset','-q','--hard',base); reopen(); quiet()
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)
