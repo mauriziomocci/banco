@@ -147,6 +147,36 @@ def test_the_configuration_of_banco_is_not_changed_under_it(
     assert file.read_text() == kept
 
 
+def test_nor_while_banco_reads_the_disk(project, program, settings, monkeypatch) -> None:
+    """An agent writes at any moment: what counts is the file when Pyrefly is told to look.
+
+    It reads it again for the first file of a folder.
+    """
+    assert missing(project)
+    [file] = (settings.BANCO_HOME / "types").glob("*.toml")
+    kept, stamps = file.read_text(), TypeServer._stamps
+
+    def meanwhile(self):
+        file.write_text(INTERPRETER.format(program=program) + kept)
+        return stamps(self)
+
+    monkeypatch.setattr(TypeServer, "_stamps", meanwhile)
+    type_servers.problems(project, "below/inner.py", CALLER)
+    time.sleep(1)
+    assert not (program.parent / "ran").exists()
+
+
+def test_what_the_file_of_banco_points_to_is_not_written(project, tmp_path, settings) -> None:
+    assert missing(project)
+    [file] = (settings.BANCO_HOME / "types").glob("*.toml")
+    other = tmp_path / "other.txt"
+    other.write_text("not of Banco\n")
+    file.unlink()
+    file.symlink_to(other)
+    missing(project)
+    assert other.read_text() == "not of Banco\n" and not file.is_symlink()
+
+
 def test_a_harmless_configuration_does_not_become_a_program_later(project, program) -> None:
     file = Path(project.worktree) / "pyrefly.toml"
     file.write_text("[errors]\nunbound-name = false\n")

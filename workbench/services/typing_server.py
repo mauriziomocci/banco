@@ -4,8 +4,10 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import os
 import shutil
 import sys
+import tempfile
 import time
 import tomllib
 from collections.abc import Iterable
@@ -105,7 +107,6 @@ class TypeServer:
         self._files = await in_thread(self._stamps)()
         self._roots = await in_thread(_import_roots)(self.root, self._files)
         self._configuration = await in_thread(self._configure)(path)
-        await in_thread(self._write_configuration)()
         self._process = await start(
             [
                 str(Path(sys.executable).parent / "pyrefly"),
@@ -151,11 +152,19 @@ class TypeServer:
         return str(path), f"search-path = {roots}\nproject-includes = {files}\n"
 
     def _write_configuration(self) -> None:
-        """Before every look: Pyrefly reads the file again, and somebody may have changed it."""
+        """Before every message: any of them can make Pyrefly read the file again.
+
+        Somebody may have changed it, or put a link in its place. Who writes it between this and
+        the reading of Pyrefly still wins: only a file out of everybody's reach would prevent it.
+        """
         path, text = Path(self._configuration[0]), self._configuration[1]
-        if path.parent == settings.BANCO_HOME / "types":  # the one of the project stays as it is
-            path.parent.mkdir(exist_ok=True)
-            path.write_text(text)
+        if path.parent != settings.BANCO_HOME / "types":  # the one of the project stays as it is
+            return
+        path.parent.mkdir(exist_ok=True)
+        handle, part = tempfile.mkstemp(dir=path.parent)
+        with os.fdopen(handle, "w") as file:
+            file.write(text)
+        os.replace(part, path)
 
     def _options(self) -> dict[str, Any]:
         own = {"displayTypeErrors": "force-on", "configPath": self._configuration[0]}
@@ -165,6 +174,7 @@ class TypeServer:
         if not self.alive:
             raise WorkbenchError(_("Type checking is not active."))
         assert self._process and self._process.stdin
+        await in_thread(self._write_configuration)()
         data = json.dumps({"jsonrpc": "2.0", **message}).encode()
         self._process.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(data), data))
         await self._process.stdin.drain()
@@ -278,7 +288,6 @@ class TypeServer:
 
     async def problems(self, path: str, text: str) -> list[dict[str, Any]]:
         async with self._lock:
-            await in_thread(self._write_configuration)()
             await self._follow_disk()
             if await in_thread(self._configure)(path) != self._configuration:
                 await self.close()
@@ -307,7 +316,6 @@ class TypeServer:
 
     async def hover(self, path: str, text: str, line: int, column: int) -> str:
         async with self._lock:
-            await in_thread(self._write_configuration)()
             document = await self._sync(path, text)
             place = {"line": line - 1, "character": column}
             result = await self._request(
