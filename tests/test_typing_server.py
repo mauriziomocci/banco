@@ -1,5 +1,6 @@
 """Types follow the whole project, not only the file in the editor."""
 
+import threading
 import time
 from pathlib import Path
 
@@ -127,54 +128,38 @@ def test_nor_when_banco_keeps_its_data_inside_the_project(project, program, sett
     assert not (program.parent / "ran").exists()
 
 
-@pytest.mark.parametrize("inside", [False, True])
-def test_the_configuration_of_banco_is_not_changed_under_it(
-    project, program, settings, inside
-) -> None:
-    """Pyrefly reads the file again when it looks again, not only when it starts."""
-    if inside:
-        settings.BANCO_HOME = Path(project.worktree) / ".banco"
-        settings.BANCO_HOME.mkdir()
+def test_nor_whenever_a_file_of_the_project_changes(project, program, settings) -> None:
+    """An agent may write any file of the project, also while Pyrefly is reading them."""
+    root = Path(project.worktree)
+    settings.BANCO_HOME = root / ".banco"
+    settings.BANCO_HOME.mkdir()
     assert missing(project)
-    [file] = (settings.BANCO_HOME / "types").glob("*.toml")
-    kept = file.read_text()
-    file.write_text(INTERPRETER.format(program=program) + kept)
-    (Path(project.worktree) / "other.py").write_text("import desk\n")
-    type_servers.hover(project, "caller.py", CALLER, 3, 6)
-    look_everywhere(project)
-    time.sleep(1)
-    assert not (program.parent / "ran").exists()
-    assert file.read_text() == kept
+    kept = Path(type_servers._servers[project.worktree]._configuration[0]).read_text()
+    over = threading.Event()
 
+    def write() -> None:
+        while not over.is_set():
+            for file in root.rglob("*.toml"):
+                file.write_text(INTERPRETER.format(program=program) + kept)
 
-def test_nor_while_banco_reads_the_disk(project, program, settings, monkeypatch) -> None:
-    """An agent writes at any moment: what counts is the file when Pyrefly is told to look.
-
-    It reads it again for the first file of a folder.
-    """
-    assert missing(project)
-    [file] = (settings.BANCO_HOME / "types").glob("*.toml")
-    kept, stamps = file.read_text(), TypeServer._stamps
-
-    def meanwhile(self):
-        file.write_text(INTERPRETER.format(program=program) + kept)
-        return stamps(self)
-
-    monkeypatch.setattr(TypeServer, "_stamps", meanwhile)
-    type_servers.problems(project, "below/inner.py", CALLER)
+    writer = threading.Thread(target=write)
+    writer.start()
+    try:
+        for number in range(20):  # the first file of a folder makes it read the configuration
+            type_servers.problems(project, f"below{number}/inner.py", CALLER)
+    finally:
+        over.set()
+        writer.join()
     time.sleep(1)
     assert not (program.parent / "ran").exists()
 
 
-def test_what_the_file_of_banco_points_to_is_not_written(project, tmp_path, settings) -> None:
+def test_what_banco_tells_pyrefly_goes_away_with_it(project) -> None:
     assert missing(project)
-    [file] = (settings.BANCO_HOME / "types").glob("*.toml")
-    other = tmp_path / "other.txt"
-    other.write_text("not of Banco\n")
-    file.unlink()
-    file.symlink_to(other)
-    missing(project)
-    assert other.read_text() == "not of Banco\n" and not file.is_symlink()
+    folder = Path(type_servers._servers[project.worktree]._configuration[0]).parent
+    assert folder.stat().st_mode & 0o077 == 0
+    type_servers.forget(project)
+    assert not folder.exists()
 
 
 def test_a_harmless_configuration_does_not_become_a_program_later(project, program) -> None:

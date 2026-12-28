@@ -2,9 +2,7 @@
 
 import asyncio
 import contextlib
-import hashlib
 import json
-import os
 import shutil
 import sys
 import tempfile
@@ -14,7 +12,6 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from django.conf import settings
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
@@ -98,6 +95,8 @@ class TypeServer:
         self._roots: dict[Path, set[str]] = {}
         # Where the configuration is, and what it said when the server started.
         self._configuration = "", ""
+        # Outside of every project: who may write the files of one does not reach this.
+        self._folder: tempfile.TemporaryDirectory[str] | None = None
 
     @property
     def alive(self) -> bool:
@@ -106,7 +105,10 @@ class TypeServer:
     async def start(self, path: str) -> None:
         self._files = await in_thread(self._stamps)()
         self._roots = await in_thread(_import_roots)(self.root, self._files)
+        self._folder = await in_thread(tempfile.TemporaryDirectory)(prefix="banco-types-")
         self._configuration = await in_thread(self._configure)(path)
+        if self._configuration[0].startswith(self._folder.name):
+            await in_thread(Path(self._configuration[0]).write_text)(self._configuration[1])
         self._process = await start(
             [
                 str(Path(sys.executable).parent / "pyrefly"),
@@ -141,30 +143,14 @@ class TypeServer:
         """
         if own := _own_configuration(self.root):
             return str(own), own.read_text()
-        path = (
-            settings.BANCO_HOME
-            / "types"
-            / f"{hashlib.sha256(str(self.root).encode()).hexdigest()[:16]}.toml"
-        )
+        assert self._folder
         # These are also the words of TOML for a list of texts.
         roots = json.dumps(_search_path(self.root, self._roots, file), ensure_ascii=False)
         files = json.dumps([f"{self.root}/**/*.py*"], ensure_ascii=False)
-        return str(path), f"search-path = {roots}\nproject-includes = {files}\n"
-
-    def _write_configuration(self) -> None:
-        """Before every message: any of them can make Pyrefly read the file again.
-
-        Somebody may have changed it, or put a link in its place. Who writes it between this and
-        the reading of Pyrefly still wins: only a file out of everybody's reach would prevent it.
-        """
-        path, text = Path(self._configuration[0]), self._configuration[1]
-        if path.parent != settings.BANCO_HOME / "types":  # the one of the project stays as it is
-            return
-        path.parent.mkdir(exist_ok=True)
-        handle, part = tempfile.mkstemp(dir=path.parent)
-        with os.fdopen(handle, "w") as file:
-            file.write(text)
-        os.replace(part, path)
+        return (
+            f"{self._folder.name}/pyrefly.toml",
+            f"search-path = {roots}\nproject-includes = {files}\n",
+        )
 
     def _options(self) -> dict[str, Any]:
         own = {"displayTypeErrors": "force-on", "configPath": self._configuration[0]}
@@ -174,7 +160,6 @@ class TypeServer:
         if not self.alive:
             raise WorkbenchError(_("Type checking is not active."))
         assert self._process and self._process.stdin
-        await in_thread(self._write_configuration)()
         data = json.dumps({"jsonrpc": "2.0", **message}).encode()
         self._process.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(data), data))
         await self._process.stdin.drain()
@@ -332,6 +317,8 @@ class TypeServer:
         if self._process and self._process.returncode is None:
             kill_group(self._process)
             await self._process.wait()
+        if self._folder:
+            self._folder.cleanup()
 
 
 class TypeServers:
