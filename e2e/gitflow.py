@@ -10,6 +10,8 @@ g('switch','-q','feature/pagamenti'); (R/'shop/appunti.txt').write_text('mio\n')
 errs=[]
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_context(viewport={'width':1440,'height':900},color_scheme='dark',locale='it-IT').new_page(); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=15000)
+    # The news of the terminals may come late: a machine under load does it too.
+    p.add_init_script("window.WebSocket = class extends WebSocket { set onmessage(tell) { super.onmessage = (news) => news.data.includes('\"terminals\"') && sessionStorage.late ? setTimeout(tell, 1000, news) : tell(news); } }")
     broken=[]; p.on('pageerror',lambda e:broken.append(str(e))); p.on('console',lambda m:m.type=='error' and errs.append(m.text))
     shot=lambda n:p.screenshot(path=f'/tmp/banco-e2e/g-{n}.png'); step=lambda n:print('·',n,flush=True)
     try:
@@ -47,7 +49,7 @@ with sync_playwright() as pw:
         # new branch, outside switch
         br.click(); p.locator('dialog >> text="Nuovo branch"').click(); p.fill('#new-branch','feature/nuovo'); p.click('text="Crea"'); expect(br).to_contain_text('feature/nuovo'); g('switch','-q','main'); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(br).to_contain_text('main'); step('new branch, follows outside changes')
         # terminals
-        p.keyboard.press('Alt+F12'); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(1); p.click('[aria-label="Nuovo terminale"]'); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(2); p.wait_for_timeout(1200); p.locator('.shell').click(); p.keyboard.type('echo secondo-$((40+2)); git branch --show-current\n'); expect(p.locator('.xterm-rows')).to_contain_text('secondo-42')
+        p.evaluate('sessionStorage.late = 1'); p.keyboard.press('Alt+F12'); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(1); p.click('[aria-label="Nuovo terminale"]'); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(2); p.wait_for_timeout(1200); assert p.locator('.shell-tabs .on').inner_text().strip()=='Terminale 2', 'the terminal that was opened is not the one in sight'; p.evaluate('sessionStorage.clear()'); p.wait_for_timeout(1000); p.locator('.shell').click(); p.keyboard.type('echo secondo-$((40+2)); git branch --show-current\n'); expect(p.locator('.xterm-rows')).to_contain_text('secondo-42')
         p.locator('.shell-tabs .tab > .name').first.click(); p.wait_for_timeout(600); expect(p.locator('.xterm-rows')).not_to_contain_text('secondo-42'); p.locator('.shell-tabs .tab > .name').nth(1).click(); expect(p.locator('.xterm-rows')).to_contain_text('secondo-42')
         p.select_option('#run-config','Test'); p.keyboard.press('Shift+F10'); expect(p.locator('.shell-tabs .on')).to_contain_text('Test'); p.wait_for_timeout(2500); p.keyboard.press('Shift+F10'); p.wait_for_timeout(2500); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(3); shot('terminals'); p.click('[aria-label="Chiudi Terminale 1"]'); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(2); step('terminals')
         p.reload(); expect(br).to_contain_text('main'); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(2); step('survive a reload')
