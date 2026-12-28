@@ -168,7 +168,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const buffer = buffers.current.get(path);
     if (keep && buffer && unsavedIn(buffer)) {  // closing would throw away what was written
       setFiles((old) => shown(old, path));
-      if (!buffer.conflict) say(t("{0} stays open. {1}", path, unsavedAs(path)));
+      if (!buffer.conflict) say(t("{0} stays open: it is not saved yet.", path));
       return;
     }
     settle(path);
@@ -495,7 +495,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (action === "rollback") { setFileDialog(null); void git("rollback", { paths: [path] }, t("Changes discarded.")); return; }
     void run(async () => {
       await open.flush(path);
-      if (action === "rename" && open.unsavedAs(path)) throw new Error(t("{0} stays open. {1}", path, open.unsavedAs(path)));
+      if (action === "rename" && open.unsavedAs(path)) throw new Error(t("{0} stays open: it is not saved yet.", path));
       await api(`tasks/${task.id}/files/`, "POST", action === "create" ? { action, path: to } : { action, path, to, imports: action === "rename" && fixImports });
       setFileDialog(null);
       await listing.reload();

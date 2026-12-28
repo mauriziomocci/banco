@@ -5,6 +5,8 @@ from measure import COVERED
 R=pathlib.Path('/tmp/editordemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); shutil.rmtree(R,ignore_errors=True); R.mkdir()
 def g(*a): return subprocess.run(['git',*a],cwd=R,text=True,capture_output=True,check=True).stdout.strip()
 F=R/'prices.txt'; g('init','-q','-b','main'); g('config','user.name','Dev'); g('config','user.email','dev@example.com'); F.write_text('start\n'); g('add','-A'); g('commit','-qm','chore: start'); g('switch','-qc','bare'); g('rm','-q','prices.txt'); g('commit','-qm','chore: no prices'); g('switch','-q','main')
+# What of the bar at the bottom is cut, or ends out of it. A text may not lean on its ellipsis: nowhere else is it said.
+BAR="""() => { const bar = document.querySelector('footer.status'), edge = bar.getBoundingClientRect(); return [...bar.querySelectorAll('*')].filter((e) => e.checkVisibility() && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).filter((e) => { const text = document.createRange(); text.selectNodeContents(e); const box = text.getBoundingClientRect(); return e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' || box.right > edge.right + 1 || box.bottom > edge.bottom + 1; }).map((e) => e.textContent); }"""
 failed=[]
 def check(name, ok, seen=''):
     print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
@@ -26,15 +28,26 @@ with sync_playwright() as pw:
     close=lambda: tab.locator('.icon').first.click(); state=p.locator('footer.status'); alert=p.get_by_role('alert').filter(visible=True)
     def narrow(each):  # on a phone a window covers the editor: they close, and come back after
         p.keyboard.press('ControlOrMeta+Shift+F12')
-        for width in (375,320): p.set_viewport_size({'width':width,'height':800}); p.wait_for_timeout(300); each(width)
+        for width in (720,481,375,320): p.set_viewport_size({'width':width,'height':800}); p.wait_for_timeout(300); each(width)
         p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(300); p.keyboard.press('ControlOrMeta+1'); p.locator('.tree').wait_for(); p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Conversazione').first.click()
     def told(name):  # the warning over the code, for who listens and for who has a narrow window
         check(f'{name}: it is announced', alert.count()==1, alert.all_inner_texts())
         def each(width): shown=p.locator('.notice.bad > .grow').is_visible(); check(f'{name}: at {width} its text is not under the buttons', shown and p.evaluate(COVERED)==[], (shown,p.evaluate(COVERED))); p.screenshot(path=OUT/f'editor-{name}-{width}.png')
         narrow(each)
     def whole(name):  # when the text is saved, and on which branch: a phone has no other place that says it
-        def each(width): lost=state.evaluate("e => [...e.querySelectorAll('.save-state, .branch span')].filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent)"); check(f'{name}: at {width} the state is read whole', p.locator('.save-state').is_visible() and lost==[], lost); p.screenshot(path=OUT/f'editor-{name}-{width}.png')
+        def each(width): lost=p.evaluate(BAR); check(f'{name}: at {width} the state is read whole', p.locator('.save-state').is_visible() and lost==[], lost); p.screenshot(path=OUT/f'editor-{name}-{width}.png')
         narrow(each)
+    def alone(language):  # the longest bar: a text written before a turn waits for its end, and the server does not answer
+        context=b.new_context(storage_state=p.context.storage_state()); context.add_cookies([{'name':'banco_language','value':language,'url':'http://localhost:8799'}]); q=context.new_page(); q.set_default_timeout(12000); q.set_viewport_size({'width':1440,'height':900}); sockets=[]; gone=[False]
+        def socket(ws):
+            if gone[0]: ws.close()
+            else: ws.connect_to_server(); sockets.append(ws)
+        q.route_web_socket('**/ws/',socket); q.route(detail,checking); q.goto(p.url); text=q.locator('.cm-content:visible'); text.wait_for(); text.click(); q.keyboard.press('ControlOrMeta+End'); q.keyboard.type('waiting'); before=q.locator('.save-state').inner_text(); q.unroute(detail,checking); q.route(detail,turning); q.evaluate("window.dispatchEvent(new Event('focus'))"); expect(q.locator('.save-state')).not_to_have_text(before); gone[0]=True; [ws.close() for ws in sockets]; q.wait_for_function("document.querySelector('footer.status').lastElementChild.textContent.endsWith('…')"); q.keyboard.press('ControlOrMeta+Shift+F12'); lost={}
+        for width in (1440,1024,899,768,720,640,512,481,480,375,320):
+            q.set_viewport_size({'width':width,'height':800}); q.wait_for_timeout(120)
+            if cut:=q.evaluate(BAR): lost[width]=cut
+            if width in (640,512,320): q.screenshot(path=OUT/f'editor-lost-{language}-{width}.png')
+        check(f'{language}: nothing of the bar is lost at any width', not lost, lost); context.close()
     reading=re.compile(r'/file/\?path=prices\.txt'); held=[]; down=[]; slow=[False]; p.route(reading, lambda route: (down.append(1), route.abort()) if slow[0]=='down' else hold(route) if slow[0] else route.continue_())
     def hold(route): held.append((route,route.fetch()))  # the server has read the file, and its answer is still on its way
     def late(pause=1500): p.wait_for_timeout(pause); [route.fulfill(response=answer) for route,answer in held]; held.clear(); p.wait_for_timeout(500)
@@ -46,12 +59,14 @@ with sync_playwright() as pw:
     begin('eight'); detail=re.compile(r'/api/tasks/\d+/$')
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)
     p.route(detail,checking); look(); p.wait_for_timeout(1500); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('during the checks'); slow[0]='down'; (R/'more.txt').write_text('x\n'); look(); check('a reading fails', comes(lambda: down)); p.wait_for_timeout(300); slow[0]=False; check('a reading that fails leaves what was written', 'during the checks' in page.inner_text() if page.count() else False); close(); p.wait_for_timeout(700)
-    check('a tab that cannot be saved stays open', tab.count()==1 and 'during the checks' in page.inner_text(), tab.count()); check('and Banco says why', p.locator('.notice',has_text='prices.txt resta aperto. Si salva alla fine delle verifiche').count()==1); check('and the state says when it is saved', 'Si salva alla fine delle verifiche' in state.inner_text() and 'Salvo' not in state.inner_text(), state.inner_text()); p.screenshot(path=OUT/'editor-unsaved.png')
+    check('a tab that cannot be saved stays open', tab.count()==1 and 'during the checks' in page.inner_text(), tab.count()); check('and Banco says why', p.locator('.notice').filter(has_text='prices.txt resta aperto: non è ancora salvato.').count()==1); check('and the state says when it is saved', 'Si salva alla fine delle verifiche' in state.inner_text() and 'Salvo' not in state.inner_text(), state.inner_text()); p.screenshot(path=OUT/'editor-unsaved.png')
     whole('checks')
     # The agent at work holds it too: the words are of the turn, here and in the Commit window.
     def turning(route): answer=route.fetch(); body=answer.json(); body['status']='working'; route.fulfill(response=answer,json=body)
     p.unroute(detail,checking); p.route(detail,turning); look(); check('during a turn it says so', comes(lambda: 'Si salva alla fine del turno' in state.inner_text()), state.inner_text()); whole('turn')
     p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Commit').first.click(); check('and so does the Commit window', comes(lambda: 'Si salva alla fine del turno' in p.locator('.gates .warn').all_inner_texts()), p.locator('.gates .warn').all_inner_texts()); p.keyboard.press('ControlOrMeta+1')
+    said=p.locator('.notice',has_text='prices.txt resta aperto'); check('the notice does not say when: it would grow old', all('alla fine' not in text for text in said.all_inner_texts()), said.all_inner_texts())
+    for language in ('en','it','fr','es','de'): alone(language)
     p.unroute(detail,turning); look(); check('it is saved when the checks end', comes(lambda: 'during the checks' in F.read_text()), F.read_text())
     if not tab.count(): row.dblclick()
     begin('nine'); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('my line'); F.write_text('another hand\n'); band=p.locator('text=Il file è cambiato su disco'); band.wait_for(); close(); p.wait_for_timeout(700)
@@ -76,7 +91,7 @@ with sync_playwright() as pw:
     write('mine'); F.write_text('theirs\n'); band.wait_for(); slow[0]=True; look(); (R/'last.txt').write_text('x\n'); look(); check('a reading waits', comes(lambda: held)); slow[0]=False; F.write_text('theirs again\n'); p.get_by_role('button',name='Ricarica dal disco').click(); expect(page).to_have_text('theirs again'); late(0); check('an older reading does not undo the choice', page.inner_text().strip()=='theirs again', page.inner_text().strip())
     # Neither a new name nor another branch takes it away.
     write('to keep'); F.write_text('start\n'); band.wait_for(); row.click(button='right'); p.locator('.menu').get_by_text('Rinomina',exact=False).first.click(); p.locator('dialog input').first.fill('costs.txt'); p.locator('dialog .primary').click(); p.wait_for_timeout(1500)
-    check('the refusal of a new name says why', 'prices.txt resta aperto. Non salvato' in p.locator('dialog').inner_text(), p.locator('dialog').inner_text())
+    check('the refusal of a new name says why', 'prices.txt resta aperto: non è ancora salvato.' in p.locator('dialog').inner_text(), p.locator('dialog').inner_text())
     check('a file with two versions is not renamed', F.exists() and 'to keep' in page.inner_text(), [x.name for x in R.glob('*.txt')])
     p.keyboard.press('Escape'); p.wait_for_timeout(300)
     if not band.count(): raise SystemExit('failed: the text is gone')

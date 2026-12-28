@@ -930,7 +930,7 @@ const es: Record<Phrase, string> = {
   "{0} results": "{0} resultados",
   "{0} rows changed": "{0} filas modificadas",
   "{0} rows, {1} ms": "{0} filas, {1} ms",
-  "{0} stays open. {1}": "{0} sigue abierto. {1}",
+  "{0} stays open: it is not saved yet.": "{0} sigue abierto: aún no está guardado.",
   "{0} subagents at work": "{0} subagentes trabajando",
   "{0} tasks are waiting for you": "{0} tareas te esperan",
   "{0} unchanged lines": "{0} líneas sin cambios",

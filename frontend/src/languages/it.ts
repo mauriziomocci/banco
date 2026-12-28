@@ -929,7 +929,7 @@ const it = {
   "{0} results": "{0} risultati",
   "{0} rows changed": "{0} righe modificate",
   "{0} rows, {1} ms": "{0} righe, {1} ms",
-  "{0} stays open. {1}": "{0} resta aperto. {1}",
+  "{0} stays open: it is not saved yet.": "{0} resta aperto: non è ancora salvato.",
   "{0} subagents at work": "{0} subagenti al lavoro",
   "{0} tasks are waiting for you": "{0} task aspettano te",
   "{0} unchanged lines": "{0} righe non cambiate",
