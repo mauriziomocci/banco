@@ -18,6 +18,7 @@ from workbench.services.shell import capture
 
 MAX_LINES_PER_FILE = 3000
 READS = 5
+PUSHED = "refs/banco/pushed/"
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$")
 
 
@@ -113,7 +114,7 @@ def snapshot(task: Task) -> str:
         return git(task.worktree, "write-tree", env=env).strip()
 
 
-def _add_all(folder: str, env: dict[str, str]) -> None:
+def _add_all(folder: str, env: dict[str, str] | None) -> None:
     """Git gives up when a file it has listed is gone before it reads it: then it lists again."""
     for left in reversed(range(READS)):
         try:
@@ -172,7 +173,11 @@ def forget_checkpoints(task: Task) -> None:
 
 def remote_project(task: Task) -> tuple[str, str]:
     """Host and path of the repository on its server, or two empty strings."""
-    result = capture(["git", "remote", "get-url", "origin"], task.worktree)
+    return _project_at(task, _target(task))
+
+
+def _project_at(task: Task, remote: str) -> tuple[str, str]:
+    result = capture(["git", "ls-remote", "--get-url", remote], task.worktree)
     match = re.match(
         r"(?:https?://(?:[^@/]+@)?|(?:ssh://)?git@)([^:/]+)(?::\d+)?[:/](.+?)(?:\.git)?/?$",
         result.stdout.strip(),
@@ -283,7 +288,7 @@ def stage(task: Task, paths: list[str] | None) -> None:
     A file that a merge deleted is neither on disk nor in the index: git refuses its name.
     """
     if paths is None:
-        git(task.worktree, "add", "-A")
+        _add_all(task.worktree, None)
         return
     literal = ("--literal-pathspecs",)
     listed = git(task.worktree, *literal, "ls-files", "-zco", "--", *paths) if paths else ""
@@ -318,8 +323,33 @@ def commit(
 
 
 def is_pushed(task: Task) -> bool:
-    command = ["git", "merge-base", "--is-ancestor", "HEAD", "@{upstream}"]
+    """Whether the last commit is public: nobody may write it again.
+
+    It is, on whatever branch of a remote: a branch made here begins with the commits of another.
+    Git does not follow every place a push goes to, as a bare address: Banco marks its own pushes.
+    """
+    if _is_in(task, _mark(task)):
+        return True
+    return not git(task.worktree, "rev-list", "-1", "HEAD", "--not", "--remotes")
+
+
+def is_sent(task: Task) -> bool:
+    """Whether there is nothing to push. A branch deleted on the remote can be sent again."""
+    target = _target(task)
+    if target not in git(task.worktree, "remote").split() and _is_in(task, _mark(task)):
+        return True
+    places = "@{upstream}", f"refs/remotes/{target}/{task.branch}"
+    return any(_is_in(task, place) for place in places)
+
+
+def _is_in(task: Task, place: str) -> bool:
+    command = ["git", "merge-base", "--is-ancestor", "HEAD", place]
     return capture(command, task.worktree).returncode == 0
+
+
+def _mark(task: Task) -> str:
+    """In one word: git has no room for "a" beside "a/b"."""
+    return PUSHED + quote(task.branch, safe="")
 
 
 def undo_commit(task: Task) -> None:
@@ -334,23 +364,43 @@ def undo_commit(task: Task) -> None:
 
 
 def push(task: Task) -> str:
-    remotes = git(task.worktree, "remote").split()
-    if not remotes:
+    remote = _target(task)
+    if not remote:
         raise WorkbenchError(_("The repository has no remote configured."))
     if task.branch.startswith("HEAD "):
         raise WorkbenchError(_("You are not on a branch: create one before pushing."))
-    followed = _followed(task)
-    default = "origin" if "origin" in remotes else remotes[0]
-    remote = (
+    env = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
+    follow = [] if _followed(task) else ["-u"]
+    git(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
+    git(task.worktree, "update-ref", _mark(task), "HEAD")
+    return remote
+
+
+def _target(task: Task) -> str:
+    """The remote where this branch goes, or already is: the one answer for the whole of Banco."""
+    home = _home(task)
+    return home and (
         _setting(task, f"branch.{task.branch}.pushRemote")
         or _setting(task, "remote.pushDefault")
-        or followed
-        or default
+        or _followed(task)
+        or home
     )
-    env = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
-    follow = [] if followed else ["-u"]
-    git(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
-    return remote
+
+
+def _home(task: Task) -> str:
+    """The remote of the project itself, or nothing when the repository has none."""
+    remotes = git(task.worktree, "remote").split()
+    return next(iter(["origin"] if "origin" in remotes else remotes), "")
+
+
+def goes_to_a_fork(task: Task) -> bool:
+    """Whether the branch goes to another project of the same server. Two servers are no fork.
+
+    When the remote of the project is itself the fork, nothing tells them apart: the request is
+    born in the fork.
+    """
+    (host, name), (home, own) = remote_project(task), _project_at(task, _home(task))
+    return host == home and name != own
 
 
 def _followed(task: Task) -> str:

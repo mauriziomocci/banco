@@ -41,7 +41,6 @@ from workbench.errors import WorkbenchError
 from workbench.models import Provider
 from workbench.services import agent_tools
 from workbench.services.engines.base import (
-    NO_TOOLS,
     Engine,
     EngineError,
     Job,
@@ -256,12 +255,11 @@ class ClaudeEngine(Engine):
             "stderr": errors.append,
             "max_buffer_size": 20 * 1024 * 1024,
         }
-        if job.reach != Reach.ALL:
-            reads = job.reach == Reach.READ
+        if job.reach == Reach.READ:
             return ClaudeAgentOptions(
                 **common,
-                tools=["Read", "Grep", "Glob"] if reads else [],
-                system_prompt=preset if reads else NO_TOOLS,  # type: ignore[arg-type]
+                tools=["Read", "Grep", "Glob"],
+                system_prompt=preset,  # type: ignore[arg-type]
                 setting_sources=[],
                 strict_mcp_config=True,
             )

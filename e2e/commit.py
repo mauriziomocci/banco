@@ -20,7 +20,10 @@ with sync_playwright() as pw:
     look=lambda name: [(p.emulate_media(color_scheme=t), p.wait_for_timeout(150), p.screenshot(path=OUT/f'commit-{name}-{t}.png')) for t in ('light','dark')]
     # A phone shows one window at a time: the conversation makes room, then comes back.
     narrow=lambda name: (p.locator('[aria-label="Nascondi Conversazione"]').click(), p.set_viewport_size({'width':375,'height':800}), p.wait_for_timeout(300), look(name+'-375'), p.set_viewport_size({'width':1440,'height':900}), p.locator('.bar [aria-label^="Conversazione"]').click(), p.wait_for_timeout(300))
-    fresh=lambda: (p.evaluate("window.dispatchEvent(new Event('focus'))"), p.wait_for_timeout(900))
+    detail=lambda u: __import__('re').search(r'/api/tasks/\d+/$',u) is not None
+    def fresh():  # until the page has read the task again, however long it takes
+        with p.expect_request(lambda r: r.method=='GET' and detail(r.url)) as sent: p.evaluate("window.dispatchEvent(new Event('focus'))")
+        sent.value.response().finished(); p.wait_for_timeout(400)
     p.goto('http://localhost:8799/'); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(S)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.status .branch').wait_for()
     p.keyboard.press('ControlOrMeta+k'); expect(p.locator('.changes')).to_contain_text('notes.txt')
@@ -34,17 +37,22 @@ with sync_playwright() as pw:
     box('scratch.py').check(); (S/'scratch.py').unlink(); fresh(); box('feature.py').check(); p.fill('#commit','feat: add a value'); window('Progetto'); window('Commit'); check('ticks and message survive another window', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value', p.input_value('#commit'))
     p.reload(); p.locator('#commit').wait_for(); expect(p.locator('.changes')).to_contain_text('notes.txt'); check('and a reload', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value')
     # Git or the agent propose a message while one is being written.
-    offered='feat: proposed'; detail=lambda u: __import__('re').search(r'/api/tasks/\d+/$',u) is not None
+    def comes(what):  # a busy machine is slow, not wrong
+        for _ in range(60):
+            if what(): return True
+            p.wait_for_timeout(100)
+        return False
+    offered='feat: proposed'
     def propose(route): response=route.fetch(); route.fulfill(response=response,json={**response.json(),'commit_message':offered}) if route.request.method=='GET' else route.continue_()
     p.route(detail,propose); fresh(); take=p.get_by_role('button',name='Usa il messaggio proposto',exact=True); check('a proposal does not take the place of what was written', p.input_value('#commit')=='feat: add a value' and take.count()==1, p.input_value('#commit'))
     if take.count():
         look('proposal'); p.locator('#commit').press('End'); p.keyboard.type('s'); check('it waits while one writes', p.input_value('#commit')=='feat: add a values' and take.count()==1); take.click(); check('the proposal comes when asked', p.input_value('#commit')==offered and take.count()==0, p.input_value('#commit'))
-    offered='feat: proposed again'; fresh(); check('a proposal nobody touched gives way to the next', p.input_value('#commit')==offered, p.input_value('#commit')); p.unroute(detail); fresh()
+    offered='feat: proposed again'; fresh(); check('a proposal nobody touched gives way to the next', comes(lambda: p.input_value('#commit')==offered), p.input_value('#commit')); p.unroute(detail); fresh()
     asked=[]; p.on('request', lambda r: r.url.endswith('/commit/') and asked.append(r.url)); enter=lambda: (p.locator('#commit').press('ControlOrMeta+Enter'), p.wait_for_timeout(700))
     p.fill('#commit',''); enter(); check('the shortcut waits for a message, like the button', not asked and p.input_value('#commit')=='', len(asked)); p.fill('#commit','feat: add a value')
     hint=p.get_by_role('button',name='Commit',exact=True).get_attribute('title') or ''; check('the button says its shortcut', hint.startswith('Commit (') and ('Enter' in hint or '↩' in hint), hint)
     p.clock.install(); news=p.locator('.notice[role=status]'); wait=lambda seconds: (p.clock.run_for(seconds*1000), p.wait_for_timeout(100))
-    enter(); check('the shortcut commits', len(asked)==1, len(asked)); said=p.locator('.notice').first; expect(said).to_be_visible(); check('the private file stays out, and Banco says it', 'Fuori: notes.txt.' in said.inner_text() and g('show','--name-only','--format=','HEAD').split()==['feature.py','local.txt'], said.inner_text().replace('\n',' ')); expect(box('local.txt')).to_have_count(0)
+    enter(); check('the shortcut commits', comes(lambda: asked) and len(asked)==1, len(asked)); said=p.locator('.notice').first; expect(said).to_be_visible(); check('the private file stays out, and Banco says it', 'Fuori: notes.txt.' in said.inner_text() and g('show','--name-only','--format=','HEAD').split()==['feature.py','local.txt'], said.inner_text().replace('\n',' ')); expect(box('local.txt')).to_have_count(0)
     wait(8); early=news.count(); wait(3); check('a good news stays ten seconds, then leaves', (early,news.count())==(1,0), (early,news.count()))
     check('the message is empty for the next one', p.input_value('#commit')==''); expect(p.locator('.commit >> text="Push"')).to_be_visible(); check('with nothing ticked the filled button is Push', filled()==['Push'], filled()); look('pushed')
     put('scratch.py','X = 2\n'); fresh(); expect(box('scratch.py')).to_be_visible(); check('a file that comes back is new again', not box('scratch.py').is_checked()); (S/'scratch.py').unlink(); fresh()

@@ -5,9 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from workbench.services.typing_server import RECHECK, TypeServer, type_servers
+from workbench.services.typing_server import (
+    RECHECK,
+    TypeServer,
+    _own_configuration,
+    type_servers,
+)
 
 CALLER = "import desk\n\ndesk.refund()\n"
+INTERPRETER = 'python-interpreter-path = "{program}"\n'
+BUILDER = '[build-system]\ntype = "custom"\ncommand = ["{program}"]\n'
 
 
 @pytest.fixture
@@ -69,3 +76,131 @@ def test_only_the_problems_look_at_the_disk(project, monkeypatch) -> None:
     assert len(looked) == before
     missing(project)
     assert len(looked) == before + 1
+
+
+@pytest.fixture
+def program(project, tmp_path) -> Path:
+    """A program of the project, that leaves a trace when somebody runs it."""
+    path = tmp_path / "program"
+    path.write_text(f"#!/bin/sh\ntouch {tmp_path}/ran\n")
+    path.chmod(0o755)
+    return path
+
+
+def look_everywhere(task) -> None:
+    """The file in the folder below comes first: it is its configuration that counts then."""
+    for name in ("below/inner.py", "caller.py"):
+        type_servers.problems(task, name, CALLER)
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("pyrefly.toml", INTERPRETER),
+        ("pyrefly.toml", BUILDER),
+        ("below/pyrefly.toml", INTERPRETER),
+        ("pyproject.toml", "[tool.pyrefly]\n" + INTERPRETER),
+    ],
+)
+def test_the_project_does_not_choose_what_banco_runs(project, program, name, text, late) -> None:
+    """Whoever writes a file, an agent or a stranger, must not get a program started by it."""
+    root = Path(project.worktree)
+    (root / "below").mkdir()
+    (root / "below/inner.py").write_text(CALLER)
+    if late:
+        missing(project)
+    (root / name).write_text(text.format(program=program))
+    look_everywhere(project)
+    time.sleep(1)  # the program would start aside
+    assert not (program.parent / "ran").exists()
+    assert missing(project)  # and the types are there all the same
+
+
+def test_a_harmless_configuration_does_not_become_a_program_later(project, program) -> None:
+    file = Path(project.worktree) / "pyrefly.toml"
+    file.write_text("[errors]\nunbound-name = false\n")
+    assert missing(project)
+    file.write_text(INTERPRETER.format(program=program))
+    (file.parent / "below").mkdir()
+    (file.parent / "below/inner.py").write_text(CALLER)
+    look_everywhere(project)
+    time.sleep(1)
+    assert not (program.parent / "ran").exists()
+
+
+def test_the_configuration_of_the_project_counts(project) -> None:
+    (Path(project.worktree) / "pyrefly.toml").write_text("[errors]\nmissing-attribute = false\n")
+    assert not missing(project)
+
+
+@pytest.mark.parametrize("home", ["", "src", "services/shop"])
+def test_what_is_imported_is_found_from_the_folder_it_starts_in(project, home) -> None:
+    root = Path(project.worktree) / home / "goods"
+    root.mkdir(parents=True)
+    (root / "__init__.py").write_text("")
+    (root / "desk.py").write_text("def sell() -> int:\n    return 1\n")
+    text = "from goods import desk\n\ndesk.refund()\n"
+    (root / "caller.py").write_text(text)
+    path = str((root / "caller.py").relative_to(project.worktree))
+    found = type_servers.problems(project, path, text)
+    assert ["refund" in item["message"] for item in found] == [True]
+
+
+def sells(root: Path, home: str, what: str) -> tuple[str, str]:
+    """A package `goods` in a folder, and a file there that uses what only that one has."""
+    folder = root / home / "goods"
+    folder.mkdir(parents=True)
+    (folder / "__init__.py").write_text("")
+    (folder / "desk.py").write_text(f"def {what}() -> int:\n    return 1\n")
+    text = f"from goods import desk\n\ndesk.{what}()\n"
+    (folder / "caller.py").write_text(text)
+    return f"{home}/goods/caller.py", text
+
+
+def test_two_services_may_have_a_package_with_the_same_name(project) -> None:
+    root = Path(project.worktree)
+    first, second = sells(root, "services/one", "sell"), sells(root, "services/two", "refund")
+    for path, text in (first, second, first):
+        assert type_servers.problems(project, path, text) == []
+
+
+def test_a_package_that_comes_later_is_found(project) -> None:
+    missing(project)
+    path, text = sells(Path(project.worktree), "services/shop", "sell")
+    wrong = text.replace("sell", "refund")
+    assert len(type_servers.problems(project, path, wrong)) == 1
+
+
+def test_a_configuration_that_comes_later_counts(project) -> None:
+    assert missing(project)
+    (Path(project.worktree) / "pyrefly.toml").write_text("[errors]\nmissing-attribute = false\n")
+    assert not missing(project)
+
+
+def test_a_module_named_as_one_of_python_does_not_take_its_place(project) -> None:
+    root = Path(project.worktree)
+    (root / "scripts").mkdir()
+    (root / "scripts/json.py").write_text("def mine() -> int:\n    return 1\n")
+    text = "import json\n\njson.dumps(1)\n"
+    (root / "uses.py").write_text(text)
+    assert type_servers.problems(project, "uses.py", text) == []
+
+
+def test_a_folder_may_have_any_name(project) -> None:
+    path, text = sells(Path(project.worktree), "servi\U0001f6d2/shop", "sell")
+    assert len(type_servers.problems(project, path, text.replace("sell", "refund"))) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'python-interpreter-path = "x"',
+        'conda-environment = "x"',
+        'build-system = { type = "custom" }',
+        '[[sub-config]]\nmatches = "a"\nfallback-python-interpreter-name = "x"',
+    ],
+)
+def test_a_configuration_that_names_a_program_is_not_used(tmp_path, line) -> None:
+    (tmp_path / "pyrefly.toml").write_text(line)
+    assert _own_configuration(tmp_path) is None

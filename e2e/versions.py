@@ -28,6 +28,8 @@ with sync_playwright() as pw:
     expect(row).not_to_contain_text('da risolvere'); check('no line is left of the conflict', F.read_text()=='my first\na\nb\nc\nd\ne\n', F.read_text()); back('merge','--abort')
     put('feat: again', l0='mine again', l6=None); stop('revert','--no-edit',start); whose("Com'è adesso",'Prima di “feat: mine”'); back('revert','--abort')
     F.write_text(F.read_text().replace('mine again','put aside')); g('stash'); put('feat: more', l0='mine once more', l6=None); stop('stash','pop'); whose('Nella cartella','Dallo stash'); back('reset','-q','--hard')
+    # Nothing is under way for git here either, and the other text comes from a branch.
+    stop('merge','--squash','other'); whose('Nella cartella','other'); check('no stash is named without one', 'stash' not in band.inner_text().lower(), band.inner_text()); back('reset','-q','--hard')
     g('switch','-qc','topic','main~2'); put('feat: topic', l0='topic first'); look(); expect(p.locator('.status .branch')).to_contain_text('topic'); stop('cherry-pick',there); whose('Già nel branch','feat: other'); back('cherry-pick','--abort')
     b.close()
 print('failed:',failed); sys.exit(1 if failed else 0)

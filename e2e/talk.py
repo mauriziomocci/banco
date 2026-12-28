@@ -81,6 +81,7 @@ with sync_playwright() as pw:
     state='idle'; said=[m for m in said if 'browser_open' not in m['text']]; asked.clear(); p.reload(); expect(p.locator('.talk')).to_contain_text('Prego.'); p.wait_for_timeout(600); check('without a page nobody reads the evidence', not asked, len(asked))
     # The browser may refuse: then it is said, and the button does not claim it.
     p.evaluate("() => { navigator.clipboard.writeText = () => Promise.reject(new Error('no')); }"); code.locator('button').click(); refused=p.locator('.notice.bad'); expect(refused).to_contain_text('non ha permesso a Banco di copiare'); check('a refused copy is not called done', code.locator('[role=status]').inner_text()=='')
+    p.evaluate("() => { delete navigator.clipboard.writeText; }"); after.first.locator('button').click(); expect(after.first.locator('[role=status]')).to_have_text('Copiato'); check('a copy that works leaves the notice where it is', refused.count()==1)
     # Served without https the browser gives no clipboard: a button that does nothing is not offered.
     p.add_init_script("Object.defineProperty(navigator, 'clipboard', { value: undefined })"); p.reload(); expect(p.locator('.talk')).to_contain_text('Prego.'); check('without a clipboard nothing offers to copy, and the time stays', p.locator('.talk .copy').count()==0 and p.locator('.talk .after').count()==2, (p.locator('.talk .copy').count(),p.locator('.talk .after').count()))
     check('no error in the page', not broken, broken[:2]); b.close()

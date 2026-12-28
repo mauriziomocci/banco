@@ -1,4 +1,4 @@
-# Banco
+<h1><img src="assets/banco.svg" alt="" height="40"> Banco</h1>
 
 [Read in English](README.md)
 
@@ -65,7 +65,7 @@ Il progetto si apre sulla tua cartella, come in ogni IDE: vedi e modifichi i fil
 
 Il nome del **branch**, in basso a sinistra, apre l'elenco dei branch locali e remoti. Da lì cambi branch, ne crei uno, fai fetch, pull, push, merge, rebase e stash. **Stash…** apre quello che hai messo da parte: con un clic su uno stash ne vedi i file, anche quelli nuovi, prima di riprenderlo. Nella copia di un task queste voci non sono nel menu, e una riga dice dove si trovano. **Merge…** nel menu Git apre lo stesso elenco, pronto a unire nel branch in cui sei. Se un merge, un rebase, un cherry-pick o un revert trova conflitti, una barra elenca i file. Nel codice ogni conflitto mostra le due versioni, con il nome del loro branch: **Usa questa** ne tiene una, **Usa tutte e due, una dopo l'altra** tiene entrambe, e annullando il conflitto torna. **Risolvi con l'agente** scrive la richiesta nella conversazione, dove la rileggi prima di inviarla, e l'agente lavora con il modello, le istruzioni e le skill che ha sempre. Un file risolto resta nella barra: con un clic vedi le due versioni e, in mezzo, quello che c'è adesso nel file; **Riapri il conflitto** lo riporta com'era. **Continua** si accende quando non resta niente da risolvere, e **Annulla** chiede conferma; quello che hai corretto resta nella storia locale. Per un'operazione fatta qui, il messaggio di commit parte da quello che git ha pronto, se non ne hai già scritto uno.
 
-- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è ancora sul remoto. Cmd/Ctrl + Invio nel messaggio fa il commit. I file nuovi partono senza spunta, anche quelli creati dall'agente nella cartella del progetto: un file privato resta fuori finché non lo dici tu. Durante un merge i suoi file entrano comunque, e Banco non sa dirti quali dei nuovi sono.
+- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è mai stato inviato. Cmd/Ctrl + Invio nel messaggio fa il commit. I file nuovi partono senza spunta, anche quelli creati dall'agente nella cartella del progetto: un file privato resta fuori finché non lo dici tu. Durante un merge i suoi file entrano comunque, e Banco non sa dirti quali dei nuovi sono.
 - **Git** (Cmd/Ctrl + 9) occupa la pagina. Quello che non hai ancora committato è la prima riga, e apre il commit.
   - A sinistra ci sono i branch: un clic mostra i commit di quello scelto senza spostarti, un doppio clic o **Passa a questo** ti ci porta, i tre puntini dicono che cos'altro puoi farci. Un branch remoto riceve la sua copia locale, a meno che un altro branch abbia già quel nome: in quel caso Banco lo dice e non si sposta niente. Le modifiche non committate vengono con te; dove andrebbero sovrascritte, git rifiuta e non si sposta niente. Quando non sei su nessun branch, Banco dice quanti commit resterebbero senza nome e prima di uscire ti propone di farne un branch. Per tutte e due le cose rilegge la cartella subito prima del cambio: non vede solo quello che il terminale fa tra quel momento e il cambio. Quando i branch sono più di dodici, un campo sopra l'elenco li filtra per nome. Su una pagina stretta i branch sono in un menu, con lo stesso comando accanto.
   - Le frecce scorrono i branch e i commit, e Tab esce dall'elenco. Dove il commit prende il posto dell'elenco lo apre Invio, e tornando indietro ritrovi la riga in cui eri.
@@ -123,7 +123,7 @@ La striscia a sinistra ha le finestre che servono di più; i tre puntini in fond
 
 Tutto si raggiunge anche dai menu in alto, con la scorciatoia accanto. **Aiuto** le elenca.
 
-Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo.
+Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo. Per i tipi Banco legge la configurazione di Pyrefly nella radice del progetto, non quelle delle cartelle interne. Se nomina un programma, come un interprete, Banco la ignora tutta e usa l'ambiente virtuale del progetto: un file del progetto non deve avviare programmi.
 
 ### Refactoring
 
@@ -140,7 +140,7 @@ Tasto destro nell'editor, oppure le scorciatoie di PyCharm. Vedi sempre un'antep
 
 Nella rinomina le occorrenze certe sono già selezionate. Quelle in stringhe, template e commenti, o di cui non si conosce il tipo, sono a parte e le scegli tu. Per Java e gli altri linguaggi la rinomina cerca solo il testo.
 
-La **storia locale**, nel menu di un file, conserva per 60 giorni la versione prima di ogni modifica fatta da Banco, anche se non committata. I file eliminati si ritrovano dal menu File.
+La **storia locale**, nel menu di un file, conserva per 60 giorni la versione prima di ogni modifica fatta da Banco, anche se non committata. Conserva anche un file ignorato da git, come `.env`, quando un branch, un merge o un pull ne porta un altro con lo stesso nome: git ci scrive sopra senza chiedere. I file oltre 1,5 MB e i link non vengono conservati. I file eliminati si ritrovano dal menu File.
 
 ### Database
 

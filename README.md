@@ -1,4 +1,4 @@
-# Banco
+<h1><img src="assets/banco.svg" alt="" height="40"> Banco</h1>
 
 [Leggi in italiano](README.it.md)
 
@@ -65,7 +65,7 @@ The project opens on your own folder, like in any IDE: you see and edit the real
 
 The **branch** name at the bottom left opens the list of local and remote branches. From there you switch, create, fetch, pull, push, merge, rebase and stash. **Stash…** opens what was put aside: a click on a stash shows its files, the new ones too, before you take it back. In the copy of a task these entries are not in the menu, and a line says where they are. **Merge…** in the Git menu opens the same list, ready to merge into the branch you are on. If a merge, a rebase, a cherry-pick or a revert finds conflicts, a bar lists the files. In the code each conflict shows the two versions, with the name of their branch: **Use this** keeps one, **Use both, one after the other** keeps the two, and undo brings the conflict back. **Resolve with the agent** writes the request in the conversation, where you read it before you send it, and the agent works with the model, the instructions and the skills it always has. A resolved file stays in the bar: a click shows the two versions with what is in the file between them, and **Open the conflict again** brings it back. **Continue** wakes up when nothing is left to resolve, and **Abort** asks first; what you corrected stays in the local history. For an operation made here, the commit message starts from the one git has ready, unless you already wrote one.
 
-- **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it is not on the remote yet. Cmd/Ctrl + Enter in the message commits. New files start without a tick, also those the agent creates in the project folder: a private file stays out until you say so. During a merge its own files go in anyway, and Banco cannot tell you which of the new ones they are.
+- **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it was never pushed. Cmd/Ctrl + Enter in the message commits. New files start without a tick, also those the agent creates in the project folder: a private file stays out until you say so. During a merge its own files go in anyway, and Banco cannot tell you which of the new ones they are.
 - **Git** (Cmd/Ctrl + 9) takes the page. What you have not committed yet is the first row, and opens the commit.
   - The branches are on the left: a click shows the commits of one without moving you there, a double click or **Switch to this one** moves you, the three dots say what else you can do with it. A remote branch gets its local copy, unless another branch already has that name: then Banco says so and nothing moves. The changes you have not committed come along; where they would be overwritten, git refuses and nothing moves. When you are on no branch, Banco says how many commits would be left without a name, and offers to make a branch of them before you leave. For both it reads the folder again right before the switch: only what the terminal does between that moment and the switch goes unseen. When the branches are more than twelve, a field above them filters by name. On a narrow page the branches are in a menu, with the same command next to it.
   - The arrows go up and down the branches and the commits, and Tab goes past the list. Where the commit takes the place of the list, Enter opens it, and going back finds the row you were on.
@@ -123,7 +123,7 @@ The strip on the left has the windows used most; the three dots at its bottom op
 
 Everything is also in the menus at the top, with its shortcut. **Help** lists them.
 
-Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next.
+Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next. For the types Banco reads the Pyrefly configuration at the root of the project, not those of the folders below. If it names a program, as an interpreter, Banco leaves the whole of it out and uses the virtual environment of the project: a file of the project must not start programs.
 
 ### Refactoring
 
@@ -140,7 +140,7 @@ Right click in the editor, or use PyCharm's shortcuts. You always see a preview 
 
 When renaming, the certain occurrences are already ticked. Those in strings, templates and comments, or whose type is unknown, are listed apart for you to choose. For Java and other languages a rename only looks at the text.
 
-**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. Deleted files are in the File menu.
+**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. A file that git ignores, as `.env`, is kept too when a branch, a merge or a pull brings another with its name: git writes over it without asking. Files over 1.5 MB and links are not kept. Deleted files are in the File menu.
 
 ### Databases
 

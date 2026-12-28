@@ -682,6 +682,10 @@ msgstr "L'analyse a échoué :\n{error}"
 msgid "The archive is not a GTFS: stops.txt is missing."
 msgstr "L'archive n'est pas un GTFS : stops.txt est absent."
 
+#: workbench/services/gitlab.py
+msgid "The branch goes to another remote: open the merge request from the page of GitLab."
+msgstr "Le branch va vers un autre dépôt distant : ouvrez la merge request depuis la page de GitLab."
+
 #: workbench/services/repository.py
 msgid "What this commit changes is already here: there is nothing to bring"
 msgstr "Ce que change ce commit est déjà ici : il n'y a rien à apporter"
@@ -824,8 +828,8 @@ msgid "The index is built while the table stays in use."
 msgstr "L'index se construit pendant que la table reste utilisable."
 
 #: workbench/services/repository.py
-msgid "The last commit is already on the remote: make a new one."
-msgstr "Le dernier commit est déjà sur le dépôt distant : faites-en un nouveau."
+msgid "The last commit has already been pushed to a remote. To make a new one, untick “Amend last commit”."
+msgstr "Le dernier commit a déjà été envoyé à un dépôt distant. Pour en faire un nouveau, décochez « Ajouter au dernier commit »."
 
 #: workbench/services/git.py
 msgid "The last commit of the branch is not the one created by Banco."
@@ -1410,3 +1414,7 @@ msgstr "{text} n'est pas une expression Python."
 #: workbench/services/toolbox.py
 msgid "{tool} is required and is downloaded the first time, but the network is not responding: {error}"
 msgstr "{tool} est nécessaire et se télécharge la première fois, mais le réseau ne répond pas : {error}"
+
+#: workbench/services/repository.py
+msgid "a git operation"
+msgstr "une opération de git"

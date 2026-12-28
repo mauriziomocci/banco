@@ -18,7 +18,7 @@ export const toResolve = (files: number) => files === 1 ? t("1 file to resolve")
 export function halted(found?: Task) {
   const { operation = "", conflicts = [] } = found?.repository ?? {}, name = operation && OPERATIONS[operation];
   if (!conflicts.length) return name && `${t("{0} in progress", name)}.`;
-  return name ? t("{0} stopped: {1}.", name, toResolve(conflicts.length)) : `${t("Changes restored from the stash")}: ${toResolve(conflicts.length)}.`;
+  return name ? t("{0} stopped: {1}.", name, toResolve(conflicts.length)) : `${t("Files in conflict")}: ${toResolve(conflicts.length)}.`;
 }
 type Work = { task: Task; onAct: (action: string, values?: object) => Promise<Outcome>; onPush: () => Promise<Outcome> };
 export type Action = { label: string; run: () => void; primary?: boolean; /** Not next to the others in a menu: it takes something away. */ apart?: boolean };

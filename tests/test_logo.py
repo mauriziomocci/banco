@@ -32,3 +32,9 @@ def test_the_application_has_an_icon_for_every_size() -> None:
     # 16, 32, 128, 256 and 512 points, each also at double density.
     # Without the small ones macOS shrinks a large one.
     assert {"ic04", "ic05", "ic07", "ic08", "ic09", "ic10", "ic11", "ic12", "ic13", "ic14"} <= kinds
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.it.md"])
+def test_the_readme_opens_with_the_mark(name) -> None:
+    title = (ROOT / name).read_text().splitlines()[0]
+    assert title == '<h1><img src="assets/banco.svg" alt="" height="40"> Banco</h1>'
