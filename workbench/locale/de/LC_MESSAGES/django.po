@@ -824,8 +824,8 @@ msgid "The index is built while the table stays in use."
 msgstr "Der Index wird erstellt, während die Tabelle weiter nutzbar bleibt."
 
 #: workbench/services/repository.py
-msgid "The last commit is already on the remote. To make a new one, untick “Amend last commit”."
-msgstr "Der letzte Commit ist bereits auf dem Remote. Für einen neuen nimm den Haken bei „Zum letzten Commit hinzufügen“ weg."
+msgid "The last commit has already been pushed to a remote. To make a new one, untick “Amend last commit”."
+msgstr "Der letzte Commit wurde bereits an ein Remote übertragen. Für einen neuen nimm den Haken bei „Zum letzten Commit hinzufügen“ weg."
 
 #: workbench/services/git.py
 msgid "The last commit of the branch is not the one created by Banco."

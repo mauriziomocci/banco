@@ -296,7 +296,7 @@ def test_a_public_commit_is_not_amended_from_a_new_branch(repo, remote, folder, 
     (repo / "pytest.ini").write_text("mine")
     detail()
     folder.refresh_from_db()
-    with pytest.raises(WorkbenchError, match="already on the remote"):
+    with pytest.raises(WorkbenchError, match="already been pushed"):
         repository.commit(folder, "feat: mine", None, amend=True)
 
 

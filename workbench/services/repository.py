@@ -167,7 +167,7 @@ def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) ->
     if amend and core.is_pushed(task):
         raise WorkbenchError(
             _(
-                "The last commit is already on the remote. "
+                "The last commit has already been pushed to a remote. "
                 "To make a new one, untick “Amend last commit”."
             )
         )
