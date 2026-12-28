@@ -39,7 +39,7 @@ export function OneVersion({ doing, path, text, busy, onAct, onDelete }: { doing
   const quoted = `'${path.replaceAll("'", "'\\''")}'`;
   return <div className="notice waits"><span className="grow">{text ? t("git left only one of the two versions of this file: choose which one to keep.") : t("The conflict of this file cannot be resolved here: choose one version.")}{" "}
     {t("To take the version of the other branch, if it has one, run in the terminal:")} <code>{`git checkout --theirs -- ${quoted} && git add -- ${quoted}`}</code></span>
-    <button disabled={busy} onClick={() => void onAct("rollback", { paths: [path] }, t("Version chosen."))}>{t("Use the version of {0}", oursOf(doing))}</button><button onClick={onDelete}>{t("Delete the file")}</button></div>;
+    <button disabled={busy} onClick={() => void onAct("rollback", { paths: [path] }, t("Version chosen."))}>{t("Use the version of {0}", oursOf(doing))}</button><button disabled={busy} onClick={onDelete}>{t("Delete the file")}</button></div>;
 }
 
 type HistoryProps = {
