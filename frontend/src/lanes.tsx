@@ -38,10 +38,11 @@ function useMoves(project: Project, faces: Face[], reload: () => Promise<void>) 
     const rest = lane(state, moving.face.key);
     return moving.state === state ? [...rest.slice(0, moving.row), moving.face, ...rest.slice(moving.row)] : rest;
   };
+  const refuse = (face: Face) => notify(refusal(face), true);
   const move = async (face: Face, state: WorkState, row: number) => {
     // One at a time: the next one starts from what the server has written.
     if (moving) return;
-    if (state !== face.state && !targetsOf(face).includes(state)) return notify(refusal(face), true);
+    if (state !== face.state && !targetsOf(face).includes(state)) return refuse(face);
     const rest = lane(state, face.key);
     if (state === face.state && (row === lane(state).indexOf(face) || !cardOf(face))) return;
     // Under the nearest card above that has one: what has none is always at the end.
@@ -52,12 +53,12 @@ function useMoves(project: Project, faces: Face[], reload: () => Promise<void>) 
     await reload();
     setMoving(null);
   };
-  return { moving, said, lane, shown, move };
+  return { moving, said, lane, shown, move, refuse };
 }
 
 /** The six columns. A card goes from one to another, and up and down, with the mouse, from its menu and with Alt and the arrows. */
 export function Lanes({ project, faces, column, tint, reload, onOpen }: Props) {
-  const { moving, said, lane, shown, move } = useMoves(project, faces, reload);
+  const { moving, said, lane, shown, move, refuse } = useMoves(project, faces, reload);
   const [menu, setMenu] = useState<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
   const board = useRef<HTMLDivElement>(null);
   const kept = useRef("");
@@ -72,6 +73,7 @@ export function Lanes({ project, faces, column, tint, reload, onOpen }: Props) {
   });
   const byHand = (face: Face, state: WorkState, row: number) => { kept.current = face.key; void move(face, state, row); };
   const open = (face: Face, x: number, y: number) => {
+    if (!targetsOf(face).length && !cardOf(face)) return refuse(face);
     const row = lane(face.state).indexOf(face);
     const items: MenuItem[] = [
       ...targetsOf(face).map((state) => ({ label: t("Move to “{0}”", nameOf(state)), run: () => byHand(face, state, 0) })), "-",
@@ -91,14 +93,14 @@ export function Lanes({ project, faces, column, tint, reload, onOpen }: Props) {
     } else {
       const to = targetsOf(face).filter((state) => Math.sign(order.indexOf(state) - order.indexOf(face.state)) === step).at(step < 0 ? -1 : 0);
       if (to) byHand(face, to, 0);
+      else if (!targetsOf(face).length) refuse(face);
     }
     event.preventDefault();
   };
-  // A whole epic goes to the board from its page, section by section.
-  const moves = (face: Face): ButtonHTMLAttributes<HTMLButtonElement> => !face.item && !face.line ? {} : {
+  const moves = (face: Face): ButtonHTMLAttributes<HTMLButtonElement> => ({
     "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Shift+F10", onKeyDown: (event) => press(face, event),
     onPointerDown: (event) => { if (!moving) lift(face, event); }, onContextMenu: (event) => { event.preventDefault(); open(face, event.clientX, event.clientY); },
-  };
+  });
   const takes = held ? targetsOf(held.face) : [];
   return (
     <div className="lanes" ref={board} aria-busy={!!moving}>
@@ -109,7 +111,10 @@ export function Lanes({ project, faces, column, tint, reload, onOpen }: Props) {
           <div className="cards" role="group" aria-label={name} tabIndex={shown(state).length ? 0 : undefined}>
             <ul className={held?.state === state && !held.before ? "last" : ""}>{shown(state).map((face) => (
               <li key={face.key} data-key={face.key} className={held?.face.key === face.key ? "left" : held?.state === state && held.before === face.key ? "next" : ""}>
-                <button className="card" onClick={() => onOpen(face.key)} {...moves(face)}><CardFace face={face} tint={tint(face.path)} /></button></li>))}</ul></div>
+                <button className="card" onClick={() => onOpen(face.key)} {...moves(face)}><CardFace face={face} tint={tint(face.path)} /></button>
+                {/* For a finger, that has neither the right button nor the keys. */}
+                {(face.item || face.line) && <button className="icon to" tabIndex={-1} title={t("Move “{0}” to…", face.number || face.title)} aria-label={t("Move “{0}” to…", face.number || face.title)} aria-haspopup="menu"
+                  onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); open(face, left, bottom + 4); }}><Icon name="dots" /></button>}</li>))}</ul></div>
         </section>))}
       {held && <div className="card held" aria-hidden="true" style={{ left: held.x, top: held.y, width: held.width }}><CardFace face={held.face} tint={tint(held.face.path)} /></div>}
       {menu && <ContextMenu at={menu.at} items={menu.items} onClose={() => setMenu(null)} />}

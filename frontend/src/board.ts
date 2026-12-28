@@ -120,11 +120,16 @@ export function targetsOf(face: Face): WorkState[] {
   return face.item && !face.path ? COLUMNS.map(([state]) => state).filter((state) => state !== face.state) : [];
 }
 
-/** Why it cannot go there. */
+/** The items with this same text, by name: the card of a line is found by its text. */
+export const twinsOf = (epic: Epic, line: EpicLine) => linesOf(epic).filter((other) => other.title === line.title).map((other) => other.number || other.title);
+
+/** Why it cannot go there, and what to do. */
 export function refusal({ line, source, number, title }: Face): string {
   if (source?.busy) return t("The agent is working on this epic. Wait until it finishes, or stop it from the conversation.");
   if (source?.conflict) return t("Git left a conflict in tasks.md. Until it is resolved, the items can only be read.");
-  if (line?.waits.length) return t("{0} waits for {1}.", number || title, line.waits.join(", "));
+  if (line?.waits.length) return t("{0} waits for {1}. It can start when they are done.", number || title, line.waits.join(", "));
+  if (line?.state === "blocked") return t("{0} have the same text: change one of them.", twinsOf(source!, line).join(", "));
+  if (source && !line) return t("An epic comes to the board one section at a time: open it and press “Bring to the board”.");
   return line ? t("An item of a specification goes to this column by itself, when its work does.") : t("Tie this card to an item first, or delete it.");
 }
 

@@ -1,6 +1,6 @@
 import { type CSSProperties, useContext, useEffect, useState } from "react";
 import { type Epic, type Project, type TaskItem, type WorkItem, type WorkState, api } from "./api";
-import { COLUMNS, type Face, bring, changeLine, columnsFor, isLocked, linesOf, moveLine, taskOf } from "./board";
+import { COLUMNS, type Face, bring, changeLine, columnsFor, isLocked, linesOf, moveLine, taskOf, twinsOf } from "./board";
 import { t } from "./i18n";
 import type { MenuItem } from "./menubar";
 import { EvidenceList } from "./method";
@@ -16,7 +16,7 @@ type LineProps = { project: Project; face: Face; tint?: CSSProperties; card?: Wo
 /** Why the item is as it is, and what to do now. */
 function LineNotice({ face, number }: { face: Face; number: string }) {
   const { source, line } = face as Required<Face>;
-  const twins = linesOf(source).filter((other) => other.title === line.title).map((other) => other.number || other.title);
+  const twins = twinsOf(source, line);
   const [kind, text] = source.busy ? ["", line.state === "doing" ? t("The agent is working on it now. Until it finishes, the text and the column cannot be changed; the comments can.") : t("The agent is working on this epic. Until it finishes, the text and the column cannot be changed; the comments can.")]
     : source.conflict ? ["waits", t("Git left a conflict in tasks.md. Until it is resolved, the items can only be read.")]
     : line.state === "review" ? ["", t("The line in tasks.md is ticked. Read the work again, then mark it as done; if it is not right, write a comment and put it back in “To do”.")]
