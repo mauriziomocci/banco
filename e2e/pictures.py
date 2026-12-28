@@ -56,16 +56,23 @@ class Album:
     def take(self, name: str) -> None:
         """Both themes: the page follows the system one, so nothing has to be reopened."""
         name = f"{len(self.measures) // 2 + 1:02d}-{name}"
-        for theme in ("light", "dark"):
-            self.page.emulate_media(color_scheme=theme)
-            self.page.wait_for_timeout(350)
-            self.page.screenshot(path=f"{name}-{theme}.png")
-            self.page.evaluate(self.axe)
-            self.measures[f"{name}-{theme}"] = self.page.evaluate(MEASURE)
+        self.themes(name)
         # A menu closes when the page changes size.
         if self.alone and "-menu-" not in name and "-larghezza-" not in name:
             self.narrow(name)
         print("·", name, flush=True)
+
+    def themes(self, name: str, cut: bool = False) -> None:
+        """The picture and the measures of what is in the page, light and dark."""
+        for theme in ("light", "dark"):
+            scene = f"{name}-{theme}"
+            self.page.emulate_media(color_scheme=theme)
+            self.page.wait_for_timeout(350)
+            self.page.screenshot(path=f"{scene}.png")
+            self.page.evaluate(self.axe)
+            self.measures[scene] = self.page.evaluate(MEASURE)
+            for measure in (CUT, UNDER) if cut else ():
+                self.cut += [f"FAIL {scene}: {what}" for what in self.page.evaluate(measure)]
 
     def narrow(self, name: str) -> None:
         self.page.emulate_media(color_scheme="light")
@@ -81,14 +88,7 @@ class Album:
         """A scene that costs a mistake when it is not read: every size, both themes, axe at each."""
         for width, height in sizes:
             self.page.set_viewport_size({"width": width, "height": height})
-            for theme in ("light", "dark"):
-                self.page.emulate_media(color_scheme=theme)
-                self.page.wait_for_timeout(350)
-                scene = f"{name}-{width}x{height}-{theme}"
-                self.page.screenshot(path=f"{scene}.png")
-                self.page.evaluate(self.axe)
-                self.measures[scene] = self.page.evaluate(MEASURE)
-                self.cut += [f"FAIL {scene}: {what}" for what in self.page.evaluate(CUT) + self.page.evaluate(UNDER)]
+            self.themes(f"{name}-{width}x{height}", cut=True)
         self.page.set_viewport_size({"width": 1440, "height": 900})
         self.page.wait_for_timeout(150)
         print("·", name, flush=True)
@@ -227,8 +227,8 @@ def one_at_a_time(page: Page, album: Album) -> None:
         album.narrow(f"sola-{item.lower().replace(' ', '-')}")
 
 
-def connection(page: Page) -> None:
-    for field, value in {"name": "Biglietti locale", "host": "127.0.0.1", "port": "5544", "user": "banco", "password": "secret", "database": "postgres"}.items():
+def connection(page: Page, name: str = "Biglietti locale") -> None:
+    for field, value in {"name": name, "host": "127.0.0.1", "port": "5544", "user": "banco", "password": "secret", "database": "postgres"}.items():
         page.fill(f"#db-{field}", value)
 
 
@@ -278,25 +278,54 @@ def widths(page: Page, album: Album) -> None:
 
 
 
+EVERYWHERE = [(1440, 900), (720, 450), (375, 800), (320, 800)]
+TASK = re.compile(r"/api/tasks/\d+/$")
+
+
+def look(page: Page) -> None:
+    """The page reads the task and the files again when its window comes back in front."""
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+
+
+def answering(**values):
+    """The route of the task, with these values in its answer."""
+    def route(route) -> None:
+        if route.request.method != "GET":
+            return route.continue_()
+        response = route.fetch()
+        route.fulfill(response=response, json=response.json() | values)
+    return route
+
+
 def warnings(page: Page, album: Album) -> None:
     """What the page says when a text is not saved, and what it asks before something runs or leaves."""
-    file = Path(PROJECT, "validations/services.py")
-    detail = re.compile(r"/api/tasks/\d+/$")
-    look = lambda: page.evaluate("window.dispatchEvent(new Event('focus'))")
-    aside = lambda label: (page.locator(".file-tabs .on").last.click(button="right"), page.locator(".menu[role=menu] >> text=" + label).click())
-    everywhere = [(1440, 900), (720, 450), (375, 800), (320, 800)]
+    unsaved(page, album)
+    request(page, album)
+    database_form(page, album)
+    merge_request(page, album)
 
-    def told(name: str, says: str) -> None:
+
+def unsaved(page: Page, album: Album) -> None:
+    file = Path(PROJECT, "validations/services.py")
+
+    def aside(label: str) -> None:
+        page.locator(".file-tabs .on").last.click(button="right")
+        page.locator(".menu[role=menu] >> text=" + label).click()
+
+    def told(name: str, says: str, answer: str) -> None:
         expect(page.get_by_role("alert").filter(has_text=says)).to_be_visible()
-        album.everywhere(name, everywhere)
+        album.everywhere(name, EVERYWHERE)
         aside("Apri a lato")
         album.everywhere(f"{name}-a-lato", [(1440, 900)])
         aside("Sposta dall'altra parte")
+        page.unroute("**/file/")
+        page.click("text=" + answer)
+        expect(page.get_by_role("alert")).to_have_count(0)
 
-    def write(text: str) -> None:
+    def write() -> None:
         page.locator(".cm-content:visible").first.click()
         page.keyboard.press("ControlOrMeta+End")
-        page.keyboard.type(text)
+        page.keyboard.type("# mine")
 
     def refuse(route) -> None:
         route.fulfill(status=409, json={"detail": "Permission denied"}) if route.request.method == "PUT" else route.continue_()
@@ -305,66 +334,57 @@ def warnings(page: Page, album: Album) -> None:
     open_file(page, "services.py")
     menu(page, "Vista", "Nascondi tutte")  # below 900 pixels a window covers the editor
     page.route("**/file/", refuse)
-    write("# mine")
-    told("avviso-rifiutato", "Permission denied")
-    page.unroute("**/file/", refuse)
-    page.click("text=Riprova")
-    expect(page.get_by_role("alert")).to_have_count(0)
+    write()
+    told("avviso-rifiutato", "Permission denied", "Riprova")
     text = file.read_text()
-    write("# mine")
+    write()
     file.write_text(text + "# another hand\n")
-    look()
-    told("avviso-cambiato", "cambiato su disco")
-    page.click("text=Ricarica dal disco")
-    expect(page.get_by_role("alert")).to_have_count(0)
-    write("# mine")
+    look(page)
+    told("avviso-cambiato", "cambiato su disco", "Ricarica dal disco")
+    write()
     file.unlink()
-    look()
-    told("avviso-sparito", "Quello che hai scritto è ancora qui")
-    page.click("text=Tieni la mia versione")
-    expect(page.get_by_role("alert")).to_have_count(0)
+    look(page)
+    told("avviso-sparito", "Quello che hai scritto è ancora qui", "Tieni la mia versione")
 
-    question = {"id": 9001, "tool": "Bash", "status": "pending", "payload": {"command": "make deploy-staging", "description": "Deploy the branch to staging"}}
 
-    def faked(**values):
-        def route(route) -> None:
-            if route.request.method != "GET":
-                return route.continue_()
-            response = route.fetch()
-            route.fulfill(response=response, json=response.json() | values)
-        return route
-
+def request(page: Page, album: Album) -> None:
+    """The question arrives at each size: where the page stops is what is looked at."""
+    payload = {"command": "make deploy-staging", "description": "Deploy the branch to staging"}
+    asks = answering(approvals=[{"id": 9001, "tool": "Bash", "status": "pending", "payload": payload}])
     menu(page, "Vista", "Conversazione")
-    for size in [(1440, 900), *SHORT]:  # the question arrives at each size: where the page stops is what is looked at
-        page.set_viewport_size({"width": size[0], "height": size[1]})
-        asks = faked(approvals=[question])
-        page.route(detail, asks)
-        look()
+    for width, height in [(1440, 900), *SHORT]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.route(TASK, asks)
+        look(page)
         expect(page.locator(".request")).to_be_visible()
-        album.everywhere("richiesta", [size])
-        page.unroute(detail, asks)
-        look()
+        album.everywhere("richiesta", [(width, height)])
+        page.unroute(TASK, asks)
+        look(page)
         expect(page.locator(".request")).to_have_count(0)
 
+
+def database_form(page: Page, album: Album) -> None:
     menu(page, "Vista", "Nascondi tutte")
     menu(page, "Vista", "Database")
     page.click('[aria-label="Aggiungi connessione"]')
-    connection(page)
-    album.everywhere("nuova-connessione", everywhere)
+    connection(page, "Biglietti di prova")
+    album.everywhere("nuova-connessione", EVERYWHERE)
     page.click("dialog >> text=Salva")
-    page.select_option("#db-connection", label="Biglietti locale")
+    page.select_option("#db-connection", label="Biglietti di prova")
     page.locator(".db-tables summary", has_text="line").wait_for()
     album.everywhere("database", [(1440, 900), *SHORT])
     menu(page, "Vista", "Nascondi tutte")
 
+
+def merge_request(page: Page, album: Album) -> None:
     subprocess.run(["git", "switch", "-qc", "feature/coupons"], cwd=PROJECT, check=True)
     page.route("**/merge-request/", lambda route: route.fulfill(json={"title": "feat: coupons", "description": "What changes.", "target": "main"}))
-    page.route(detail, faked(gitlab=True, request_url=""))
+    page.route(TASK, answering(gitlab=True, request_url=""))
     page.reload()
     expect(page.locator(".status .branch")).to_contain_text("feature/coupons")
     menu(page, "Git", "Apri merge request")
     expect(page.locator("#request-title")).to_have_value("feat: coupons")
-    album.everywhere("merge-request", everywhere)
+    album.everywhere("merge-request", EVERYWHERE)
 
 
 def main() -> None:
