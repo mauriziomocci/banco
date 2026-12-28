@@ -166,7 +166,8 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const source = await read(path);
     const gone = source instanceof ApiError;
     if (gone && !mine) return close(path, false);
-    if (gone) await api(`tasks/${task.id}/files/`, "POST", { action: "create", path });
+    if (gone) await api(`tasks/${task.id}/files/`, "POST", { action: "create", path })
+      .catch((error: Error) => { throw new Error(`${error.message} ${t("Rename or move the file on the disk, then keep your version.")}`); });
     buffer.conflict = "";
     buffer.disk = gone ? "" : source.content;
     if (mine) await flush(path);

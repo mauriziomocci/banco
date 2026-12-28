@@ -49,7 +49,9 @@ with sync_playwright() as pw:
     if gone.count(): p.locator('.notice.bad').get_by_role('button',name='Chiudi la scheda').click(); expect(tab).to_have_count(0); check('or it goes with its tab', not F.exists())
     F.write_text('twelve\n'); look(); row.wait_for(); row.dblclick(); expect(page).to_have_text('twelve')
     # What is there and cannot be read is not called gone.
-    write('mine'); F.write_bytes(b'\0'*9); look(); check('a file that cannot be read is called so', comes(lambda: p.locator('.notice.bad',has_text='File binario').count()==1) and 'mine' in page.inner_text(), p.locator('.notice.bad').all_inner_texts()); F.write_text('twelve\n'); look(); check('and the text is saved when it can be', comes(lambda: 'mine' in F.read_text()), F.read_text())
+    write('mine'); F.write_bytes(b'\0'*9); look(); check('a file that cannot be read is called so', comes(lambda: p.locator('.notice.bad',has_text='File binario').count()==1) and 'mine' in page.inner_text(), p.locator('.notice.bad').all_inner_texts())
+    p.get_by_role('button',name='Tieni la mia versione').click(); check('what cannot be replaced says what to do', comes(lambda: p.get_by_text('Rinomina o sposta').count()>0) and F.read_bytes()==b'\0'*9)
+    F.write_text('twelve\n'); look(); check('and the text is saved when it can be', comes(lambda: 'mine' in F.read_text()), F.read_text())
     begin('thirteen'); sent=[]; put=lambda route: sent.append((route,route.fetch())) if route.request.method=='PUT' and not sent else route.fallback(); p.route('**/file/',put); write('one'); comes(lambda: sent); p.keyboard.type(' two'); (R/'own.txt').write_text('x\n'); look(); p.wait_for_timeout(1500); [r.fulfill(response=a) for r,a in sent]
     check('its own saving is not a conflict', comes(lambda: 'one two' in F.read_text()) and band.count()==0, (F.read_text(),band.count())); p.unroute('**/file/',put); begin('twelve')
     # The choice is the last word, whatever is still on its way.
