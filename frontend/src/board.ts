@@ -49,9 +49,15 @@ function ofEpic(epic: Epic, line: EpicLine, copy?: string): Face {
   };
 }
 
-/** What can be opened. On the board an epic is one card until one of its items is at work, and what is still in an epic stays there. */
+/** The card of the server behind a face. A line has one only once it is on the board. */
+export const cardOf = (face: Face) => face.item?.id ?? face.line?.card ?? null;
+
+/** What can be opened, in the order of the board. On the board an epic is one card until one of its items is at work, and what is still in an epic stays there. */
 export function facesOf({ items, epics }: Board, tasks: TaskItem[]): Face[] {
   const twice = new Set(epics.map((epic) => epic.path).filter((path, index, all) => all.indexOf(path) !== index));
+  const order = new Map(items.map((item, index) => [item.id, index]));
+  // What has no card comes after, in the order of its file.
+  const place = (face: Face) => order.get(cardOf(face) ?? -1) ?? items.length;
   return [
     // The column of an item that has its line is in the line: there is one for each copy.
     ...items.filter((item) => item.state).map((item) => ownCard(item, epics, tasks)),
@@ -59,7 +65,7 @@ export function facesOf({ items, epics }: Board, tasks: TaskItem[]): Face[] {
       const copy = !twice.has(epic.path) ? undefined : epic.copy ? t("Copy: {0}", epic.copy) : t("Copy: project folder");
       return [...(epic.state ? [wholeEpic(epic, copy)] : []), ...linesOf(epic).map((line) => ofEpic(epic, line, copy))];
     }),
-  ];
+  ].sort((one, other) => place(one) - place(other));
 }
 
 // --- what changes a line -------------------------------------------------------------------------
@@ -83,10 +89,32 @@ export function columnsFor(line: EpicLine): WorkState[] {
   return line.state === "blocked" ? (line.waits.length ? ["done"] : []) : ["todo", "doing", "done"];
 }
 
-export async function moveLine(project: Project, epic: Epic, line: EpicLine, state: WorkState) {
+/** The card to go under, null for the first place. */
+export type Place = { after?: number | null };
+export async function moveLine(project: Project, epic: Epic, line: EpicLine, state: WorkState, place: Place = {}) {
   const ticked = state === "done";
   // Only the card says that a done line was reviewed, or that one to do is in progress.
   const card = line.card ?? (line.done || !ticked ? (await bring(project, epic, [line])).items[0].id : null);
-  if (line.done !== ticked) await changeLine(project, epic, line, { action: "tick", state });
-  else await api(`projects/${project.id}/backlog/${card}/`, "PATCH", { state, task: epic.task });
+  const change = (values: object) => api(`projects/${project.id}/backlog/${card}/`, "PATCH", values);
+  if (line.done === ticked) return change({ state, task: epic.task, ...place });
+  await changeLine(project, epic, line, { action: "tick", state });
+  if (card && place.after !== undefined) await change(place);
+}
+
+/** The columns where this card can be put. */
+export function targetsOf(face: Face): WorkState[] {
+  if (face.line) return face.source!.busy ? [] : columnsFor(face.line).filter((state) => state !== face.state);
+  return face.item && !face.path ? COLUMNS.map(([state]) => state).filter((state) => state !== face.state) : [];
+}
+
+/** Why it cannot go there. */
+export function refusal({ line, source, number, title }: Face): string {
+  if (source?.busy) return t("The agent is working on this epic. Wait until it finishes, or stop it from the conversation.");
+  if (line?.waits.length) return t("{0} waits for {1}.", number || title, line.waits.join(", "));
+  return line ? t("An item of a specification goes to this column by itself, when its work does.") : t("Tie this card to an item first, or delete it.");
+}
+
+export function moveFace(project: Project, face: Face, state: WorkState, place: Place): Promise<unknown> {
+  if (face.line && state !== face.state) return moveLine(project, face.source!, face.line, state, place);
+  return api(`projects/${project.id}/backlog/${cardOf(face)}/`, "PATCH", state === face.state ? place : { state, ...place });
 }

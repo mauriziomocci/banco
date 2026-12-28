@@ -1,26 +1,13 @@
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Project, type TaskItem, type WorkState, useResource } from "./api";
 import { type Board, COLUMNS, type Face, facesOf } from "./board";
 import { ItemCard, NewItem } from "./card";
 import { t } from "./i18n";
-import { Icon } from "./icons";
+import { Lanes } from "./lanes";
 import { LineCard, LostCard } from "./linecard";
 import type { Goal } from "./sheet";
 
 const TINTS = ["purple", "teal", "orange", "blue", "yellow"];
-
-function Card({ face, tint, onOpen }: { face: Face; tint?: CSSProperties; onOpen?: () => void }) {
-  const whole = !face.epic && tint;
-  const name = whole ? t("Epic") : face.number;
-  const inside = <>
-      <span className="card-text">{face.title}</span>
-      {face.epic && <span className="label" title={face.epic}><i style={tint} /><span>{face.epic}</span></span>}
-      {face.copy && <span className="foot">{face.copy}</span>}
-      {(name || face.note || face.warning || face.proven) && <span className="foot">
-        {whole && <i style={tint} />}{name && <span>{name}</span>}
-        {face.warning ? <span className="warn">{face.warning}</span> : face.note ? <span>{face.note}</span> : face.proven && <span className="ok"><Icon name="check" />{t("Proven")}</span>}</span>}</>;
-  return <li>{onOpen ? <button className="card" onClick={onOpen}>{inside}</button> : <div className="card">{inside}</div>}</li>;
-}
 
 function Nothing({ title, text, children }: { title: string; text: string; children: ReactNode }) {
   return <div className="none"><h3>{title}</h3><p>{text}</p><div className="row">{children}</div></div>;
@@ -67,23 +54,17 @@ export function Backlog({ project, tasks, start, onGo }: { project: Project; tas
   const chosen = epics.has(only) ? only : "";
   const text = wanted.trim().toLowerCase();
   const found = all.filter((face) => (!chosen || face.path === chosen) && `${face.number ?? ""} ${face.title} ${face.words}`.toLowerCase().includes(text));
-  const lanes = COLUMNS.map(([state, name]) => ({ state, name, faces: found.filter((face) => face.state === state) }));
   return (
     <div className="backlog">
       <div className="window-tools">
         <input ref={search} type="search" aria-label={t("Search the backlog")} placeholder={t("Search the backlog")} value={wanted} onChange={(event) => setWanted(event.target.value)} />
         {paths.length > 0 && <select aria-label={t("Epic")} value={chosen} onChange={(event) => setOnly(event.target.value)}><option value="">{t("All epics")}</option>{paths.map((path) => <option key={path} value={path}>{epics.get(path)}</option>)}</select>}
         <span className="grow" />{add}
-        <select className="pick" aria-label={t("Column")} value={column} onChange={(event) => setColumn(event.target.value as WorkState)}>{lanes.map(({ state, name, faces }) => <option key={state} value={state}>{`${name} (${faces.length})`}</option>)}</select>
+        <select className="pick" aria-label={t("Column")} value={column} onChange={(event) => setColumn(event.target.value as WorkState)}>{COLUMNS.map(([state, name]) => <option key={state} value={state}>{`${name} (${found.filter((face) => face.state === state).length})`}</option>)}</select>
       </div>
       {failed}
       {text && !found.length ? <Nothing title={t("No item with “{0}”", wanted.trim())} text={t("Titles, numbers and descriptions were searched.")}><button onClick={() => { setWanted(""); search.current?.focus(); }}>{t("Clear the search")}</button></Nothing>
-        : <div className="lanes">{lanes.map(({ state, name, faces }) => (
-          <section key={state} className={`lane ${state === column ? "shown" : ""}`} aria-label={name}>
-            <h3>{name} <span>{faces.length}</span></h3>
-            {/* A long column scrolls, also for who has no mouse. */}
-            <div className="cards" role="group" aria-label={name} tabIndex={faces.length ? 0 : undefined}><ul>{faces.map((face) => <Card key={face.key} face={face} tint={tint(face.path)} onOpen={face.item || face.line ? () => setOpen(face.key) : undefined} />)}</ul></div>
-          </section>))}</div>}
+        : <Lanes project={project} faces={found} column={column} tint={tint} reload={reload} onOpen={setOpen} />}
       {dialogs}
     </div>
   );
