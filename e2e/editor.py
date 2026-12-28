@@ -64,7 +64,7 @@ with sync_playwright() as pw:
     p.locator('.status .branch').click(); p.locator('dialog[open]').get_by_text('bare',exact=True).first.click(); p.wait_for_timeout(300)
     if p.locator('dialog[open]').get_by_role('button',name=re.compile('^Passa a (questo|bare)$')).count(): p.locator('dialog[open]').get_by_role('button',name=re.compile('^Passa a (questo|bare)$')).click()
     check('the branch has changed', comes(lambda: g('branch','--show-current')=='bare'), g('branch','--show-current')); check('nor taken away by another branch', comes(lambda: gone.count()==1) and 'to keep' in page.inner_text(), tab.count())
-    if gone.count(): p.get_by_role('button',name='Tieni la mia versione').click(); comes(lambda: F.exists())
+    if gone.count(): p.get_by_role('button',name='Tieni la mia versione').click(); comes(lambda: F.exists() and gone.count()==0)
     page.click(); p.keyboard.type('last words'); close(); check('closing saves what was just written', comes(lambda: 'last words' in F.read_text()) , F.read_text()); expect(tab).to_have_count(0)
     # Another task, and back: what is not saved yet is still there.
     head={'X-CSRFToken':next(x['value'] for x in p.context.cookies() if x['name']=='banco_csrf')}; first=p.request.get('http://localhost:8799/api/tasks/').json()[0]
@@ -77,7 +77,8 @@ with sync_playwright() as pw:
     # A file that cannot be written: the reason is on the page, and nobody tries for ever.
     puts=[]; p.on('request',lambda r: puts.append(r) if r.method=='PUT' else None); F.chmod(0o444); write('stuck'); why=p.locator('.notice.bad',has_text='non è salvato'); check('why it is not saved', comes(lambda: why.count()==1 and 'Permission denied' in why.inner_text()), p.locator('.notice.bad').all_inner_texts()); p.wait_for_timeout(2500); check('it does not try for ever', len(puts)<=2, len(puts))
     p.keyboard.press('ControlOrMeta+z'); check('with nothing left to save, nothing is said', comes(lambda: 'stuck' not in page.inner_text()) and comes(lambda: why.count()==0) and not asks(), page.inner_text()); write('stuck'); p.wait_for_timeout(200); check('an old refusal does not come back before a new one', why.count()==0); comes(lambda: why.count()==1)
-    F.chmod(0o644); (why.get_by_role('button',name='Riprova').click() if why.count() else None); check('trying again saves', comes(lambda: 'stuck' in F.read_text() and why.count()==0), F.read_text())
+    # Leaving the editor saves too: the button is tried from outside it.
+    p.evaluate('document.activeElement.blur()'); p.wait_for_timeout(700); F.chmod(0o644); check('it waits for the button', 'stuck' not in F.read_text() and why.count()==1); (why.get_by_role('button',name='Riprova').click() if why.count() else None); check('trying again saves', comes(lambda: 'stuck' in F.read_text() and why.count()==0), F.read_text())
     # A server that breaks says nothing about the file.
     broken=lambda route: route.fulfill(status=500,json={'detail':'Guasto.'}); every=re.compile(r'/file/'); p.route(every,broken); write('more'); check('a save that breaks the server says why, and offers no deletion', comes(lambda: why.count()==1 and 'Guasto' in why.inner_text()) and p.get_by_role('button',name='Elimina il mio testo').count()==0, p.locator('.notice.bad').all_inner_texts())
     p.unroute(every,broken); (why.get_by_role('button',name='Riprova').click() if why.count() else None); check('and is tried again', comes(lambda: 'more' in F.read_text() and why.count()==0), F.read_text())
@@ -90,5 +91,11 @@ with sync_playwright() as pw:
     p.locator('.menubar >> text=Vista').click(); p.locator('.menu [role=menuitem]',has_text='Database').click(); side=p.locator('.db-tables'); check('nobody changes database while one is being read', comes(lambda: asked) and p.locator('#db-connection').is_disabled()); [route.fulfill(status=409,json={'detail':'Il server non risponde.'}) for route in asked]; check('tables that were not read are not said to be none', comes(lambda: 'non sono state lette' in side.inner_text()) and 'ancora tabelle' not in side.inner_text(), side.inner_text()); p.screenshot(path=OUT/'editor-database.png')
     # Of a conversation that is no more nothing is to save.
     check('something is not saved', asks()); p.locator('.menubar >> text=File').first.click(); p.locator('.menu [role=menuitem]',has_text='Elimina la conversazione').click(); p.locator('dialog[open]').get_by_role('button',name='Elimina la conversazione').click(); expect(p.locator('dialog[open]')).to_have_count(0); p.wait_for_timeout(500); check('and then the page closes without asking', not asks())
+    # Nor of a project that is no more. Only its folder is open: with a task it is not removed.
+    for item in p.request.get('http://localhost:8799/api/tasks/').json(): p.request.delete(f"http://localhost:8799/api/tasks/{item['id']}/",headers=head)
+    p.unroute('**/databases/'); here=p.request.post(f"http://localhost:8799/api/projects/{first['project']}/open/",headers=head).json(); F.write_text('last\n'); p.evaluate('localStorage.clear()'); p.goto('about:blank'); p.goto(f"http://localhost:8799/#task-{here['id']}"); p.locator('.stripe').first.wait_for()
+    if not comes(lambda: row.count()): p.locator('.menubar >> text=Vista').click(); p.locator('.menu [role=menuitem]',has_text='Progetto').click()
+    row.wait_for(); begin('last'); F.chmod(0o444); write('unreachable'); check('a text of the project is not saved', comes(lambda: why.count()==1) and asks())
+    p.click('.gear summary'); p.click('text=Impostazioni del progetto'); p.get_by_role('button',name='Togli da Banco').click(); p.locator('dialog[open]').last.get_by_role('button',name='Togli',exact=True).click(); expect(p.locator('dialog[open]')).to_have_count(0); p.wait_for_timeout(500); check('the project is removed', not p.request.get('http://localhost:8799/api/projects/').json()); check('and nothing asks for its texts', not asks()); F.chmod(0o644)
     b.close()
 print('failed:', failed); raise SystemExit(bool(failed))
