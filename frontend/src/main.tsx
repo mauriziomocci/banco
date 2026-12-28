@@ -10,6 +10,7 @@ import { type Commands, Ide } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
 import { TaskTree } from "./tree";
 import { submitKey } from "./review";
+import type { Goal } from "./sheet";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
 import { Confirm, Dialog, Field, LanguageField, Notice, Window, useAction, useStored } from "./ui";
@@ -199,6 +200,13 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     }
   }, [tasks.data]);
   const pick = (id: number | null) => { setTaskId(id); localStorage.setItem("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
+  const [goal, setGoal] = useState<Goal | null>(null);
+  const go = async (next: Goal) => {
+    // The folder of the project may have been opened just now.
+    if (!tasks.data?.some((task) => task.id === next.task)) await tasks.reload();
+    setGoal(next);
+    if (next.task !== taskId) pick(next.task);
+  };
   // Like any IDE: opening a project shows its folder, on the branch it is on.
   const openFolder = async (id: number) => {
     pick(null);
@@ -231,9 +239,9 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     <Notice.Provider value={notify}>
       {selected && project && providers.data
         ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine} tree={tree} waiting={waiting}
-          onPick={pick} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
+          onPick={pick} onGo={(next) => void go(next)} goal={goal} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu}</header>{banner}
-          {board && project ? <main className="work"><Window title={t("Backlog")} onHide={() => setBoard(false)}><Backlog key={project.id} project={project} tasks={mine} start={<button onClick={() => void openFolder(project.id)}>{t("Open the folder")}</button>} /></Window></main>
+          {board && project ? <main className="work"><Window title={t("Backlog")} onHide={() => setBoard(false)}><Backlog key={project.id} project={project} tasks={mine} start={<button onClick={() => void openFolder(project.id)}>{t("Open the folder")}</button>} onGo={(next) => void go(next)} /></Window></main>
           : <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
             ? <><h1>{t("Choose your first repository")}</h1><p>{t("It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.")}</p><button className="primary" onClick={() => setDialog("project")}>{t("Add project")}</button></>
             : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><p><button onClick={() => startTask()}>{t("New task")}</button> <button onClick={() => setBoard(true)}>{t("Backlog")}</button></p>{tree}</>}</main>}</div>}

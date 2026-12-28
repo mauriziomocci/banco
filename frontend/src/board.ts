@@ -1,4 +1,4 @@
-import { type Epic, type EpicLine, type TaskItem, type WorkItem, type WorkState } from "./api";
+import { type Epic, type EpicLine, type Project, type TaskItem, type WorkItem, type WorkState, api } from "./api";
 import { t } from "./i18n";
 
 export const COLUMNS: [WorkState, string][] = [["backlog", t("Backlog")], ["todo", t("To do")], ["doing", t("In progress")], ["blocked", t("Blocked")], ["review", t("To review|items")], ["done", t("Done|items")]];
@@ -9,7 +9,9 @@ export type Face = {
   /** The epic it belongs to, when it is not the epic itself. */
   epic?: string; number?: string; copy?: string; note?: string; warning?: string; proven?: boolean;
   /** Where it comes from: an item of the board, or an epic. */
-  item?: WorkItem; source?: Epic;
+  item?: WorkItem; source?: Epic; line?: EpicLine;
+  /** Not among the cards: it is in its epic, and can be opened from there. */
+  inside?: boolean;
   /** What the search looks in. */
   words: string;
 };
@@ -23,21 +25,31 @@ function ownCard(item: WorkItem, epics: Epic[], tasks: TaskItem[]): Face {
   return { item, key: `item-${item.id}`, state: item.state!, title: item.title, path: item.epic, epic, number: item.number, note: working ? t("Agent working") : undefined, warning: lost, words: item.description };
 }
 
+/** The project folder is the same copy before and after somebody opens its conversation. */
+const placeOf = (epic: Epic) => `${epic.path}-${epic.copy && epic.task}`;
+export const linesOf = (epic: Epic) => epic.groups.flatMap((group) => group.items);
+
 function wholeEpic(epic: Epic, copy?: string): Face {
-  const lines = epic.groups.flatMap((group) => group.items);
+  const lines = linesOf(epic);
   const note = epic.error || !lines.length ? undefined : t("{0} of {1}", lines.filter((line) => line.done).length, lines.length);
-  return { source: epic, key: `epic-${epic.path}-${epic.task}`, state: epic.state!, title: epic.title, path: epic.path, copy, note, warning: epic.error || undefined, words: lines.map((line) => `${line.number} ${line.title}`).join(" ") };
+  return { source: epic, key: `epic-${placeOf(epic)}`, state: epic.state!, title: epic.title, path: epic.path, copy, note, warning: epic.error || undefined, words: lines.map((line) => `${line.number} ${line.title}`).join(" ") };
+}
+
+/** By its number, that stays when the text is corrected. Two equal numbers, or none, are told apart by the text. */
+function keyOf(epic: Epic, line: EpicLine) {
+  const same = linesOf(epic).filter((other) => other.number === line.number).length > 1;
+  return `line-${placeOf(epic)}-${line.number}${same || !line.number ? `-${line.title}-${line.line}` : ""}`;
 }
 
 function ofEpic(epic: Epic, line: EpicLine, copy?: string): Face {
   const stopped = line.waits.length ? t("Waits for {0}", line.waits.join(", ")) : t("Same text twice");
   return {
-    key: `line-${epic.path}-${epic.task}-${line.line}`, state: line.state, title: line.title, path: epic.path, epic: epic.title, number: line.number, copy, proven: line.proven,
+    source: epic, line, inside: epic.state !== null || line.state === "backlog", key: keyOf(epic, line), state: line.state, title: line.title, path: epic.path, epic: epic.title, number: line.number, copy, proven: line.proven,
     note: line.state === "doing" && epic.busy ? t("Agent working") : undefined, warning: line.state === "blocked" ? stopped : undefined, words: line.details,
   };
 }
 
-/** What the board shows: an epic is one card until one of its items is at work. What is still in an epic stays there. */
+/** What can be opened. On the board an epic is one card until one of its items is at work, and what is still in an epic stays there. */
 export function facesOf({ items, epics }: Board, tasks: TaskItem[]): Face[] {
   const twice = new Set(epics.map((epic) => epic.path).filter((path, index, all) => all.indexOf(path) !== index));
   return [
@@ -45,8 +57,36 @@ export function facesOf({ items, epics }: Board, tasks: TaskItem[]): Face[] {
     ...items.filter((item) => item.state).map((item) => ownCard(item, epics, tasks)),
     ...epics.flatMap((epic) => {
       const copy = !twice.has(epic.path) ? undefined : epic.copy ? t("Copy: {0}", epic.copy) : t("Copy: project folder");
-      if (epic.state) return [wholeEpic(epic, copy)];
-      return epic.groups.flatMap((group) => group.items).filter((line) => line.state !== "backlog").map((line) => ofEpic(epic, line, copy));
+      return [...(epic.state ? [wholeEpic(epic, copy)] : []), ...linesOf(epic).map((line) => ofEpic(epic, line, copy))];
     }),
   ];
+}
+
+// --- what changes a line -------------------------------------------------------------------------
+/** The conversation of the copy where the epic was read. The project folder may not have been opened yet. */
+export async function taskOf(project: Project, epic: Epic): Promise<number> {
+  return epic.task ?? (await api<{ id: number }>(`projects/${project.id}/open/`, "POST")).id;
+}
+
+export type LineChange = { action: "edit"; text: string } | { action: "move"; step: -1 | 1 } | { action: "tick"; state: WorkState } | { action: "remove" | "take" } | { action: "add"; text: string };
+/** Change a line as it was read: if the file has another one now, the server refuses. */
+export async function changeLine(project: Project, epic: Epic, line: Pick<EpicLine, "line" | "raw">, change: LineChange) {
+  await api(`tasks/${await taskOf(project, epic)}/backlog/`, "POST", { path: epic.path, line: line.line, expected: line.raw, ...change });
+}
+
+/** Give these lines a card: they come to the board, in "To do". */
+export const bring = (project: Project, epic: Epic, lines: EpicLine[]) =>
+  api<{ items: WorkItem[] }>(`projects/${project.id}/backlog/`, "POST", { epic: epic.path, keys: lines.map((line) => line.title), task: epic.task });
+
+/** Where a person can put a line. The other columns come from the file and from the agent. */
+export function columnsFor(line: EpicLine): WorkState[] {
+  return line.state === "blocked" ? (line.waits.length ? ["done"] : []) : ["todo", "doing", "done"];
+}
+
+export async function moveLine(project: Project, epic: Epic, line: EpicLine, state: WorkState) {
+  const ticked = state === "done";
+  // Only the card says that a done line was reviewed, or that one to do is in progress.
+  const card = line.card ?? (line.done || !ticked ? (await bring(project, epic, [line])).items[0].id : null);
+  if (line.done !== ticked) await changeLine(project, epic, line, { action: "tick", state });
+  else await api(`projects/${project.id}/backlog/${card}/`, "PATCH", { state, task: epic.task });
 }

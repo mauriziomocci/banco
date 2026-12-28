@@ -106,16 +106,18 @@ type Item = { id: number; kind: string; title: string; text: string; passed: boo
 const KIND: Record<string, string> = { command: t("Command"), http: t("Request"), page: t("Page"), debug: t("Debug"), query: t("Query") };
 const MOMENT = { before: t("Before the change"), now: t("Current code"), between: t("Outdated code") };
 
-export function EvidenceList({ task }: { task: Task }) {
+/** All the evidence of a conversation, or `only` the ones of an item, that says `none` when there are none. */
+export function EvidenceList({ task, only, none }: { task: { id: number }; only?: number[]; none?: string }) {
   const { busy, run } = useAction();
   const { data, error } = useResource<Item[]>(`tasks/${task.id}/evidence/`, (e) => (e.type === "evidence" || e.type === "task") && e.task === task.id);
   const [removing, setRemoving] = useState<Item | null>(null);
   if (error) return <pre className="bad">{error}</pre>;
   if (!data) return null;
-  if (!data.length) return <p className="empty">{t("No evidence. The agent saves here the commands, requests, screenshots and debug points it actually ran; you can add your own from the HTTP client.")}</p>;
+  const list = only ? data.filter((item) => only.includes(item.id)) : data;
+  if (!list.length) return <p className={none ? "muted" : "empty"}>{none ?? t("No evidence. The agent saves here the commands, requests, screenshots and debug points it actually ran; you can add your own from the HTTP client.")}</p>;
   return (
     <ul className="rows evidence">
-      {[...data].reverse().map((item) => (
+      {[...list].reverse().map((item) => (
         <li key={item.id} className="wrap"><span className="kind-name">{KIND[item.kind]}</span><b className="grow">{item.title}</b>
           {item.passed !== null && <span className={`state ${item.passed ? "passed" : "failed"}`}>{item.passed ? t("Succeeded") : t("Unsuccessful")}</span>}<span className={item.moment === "between" ? "warn" : "muted"}>{MOMENT[item.moment]}</span>
           <button className="link" disabled={busy} onClick={() => setRemoving(item)}>{t("Delete")}</button>

@@ -20,10 +20,12 @@ export type WorkItem = {
   author: string; comments: number; created_at: string;
 };
 export type WorkComment = { id: number; author: string; body: string; mine: boolean; created_at: string };
-export type EpicLine = { line: number; number: string; title: string; details: string; state: WorkState; done: boolean; proven: boolean; waits: string[]; card: number | null };
+/** A line of tasks.md. `raw` is the whole line as it was read, to know later whether it is still the same. */
+export type EpicLine = { line: number; raw: string; number: string; title: string; details: string; state: WorkState; done: boolean; proven: boolean; evidence: number[]; waits: string[]; card: number | null };
+export type EpicGroup = { line: number; title: string; story: string; priority: string; items: EpicLine[] };
 /** An epic in one copy. Its column is null once the board shows its items. */
 export type Epic = {
-  path: string; title: string; task: number | null; copy: string; busy: boolean; error: string; state: WorkState | null; groups: { items: EpicLine[] }[];
+  path: string; title: string; task: number | null; copy: string; busy: boolean; conflict: boolean; error: string; state: WorkState | null; groups: EpicGroup[];
 };
 export type AgentSpec = { name: string; description: string; source: "banco" | "user" | "project" };
 export type TaskItem = { id: number; project: number; title: string; state: string; in_place: boolean; lead: number | null; parent: number | null; archived: boolean };

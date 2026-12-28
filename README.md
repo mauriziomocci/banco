@@ -95,7 +95,7 @@ The **Spec Kit** window (Cmd/Ctrl + 4) leads one step at a time: specify, clarif
 
 The **Backlog** window (Cmd/Ctrl + 7, or **Backlog** in the first page of a project) shows the work of the project in six columns: backlog, to do, in progress, blocked, to review, done. An epic of Spec Kit, that is a folder of `specs/`, is one card until its items are at work; then each item has its own. An item says its number, what it waits for, and whether it has a proof. When an epic was changed in a task and in the project folder too, each card says in which copy it is.
 
-**New item** writes one by hand: a line and Enter are enough. A click on it opens its card, with the description, the priority, the column and the comments; what is written there and not yet saved stays, even if the card is closed. For now an item of a specification is only to read.
+**New item** writes one by hand: a line and Enter are enough. A click on it opens its card, with the description, the priority, the column and the comments; what is written there and not yet saved stays, even if the card is closed. The card of an item of a specification shows its details and its evidence, too: what changes its text, its place or its tick is written in `tasks.md`, and if the file has changed meanwhile the two texts are shown before saving again. **Have the agent do it** gives the item to the conversation of that copy; while the agent works, only the comments can be written. If Spec Kit writes the items again, a card whose text is gone waits to be tied to one of the new ones, with its comments.
 
 ### Evidence
 
