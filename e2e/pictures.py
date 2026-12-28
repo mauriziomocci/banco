@@ -6,6 +6,7 @@ AXE is the path of axe.min.js (npm pack axe-core). Pictures and measures.json go
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -207,6 +208,37 @@ def one_at_a_time(page: Page, album: Album) -> None:
         album.narrow(f"sola-{item.lower().replace(' ', '-')}")
 
 
+def git_window(page: Page, album: Album) -> None:
+    """The pictures of its chapter of the manual: the branches with a history of their own, a tag, and the menu of a commit."""
+
+    def git(*words: str) -> None:
+        subprocess.run(["git", *words], cwd=PROJECT, check=True, capture_output=True)
+
+    def commit(message: str) -> None:
+        git("commit", "-q", "--allow-empty", "-m", message)
+
+    git("tag", "v1.0.0")
+    git("switch", "-qc", "feature/coupons")
+    Path(PROJECT, "validations/coupons.py").write_text("RATE = 10\n\n\ndef lowered(price: int) -> int:\n    return price - price * RATE // 100\n")
+    git("add", "validations/coupons.py")
+    commit("feat: lower the price with a coupon")
+    git("switch", "-q", "main")
+    commit("fix: round the total to the cent")
+    git("merge", "-q", "--no-edit", "feature/coupons")
+    git("tag", "v1.1.0")
+    git("switch", "-qc", "feature/refunds")
+    commit("feat: refund a ticket that was not used")
+    git("switch", "-q", "main")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.reload()
+    menu(page, "Vista", "Nascondi tutte")
+    menu(page, "Vista", "Git")
+    line = page.locator(".log-rows button[data-row]", has_text="lower the price")
+    album.attempt("git-finestra", line.click, lambda: expect(page.locator(".log-detail")).to_contain_text("coupons.py"))
+    album.attempt("git-menu-commit", lambda: line.click(button="right"), lambda: page.locator(".menu[role=menu]").wait_for())
+    page.keyboard.press("Escape")
+
+
 def connection(page: Page) -> None:
     for field, value in {"name": "Biglietti locale", "host": "127.0.0.1", "port": "5544", "user": "banco", "password": "secret", "database": "postgres"}.items():
         page.fill(f"#db-{field}", value)
@@ -266,7 +298,7 @@ def main() -> None:
         expect.set_options(timeout=20000)
         album = Album(page)
         try:
-            for part in (entrance, agent, windows, one_at_a_time, dialogs, widths):
+            for part in (entrance, agent, windows, one_at_a_time, dialogs, widths, git_window):
                 album.alone = part is not windows
                 part(page, album)
         finally:
