@@ -13,10 +13,10 @@ export type GitAction = (action: string, values?: object, done?: string) => Prom
 
 const agentText = (operation: string, files: string[]) => t("Resolve the conflicts of this {0} in {1}.\n\nFor each one, look at what the two branches wanted, in their history too, and keep both intents. Then run the tests.\n\nDo not run git add and do not close the operation: I will, after reading. At the end tell me, file by file, what you chose and why.", operation || "stash", files.join(", "));
 
-type UnfinishedProps = { task: Task; /** Without a model to ask, nothing is offered to ask. */ asking: boolean; onOpen: (path: string) => void; onReview: (path: string) => void; onAct: GitAction; onAsk: (text: string) => void };
+type UnfinishedProps = { task: Task; /** A command is under way: another one would be dropped. */ busy: boolean; /** Without a model to ask, nothing is offered to ask. */ asking: boolean; onOpen: (path: string) => void; onReview: (path: string) => void; onAct: GitAction; onAsk: (text: string) => void };
 
 /** Shown while a merge or a rebase waits for the user. The files that are done stay in the list, to be read again before closing. */
-export function Unfinished({ task, asking, onOpen, onReview, onAct, onAsk }: UnfinishedProps) {
+export function Unfinished({ task, busy, asking, onOpen, onReview, onAct, onAsk }: UnfinishedProps) {
   const { operation, conflicts } = task.repository!;
   const [met, setMet] = useStored<string[]>(`banco-conflicts-${task.id}`, []);
   const [leaving, setLeaving] = useState(false);
@@ -28,18 +28,18 @@ export function Unfinished({ task, asking, onOpen, onReview, onAct, onAsk }: Unf
     <section aria-label={title} className={`notice unfinished ${left ? "waits" : ""}`}><div className="grow"><b>{title}</b><span>{left ? `${toResolve(left)}.` : t("All resolved.")} {left ? asking ? t("Choose in the code, write it by hand or ask the agent.") : t("Choose in the code or write it by hand.") : operation === "rebase" ? t("Continuing applies the remaining commits. Nothing is sent.") : operation && t("Continuing creates the commit on {0}. Nothing is sent.", task.branch)}</span>
       <ul>{[...new Set([...met, ...conflicts])].map((path) => { const open = conflicts.includes(path); return <li key={path}><button className="link" title={open ? path : t("See the two versions and what came out of them")} onClick={() => open ? onOpen(path) : onReview(path)}>{path}</button><small className={open ? "warn" : "ok"}>{open ? t("to resolve") : t("resolved")}</small></li>; })}</ul></div>
       {left > 0 && asking && <button onClick={() => onAsk(agentText(operation, conflicts))}>{t("Resolve with the agent")}</button>}
-      {operation && <><button onClick={() => setLeaving(true)}>{t("Abort {0}", operation)}…</button><button className="primary" disabled={left > 0} title={left ? t("First resolve the files in the list") : undefined} onClick={() => void onAct("continue")}>{t("Continue {0}", operation)}</button></>}
+      {operation && <><button disabled={busy} onClick={() => setLeaving(true)}>{t("Abort {0}", operation)}…</button><button className="primary" disabled={busy || left > 0} title={left ? t("First resolve the files in the list") : undefined} onClick={() => void onAct("continue")}>{t("Continue {0}", operation)}</button></>}
       {leaving && <Confirm title={t("Abort {0}?", operation)} text={t("The branch goes back to how it was before. What you corrected so far stays in the local history of each file.")} action={t("Abort {0}", operation)} onClose={() => setLeaving(false)} onYes={() => { setLeaving(false); void onAct("abort", {}, t("{0} aborted.", name)); }} />}
     </section>
   );
 }
 
 /** Where git writes no marks it leaves one version in the folder: a file deleted on one side only, a file that is not text. */
-export function OneVersion({ doing, path, text, onAct, onDelete }: { doing: Operation; path: string; text: boolean; onAct: GitAction; onDelete: () => void }) {
+export function OneVersion({ doing, path, text, busy, onAct, onDelete }: { doing: Operation; path: string; text: boolean; busy: boolean; onAct: GitAction; onDelete: () => void }) {
   const quoted = `'${path.replaceAll("'", "'\\''")}'`;
   return <div className="notice waits"><span className="grow">{text ? t("git left only one of the two versions of this file: choose which one to keep.") : t("The conflict of this file cannot be resolved here: choose one version.")}{" "}
     {t("To take the version of the other branch, if it has one, run in the terminal:")} <code>{`git checkout --theirs -- ${quoted} && git add -- ${quoted}`}</code></span>
-    <button onClick={() => void onAct("rollback", { paths: [path] }, t("Version chosen."))}>{t("Use the version of {0}", oursOf(doing))}</button><button onClick={onDelete}>{t("Delete the file")}</button></div>;
+    <button disabled={busy} onClick={() => void onAct("rollback", { paths: [path] }, t("Version chosen."))}>{t("Use the version of {0}", oursOf(doing))}</button><button onClick={onDelete}>{t("Delete the file")}</button></div>;
 }
 
 type HistoryProps = {

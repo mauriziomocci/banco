@@ -464,7 +464,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const topOf = (path: string) => {
     const buffer = open.buffers.get(path);
     if (!buffer) return null;
-    const version = (text: boolean) => conflictIn(path) && <OneVersion doing={conflictIn(path)!} path={path} text={text} onAct={git} onDelete={() => fileAction("delete", path)} />;
+    const version = (text: boolean) => conflictIn(path) && <OneVersion doing={conflictIn(path)!} path={path} text={text} busy={busy} onAct={git} onDelete={() => fileAction("delete", path)} />;
     if (buffer.error) return <>{version(false)}<p className="empty">{buffer.error}</p></>;
     const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
     return <>{crumbsOf(path, buffer)}
@@ -540,7 +540,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         {menu}
       </header></div>
       {notice}
-      {task.in_place && <Unfinished key={task.id} task={task} asking={providers.length > 0} onOpen={(path) => go(path)} onReview={(path) => { setReviewed(true); setOlder(path); }} onAct={git} onAsk={askFor} />}
+      {task.in_place && <Unfinished key={task.id} task={task} busy={busy} asking={providers.length > 0} onOpen={(path) => go(path)} onReview={(path) => { setReviewed(true); setOlder(path); }} onAct={git} onAsk={askFor} />}
       <div className="work">
         <Strip left={beside.left} bottom={bottom} onLeft={setLeft} onBottom={openBottom} badges={{ commit: changes.length, tasks: waiting, checks: task.gate.checks.failed }} />
         <div className="center">
