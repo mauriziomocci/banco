@@ -20,6 +20,6 @@ for name in "$@"; do
   "$here/reset.sh" || exit 1
   (cd "$out" && "$python" "$here/$name.py" 2>&1) | tee "$out/$name.log"
   # Some scripts catch their failure to take a picture: they say it in words.
-  if grep -qE '^FAIL|Traceback|timeout' "$out/$name.log"; then failed=1; fi
+  if grep -qE '^FAIL|Traceback|timeout|PAGE ' "$out/$name.log"; then failed=1; fi
 done
 exit $failed

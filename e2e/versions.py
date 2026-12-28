@@ -12,7 +12,7 @@ def check(name, ok, seen=''):
     print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
     if not ok: failed.append(name)
 with sync_playwright() as pw:
-    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.on('pageerror',lambda e: check('no error in the page',False,str(e))); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','versions'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.talk .start').wait_for()
     band=p.locator('.unfinished'); bars=p.locator('.conflict-bar:visible'); row=band.locator('li',has_text='prices.txt'); look=lambda: p.evaluate("window.dispatchEvent(new Event('focus'))")

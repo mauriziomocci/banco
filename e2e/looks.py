@@ -115,6 +115,8 @@ with sync_playwright() as pw:
     for theme in ('light','dark'):
         t.evaluate("(x) => document.documentElement.dataset.theme = x",theme); t.wait_for_timeout(150); front=said.evaluate("(e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + 20, r.y + r.height / 2)); }"); check(f'{theme}: an error of a dialog is in front of it', front); t.screenshot(path=f'{OUT}/looks-touch-375-dialog-error-{theme}.png')
     t.keyboard.press('Escape'); expect(t.locator('dialog[open]')).to_have_count(0); t.click('.gear summary'); t.click('.gear >> text=Modelli'); expect(t.locator('dialog[open]')).to_have_count(1); t.wait_for_timeout(300); check('a closed dialog takes its error along', said.count()==0, said.count())
+    # A refusal keeps its question open: closed, the reason would go with it.
+    t.locator('dialog li',has_text='LM Studio').get_by_role('button',name='Modifica').click(); t.locator('dialog form').get_by_role('button',name='Elimina').click(); t.locator('dialog[open]').last.get_by_role('button',name='Elimina').click(); t.wait_for_timeout(600); check('a deletion that is refused says why', said.count()==1 and 'non risponde' in said.inner_text(), said.count())
     hand.close()
     b.close()
 print('failed:', failed); raise SystemExit(bool(failed))

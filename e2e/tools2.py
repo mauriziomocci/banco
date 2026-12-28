@@ -4,7 +4,7 @@ R=pathlib.Path('/tmp/t2'); shutil.rmtree(R,ignore_errors=True); subprocess.check
 errs=[]
 with sync_playwright() as pw:
     b=pw.chromium.launch(); c=b.new_context(viewport={'width':1440,'height':900},color_scheme='dark',locale='it-IT',permissions=['clipboard-read','clipboard-write']); p=c.new_page(); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=20000)
-    p.on('pageerror',lambda e:errs.append(str(e))); p.on('console',lambda m:m.type=='error' and errs.append(m.text))
+    p.on('pageerror',lambda e:errs.append('PAGE '+str(e))); p.on('console',lambda m:m.type=='error' and errs.append(m.text))
     shot=lambda n:p.screenshot(path=f'/tmp/banco-e2e/t-{n}.png'); step=lambda n:print('·',n,flush=True)
     def open_(name): p.keyboard.press('Shift');p.keyboard.press('Shift'); p.fill('#quick',name); p.keyboard.press('Enter')
     def cursor(text,word):

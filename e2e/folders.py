@@ -1,7 +1,7 @@
 import pathlib
 from playwright.sync_api import sync_playwright, expect
 with sync_playwright() as pw:
-    b=pw.chromium.launch(); p=b.new_context(viewport={'width':1100,'height':760},color_scheme='dark').new_page(); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(8000); e=[]; p.on('pageerror',lambda x:e.append(str(x)))
+    b=pw.chromium.launch(); p=b.new_context(viewport={'width':1100,'height':760},color_scheme='dark').new_page(); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(8000); e=[]; p.on('pageerror',lambda x:e.append('PAGE '+str(x)))
     p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('text=Entra'); p.locator('.welcome button').wait_for()
     # The list of a slow disk arrives while somebody writes the path: the letters stay in their field and the button under the pointer.
     held=[]; p.route('**/api/projects/folders/**',held.append); p.locator('.welcome button').click(); expect(p.locator('#folder-filter')).to_be_focused(); p.keyboard.type('zz'); p.click('dialog summary'); top=lambda: round(p.locator('dialog form button').bounding_box()['y'])

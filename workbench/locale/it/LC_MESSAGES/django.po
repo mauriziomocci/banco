@@ -1414,3 +1414,7 @@ msgstr "Serve {tool}, che si scarica la prima volta, ma la rete non risponde: {e
 #: workbench/services/repository.py
 msgid "a git operation"
 msgstr "un'operazione di git"
+
+#: workbench/services/modules.py
+msgid "Cannot write it: {error}"
+msgstr "Non riesco a scriverlo: {error}"
