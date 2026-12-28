@@ -169,7 +169,7 @@ def test_push_goes_where_git_would_send_it(
     (repo / "c.txt").write_text("again")
     body = {"message": "x", "tree": detail()["gate"]["tree"], "amend": True}
     refused = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
-    assert refused.status_code == 409 and "already on the remote" in refused.json()["detail"]
+    assert refused.status_code == 409 and "already been pushed" in refused.json()["detail"]
 
 
 def test_a_commit_pushed_to_an_address_is_public(api, repo, remote, folder, detail, tmp_path):
