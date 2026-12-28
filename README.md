@@ -137,7 +137,7 @@ Right click in the editor, or use PyCharm's shortcuts. You always see a preview 
 
 When renaming, the certain occurrences are already ticked. Those in strings, templates and comments, or whose type is unknown, are listed apart for you to choose. For Java and other languages a rename only looks at the text.
 
-**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. Deleted files are in the File menu.
+**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. A file that git ignores, as `.env`, is kept too when a branch, a merge or a pull brings another with its name: git writes over it without asking. Files over 1.5 MB and links are not kept. Deleted files are in the File menu.
 
 ### Databases
 

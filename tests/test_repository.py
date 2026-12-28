@@ -215,6 +215,75 @@ def test_a_push_is_remembered_where_git_does_not_follow_it(api, repo, remote, fo
         run(repo, "git", "branch", "-qD", name)
 
 
+def bring_ignored_file(call, repo: Path, action: str) -> None:
+    """Somebody has put in the repository a file that is ignored here, and git takes it as it is."""
+    sh(repo, "switch", "-qc", "theirs")
+    (repo / ".env").write_text("KEY=theirs\n")
+    sh(repo, "add", "-f", ".env")
+    sh(repo, "commit", "-qm", "chore: add the settings")
+    if action == "revert":
+        sh(repo, "rm", "-q", ".env")
+        sh(repo, "commit", "-qm", "chore: take the settings away")
+    else:
+        sh(repo, "switch", "-q", "main")
+    if action == "pull":
+        sh(repo, "push", "-q", "origin", "theirs:main")
+        sh(repo, "branch", "-qD", "theirs")
+    if action == "rebase":  # the commits of this branch are the ones that bring it
+        sh(repo, "switch", "-q", "theirs")
+        sh(repo, "rm", "-q", ".env")
+        sh(repo, "commit", "-qm", "chore: take the settings away")
+        sh(repo, "switch", "-q", "main")
+        add(repo, "c.txt", "c", "feat: something else")
+        sh(repo, "switch", "-q", "theirs")
+    (repo / ".env").write_text("KEY=mine\n")
+    target = {"rebase": "main", "revert": "HEAD", "create": "new"}.get(action, "theirs")
+    call(action, name=target, **({"base": "theirs"} if action == "create" else {}))
+
+
+@pytest.mark.parametrize(
+    "action", ["switch", "create", "merge", "pull", "rebase", "cherry-pick", "revert"]
+)
+def test_an_ignored_file_that_git_writes_over_can_be_had_back(
+    api, call, folder, repo, remote, action
+):
+    bring_ignored_file(call, repo, action)
+    file = repo / ".env"
+    assert not file.exists() or file.read_text() == "KEY=theirs\n"  # git has not asked
+    path = f"/api/tasks/{folder.pk}/history/?path=.env"
+    kept = [version for version in api.get(path).json() if version["id"] != "current"]
+    assert [history.content(folder, ".env", version["id"]) for version in kept] == ["KEY=mine\n"]
+
+
+@pytest.mark.parametrize("action", ["switch", "merge"])
+def test_an_ignored_folder_that_gives_way_to_a_file_can_be_had_back(call, folder, repo, action):
+    (repo / ".gitignore").write_text("local\n")
+    sh(repo, "add", ".gitignore")
+    sh(repo, "commit", "-qm", "chore: ignore what is local")
+    sh(repo, "switch", "-qc", "theirs")
+    add(repo, "old-name", "theirs\n" * 9, "feat: a file")
+    sh(repo, "switch", "-q", "main")
+    sh(repo, "merge", "-q", "theirs")
+    sh(repo, "switch", "-q", "theirs")
+    sh(repo, "mv", "-f", "old-name", "local")  # git calls it a renamed file, not a new one
+    sh(repo, "commit", "-qm", "refactor: rename it")
+    sh(repo, "switch", "-q", "main")
+    (repo / "local/deep").mkdir(parents=True)
+    (repo / "local/deep/notes.txt").write_text("mine\n")
+    call(action, name="theirs")
+    assert (repo / "local").is_file()  # git has not asked
+    [kept] = folder.project.versions.all()
+    assert kept.path == "local/deep/notes.txt"
+    assert history.content(folder, kept.path, f"v{kept.pk}") == "mine\n"
+
+
+def test_a_file_that_git_does_not_touch_is_not_kept(api, call, folder, repo):
+    (repo / ".env").write_text("KEY=mine\n")
+    sh(repo, "branch", "theirs")
+    call("switch", name="theirs")
+    assert not folder.project.versions.exists()
+
+
 def test_without_a_remote_the_push_says_so(folder, repo) -> None:
     run(repo, "git", "config", "remote.pushDefault", "fork")
     with pytest.raises(WorkbenchError, match="no remote configured"):

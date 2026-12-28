@@ -243,9 +243,40 @@ def valid_revision(task: Task, name: str) -> str:
     return name
 
 
+def _keep_ignored(task: Task, revision: str, *, replayed: bool = False) -> None:
+    """Git writes over the files that it ignores without a word: the local history has them first.
+
+    The files come from `revision`. A rebase also writes again, one by one, the commits of this
+    branch: they may bring files that the last one no longer has.
+    """
+    if capture(["git", "rev-parse", "-q", "--verify", revision], task.worktree).returncode:
+        return
+    brought = core.git(task.worktree, "ls-tree", "-r", "--name-only", "-z", revision)
+    if replayed:
+        own = "--format=", "--name-only", "--no-renames", "--relative", "-z"
+        brought += "\0" + core.git(task.worktree, "log", *own, f"{revision}..HEAD")
+    known = set(core.git(task.worktree, "ls-files", "-z").split("\0"))
+    root = Path(task.worktree).resolve()
+    for name in sorted(set(brought.split("\0")) - known):
+        for file in _in_the_way(root, root / name):
+            path = str(file.relative_to(root))
+            if path not in known:
+                history.remember(task, path, noop("a git operation"))
+
+
+def _in_the_way(root: Path, target: Path) -> list[Path]:
+    """What goes away to make room: a file, the whole folder that has its name, or a file that
+    has the name of one of its folders. Of a link only the link is lost."""
+    if target.is_dir():
+        found = list(target.rglob("*"))
+    else:
+        found = [target, *(folder for folder in target.parents if folder != root)]
+    return [file for file in found if file.is_file() and file.resolve() == file]
+
+
 def switch(task: Task, name: str) -> None:
     """Go to a local branch, or create the local copy of a remote one."""
-    valid_revision(task, name)
+    _keep_ignored(task, valid_revision(task, name))
     local = capture(["git", "show-ref", "--verify", "-q", f"refs/heads/{name}"], task.worktree)
     if local.returncode == 0:
         run(task, "switch", name, timeout=180)
@@ -403,6 +434,8 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "create":
             base = str(data.get("base", "")).strip()
             start = [valid_revision(task, base)] if base else []
+            if base:
+                _keep_ignored(task, base)
             run(task, "switch", "--no-track", "-c", valid_name(task, name), *start, timeout=180)
         case "delete":
             force = "-D" if data.get("force") is True else "-d"
@@ -412,15 +445,21 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "pull":
             modes = {"merge": "--no-rebase", "rebase": "--rebase"}
             mode = modes.get(str(data.get("mode", "")), "--ff-only")
+            capture(["git", "fetch"], task.worktree, timeout=180)  # if it fails, so does the pull
+            _keep_ignored(task, "@{upstream}", replayed=mode == "--rebase")
             _interruptible(task, "pull", "--no-edit", mode)
         case "merge":
-            _interruptible(task, "merge", "--no-edit", valid_revision(task, name))
+            _keep_ignored(task, valid_revision(task, name))
+            _interruptible(task, "merge", "--no-edit", name)
         case "rebase":
-            _interruptible(task, "rebase", valid_revision(task, name))
+            _keep_ignored(task, valid_revision(task, name), replayed=True)
+            _interruptible(task, "rebase", name)
         case "cherry-pick":
-            _interruptible(task, "cherry-pick", valid_revision(task, name))
+            _keep_ignored(task, valid_revision(task, name))
+            _interruptible(task, "cherry-pick", name)
         case "revert":
-            _interruptible(task, "revert", "--no-edit", valid_revision(task, name))
+            _keep_ignored(task, f"{valid_revision(task, name)}^")
+            _interruptible(task, "revert", "--no-edit", name)
         case "continue":
             _resume(task)
         case "abort":
