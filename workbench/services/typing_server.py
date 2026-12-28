@@ -152,7 +152,7 @@ class TypeServer:
 
     def _write_configuration(self) -> None:
         path, text = Path(self._configuration[0]), self._configuration[1]
-        if self.root not in path.parents:  # the one of the project is there already
+        if path.parent == settings.BANCO_HOME / "types":  # the one of the project stays as it is
             path.parent.mkdir(exist_ok=True)
             path.write_text(text)
 

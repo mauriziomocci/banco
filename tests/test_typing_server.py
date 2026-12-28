@@ -117,6 +117,16 @@ def test_the_project_does_not_choose_what_banco_runs(project, program, name, tex
     assert missing(project)  # and the types are there all the same
 
 
+def test_nor_when_banco_keeps_its_data_inside_the_project(project, program, settings) -> None:
+    """A home folder under git is a project with everything in it."""
+    settings.BANCO_HOME = Path(project.worktree) / ".banco"
+    settings.BANCO_HOME.mkdir()
+    (Path(project.worktree) / "pyrefly.toml").write_text(INTERPRETER.format(program=program))
+    assert missing(project)
+    time.sleep(1)
+    assert not (program.parent / "ran").exists()
+
+
 def test_a_harmless_configuration_does_not_become_a_program_later(project, program) -> None:
     file = Path(project.worktree) / "pyrefly.toml"
     file.write_text("[errors]\nunbound-name = false\n")
