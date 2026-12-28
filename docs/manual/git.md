@@ -45,6 +45,16 @@ Write some words of the message, or at least seven characters of the hash, in th
 
 Each commit shows its branch and up to two tags. A number such as **+3** counts the other names: rest the mouse on it to read them.
 
+## Read the lines of the branches
+
+The lines beside the commits show where a branch leaves and where it comes back.
+
+- A blue line with full dots is what your branch has. If you chose another branch on the left, it is what that one has.
+- A grey line with empty dots is everything else.
+- A dashed line stands for several branches together, when more than seven run side by side.
+
+The lines are there when the page is at least 1024 pixels wide. They are not there with a search or in the history of a file, because some commits are missing and a line would not be true.
+
 ## Do something with a commit
 
 Right-click the commit, or press **Actions** beside its hash.

@@ -45,6 +45,16 @@ Scrivi qualche parola del messaggio, o almeno sette caratteri dell'hash, nel cam
 
 Ogni commit mostra il suo branch e fino a due tag. Un numero come **+3** conta gli altri nomi: fermaci sopra il mouse per leggerli.
 
+## Leggere le linee dei branch
+
+Le linee accanto ai commit mostrano dove un branch si stacca e dove torna.
+
+- Una linea blu con i punti pieni è ciò che ha il tuo branch. Se a sinistra ne hai scelto un altro, è ciò che ha quello.
+- Una linea grigia con i punti vuoti è tutto il resto.
+- Una linea tratteggiata sta per più branch insieme, quando più di sette corrono affiancati.
+
+Le linee ci sono quando la pagina è larga almeno 1024 pixel. Non ci sono con una ricerca o nella storia di un file, perché mancano dei commit e una linea non direbbe il vero.
+
 ## Fare qualcosa con un commit
 
 Fai clic destro sul commit, oppure premi **Azioni** accanto al suo hash.
