@@ -151,6 +151,7 @@ class TypeServer:
         return str(path), f"search-path = {roots}\nproject-includes = {files}\n"
 
     def _write_configuration(self) -> None:
+        """Before every look: Pyrefly reads the file again, and somebody may have changed it."""
         path, text = Path(self._configuration[0]), self._configuration[1]
         if path.parent == settings.BANCO_HOME / "types":  # the one of the project stays as it is
             path.parent.mkdir(exist_ok=True)
@@ -277,6 +278,7 @@ class TypeServer:
 
     async def problems(self, path: str, text: str) -> list[dict[str, Any]]:
         async with self._lock:
+            await in_thread(self._write_configuration)()
             await self._follow_disk()
             if await in_thread(self._configure)(path) != self._configuration:
                 await self.close()
@@ -305,6 +307,7 @@ class TypeServer:
 
     async def hover(self, path: str, text: str, line: int, column: int) -> str:
         async with self._lock:
+            await in_thread(self._write_configuration)()
             document = await self._sync(path, text)
             place = {"line": line - 1, "character": column}
             result = await self._request(

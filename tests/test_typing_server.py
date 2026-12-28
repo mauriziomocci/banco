@@ -127,6 +127,26 @@ def test_nor_when_banco_keeps_its_data_inside_the_project(project, program, sett
     assert not (program.parent / "ran").exists()
 
 
+@pytest.mark.parametrize("inside", [False, True])
+def test_the_configuration_of_banco_is_not_changed_under_it(
+    project, program, settings, inside
+) -> None:
+    """Pyrefly reads the file again when it looks again, not only when it starts."""
+    if inside:
+        settings.BANCO_HOME = Path(project.worktree) / ".banco"
+        settings.BANCO_HOME.mkdir()
+    assert missing(project)
+    [file] = (settings.BANCO_HOME / "types").glob("*.toml")
+    kept = file.read_text()
+    file.write_text(INTERPRETER.format(program=program) + kept)
+    (Path(project.worktree) / "other.py").write_text("import desk\n")
+    type_servers.hover(project, "caller.py", CALLER, 3, 6)
+    look_everywhere(project)
+    time.sleep(1)
+    assert not (program.parent / "ran").exists()
+    assert file.read_text() == kept
+
+
 def test_a_harmless_configuration_does_not_become_a_program_later(project, program) -> None:
     file = Path(project.worktree) / "pyrefly.toml"
     file.write_text("[errors]\nunbound-name = false\n")
