@@ -357,7 +357,8 @@ def _has_markers(task: Task, path: str, stages: dict[str, str], over: bool = Fal
     """Whether git wrote markers in the file: one that was in a version already is its text.
 
     With the operation `over`, or never there as after `merge --squash`, one line alone may be text
-    too: it takes both sides of a conflict, or a name that git gives.
+    too: it takes both sides of a conflict, or a name that git gives. So after `merge --squash` a
+    line that names a branch, left alone, is committed: git keeps no record that tells it from text.
     """
     file = Path(task.worktree, path)
     found = _markers(file.read_bytes()) if file.is_file() else set()

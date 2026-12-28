@@ -18,7 +18,6 @@ from workbench.services.engines.base import (
     CHARS_PER_TOKEN,
     HANDOFF,
     HANDOFF_SHARE,
-    NO_TOOLS,
     AgentSpec,
     Engine,
     EngineError,
@@ -364,8 +363,6 @@ class OpenAIEngine(Engine):
         async with httpx.AsyncClient(headers=headers, timeout=timeout) as client:
             history = [*repair(job.history), {"role": "user", "content": job.prompt}]
             system = f"{RULES}\n\n{job.system_prompt}"
-            if job.reach == Reach.NOTHING:
-                system = NO_TOOLS
             guide = Path(job.worktree) / "CLAUDE.md"
             if job.reach == Reach.ALL and guide.is_file():
                 system += f"\n\nCLAUDE.md:\n{guide.read_text(errors='replace')[:12_000]}"

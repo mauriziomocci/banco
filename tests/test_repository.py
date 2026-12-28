@@ -776,6 +776,17 @@ def test_one_line_that_git_did_not_name_is_text(repo, call, detail, line) -> Non
     assert detail()["repository"]["conflicts"] == []
 
 
+def test_after_a_squash_one_line_left_alone_is_text(repo, folder, detail) -> None:
+    """The limit of the check: the same file with two sides of the conflict is refused."""
+    two_sides(repo)
+    capture(["git", "merge", "-q", "--squash", "other"], repo)
+    for text in ("both\n<<<<<<< mine\n>>>>>>> other\n", "both\n>>>>>>> other\n"):
+        (repo / "f.txt").write_text(text)
+        sh(repo, "add", "f.txt")
+        left = detail()["repository"]["conflicts"]
+        assert left == (["f.txt"] if "<<<" in text else [])
+
+
 def test_markers_of_another_size_are_conflicts(repo, folder, call) -> None:
     add(repo, ".gitattributes", "f.txt conflict-marker-size=9\n", "test: longer markers")
     two_sides(repo)

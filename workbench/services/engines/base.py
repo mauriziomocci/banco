@@ -55,15 +55,11 @@ class AgentSpec:
     source: str = "banco"
 
 
-NO_TOOLS = "You have no tools. Answer from what you are given, and only in the form requested."
-
-
 class Reach(StrEnum):
     """What a model may touch in a turn."""
 
     ALL = "all"
     READ = "read"
-    NOTHING = "nothing"
 
 
 @dataclass(frozen=True)

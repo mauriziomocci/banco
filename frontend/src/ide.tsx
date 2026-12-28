@@ -167,7 +167,6 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const gone = source instanceof ApiError;
     if (gone && !mine) return close(path, false);
     if (gone) await api(`tasks/${task.id}/files/`, "POST", { action: "create", path });
-    settle(path);
     buffer.conflict = "";
     buffer.disk = gone ? "" : source.content;
     if (mine) await flush(path);

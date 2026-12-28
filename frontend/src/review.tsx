@@ -91,7 +91,7 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   }
   const plan = typeof payload.plan === "string" ? payload.plan : "";
   const command = typeof payload.command === "string" ? payload.command : "";
-  const file = /^(Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file)$/.test(tool);
+  const file = CHANGE.test(tool);
   const why = command && typeof payload.description === "string" ? payload.description : "";
   return (
     <section className="request">

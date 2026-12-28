@@ -421,5 +421,5 @@ def test_extract_commit_without_block() -> None:
 def test_the_page_knows_the_tools_that_write() -> None:
     """The page names the file of these tools, and an answer for the turn covers that file only."""
     page = (Path(__file__).parent.parent / "frontend/src/review.tsx").read_text()
-    [names] = re.findall(r"const file = /\^\(([\w|]+)\)\$/", page)
+    [names] = re.findall(r"CHANGE = /\^\(([\w|]+)\)\$/", page)
     assert set(names.split("|")) == set(WRITERS)
