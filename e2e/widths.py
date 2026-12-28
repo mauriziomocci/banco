@@ -46,6 +46,9 @@ with sync_playwright() as pw:
             for width,height in ((720,450),(844,390),(320,800)):
                 p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(200); listed=p.locator('.db-tables').bounding_box()['height']; check(f'{width}x{height}: the tables can be read', listed>=96, listed); shown=p.locator('.db-table > .link').first.evaluate('e => getComputedStyle(e).opacity'); check(f'{width}x{height}: what opens a table is there without a mouse over it', shown=='1', shown)
             p.set_viewport_size({'width':1440,'height':900})
+        if name=='Database':  # who zooms in while a form is open keeps the form, whatever else is open
+            menu('Vista','Conversazione'); p.click('[aria-label="Aggiungi connessione"]'); p.fill('#db-name','Prova'); p.set_viewport_size({'width':720,'height':450}); p.wait_for_timeout(300)
+            kept=p.locator('#db-name').input_value() if p.locator('#db-name').count() else None; check('a form survives a narrower page', kept=='Prova', kept); p.keyboard.press('Escape'); p.set_viewport_size({'width':1440,'height':900})
         if name=='Debug': p.set_viewport_size({'width':320,'height':800}); p.wait_for_timeout(200); box=p.locator('.debug .window-tools .muted').bounding_box(); check('320: the command of the debugger ends inside', box['x']+box['width']<=320, box); p.set_viewport_size({'width':1440,'height':900})
     p.keyboard.press('ControlOrMeta+Shift+F12')
     for title,item in (('Naviga','Vai al file…'),('Git','Branch…'),('Esegui','Modifica configurazioni…'),('Aiuto','Scorciatoie da tastiera'),('File','Aggiungi progetto…'),('File','Nuovo task…'),('File','Impostazioni del progetto…')):

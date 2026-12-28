@@ -257,7 +257,12 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const beside = tall ? { left: null, right: null } : { left, right };
   useEffect(() => {
     const query = matchMedia("(max-width: 900px)");
-    const fit = () => { if (query.matches && right) { putLeft(null); putBottom(null); } };
+    const fit = () => {
+      if (!query.matches || !right) return;
+      // A form is part of its window: closing that one would lose what is written in it.
+      if (document.querySelector(".under dialog[open]")) { putLeft(null); putRight(null); }
+      else { putLeft(null); putBottom(null); }
+    };
     fit();
     query.addEventListener("change", fit);
     return () => query.removeEventListener("change", fit);
