@@ -165,7 +165,12 @@ def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) ->
     if paths == []:
         raise WorkbenchError(_("Select at least one file."))
     if amend and core.is_pushed(task):
-        raise WorkbenchError(_("The last commit is already on the remote: make a new one."))
+        raise WorkbenchError(
+            _(
+                "The last commit is already on the remote. "
+                "To make a new one, untick “Amend last commit”."
+            )
+        )
     return core.commit(task, message, paths, amend=amend)
 
 

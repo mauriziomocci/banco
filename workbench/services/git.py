@@ -325,9 +325,12 @@ def commit(
 def is_pushed(task: Task) -> bool:
     """Whether the last commit is public: nobody may write it again.
 
+    It is, on whatever branch of a remote: a branch made here begins with the commits of another.
     Git does not follow every place a push goes to, as a bare address: Banco marks its own pushes.
     """
-    return is_sent(task) or _is_in(task, _mark(task))
+    if _is_in(task, _mark(task)):
+        return True
+    return not git(task.worktree, "rev-list", "-1", "HEAD", "--not", "--remotes")
 
 
 def is_sent(task: Task) -> bool:

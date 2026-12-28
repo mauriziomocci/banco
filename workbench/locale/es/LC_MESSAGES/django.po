@@ -824,8 +824,8 @@ msgid "The index is built while the table stays in use."
 msgstr "El índice se construye mientras la tabla sigue en uso."
 
 #: workbench/services/repository.py
-msgid "The last commit is already on the remote: make a new one."
-msgstr "El último commit ya está en el remoto: haz uno nuevo."
+msgid "The last commit is already on the remote. To make a new one, untick “Amend last commit”."
+msgstr "El último commit ya está en el remoto. Para hacer uno nuevo, desmarca «Añadir al último commit»."
 
 #: workbench/services/git.py
 msgid "The last commit of the branch is not the one created by Banco."
@@ -1410,3 +1410,7 @@ msgstr "{text} no es una expresión de Python."
 #: workbench/services/toolbox.py
 msgid "{tool} is required and is downloaded the first time, but the network is not responding: {error}"
 msgstr "Se necesita {tool}, que se descarga la primera vez, pero la red no responde: {error}"
+
+#: workbench/services/repository.py
+msgid "a git operation"
+msgstr "una operación de git"

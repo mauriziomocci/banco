@@ -231,6 +231,23 @@ def test_a_public_commit_is_not_amended_from_a_new_branch(repo, remote, folder, 
         repository.commit(folder, "feat: mine", None, amend=True)
 
 
+def test_the_last_commit_of_main_is_not_amended_from_a_branch_made_here(
+    api, repo, remote, folder, call, detail
+) -> None:
+    """The new branch follows no remote, and its last commit is still the public one of main."""
+    call("create", name="own")
+    (repo / "pytest.ini").write_text("mine")
+    body = {"message": "feat: mine", "tree": detail()["gate"]["tree"], "amend": True}
+    answer = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert answer.status_code == 409
+    assert "To make a new one" in answer.json()["detail"]
+    body["amend"] = False
+    assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 200
+    (repo / "pytest.ini").write_text("mine again")
+    body = {"message": "feat: mine", "tree": detail()["gate"]["tree"], "amend": True}
+    assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 200
+
+
 def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, detail) -> None:
     run(repo, "git", "switch", "-qc", "other")
     add(repo, "pytest.ini", "other\n", "test: other")
