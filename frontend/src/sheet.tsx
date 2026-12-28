@@ -21,9 +21,12 @@ export function useDraft<T>(key: string) {
   return [draft, write] as const;
 }
 
+/** A text that is already being corrected when its card opens, unless somebody had begun. */
+export const prepareDraft = (key: string, value: unknown) => { if (!drafts.has(key)) drafts.set(key, value); };
+
 // --- the card itself -----------------------------------------------------------------------------
 /** The dialog of a card: what it is, what to do with it, what is known of it at the side. */
-export function Sheet({ title, head, menu, side, onClose, children }: { title: string; head: ReactNode; menu: MenuItem[]; side: ReactNode; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, head, menu = [], side, onClose, children }: { title: string; head: ReactNode; menu?: MenuItem[]; side?: ReactNode; onClose: () => void; children: ReactNode }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const main = useRef<HTMLDivElement>(null);
   // The button that had the keyboard may be gone with what it did.
@@ -31,7 +34,7 @@ export function Sheet({ title, head, menu, side, onClose, children }: { title: s
   const more = <button className="icon" title={t("Other actions")} aria-label={t("Other actions")} aria-haspopup="menu" onClick={(event) => { const { right, bottom } = event.currentTarget.getBoundingClientRect(); setAt({ x: right - 180, y: bottom + 4 }); }}><Icon name="dots" /></button>;
   return (
     <Dialog title={title} className="sheet" onClose={onClose} head={<>{head}<span className="grow" />{menu.length > 0 && more}</>}>
-      <div className="sheet-body"><div className="sheet-main" ref={main}>{children}</div>{side}</div>
+      <div className={`sheet-body ${side ? "" : "alone"}`}><div className="sheet-main" ref={main}>{children}</div>{side}</div>
       {at && <ContextMenu at={at} items={menu} onClose={() => setAt(null)} />}
     </Dialog>
   );
@@ -46,9 +49,10 @@ export function Headline({ title, onEdit }: { title: string; onEdit?: () => void
   return <div className="headline"><h2 tabIndex={-1} data-first>{title}</h2>{onEdit && <button className="text" onClick={onEdit}>{t("Edit")}</button>}</div>;
 }
 
-/** Of which epic a card is, in the row above it. */
-export function EpicLabel({ title, tint, children }: { title: string; tint?: CSSProperties; children: ReactNode }) {
-  return <><span className="label"><i style={tint} /><span>{title}</span></span><span className="muted">{children}</span></>;
+/** Of which epic a card is, in the row above it, and the way to its page. */
+export function EpicLabel({ title, tint, onOpen, children }: { title: string; tint?: CSSProperties; onOpen?: () => void; children: ReactNode }) {
+  const name = <><i style={tint} /><span>{title}</span></>;
+  return <>{onOpen ? <button className="label" onClick={onOpen}>{name}</button> : <span className="label">{name}</span>}<span className="muted">{children}</span></>;
 }
 
 /** The columns, and where the item cannot be put. */

@@ -1,4 +1,4 @@
-import { type CSSProperties, type KeyboardEvent, useContext, useEffect, useRef, useState } from "react";
+import { type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, useContext, useEffect, useRef, useState } from "react";
 import type { Project, WorkState } from "./api";
 import { COLUMNS, type Face, cardOf, moveFace, refusal, targetsOf } from "./board";
 import { t } from "./i18n";
@@ -92,6 +92,11 @@ export function Lanes({ project, faces, column, tint, reload, onOpen }: Props) {
     }
     event.preventDefault();
   };
+  // A whole epic goes to the board from its page, section by section.
+  const moves = (face: Face): ButtonHTMLAttributes<HTMLButtonElement> => !face.item && !face.line ? {} : {
+    "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Shift+F10", onKeyDown: (event) => press(face, event),
+    onPointerDown: (event) => { if (!moving) lift(face, event); }, onContextMenu: (event) => { event.preventDefault(); open(face, event.clientX, event.clientY); },
+  };
   const takes = held ? targetsOf(held.face) : [];
   return (
     <div className="lanes" ref={board} aria-busy={!!moving}>
@@ -102,10 +107,7 @@ export function Lanes({ project, faces, column, tint, reload, onOpen }: Props) {
           <div className="cards" role="group" aria-label={name} tabIndex={shown(state).length ? 0 : undefined}>
             <ul className={held?.state === state && !held.before ? "last" : ""}>{shown(state).map((face) => (
               <li key={face.key} data-key={face.key} className={held?.face.key === face.key ? "left" : held?.state === state && held.before === face.key ? "next" : ""}>
-                {face.item || face.line
-                  ? <button className="card" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Shift+F10" onClick={() => onOpen(face.key)} onPointerDown={(event) => { if (!moving) lift(face, event); }} onKeyDown={(event) => press(face, event)}
-                    onContextMenu={(event) => { event.preventDefault(); open(face, event.clientX, event.clientY); }}><CardFace face={face} tint={tint(face.path)} /></button>
-                  : <div className="card"><CardFace face={face} tint={tint(face.path)} /></div>}</li>))}</ul></div>
+                <button className="card" onClick={() => onOpen(face.key)} {...moves(face)}><CardFace face={face} tint={tint(face.path)} /></button></li>))}</ul></div>
         </section>))}
       {held && <div className="card held" aria-hidden="true" style={{ left: held.x, top: held.y, width: held.width }}><CardFace face={held.face} tint={tint(held.face.path)} /></div>}
       {menu && <ContextMenu at={menu.at} items={menu.items} onClose={() => setMenu(null)} />}

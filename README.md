@@ -97,7 +97,9 @@ The **Backlog** window (Cmd/Ctrl + 7, or **Backlog** in the first page of a proj
 
 **New item** writes one by hand: a line and Enter are enough. A click on it opens its card, with the description, the priority, the column and the comments; what is written there and not yet saved stays, even if the card is closed. A card goes to another column, or up and down in its own, with the mouse, from its menu (right click, or Shift + F10) and with Alt and the arrows; the columns where it can go have a dashed edge. An item of a specification goes only to do, in progress and done, and one that waits for another can only be done: the others say why.
 
-The card of an item of a specification shows its details and its evidence, too: what changes its text, its place or its tick is written in `tasks.md`, and if the file has changed meanwhile the two texts are shown before saving again. **Have the agent do it** gives the item to the conversation of that copy; while the agent works, only the comments can be written. If Spec Kit writes the items again, a card whose text is gone waits to be tied to one of the new ones, with its comments.
+The card of an item of a specification shows its details and its evidence, too: what changes its text, its place or its tick is written in `tasks.md`, and if the file has changed meanwhile the two texts are shown before saving again. **Have the agent do it** gives the item to the conversation of that copy; while the agent works, only the comments can be written. If git leaves a conflict in `tasks.md`, the items can only be read until it is resolved. If Spec Kit writes the items again, a card whose text is gone waits to be tied to one of the new ones, with its comments.
+
+The card of a whole epic, and the name of the epic above each of its items, open the page of the epic: how far it is, **Do the next one**, and its sections in the order of the file. From there a section comes to the board, a new item is added at its end, and two items with the same text are told apart. When the epic was changed in more than one copy, one chooses which to look at.
 
 ### Evidence
 

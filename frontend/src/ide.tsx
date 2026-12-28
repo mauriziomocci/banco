@@ -568,7 +568,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
           </div>
           {bottom && <>{!tall && <Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} onReset={() => setSize({ ...size, bottom: SIZES.bottom })} />}<div className={`under ${tall ? "tall" : ""}`} style={{ height: tall ? undefined : size.bottom }}><Window title={TITLES[bottom]} onHide={() => openBottom(null)}
             extra={spacious(bottom) && <button className="icon expand" title={tall ? t("Move back below") : t("Expand")} aria-label={bottom === "git" ? t("Expand the window of git") : t("Expand the backlog")} aria-pressed={tall} onClick={() => setLarge(!tall)}><Icon name="expand" /></button>}>
-            {bottom === "backlog" && <Backlog project={project} tasks={tasks} start={<button onClick={() => setRight("spec")}>{t("Write a specification")}</button>} onGo={onGo} />}
+            {bottom === "backlog" && <Backlog project={project} tasks={tasks} start={<button onClick={() => setRight("spec")}>{t("Write a specification")}</button>} onGo={onGo} onModels={providers.length ? undefined : general.models} />}
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
             {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}

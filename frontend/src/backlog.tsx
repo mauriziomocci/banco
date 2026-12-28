@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Project, type TaskItem, type WorkState, useResource } from "./api";
-import { type Board, COLUMNS, type Face, facesOf } from "./board";
+import { type Board, COLUMNS, type Face, epicKey, facesOf } from "./board";
 import { ItemCard, NewItem } from "./card";
+import { EpicCard } from "./epiccard";
 import { t } from "./i18n";
 import { Lanes } from "./lanes";
 import { LineCard, LostCard } from "./linecard";
@@ -13,21 +14,35 @@ function Nothing({ title, text, children }: { title: string; text: string; child
   return <div className="none"><h3>{title}</h3><p>{text}</p><div className="row">{children}</div></div>;
 }
 
-/** The work of a project in six columns: the items written by hand and the epics of Spec Kit. `start` is what to do when there is none, `onGo` leads to the place of the work. */
-export function Backlog({ project, tasks, start, onGo }: { project: Project; tasks: TaskItem[]; start: ReactNode; onGo: (goal: Goal) => void }) {
-  const { data, error, reload } = useResource<Board>(`projects/${project.id}/backlog/`, (event) => event.type === "tasks");
+function useBoard(project: Project, tasks: TaskItem[]) {
+  const board = useResource<Board>(`projects/${project.id}/backlog/`, (event) => event.type === "tasks");
+  const { reload } = board;
+  // The files change under the board: read them again when a turn starts or ends, and when the user comes back.
+  const turns = tasks.map((task) => `${task.id} ${task.state}`).join();
+  const seen = useRef(turns);
+  useEffect(() => { if (seen.current !== turns) { seen.current = turns; void reload(); } }, [turns, reload]);
+  useEffect(() => { const look = () => void reload(); window.addEventListener("focus", look); return () => window.removeEventListener("focus", look); }, [reload]);
+  return board;
+}
+
+/** The work of a project in six columns: the items written by hand and the epics of Spec Kit. `start` is what to do when there is none, `onGo` leads to the place of the work, `onModels` to the first model when there is none. */
+export function Backlog({ project, tasks, start, onGo, onModels }: { project: Project; tasks: TaskItem[]; start: ReactNode; onGo: (goal: Goal) => void; onModels?: () => void }) {
+  const { data, error, reload } = useBoard(project, tasks);
   const [wanted, setWanted] = useState("");
   const [only, setOnly] = useState("");
   const [column, setColumn] = useState<WorkState>("todo");
   const [writing, setWriting] = useState(false);
   const [open, setOpen] = useState("");
   const last = useRef<Face>(undefined);
+  const from = useRef("");
+  const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  // The files change under the board: read them again when a turn starts or ends, and when the user comes back.
-  const turns = tasks.map((task) => `${task.id} ${task.state}`).join();
-  const seen = useRef(turns);
-  useEffect(() => { if (seen.current !== turns) { seen.current = turns; void reload(); } }, [turns, reload]);
-  useEffect(() => { const look = () => void reload(); window.addEventListener("focus", look); return () => window.removeEventListener("focus", look); }, [reload]);
+  // From a card one goes to its epic and to others: the keyboard comes back to the first, or to the search if it is not on the board any more.
+  useEffect(() => {
+    if (open) { from.current ||= open; return; }
+    if (from.current && document.activeElement === document.body) (root.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(from.current)}"] > button`) ?? search.current)?.focus();
+    from.current = "";
+  }, [open]);
 
   const failed = error && <div className="notice bad" role="alert"><span className="grow">{error}</span><button onClick={() => void reload()}>{t("Try again")}</button></div>;
   if (!data) return <div className="backlog">{failed || <p className="empty" role="status">{t("Reading the backlog…")}</p>}</div>;
@@ -42,7 +57,9 @@ export function Backlog({ project, tasks, start, onGo }: { project: Project; tas
   const tint = (path: string) => epics.has(path) ? { background: `var(--f-${TINTS[paths.indexOf(path) % TINTS.length]})` } : undefined;
   const card = (face: Face) => {
     const props = { project, face, gone: !opened, tint: tint(face.path), onClose: () => setOpen("") };
-    if (face.line) return <LineCard {...props} key={face.key} card={data.items.find((item) => item.id === face.line!.card)} tasks={tasks} onGo={onGo} onStale={() => void reload()} />;
+    if (face.line) return <LineCard {...props} key={face.key} card={data.items.find((item) => item.id === face.line!.card)} tasks={tasks} onEpic={() => setOpen(epicKey(face.source!))} onGo={onGo} onStale={() => void reload()} />;
+    // The same page for all its copies: one passes from one to the other.
+    if (face.source) return <EpicCard {...props} key={`epic-${face.path}`} copies={data.epics.filter((epic) => epic.path === face.path)} onModels={onModels} onOpen={setOpen} onGo={onGo} onStale={() => void reload()} />;
     return face.path ? <LostCard {...props} key={face.key} epics={data.epics} /> : <ItemCard {...props} key={face.key} />;
   };
   const add = <button className="primary" onClick={() => setWriting(true)}>{t("New item")}</button>;
@@ -55,7 +72,7 @@ export function Backlog({ project, tasks, start, onGo }: { project: Project; tas
   const text = wanted.trim().toLowerCase();
   const found = all.filter((face) => (!chosen || face.path === chosen) && `${face.number ?? ""} ${face.title} ${face.words}`.toLowerCase().includes(text));
   return (
-    <div className="backlog">
+    <div className="backlog" ref={root}>
       <div className="window-tools">
         <input ref={search} type="search" aria-label={t("Search the backlog")} placeholder={t("Search the backlog")} value={wanted} onChange={(event) => setWanted(event.target.value)} />
         {paths.length > 0 && <select aria-label={t("Epic")} value={chosen} onChange={(event) => setOnly(event.target.value)}><option value="">{t("All epics")}</option>{paths.map((path) => <option key={path} value={path}>{epics.get(path)}</option>)}</select>}

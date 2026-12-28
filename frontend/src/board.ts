@@ -1,4 +1,4 @@
-import { type Epic, type EpicLine, type Project, type TaskItem, type WorkItem, type WorkState, api } from "./api";
+import { type Epic, type EpicGroup, type EpicLine, type Project, type TaskItem, type WorkItem, type WorkState, api } from "./api";
 import { t } from "./i18n";
 
 export const COLUMNS: [WorkState, string][] = [["backlog", t("Backlog")], ["todo", t("To do")], ["doing", t("In progress")], ["blocked", t("Blocked")], ["review", t("To review|items")], ["done", t("Done|items")]];
@@ -27,12 +27,14 @@ function ownCard(item: WorkItem, epics: Epic[], tasks: TaskItem[]): Face {
 
 /** The project folder is the same copy before and after somebody opens its conversation. */
 const placeOf = (epic: Epic) => `${epic.path}-${epic.copy && epic.task}`;
+export const epicKey = (epic: Epic) => `epic-${placeOf(epic)}`;
 export const linesOf = (epic: Epic) => epic.groups.flatMap((group) => group.items);
 
 function wholeEpic(epic: Epic, copy?: string): Face {
   const lines = linesOf(epic);
   const note = epic.error || !lines.length ? undefined : t("{0} of {1}", lines.filter((line) => line.done).length, lines.length);
-  return { source: epic, key: `epic-${placeOf(epic)}`, state: epic.state!, title: epic.title, path: epic.path, copy, note, warning: epic.error || undefined, words: lines.map((line) => `${line.number} ${line.title}`).join(" ") };
+  // Once its items are on the board, the epic is reached from them.
+  return { source: epic, inside: epic.state === null, key: epicKey(epic), state: epic.state ?? "backlog", title: epic.title, path: epic.path, copy, note, warning: epic.error || undefined, words: lines.map((line) => `${line.number} ${line.title}`).join(" ") };
 }
 
 /** By its number, that stays when the text is corrected. Two equal numbers, or none, are told apart by the text. */
@@ -41,7 +43,7 @@ function keyOf(epic: Epic, line: EpicLine) {
   return `line-${placeOf(epic)}-${line.number}${same || !line.number ? `-${line.title}-${line.line}` : ""}`;
 }
 
-function ofEpic(epic: Epic, line: EpicLine, copy?: string): Face {
+export function lineFace(epic: Epic, line: EpicLine, copy?: string): Face {
   const stopped = line.waits.length ? t("Waits for {0}", line.waits.join(", ")) : t("Same text twice");
   return {
     source: epic, line, inside: epic.state !== null || line.state === "backlog", key: keyOf(epic, line), state: line.state, title: line.title, path: epic.path, epic: epic.title, number: line.number, copy, proven: line.proven,
@@ -63,7 +65,7 @@ export function facesOf({ items, epics }: Board, tasks: TaskItem[]): Face[] {
     ...items.filter((item) => item.state).map((item) => ownCard(item, epics, tasks)),
     ...epics.flatMap((epic) => {
       const copy = !twice.has(epic.path) ? undefined : epic.copy ? t("Copy: {0}", epic.copy) : t("Copy: project folder");
-      return [...(epic.state ? [wholeEpic(epic, copy)] : []), ...linesOf(epic).map((line) => ofEpic(epic, line, copy))];
+      return [wholeEpic(epic, copy), ...linesOf(epic).map((line) => lineFace(epic, line, copy))];
     }),
   ].sort((one, other) => place(one) - place(other));
 }
@@ -80,9 +82,20 @@ export async function changeLine(project: Project, epic: Epic, line: Pick<EpicLi
   await api(`tasks/${await taskOf(project, epic)}/backlog/`, "POST", { path: epic.path, line: line.line, expected: line.raw, ...change });
 }
 
+/** A new item at the end of a section. The server wants the heading as it is in the file: when it is not the one on screen any more, it refuses. */
+export async function addLine(project: Project, epic: Epic, group: EpicGroup, text: string) {
+  const task = await taskOf(project, epic);
+  const { content } = await api<{ content: string }>(`tasks/${task}/file/?path=${encodeURIComponent(`${epic.path}/tasks.md`)}`);
+  const heading = content.split("\n")[group.line - 1] ?? "";
+  await changeLine(project, { ...epic, task }, { line: group.line, raw: heading.includes(group.title) ? heading : group.title }, { action: "add", text });
+}
+
 /** Give these lines a card: they come to the board, in "To do". */
 export const bring = (project: Project, epic: Epic, lines: EpicLine[]) =>
   api<{ items: WorkItem[] }>(`projects/${project.id}/backlog/`, "POST", { epic: epic.path, keys: lines.map((line) => line.title), task: epic.task });
+
+/** While the agent works, and while git has a conflict in it, the file is only read. */
+export const isLocked = (epic: Epic) => epic.busy || epic.conflict;
 
 /** Where a person can put a line. The other columns come from the file and from the agent. */
 export function columnsFor(line: EpicLine): WorkState[] {
@@ -103,13 +116,14 @@ export async function moveLine(project: Project, epic: Epic, line: EpicLine, sta
 
 /** The columns where this card can be put. */
 export function targetsOf(face: Face): WorkState[] {
-  if (face.line) return face.source!.busy ? [] : columnsFor(face.line).filter((state) => state !== face.state);
+  if (face.line) return isLocked(face.source!) ? [] : columnsFor(face.line).filter((state) => state !== face.state);
   return face.item && !face.path ? COLUMNS.map(([state]) => state).filter((state) => state !== face.state) : [];
 }
 
 /** Why it cannot go there. */
 export function refusal({ line, source, number, title }: Face): string {
   if (source?.busy) return t("The agent is working on this epic. Wait until it finishes, or stop it from the conversation.");
+  if (source?.conflict) return t("Git left a conflict in tasks.md. Until it is resolved, the items can only be read.");
   if (line?.waits.length) return t("{0} waits for {1}.", number || title, line.waits.join(", "));
   return line ? t("An item of a specification goes to this column by itself, when its work does.") : t("Tie this card to an item first, or delete it.");
 }

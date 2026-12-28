@@ -1,6 +1,6 @@
 import { type CSSProperties, useContext, useEffect, useState } from "react";
 import { type Epic, type Project, type TaskItem, type WorkItem, type WorkState, api } from "./api";
-import { COLUMNS, type Face, bring, changeLine, columnsFor, linesOf, moveLine, taskOf } from "./board";
+import { COLUMNS, type Face, bring, changeLine, columnsFor, isLocked, linesOf, moveLine, taskOf } from "./board";
 import { t } from "./i18n";
 import type { MenuItem } from "./menubar";
 import { EvidenceList } from "./method";
@@ -11,13 +11,14 @@ import { Confirm, Field, Notice, Rich, moment, useAction } from "./ui";
 // --- an item of a specification ------------------------------------------------------------------
 const NO_PROOF = t("None yet. The agent ticks the item only after a check that succeeded.");
 
-type LineProps = { project: Project; face: Face; tint?: CSSProperties; card?: WorkItem; tasks: TaskItem[]; gone: boolean; onGo: (goal: Goal) => void; onStale: () => void; onClose: () => void };
+type LineProps = { project: Project; face: Face; tint?: CSSProperties; card?: WorkItem; tasks: TaskItem[]; gone: boolean; onEpic: () => void; onGo: (goal: Goal) => void; onStale: () => void; onClose: () => void };
 
 /** Why the item is as it is, and what to do now. */
 function LineNotice({ face, number }: { face: Face; number: string }) {
   const { source, line } = face as Required<Face>;
   const twins = linesOf(source).filter((other) => other.title === line.title).map((other) => other.number || other.title);
   const [kind, text] = source.busy ? ["", line.state === "doing" ? t("The agent is working on it now. Until it finishes, the text and the column cannot be changed; the comments can.") : t("The agent is working on this epic. Until it finishes, the text and the column cannot be changed; the comments can.")]
+    : source.conflict ? ["waits", t("Git left a conflict in tasks.md. Until it is resolved, the items can only be read.")]
     : line.state === "review" ? ["", t("The line in tasks.md is ticked. Read the work again, then mark it as done; if it is not right, write a comment and put it back in “To do”.")]
     : twins.length > 1 ? ["waits", t("{0} have the same text: change one of them.", twins.join(", "))]
     : line.waits.length ? ["waits", t("{0} waits for {1}. It can start when they are done.", number, line.waits.join(", "))] : ["", ""];
@@ -52,7 +53,7 @@ function LineSide({ face, card, tasks, onTalk }: { face: Face; card?: WorkItem; 
   return (
     <aside className="sheet-side">
       <dl className="facts">
-        <div><dt>{group.story ? t("Story") : t("Section")}</dt><dd>{group.title}</dd></div>
+        <div><dt>{group.story ? t("Story") : t("Section")}</dt><dd>{group.title || t("Without a section")}</dd></div>
         {priority && <div><dt>{t("Priority")}</dt><dd>{priority}</dd></div>}
         <div><dt>{t("Conversation")}</dt><dd><button className="link" onClick={() => onTalk()}>{talk && !talk.in_place ? talk.title : t("Project folder")}</button></dd></div></dl>
       {card && <p className="muted">{t("On the board since {0}", moment(card.created_at))}</p>}
@@ -65,21 +66,22 @@ type LineActs = { onMove: (state: WorkState) => void; onTake: () => void; onBrin
 function LineActions({ face, busy, onMove, onTake, onBring, onVisit }: { face: Face; busy: boolean } & LineActs) {
   const { source: epic, line } = face as Required<Face>;
   const next = epic.busy ? <button className="primary" onClick={() => onVisit("talk")}>{t("Open the conversation")}</button>
+    : epic.conflict ? <button className="primary" onClick={() => onVisit({ path: `${epic.path}/tasks.md` })}>{t("Resolve the conflict")}</button>
     : line.state === "review" ? <><button className="primary" disabled={busy} onClick={() => onMove("done")}>{t("Mark as done")}</button><button onClick={() => onVisit("changes")}>{t("Look at the changes")}</button></>
     : ["backlog", "todo", "doing"].includes(line.state) ? <button className="primary" disabled={busy} onClick={onTake}>{t("Have the agent do it")}</button> : null;
   return (
-    <div className="do"><ColumnSelect value={line.state} allowed={columnsFor(line)} disabled={epic.busy} onChange={onMove} />{next}
-      {line.state === "backlog" && !epic.busy && <button disabled={busy} onClick={onBring}>{t("Bring to the board")}</button>}</div>
+    <div className="do"><ColumnSelect value={line.state} allowed={columnsFor(line)} disabled={isLocked(epic)} onChange={onMove} />{next}
+      {line.state === "backlog" && !isLocked(epic) && <button disabled={busy} onClick={onBring}>{t("Bring to the board")}</button>}</div>
   );
 }
 
 /** An item of a specification: its text and its tick are in tasks.md, its column and its comments in Banco. */
-export function LineCard({ project, face, tint, card, tasks, gone, onGo, onStale, onClose }: LineProps) {
+export function LineCard({ project, face, tint, card, tasks, gone, onEpic, onGo, onStale, onClose }: LineProps) {
   const { source: epic, line } = face as Required<Face>;
   const { busy, run } = useAction();
   const [draft, write] = useDraft<LineDraft>(face.key);
   const [dropping, setDropping] = useState<"card" | "line" | null>(null);
-  const still = !gone && !epic.busy;
+  const still = !gone && !isLocked(epic);
   // A refusal may mean that the file is not the one on screen: it is read again.
   const act = async (action: () => Promise<unknown>, done?: string) => { const ok = await run(action, done); if (!ok) onStale(); return ok; };
   const change = (values: Parameters<typeof changeLine>[3], done?: string) => act(() => changeLine(project, epic, line, values), done);
@@ -91,7 +93,7 @@ export function LineCard({ project, face, tint, card, tasks, gone, onGo, onStale
     { label: t("Move up in tasks.md"), run: () => void change({ action: "move", step: -1 }) }, { label: t("Move down in tasks.md"), run: () => void change({ action: "move", step: 1 }) },
     ...(line.card && settled ? [{ label: t("Take off the board…"), run: () => setDropping("card") }] : []), { label: t("Remove from tasks.md…"), run: () => setDropping("line") }];
   return (
-    <Sheet title={line.title} onClose={onClose} side={<LineSide face={face} card={card} tasks={tasks} onTalk={() => visit("talk")} />} menu={menu} head={<EpicLabel title={epic.title} tint={tint}>{line.number}</EpicLabel>}>
+    <Sheet title={line.title} onClose={onClose} side={<LineSide face={face} card={card} tasks={tasks} onTalk={() => visit("talk")} />} menu={menu} head={<EpicLabel title={epic.title} tint={tint} onOpen={onEpic}>{line.number}</EpicLabel>}>
       {gone && <div className="notice waits" role="status">{t("This item is not in tasks.md any more: somebody removed it, or wrote it again.")}</div>}
       {draft && still
         ? <LineText number={line.number} now={line} draft={draft} busy={busy} onWrite={(text) => write({ ...draft, text })} onSave={() => void save()} onCancel={() => write(undefined)} />
