@@ -1,0 +1,77 @@
+# Git
+
+**You see the branches and the history of your project, and you move between branches without leaving Banco.**
+
+The window is in **View › Git**, or Cmd/Ctrl + 9. The branches are on the left, the history on the right, and under it the commit you choose. On a narrow page the branches are in a menu above the history. The branches, and what you do with them, belong to the project folder: a task works on a copy of its own, where the window shows only the history.
+
+![The branches, the history and one commit](../git-window.png)
+
+## Move to another branch
+
+1. Click a branch. The history shows its commits, and you have not moved yet.
+2. Press **Switch to…** under the list, or double-click the branch.
+
+The changes you have not committed come with you, and Banco says so. If the other branch would overwrite them, git refuses and nothing moves: press **Stash…** in the message, put them aside, and try again.
+
+A branch under **Remotes** is not on this computer yet. When you switch to it, Banco makes a local copy that follows it. If another branch already has that name, nothing moves and Banco says which one.
+
+## Start a new branch
+
+1. Press **New branch…** to start from where you are. To start from another place, choose **New branch from here** in the menu of a branch or of a commit.
+2. Write the name and press **Create**.
+
+You are on the new branch at once.
+
+## Take and send commits
+
+The buttons are above the branches when the project has a remote.
+
+- **Fetch** asks the remote for news, and changes none of your files.
+- **Pull** brings the news into your branch. The number says how many commits are waiting. When you and the remote both have new commits, there are two buttons: **Pull with merge** joins them with one more commit, **Pull with rebase** writes yours again after the others.
+- **Push** sends your commits. Banco never forces a push: if the remote refuses, pull first.
+
+## Bring one branch into another
+
+1. Switch to the branch that receives.
+2. In the three dots of the other branch choose **Merge into…**.
+
+**Rebase … onto this**, in the same menu, writes the commits of your branch again on top of the other one. Banco asks first, because it cannot take this back. Do not do it with commits that others already have.
+
+If the two branches changed the same lines, git stops and a bar lists the files. In each one choose **Use this**, or **Use both, one after the other**, then press **Continue**. **Abort merge…** takes the branch back to how it was.
+
+## Find a commit
+
+Write some words of the message, or at least seven characters of the hash, in the field at the top and press Enter. For the history of one file, right-click it and choose **File history**.
+
+Each commit shows its branch and up to two tags. A number such as **+3** counts the other names: rest the mouse on it to read them.
+
+## Do something with a commit
+
+Right-click the commit, or press **Actions** beside its hash.
+
+![The menu of a commit](../git-commit-menu.png)
+
+- **Copy hash** copies its full hash.
+- **New branch from here** starts a branch from that commit.
+- **Switch to…** is there when a branch ends at that commit.
+- **Cherry-pick** makes the same change again on your branch, in a new commit.
+- **Revert** makes a new commit that takes the change away. The old one stays in the history.
+
+The last two ask before they start, and are not there for a merge commit.
+
+## Put changes aside
+
+1. Press **Stash…**, write what they are and press **Stash the changes**. The files go back to the last commit.
+2. To have them back, open **Stash…** again. Click a line to read what is inside, then press **Pop**.
+
+**Delete** throws a stash away for good, so Banco asks first.
+
+## When you are on no branch
+
+This happens when somebody opens a single commit from the terminal. The commits you make there belong to no branch. If you leave, Banco says how many would disappear from the history: press **New branch from here** to keep them, or **Switch anyway** to lose them.
+
+## What Banco does not do
+
+- It does not force a push.
+- It does not create or delete tags, and it does not list them apart: you see them on their commits.
+- It does not delete a branch on the remote. **Delete** removes your copy, and asks again when its commits are not in the branch you are on.
