@@ -31,13 +31,13 @@ SEVERITY = {1: "error", 2: "warning"}
 PROGRAMS = ("interpreter", "conda", "build")
 
 
-def _names_a_program(table: Any) -> bool:
-    if not isinstance(table, dict):
+def _names_a_program(value: Any) -> bool:
+    if isinstance(value, list):
+        return any(map(_names_a_program, value))
+    if not isinstance(value, dict):
         return False
-    return any(
-        any(word in name for word in PROGRAMS) or _names_a_program(value)
-        for name, value in table.items()
-    )
+    named = any(word in name for name in value for word in PROGRAMS)
+    return named or any(map(_names_a_program, value.values()))
 
 
 def _own_configuration(root: Path) -> Path | None:
@@ -53,18 +53,31 @@ def _own_configuration(root: Path) -> Path | None:
     return None
 
 
-def _import_roots(root: Path, files: Iterable[str]) -> list[str]:
-    """The folders that the imports start from: the project, and what holds a package below.
+def _outermost(root: Path, file: Path) -> Path:
+    """The file, or the package that holds it: what an import has to begin with."""
+    while file.parent != root and (file.parent / "__init__.py").is_file():
+        file = file.parent
+    return file
+
+
+def _import_roots(root: Path, files: Iterable[str]) -> dict[Path, set[str]]:
+    """The folders that the imports start from, each with the names that it offers.
 
     One with a module named as one of Python is left out: it would take its place everywhere.
     """
-    tops: dict[Path, set[str]] = {}
-    for file in map(root.joinpath, files):
-        while file.parent != root and (file.parent / "__init__.py").is_file():
-            file = file.parent
-        tops.setdefault(file.parent, set()).add(file.stem)
-    below = [str(top) for top in sorted(tops) if not tops[top] & sys.stdlib_module_names]
-    return list(dict.fromkeys([str(root), *below]))
+    roots: dict[Path, set[str]] = {}
+    for file in files:
+        top = _outermost(root, root / file)
+        roots.setdefault(top.parent, set()).add(top.stem)
+    return {top: names for top, names in roots.items() if not names & sys.stdlib_module_names}
+
+
+def _search_path(root: Path, roots: dict[Path, set[str]], file: str) -> list[str]:
+    """The project first, unless another folder offers the same names as the one of the file."""
+    own = _outermost(root, root / file).parent
+    names = roots.get(own, set())
+    shared = any(names & others for top, others in roots.items() if top != own)
+    return list(dict.fromkeys(map(str, [*([own] if shared else []), root, *sorted(roots)])))
 
 
 class TypeServer:
@@ -80,15 +93,18 @@ class TypeServer:
         self._files: dict[str, int] = {}
         self._checked = asyncio.Event()
         self._lock = asyncio.Lock()
-        self._configuration = ""
+        self._roots: dict[Path, set[str]] = {}
+        # Where the configuration is, and what it said when the server started.
+        self._configuration = "", ""
 
     @property
     def alive(self) -> bool:
         return self._process is not None and self._process.returncode is None
 
-    async def start(self) -> None:
+    async def start(self, path: str) -> None:
         self._files = await in_thread(self._stamps)()
-        self._configuration = await in_thread(self._configure)()
+        self._roots = await in_thread(_import_roots)(self.root, self._files)
+        self._configuration = await in_thread(self._configure)(path)
         self._process = await start(
             [
                 str(Path(sys.executable).parent / "pyrefly"),
@@ -115,25 +131,26 @@ class TypeServer:
         )
         await self._notify("initialized")
 
-    def _configure(self) -> str:
-        """The only configuration that Pyrefly will read.
+    def _configure(self, file: str) -> tuple[str, str]:
+        """The only configuration that Pyrefly will read, for this file.
 
         It looks for one in every folder, at any time, and runs the programs that it names: a file
         of the project, written by an agent or by a stranger, must not choose them.
         """
         if own := _own_configuration(self.root):
-            return str(own)
+            return str(own), own.read_text()
         folder = settings.BANCO_HOME / "types"
         folder.mkdir(exist_ok=True)
         path = folder / f"{hashlib.sha256(str(self.root).encode()).hexdigest()[:16]}.toml"
         # These are also the words of TOML for a list of texts.
-        roots = json.dumps(_import_roots(self.root, self._files))
-        files = json.dumps([f"{self.root}/**/*.py*"])
-        path.write_text(f"search-path = {roots}\nproject-includes = {files}\n")
-        return str(path)
+        roots = json.dumps(_search_path(self.root, self._roots, file), ensure_ascii=False)
+        files = json.dumps([f"{self.root}/**/*.py*"], ensure_ascii=False)
+        text = f"search-path = {roots}\nproject-includes = {files}\n"
+        path.write_text(text)
+        return str(path), text
 
     def _options(self) -> dict[str, Any]:
-        own = {"displayTypeErrors": "force-on", "configPath": self._configuration}
+        own = {"displayTypeErrors": "force-on", "configPath": self._configuration[0]}
         return {"pythonPath": self.python, "pyrefly": own}
 
     async def _send(self, message: dict[str, Any]) -> None:
@@ -215,6 +232,8 @@ class TypeServer:
             for kind, names in kinds.items()
             for name in names
         ]
+        if before.keys() != now.keys():
+            self._roots = await in_thread(_import_roots)(self.root, now)
         if changes and self._open:
             await self._recheck("workspace/didChangeWatchedFiles", changes=changes)
         elif changes:
@@ -252,6 +271,10 @@ class TypeServer:
     async def problems(self, path: str, text: str) -> list[dict[str, Any]]:
         async with self._lock:
             await self._follow_disk()
+            if await in_thread(self._configure)(path) != self._configuration:
+                await self.close()
+                self._open = None
+                await self.start(path)
             document = await self._sync(path, text)
             result = await self._request("textDocument/diagnostic", textDocument=document)
         found = []
@@ -298,7 +321,7 @@ class TypeServers:
         self._servers: dict[str, TypeServer] = {}
         self._starting: asyncio.Lock | None = None
 
-    async def _get(self, task: Task) -> TypeServer:
+    async def _get(self, task: Task, path: str) -> TypeServer:
         if self._starting is None:
             self._starting = asyncio.Lock()
         async with self._starting:
@@ -308,7 +331,7 @@ class TypeServers:
                 names = (shutil.which(name, path=env["PATH"]) for name in ("python", "python3"))
                 python = next(filter(None, names), sys.executable)
                 server = TypeServer(task.worktree, python, env)
-                await server.start()
+                await server.start(path)
                 self._servers[task.worktree] = server
                 while len(self._servers) > MAX_SERVERS:
                     oldest = min(self._servers, key=lambda key: self._servers[key].used)
@@ -318,7 +341,7 @@ class TypeServers:
 
     def problems(self, task: Task, path: str, text: str) -> list[dict[str, Any]]:
         async def ask() -> list[dict[str, Any]]:
-            return await (await self._get(task)).problems(path, text)
+            return await (await self._get(task, path)).problems(path, text)
 
         try:
             return runtime.run(ask(), 25)
@@ -328,7 +351,7 @@ class TypeServers:
 
     def hover(self, task: Task, path: str, text: str, line: int, column: int) -> str:
         async def ask() -> str:
-            return await (await self._get(task)).hover(path, text, line, column)
+            return await (await self._get(task, path)).hover(path, text, line, column)
 
         try:
             return runtime.run(ask(), 25)
