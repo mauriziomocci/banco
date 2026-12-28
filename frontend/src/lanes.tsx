@@ -47,7 +47,9 @@ function useMoves(project: Project, faces: Face[], reload: () => Promise<void>) 
     // Under the nearest card above that has one: what has none is always at the end.
     const above = rest.slice(0, row).map(cardOf).filter((id) => id !== null).at(-1) ?? null;
     setMoving({ face, state, row });
-    if (await run(() => moveFace(project, face, state, { after: above }))) { setSaid(t("{0}: {1}, {2} of {3}", face.number || face.title, nameOf(state), row + 1, rest.length + 1)); await reload(); }
+    if (await run(() => moveFace(project, face, state, { after: above }))) setSaid(t("{0}: {1}, {2} of {3}", face.number || face.title, nameOf(state), row + 1, rest.length + 1));
+    // Refused, too: the file may not be the one on screen.
+    await reload();
     setMoving(null);
   };
   return { moving, said, lane, shown, move };
