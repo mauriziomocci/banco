@@ -4,6 +4,8 @@ from playwright.sync_api import sync_playwright, expect
 R=pathlib.Path('/tmp/gitactionsdemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); URL='http://localhost:8799/'; failed=[]; broken=[]
 for old in (R,pathlib.Path(f'{R}.git'),pathlib.Path(f'{R}-ada')): shutil.rmtree(old,ignore_errors=True)
 R.mkdir()
+# Asked many times while Banco works: without this, `git status` takes the lock of the index and Banco is refused.
+os.environ['GIT_OPTIONAL_LOCKS']='0'
 def g(*a, cwd=R): return subprocess.run(['git',*a],cwd=cwd,text=True,capture_output=True,check=True).stdout.strip()
 def commit(message, cwd=R, **files):
     for name,text in files.items(): (cwd/name.replace('_','.')).write_text(text)
@@ -19,7 +21,7 @@ g('switch','-q','main'); rounded=commit('fix: round the total',basket_py='def to
 A=pathlib.Path(f'{R}-ada'); g('clone','-q',f'{R}.git',str(A)); me(A,'Ada')
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':URL}]); p.set_default_timeout(10000); expect.set_options(timeout=10000); p.on('pageerror',lambda e:broken.append(str(e)))
-    def within(ok, seconds=3):
+    def within(ok, seconds=10):
         for _ in range(seconds*10):
             if ok(): return True
             p.wait_for_timeout(100)
