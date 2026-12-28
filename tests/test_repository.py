@@ -1,5 +1,7 @@
 """Work in the project folder itself, with everyday git."""
 
+import inspect
+import re
 import subprocess
 from pathlib import Path
 
@@ -220,6 +222,11 @@ def bring_ignored_file(call, repo: Path, action: str) -> None:
     sh(repo, "switch", "-qc", "theirs")
     (repo / ".env").write_text("KEY=theirs\n")
     sh(repo, "add", "-f", ".env")
+    if action == "unstash":
+        sh(repo, "stash", "push", "-q")
+        (repo / ".env").write_text("KEY=mine\n")
+        call(action, name="stash@{0}")
+        return
     sh(repo, "commit", "-qm", "chore: add the settings")
     if action == "revert":
         sh(repo, "rm", "-q", ".env")
@@ -242,7 +249,7 @@ def bring_ignored_file(call, repo: Path, action: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "action", ["switch", "create", "merge", "pull", "rebase", "cherry-pick", "revert"]
+    "action", ["switch", "create", "merge", "pull", "rebase", "cherry-pick", "revert", "unstash"]
 )
 def test_an_ignored_file_that_git_writes_over_can_be_had_back(
     api, call, folder, repo, remote, action
@@ -275,6 +282,57 @@ def test_an_ignored_folder_that_gives_way_to_a_file_can_be_had_back(call, folder
     [kept] = folder.project.versions.all()
     assert kept.path == "local/deep/notes.txt"
     assert history.content(folder, kept.path, f"v{kept.pk}") == "mine\n"
+
+
+def test_a_branch_with_a_submodule_can_be_reached_again(call, folder, repo, tmp_path) -> None:
+    """Git leaves the folder of the submodule, a repository of its own, when the branch has none."""
+    run(tmp_path, "git", "clone", "-q", str(repo), "library")
+    sh(repo, "switch", "-qc", "theirs")
+    source = str(tmp_path / "library")
+    sh(repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", source, "library")
+    sh(repo, "commit", "-qm", "build: add the library")
+    sh(repo, "switch", "-q", "main")
+    assert (repo / "library/.git").exists()
+    call("switch", name="theirs")
+    assert not folder.project.versions.exists()
+
+
+def test_a_local_branch_is_the_one_that_counts(call, folder, repo, remote) -> None:
+    """The name of the remote leads to the local branch, that may have files of its own."""
+    sh(repo, "push", "-q", "origin", "main:theirs")
+    sh(repo, "fetch", "-q")
+    sh(repo, "switch", "-qc", "theirs")
+    (repo / ".env").write_text("KEY=theirs\n")
+    sh(repo, "add", "-f", ".env")
+    sh(repo, "commit", "-qm", "chore: add the settings")
+    sh(repo, "switch", "-q", "main")
+    (repo / ".env").write_text("KEY=mine\n")
+    call("switch", name="origin/theirs")
+    assert [version.path for version in folder.project.versions.all()] == [".env"]
+
+
+def test_every_git_operation_says_what_it_brings() -> None:
+    """A new one cannot write over the ignored files without anybody having thought of it."""
+    source = inspect.getsource(repository._perform)
+    actions = {name for line in re.findall(r"case (.+):", source) for name in line.split('"')[1::2]}
+    brings = {"switch", "create", "pull", "merge", "rebase", "cherry-pick", "revert", "unstash"}
+    nothing = {"delete", "fetch", "continue", "abort", "stash", "drop", "rollback"}
+    assert actions == brings | nothing
+    named = inspect.getsource(repository._brings)
+    assert {name for name in actions if f'"{name}"' in named} == brings
+
+
+def test_a_pull_never_waits_for_a_password(call, repo, remote, monkeypatch) -> None:
+    monkeypatch.delenv("GIT_TERMINAL_PROMPT", raising=False)
+    seen = repo.parent / "seen"
+    hook = repo.parent / "transport"
+    hook.write_text(
+        f'#!/bin/sh\necho "[$GIT_TERMINAL_PROMPT]" >> {seen}\nexec git upload-pack "$1"\n'
+    )
+    hook.chmod(0o755)
+    sh(repo, "config", "remote.origin.uploadpack", str(hook))
+    call("pull")
+    assert set(seen.read_text().split()) == {"[0]"}
 
 
 def test_a_file_that_git_does_not_touch_is_not_kept(api, call, folder, repo):
