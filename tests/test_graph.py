@@ -116,7 +116,7 @@ def test_the_branch_one_is_on_is_the_first_line() -> None:
 
 
 def test_one_branch_alone_is_told_from_its_first_commit() -> None:
-    """What it shares with the branch one is on is in both: only the first row says whose they are."""
+    """What it shares with the branch one is on is in both: the first row says whose they are."""
     rows = [row("other", "shared", refs=("feature",)), row("shared", refs=("main",))]
     ((one, both),) = draw([{"rows": rows, "branch": ""}])
     assert [(cell["lane"], cell["mine"]) for cell in (one, both)] == [(0, True), (0, True)]
