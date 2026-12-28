@@ -22,6 +22,7 @@ from workbench.services.shell import capture, kill_group, project_env, start
 MAX_SERVERS = 3
 # Seconds: on a very large project it is better to show late problems than none.
 RECHECK = 3
+PYREFLY = str(Path(sys.executable).parent / "pyrefly")
 # Without the project's packages these only say that a library is missing.
 UNRESOLVED = {"import-error", "missing-import", "missing-source", "untyped-import"}
 CREATED, CHANGED, DELETED = 1, 2, 3
@@ -45,11 +46,11 @@ RULES = (
 
 
 def _toml(value: Any) -> str:
-    """A value in the words of TOML: those of JSON, but for a table."""
+    """A value in the words of JSON, which are those of TOML for all that a rule needs."""
     if isinstance(value, dict):
-        pairs = ", ".join(f"{json.dumps(name)} = {_toml(item)}" for name, item in value.items())
+        pairs = ", ".join(f"{_toml(name)} = {_toml(item)}" for name, item in value.items())
         return f"{{{pairs}}}"
-    return json.dumps(value, default=str)
+    return json.dumps(value, default=str, ensure_ascii=False)
 
 
 def _rules(root: Path) -> str:
@@ -60,7 +61,7 @@ def _rules(root: Path) -> str:
             for key in section:
                 table = table[key]
             return "".join(f"{rule} = {_toml(table[rule])}\n" for rule in RULES if rule in table)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             continue
     return ""
 
@@ -106,9 +107,8 @@ class TypeServer:
         self._checked = asyncio.Event()
         self._lock = asyncio.Lock()
         self._roots: dict[Path, set[str]] = {}
-        # Where the configuration is, and what it said when the server started.
+        # What Banco said when the server started, and the rules of the project.
         self._configuration = "", ""
-        # Outside of every project: who may write the files of one does not reach this.
         self._folder: tempfile.TemporaryDirectory[str] | None = None
 
     @property
@@ -118,14 +118,11 @@ class TypeServer:
     async def start(self, path: str) -> None:
         self._files = await in_thread(self._stamps)()
         self._roots = await in_thread(_import_roots)(self.root, self._files)
-        self._folder = await in_thread(tempfile.TemporaryDirectory)(prefix="banco-types-")
+        self._folder = await in_thread(self._private_folder)()
         self._configuration = await in_thread(self._configure)(path)
-        await in_thread(Path(self._configuration[0]).write_text)(self._configuration[1])
+        await in_thread(self._write_configuration)()
         self._process = await start(
-            [
-                str(Path(sys.executable).parent / "pyrefly"),
-                "lsp",
-            ],
+            [PYREFLY, "lsp"],
             cwd=self.root,
             env=self._env,
             stdin=asyncio.subprocess.PIPE,
@@ -147,23 +144,47 @@ class TypeServer:
         )
         await self._notify("initialized")
 
+    def _private_folder(self) -> tempfile.TemporaryDirectory[str]:
+        """Outside of the project: who may write its files must not reach this one.
+
+        In a home folder opened as a project the temporary files may be inside it.
+        """
+        parent = Path(tempfile.gettempdir()).resolve()
+        if any(folder.samefile(self.root) for folder in (parent, *parent.parents)):
+            raise WorkbenchError(_("Type checking is not active."))
+        return tempfile.TemporaryDirectory(prefix="banco-types-", dir=parent)
+
     def _configure(self, file: str) -> tuple[str, str]:
         """The only configuration that Pyrefly will read, for this file.
 
         It looks for one in every folder, at any time, and runs the programs that it names: a file
         of the project, written by an agent or by a stranger, must not choose them.
         """
-        assert self._folder
         # These are also the words of TOML for a list of texts.
         roots = json.dumps(_search_path(self.root, self._roots, file), ensure_ascii=False)
         files = json.dumps([f"{self.root}/**/*.py*"], ensure_ascii=False)
-        return (
-            f"{self._folder.name}/pyrefly.toml",
-            f"search-path = {roots}\nproject-includes = {files}\n{_rules(self.root)}",
-        )
+        return f"search-path = {roots}\nproject-includes = {files}\n", _rules(self.root)
+
+    @property
+    def _file(self) -> Path:
+        assert self._folder
+        return Path(self._folder.name, "pyrefly.toml")
+
+    def _write_configuration(self) -> None:
+        """Pyrefly leaves out a whole file for one word that it does not know.
+
+        Then the rules of the project do not count, and what Banco says still does.
+        """
+        own, rules = self._configuration
+        self._file.write_text(own + rules)
+        nothing = self._file.with_name("nothing.py")
+        nothing.touch()
+        look = [PYREFLY, "check", "--skip-interpreter-query", "-c", str(self._file), str(nothing)]
+        if rules and capture(look, str(nothing.parent)).returncode:
+            self._file.write_text(own)
 
     def _options(self) -> dict[str, Any]:
-        own = {"displayTypeErrors": "force-on", "configPath": self._configuration[0]}
+        own = {"displayTypeErrors": "force-on", "configPath": str(self._file)}
         return {"pythonPath": self.python, "pyrefly": own}
 
     async def _send(self, message: dict[str, Any]) -> None:
@@ -328,7 +349,7 @@ class TypeServer:
             kill_group(self._process)
             await self._process.wait()
         if self._folder:
-            self._folder.cleanup()
+            await in_thread(self._folder.cleanup)()
 
 
 class TypeServers:

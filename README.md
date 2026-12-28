@@ -120,7 +120,7 @@ The strip on the left has the windows used most; the three dots at its bottom op
 
 Everything is also in the menus at the top, with its shortcut. **Help** lists them.
 
-Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next. For the types Banco takes from the Pyrefly configuration at the root of the project only the rules of the check: the kinds of error, the version of Python and the platform, what to do with functions without types, missing imports and ignored lines. It does not read search paths, excluded files, sub-configurations and programs, nor the configurations of the folders below, and uses the virtual environment of the project: a file of the project must not start programs.
+Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next. For the types Banco takes from the Pyrefly configuration at the root of the project only the rules of the check: the preset, the kinds of error, the version of Python and the platform, how the types that are not written are worked out, what to do with functions without types, missing imports and ignored lines. If the Pyrefly of Banco does not know one of them, none counts. It does not read search paths, excluded files, sub-configurations and programs, nor the configurations of the folders below, and uses the virtual environment of the project: a file of the project must not start programs.
 
 ### Refactoring
 
