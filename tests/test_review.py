@@ -119,6 +119,29 @@ def test_comments_block_until_resolved(api, task, fake_claude) -> None:
     assert detail(api, task)["gate"]["ready"]
 
 
+def test_comments_that_the_agent_did_not_get_are_still_to_send(api, task) -> None:
+    said = task.comments.create(path="shop/services.py", line=5, body="Why?")
+    running = task.check_runs.create(command="sleep 9", status="running")
+    refused = api.post(f"/api/tasks/{task.pk}/comments/send/")
+    assert refused.status_code == 409 and "checks" in refused.json()["detail"]
+    said.refresh_from_db()
+    assert said.state == "draft" and not task.messages.exists()
+    running.delete()
+
+
+def test_a_comment_written_while_the_others_leave_is_still_to_send(api, task, monkeypatch) -> None:
+    first = task.comments.create(path="shop/services.py", line=5, body="Why?")
+
+    def send(to: Task, text: str) -> None:
+        to.comments.create(path="README.md", line=1, body="And this?")
+
+    monkeypatch.setattr("workbench.views.manager.send", send)
+    assert api.post(f"/api/tasks/{task.pk}/comments/send/").status_code == 200
+    first.refresh_from_db()
+    assert first.state == "sent"
+    assert [one.body for one in task.comments.filter(state="draft")] == ["And this?"]
+
+
 def test_failure_can_be_passed_to_the_agent(api, task, fake_claude) -> None:
     Path(task.worktree, "note.txt").write_text("x\n")
     failed = check(api, task)["checks"][0]["id"]

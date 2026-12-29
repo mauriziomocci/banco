@@ -613,12 +613,14 @@ class TaskViewSet(
     @action(detail=True, methods=["post"], url_path="comments/send")
     def send_comments(self, request: Request, pk: str) -> Response:
         task = self.get_object()
-        with transaction.atomic():
-            drafts = list(task.comments.filter(state=Comment.State.DRAFT))
-            if not drafts:
-                raise WorkbenchError(_("There are no comments to send."))
-            task.comments.filter(state=Comment.State.DRAFT).update(state=Comment.State.SENT)
+        drafts = list(task.comments.filter(state=Comment.State.DRAFT))
+        if not drafts:
+            raise WorkbenchError(_("There are no comments to send."))
+        # First they leave: if the agent cannot take them now, they are still to send.
         manager.send(task, comments_prompt(drafts))
+        sent = [one.pk for one in drafts]
+        task.comments.filter(pk__in=sent).update(state=Comment.State.SENT)
+        hub.task_changed(task.pk)
         return self._detail(task)
 
     @action(detail=True, methods=["patch", "delete"], url_path=r"comments/(?P<comment_id>\d+)")
