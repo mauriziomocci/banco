@@ -34,30 +34,58 @@ def in_node(code: str) -> Any:
 def compared(before: str, after: str, then: str) -> Any:
     """`then` runs on the state of an editor that compares two lists of lines. All in JavaScript."""
     return in_node(f"""
-import {{ PRECISION, gaveUp }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
-import {{ getChunks, unifiedMergeView }} from "@codemirror/merge";
+import {{ PRECISION, unsafe }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
+import {{ getChunks, getOriginalDoc, unifiedMergeView }} from "@codemirror/merge";
 import {{ EditorState }} from "@codemirror/state";
 const many = (count, line) => Array.from({{ length: count }}, (_, n) => line(n));
 const order = many(180, (n) => n).sort((a, b) => a * 7919 % 181 - b * 7919 % 181);
 const row = (n) => `    total_${{n}} = compute(${{n * 7}}, "row")`;
 const before = {before}, after = {after};
-const extensions = unifiedMergeView({{ original: before.join("\\n"), diffConfig: PRECISION }});
+const view = unifiedMergeView({{ original: before.join("\\n"), diffConfig: PRECISION }});
+const extensions = [view, unsafe];
 let state = EditorState.create({{ doc: after.join("\\n"), extensions }});
 const number = (at) => state.doc.lineAt(at).number;
+// The work done, in milliseconds: the clock counts the other programs too.
+const work = () => Object.values(process.cpuUsage()).reduce((a, b) => a + b) / 1000;
 {then}
 """)
 
 
 SPARSE = "before.map((line, n) => n % 60 === 30 ? `    changed(${n})` : line)"
+# Every line is there twice, so none tells where it was: nothing to hold on to.
+TWICE = "many(5000, (n) => row(n % 2500))"
+HALF = "before.map((line, n) => n % 2 ? `changed(${n})` : line)"
 REWRITTEN = "before.map((_, n) => `const v${n * 7919 % before.length} = other(${n});`)"
 
 
-@pytest.mark.parametrize("lines", [1200, 1800, 5000])
+@pytest.mark.parametrize("lines", [1200, 1800, 36000])
 def test_the_comparison_of_a_long_file_marks_only_the_lines_that_changed(lines: int) -> None:
     """It gave up over 16,000 characters, then over 64,000: one block for all the changes."""
     blocks = "getChunks(state).chunks.map((chunk) => [number(chunk.fromB), number(chunk.endB)])"
     marked = compared(f"many({lines}, row)", SPARSE, f"console.log(JSON.stringify({blocks}));")
     assert marked == [[n, n] for n in range(31, lines + 1, 60)]
+
+
+def test_the_comparison_is_the_same_on_a_busy_computer() -> None:
+    """It looked for 10 ms: with the agents at work it gave up on files like any other."""
+    blocks = """
+let now = 0;
+Date.now = performance.now = () => now += 1000;
+state = EditorState.create({ doc: after.join("\\n"), extensions });
+console.log(getChunks(state).chunks.length);
+"""
+    assert compared("many(1800, row)", SPARSE, blocks) == 30
+
+
+def test_half_of_the_lines_changed_and_each_can_go_back() -> None:
+    count = "console.log(getChunks(state).chunks.length);"
+    assert compared("many(5000, row)", HALF, count) == 2500
+
+
+def test_a_line_that_moved_far_does_not_hide_the_others() -> None:
+    after = f"[...{SPARSE}.slice(1), before[0]]"
+    count = "console.log(getChunks(state).chunks.length);"
+    assert compared("many(36000, row)", after, count) == 600 + 2
 
 
 def test_the_comparison_does_not_take_a_new_line_for_an_old_one() -> None:
@@ -91,22 +119,43 @@ console.log(JSON.stringify(chunk.changes.map(text)));
             "before.map((line, n) => line && `const v${n} = 0;`)",
             False,
         ),
+        # And so do the brackets, in a file written again.
+        (
+            "many(1800, (n) => n % 3 ? row(n) : '    }')",
+            "before.map((line, n) => n % 3 ? `const v${n} = 0;` : line)",
+            False,
+        ),
         # Two functions that changed places.
         ("many(60, row)", "[...before.slice(30), ...before.slice(0, 30)]", False),
-        ("many(70000, (n) => row(n % 500))", SPARSE, True),
+        (TWICE, HALF, True),
+        ("many(600, (n) => row(n % 300))", HALF, True),
         # More different lines than the comparison can number.
         ("many(70000, row)", SPARSE, True),
     ],
 )
 def test_the_comparison_knows_when_it_gave_up(before: str, after: str, given_up: bool) -> None:
     """A block that also holds lines that did not change must not offer to take them all back."""
-    assert compared(before, after, "console.log(gaveUp(state));") is given_up
+    assert compared(before, after, "console.log(state.field(unsafe));") is given_up
+
+
+def test_the_reason_leaves_with_its_cause_and_the_cursor_does_not_ask_again() -> None:
+    """Reading a long file again at every move of the cursor would make the cursor late."""
+    code = """
+const said = [state.field(unsafe)];
+getOriginalDoc(state).sliceString = () => { throw new Error("read again"); };
+state = state.update({ selection: { anchor: 9 } }).state;
+said.push(state.field(unsafe));
+delete getOriginalDoc(state).sliceString;
+state = state.update({ changes: { from: 0, to: state.doc.length, insert: "short" } }).state;
+console.log(JSON.stringify([...said, state.field(unsafe)]));
+"""
+    assert compared(TWICE, HALF, code) == [True, True, False]
 
 
 def test_the_comparison_never_loses_a_character() -> None:
     """Between two changes the texts are the same, at the first line and at the last one too."""
     code = f"""
-import {{ PRECISION, gaveUp }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
+import {{ PRECISION, unsafe }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
 import {{ presentableDiff, unifiedMergeView }} from "@codemirror/merge";
 import {{ EditorState }} from "@codemirror/state";
 let seed = 7;
@@ -121,9 +170,9 @@ for (let n = 0; n < 20000; n++) {{
     rebuilt += a.slice(at, change.fromA) + b.slice(change.fromB, change.toB);
     at = change.toA;
   }}
-  const extensions = unifiedMergeView({{ original: a, diffConfig: PRECISION }});
+  const extensions = [unifiedMergeView({{ original: a, diffConfig: PRECISION }}), unsafe];
   const state = EditorState.create({{ doc: b, extensions }});
-  if (rebuilt + a.slice(at) !== b || gaveUp(state)) wrong.push([a, b]);
+  if (rebuilt + a.slice(at) !== b || state.field(unsafe)) wrong.push([a, b]);
 }}
 console.log(JSON.stringify(wrong.slice(0, 3)));
 """
@@ -135,7 +184,8 @@ console.log(JSON.stringify(wrong.slice(0, 3)));
     [
         ("many(1500, row)", REWRITTEN),
         ("many(5000, row)", REWRITTEN),
-        ("many(5000, row)", "before.map((line, n) => n % 2 ? `changed(${n})` : line)"),
+        ("many(5000, row)", HALF),
+        (TWICE, HALF),
         ("many(5000, row)", "[...before].reverse()"),
         ("many(5000, (n) => `${n % 3}`)", "many(5000, (n) => `${n * n % 7 % 3}`)"),
         ("many(20000, row)", SPARSE),
@@ -154,10 +204,9 @@ const size = (chunk) => chunk.toB - chunk.fromB, times = [];
 const largest = getChunks(state).chunks.reduce((a, b) => size(b) > size(a) ? b : a);
 const middle = (largest.fromB + largest.endB) >> 1;
 for (let n = 0; n < 15; n++) {
-  const start = performance.now();
+  const start = work();
   state = state.update({ changes: { from: middle + n, insert: "x" } }).state;
-  gaveUp(state);
-  times.push(performance.now() - start);
+  times.push(work() - start);
 }
 console.log(times.sort((a, b) => a - b)[7]);
 """
@@ -168,9 +217,9 @@ def test_a_whole_new_text_does_not_stop_the_editor() -> None:
     """The file opens, or the agent writes it again: all of it is compared, once."""
     opening = """
 const times = [0, 1, 2].map(() => {
-  const start = performance.now();
-  gaveUp(EditorState.create({ doc: state.doc, extensions }));
-  return performance.now() - start;
+  const start = work();
+  EditorState.create({ doc: state.doc, extensions });
+  return work() - start;
 });
 console.log(Math.min(...times));
 """
