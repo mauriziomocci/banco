@@ -94,6 +94,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   const [pending, wait] = usePending(taskId);
   const unsure = useRef(""); // The change that was sent to be saved or discarded, with no answer.
   const [view, setView] = useState<View | null>(null);
+  const [where, setWhere] = useState(""); // What is being written: the rows have that of the view.
   const [form, setForm] = useState<typeof BLANK | null>(null);
   const [confirming, setConfirming] = useState<"write" | "remove" | null>(null);
   const [typed, setTyped] = useState("");
@@ -128,7 +129,8 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
     setToken(id);
     void run(async () => { const found = await send<Omit<Answer, "sql">>("run", { sql: query, token: id }); if (found.pending) wait(found.pending); setView(null); setAnswer({ ...found, sql: query }); }).finally(() => setToken(""));
   };
-  const show = (next: View) => { if (pending) return; void run(async () => { setAnswer(await send<Answer>("table", next)); setView(next); }); };
+  const show = (next: View, opened = false) => { if (pending) return; void run(async () => { setAnswer(await send<Answer>("table", next)); setView(next); if (opened) setWhere(""); }); };
+  const open = (item: Table) => show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 }, true);
   const save = () => run(async () => { take(await api(url, "POST", { action: "save", ...form })); setForm(null); if (key && form!.connection === key) { leave(); setTables(await send<Table[]>("schema")); } }, t("Connection saved."));
   const setWritable = (writable: boolean) => run(async () => { take(await send("write", { writable, confirm: typed })); setConfirming(null); setTyped(""); });
   const table = view && tables?.find((item) => item.schema === view.schema && item.name === view.table);
@@ -167,9 +169,9 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
         {problem && <details className="warn"><summary>{t("Django databases cannot be read")}</summary><pre className="bad">{problem}</pre></details>}
         <input id="db-filter" aria-label={t("Filter tables")} placeholder={t("Filter tables")} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <div className="db-tables">{schemas.map((name) => <div key={name}>{schemas.length > 1 && <b>{name}</b>}{shown.filter((item) => item.schema === name).map((item) => (
-          <div key={item.name} className="db-table"><details><summary onDoubleClick={() => show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 })}><span className={item.kind === "view" ? "muted" : ""}>{item.name}</span>{item.rows > 0 && <small>{item.rows.toLocaleString(language)}</small>}</summary>
+          <div key={item.name} className="db-table"><details><summary onDoubleClick={() => open(item)}><span className={item.kind === "view" ? "muted" : ""}>{item.name}</span>{item.rows > 0 && <small>{item.rows.toLocaleString(language)}</small>}</summary>
             <ul>{item.columns.map((column) => <li key={column.name} title={column.fk ? t("Reference to {0}", column.fk) : undefined}>{column.pk ? <b>{column.name}</b> : column.name} <small>{column.type}{column.null ? "" : t(" not null")}{column.fk && ` → ${column.fk.split(".").slice(1).join(".")}`}</small></li>)}{item.indexes.map((index) => <li key={index.name} title={index.text}><small>{t("index {0}", index.name)}</small></li>)}</ul></details>
-            <button className="link" onClick={() => { show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 }); }}>{t("Data")}</button></div>))}</div>)}
+            <button className="link" onClick={() => open(item)}>{t("Data")}</button></div>))}</div>)}
           {key && !busy && !shown.length && (!tables ? <div className="empty stack"><p>{t("The tables were not read.")}</p><button onClick={() => void loadSchema()}>{t("Retry")}</button></div> : filter ? <p className="empty">{t("No tables with “{0}”", filter)}</p>
             : <div className="empty stack"><p>{t("{0} has no tables yet.", active?.name ?? "")}</p>{active?.origin === "django" && <button onClick={onMigrate}>{t("Run the migrations…")}</button>}</div>)}</div>
         <div className="row"><button disabled={!shown.length} onClick={draw}>{t("Diagram")}</button><button disabled={!shown.length} title={t("Prepare a request with the schema, without data")} onClick={() => onAsk(describe())}>{t("To agent")}</button></div>
@@ -179,7 +181,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
         <div className="row db-tools"><button className="primary" disabled={busy || !key || !!pending} onClick={() => execute(current.current)} title={t("{0}. With a selection, runs only the selection", keys("⌘↩"))}>{t("Run")}</button>
           <button disabled={busy || !key || !!pending} onClick={() => execute(`EXPLAIN ${active?.engine === "sqlite" ? "QUERY PLAN " : "(ANALYZE, BUFFERS) "}${current.current}`)}>{t("Explain")}</button>
           {token && <button onClick={() => void api(url, "POST", { action: "cancel", token })}>{t("Interrupt")}</button>}
-          {view && <form className="row grow" onSubmit={(e) => { e.preventDefault(); show({ ...view, offset: 0 }); }}><code>{view.table}</code><input id="db-where" className="mono grow" aria-label={t("Condition")} placeholder={t("WHERE, for example id > 100")} value={view.where} onChange={(e) => setView({ ...view, where: e.target.value })} />
+          {view && <form className="row grow" onSubmit={(e) => { e.preventDefault(); show({ ...view, where, offset: 0 }); }}><code>{view.table}</code><input id="db-where" className="mono grow" aria-label={t("Condition")} placeholder={t("WHERE, for example id > 100")} value={where} onChange={(e) => setWhere(e.target.value)} />
             <button type="button" disabled={busy || !view.offset} onClick={() => show({ ...view, offset: Math.max(view.offset - 200, 0) })}>{t("Previous")}</button><button type="button" disabled={busy || (answer?.results[0]?.rows.length ?? 0) < 200} onClick={() => show({ ...view, offset: view.offset + 200 })}>{t("Next")}</button></form>}
           {answer && !!answer.results.at(-1)?.columns.length && <button disabled={busy || !!pending} onClick={() => void exportCsv()}>{t("CSV")}</button>}</div>
         {pending && <div className="notice pending"><span className="grow">{t("The changes are not saved yet. They are rolled back automatically in 5 minutes.")}</span><button disabled={closing.busy} onClick={() => void settle("rollback")}>{t("Discard")}</button><button className="primary" disabled={closing.busy} onClick={() => void settle("commit")}>{t("Save to database")}</button></div>}
