@@ -10,7 +10,7 @@ export function useAction() {
   const [busy, setBusy] = useState(false);
   const refused = useRef(false);
   const run = async (action: () => Promise<unknown>, done?: string) => {
-    if (busy) { refused.current = true; notify(t("Not done: the action before is not over yet. Try again in a moment."), true); return false; }
+    if (busy) { refused.current = true; notify(t("The last command did not start: the one before was still running. If you still need it, give it again.")); return false; }
     setBusy(true);
     refused.current = false;
     try {
@@ -65,13 +65,13 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   );
 }
 
-export function Confirm({ title, text, action, onYes, onClose }: {
-  title: string; text: string; action: string; onYes: () => void; onClose: () => void;
+export function Confirm({ title, text, action, busy = false, onYes, onClose }: {
+  title: string; text: string; action: string; /** For who stays open while the action runs. */ busy?: boolean; onYes: () => void; onClose: () => void;
 }) {
   return (
     <Dialog title={title} onClose={onClose}>
       <p>{text}</p>
-      <div className="row"><button className="danger" onClick={onYes}>{action}</button></div>
+      <div className="row"><button className="danger" disabled={busy} onClick={onYes}>{action}</button></div>
     </Dialog>
   );
 }
@@ -161,7 +161,7 @@ export function Rich({ text, opener }: { text: string; opener?: Opener }) {
       const items = lines.slice(start, i + 1);
       const List = /^\s*\d/.test(line) ? "ol" : "ul";
       blocks.push(
-        <List key={start}>
+        <List key={start} {...(List === "ol" && { start: parseInt(line, 10) })}>
           {items.map((item, n) => <li key={n}>{inline(item.replace(/^\s*([-*]|\d+\.)\s/, ""), opener)}</li>)}
         </List>);
     } else if (/^#{1,6}\s/.test(line)) {

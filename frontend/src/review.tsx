@@ -97,7 +97,7 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   return (
     <section className="request">
       <h3>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
-      {!plan && <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>}
+      <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>
       {plan ? <Rich text={plan} /> : <pre>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">

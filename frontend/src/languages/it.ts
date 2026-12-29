@@ -503,7 +503,7 @@ const it = {
   "Not committed: {0}.": "Non committati: {0}.",
   "Not connected: in the Banco folder run ./banco login": "Non collegato: nella cartella di Banco esegui ./banco login",
   "Not created": "Non creato",
-  "Not done: the action before is not over yet. Try again in a moment.": "Non fatto: l'azione di prima non è ancora finita. Riprova tra un momento.",
+  "The last command did not start: the one before was still running. If you still need it, give it again.": "L'ultimo comando non è partito: quello prima era ancora in corso. Se ti serve ancora, ripetilo.",
   "Not saved": "Non salvato",
   "Not sent yet": "Da inviare",
   "Now in the file": "Adesso nel file",
