@@ -285,6 +285,15 @@ def test_a_module_rename_that_cannot_be_done_writes_nothing(code, do, at) -> Non
     assert Path(code.worktree, "shop/models.py").read_text() == MODELS
 
 
+def test_undo_does_not_write_over_a_file_that_took_the_old_name(code, do, at) -> None:
+    found = do(action="rename", name="entities", **at("shop/views.py", "models import"))
+    do(action="apply", edits=found["edits"], stamps=found["stamps"])
+    write(code.worktree, {"shop/models.py": "OTHER = 1\n"})
+    do(409, action="undo")
+    assert read(code, "shop/entities.py") == MODELS
+    assert read(code, "shop/models.py") == "OTHER = 1\n"
+
+
 def test_usages(api, code, at) -> None:
     place = at("shop/models.py", "cheap(ticket")
     data = api.get(f"/api/tasks/{code.pk}/usages/", place).json()
