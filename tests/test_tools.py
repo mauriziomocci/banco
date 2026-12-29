@@ -19,6 +19,7 @@ from packaging.specifiers import SpecifierSet
 from tests.conftest import wait_for
 from workbench.consumers import WorkbenchConsumer
 from workbench.services import modules
+from workbench.services.containers import containers
 from workbench.services.debug import debugger
 from workbench.services.shell import project_env
 
@@ -340,7 +341,8 @@ docker_ready = (
 
 
 @pytest.mark.skipif(not docker_ready, reason="Docker is not running")
-def test_compose_and_dockerfile_run_for_real(api, task) -> None:
+def test_compose_and_dockerfile_run_for_real(api, docker_task) -> None:
+    task = docker_task
     write(
         task.worktree,
         {
@@ -375,3 +377,6 @@ def test_compose_and_dockerfile_run_for_real(api, task) -> None:
     finally:
         act("down")
         view(lambda item: item["services"][0]["state"] == "absent")
+        containers.forget(task)
+    left = ["docker", "images", "-q", "--filter", f"reference=banco-{task.pk}*"]
+    assert not subprocess.run(left, capture_output=True, check=True).stdout
