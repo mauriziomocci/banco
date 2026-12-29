@@ -1,5 +1,5 @@
 """What is around the code: one row above, one strip of windows, the conversation with its title and its commands. Both themes."""
-import os, re, sys
+import base64, os, re, sys
 from playwright.sync_api import sync_playwright, expect
 SAMPLE='/tmp/banco-e2e/ticketing-api'; OUT=os.environ.get('E2E_OUT','/tmp')
 failed=[]
@@ -25,6 +25,10 @@ STARTS="""() => { const chosen = document.querySelector('#run-config'), e = chos
 # Tab follows the eye: no command comes before one that is above it, or on its left.
 BACK="""() => { const all = [...document.querySelectorAll('.bar :is(button, select, summary)')].filter((e) => e.checkVisibility() && !e.closest('.menu')).map((e) => [e.getAttribute('aria-label') || e.textContent, e.getBoundingClientRect()]);
   return all.slice(1).filter(([, r], i) => { const was = all[i][1]; return r.bottom <= was.top || r.top < was.bottom && r.left < was.left; }).map(([name]) => name); }"""
+# The contrast between the middle of a picture and its first row.
+RATIO="""async (png) => { const image = new Image(); image.src = 'data:image/png;base64,' + png; await image.decode(); const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height; const pen = canvas.getContext('2d'); pen.drawImage(image, 0, 0);
+  const light = (x, y) => { const [r, g, b] = [...pen.getImageData(x, y, 1, 1).data].map((v) => v / 255).map((v) => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+  const [low, high] = [light(image.width >> 1, 0), light(image.width >> 1, (image.height + 3) >> 1)].sort((a, b) => a - b); return (high + .05) / (low + .05); }"""
 def bar(page, where):
     named=page.evaluate(NAMED); check(f'{where}: the button of a new task is there, in two rows at most', named==[], named)
     back=page.evaluate(BACK); check(f'{where}: Tab follows the eye in the bar', back==[], back)
@@ -80,8 +84,18 @@ with sync_playwright() as pw:
                 for width in widths:
                     page.set_viewport_size({'width':width,'height':800}); page.wait_for_timeout(150); where=f'{language} {who} {state} {width}'; bar(page,where); starts_=page.evaluate(STARTS); check(f'{where}: what starts is read, and nothing leaves the window', starts_==[], starts_)
                     if state!='rest': told=talk.get_attribute('aria-label') if width<=700 else page.locator('.bar .pulse').inner_text(); check(f'{where}: the state of the agent is told', len(told)>(8 if width>700 else 18) and (width>700 or talk.locator('.badge').is_visible()), told)
+                    if state!='rest' and width<=700: seen=talk.locator('.badge').inner_text().strip(); check(f'{where}: the name says what is seen, and the mouse reads it', seen in told and told.split(', ')[-1] in talk.get_attribute('title'), [seen, told, talk.get_attribute('title')])
                 for theme in ('light','dark') if language in ('it','de') else (): page.emulate_media(color_scheme=theme); [(page.set_viewport_size({'width':width,'height':800}),page.wait_for_timeout(150),page.screenshot(path=f"{OUT}/frame-{language}-{who}-{'' if state=='rest' else state+'-'}{width}-{theme}.png")) for width in (320,412,600)]
             page.unroute(detail)
+    # The dot is the only sign of the agent in a narrow bar: three to one with what is under it, in every state of its button.
+    p.route(detail,lambda route: (lambda a: route.fulfill(response=a,json={**a.json(),'status':'working'}))(route.fetch())); p.set_viewport_size({'width':375,'height':800}); p.reload(); talk=p.locator('.bar .icon[aria-pressed]').first; dot=talk.locator('.badge'); dot.wait_for()
+    def seen(where):
+        p.wait_for_timeout(300); r=dot.bounding_box(); shot=base64.b64encode(p.screenshot(clip={'x':r['x'],'y':r['y']-3,'width':r['width'],'height':r['height']+3})).decode(); ratio=p.evaluate(RATIO,shot); check(f'{where}: the dot of the agent is seen', ratio>=3, round(ratio,2))
+    for theme in ('light','dark'):
+        p.emulate_media(color_scheme=theme); p.mouse.move(0,700); seen(f'{theme}, at rest'); talk.hover(); seen(f'{theme}, under the mouse')
+        talk.click(); p.click('[aria-label="Piano, subagenti e Spec Kit"]'); p.locator('.menu [role=menuitem]',has_text='Subagenti').click(); p.mouse.move(0,700); seen(f'{theme}, with the subagents open')
+        p.emulate_media(color_scheme=theme,forced_colors='active'); seen(f'{theme}, with the colours of the system'); p.emulate_media(color_scheme=theme,forced_colors='none'); p.locator('.right [aria-label="Torna alla conversazione"]').click(); talk.click(); dot.wait_for()
+    p.unroute(detail)
     finger.close()
     # What waits next to the conversation is told where one writes; on this machine nobody is told whose it is.
     p.set_viewport_size({'width':1440,'height':900}); aside=p.locator('.composer'); one=f"http://localhost:8799/api/tasks/{p.request.get('http://localhost:8799/api/tasks/').json()[0]['id']}/"; real=p.request.get(one).json(); said=lambda: [x for x in aside.locator('button.text').all_inner_texts()]
