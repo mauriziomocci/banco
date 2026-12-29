@@ -483,14 +483,17 @@ def test_checks_asked_as_a_turn_ends_do_not_fail_it(
     assert task.check_runs.get().status == "passed"
 
 
-def test_checks_that_cannot_start_are_said(task, fake_claude, monkeypatch) -> None:
+@pytest.mark.parametrize("step", ["summary", "start"])
+def test_checks_that_cannot_start_are_said(task, fake_claude, monkeypatch, step) -> None:
+    """Only a task that is busy again is no error."""
+
     def broken(*args):
         raise WorkbenchError("Git does not answer")
 
-    monkeypatch.setattr(checks, "summary", broken)
+    monkeypatch.setattr(checks, step, broken)
     manager.send(task, "Fix the bug")
     settled(task, "failed")
-    assert "Git does not answer" in task.error
+    assert task.error == "Git does not answer"
 
 
 @pytest.mark.parametrize("deleted", [False, True])
@@ -514,6 +517,7 @@ def test_checks_that_break_late_do_not_fail_the_newer_turn(
         task.refresh_from_db()
         approval.refresh_from_db()
         assert (task.status, task.error, approval.status) == ("working", "", "pending")
-        assert "Git does not answer" in task.messages.get(role="system").text
+        said = "Banco could not start the checks: Git does not answer"
+        assert task.messages.get(role="system").text == said
         manager.decide(approval, Decision(True))
         settled(task)

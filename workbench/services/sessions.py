@@ -537,7 +537,8 @@ class SessionManager:
             await close(task_id, Task.Status.FAILED, str(error))
         except Exception as error:
             logger.exception("Task %s failed", task_id)
-            why = f"{type(error).__name__}: {error}"
+            expected = isinstance(error, WorkbenchError)
+            why = str(error) if expected else f"{type(error).__name__}: {error}"
             if self._runs.get(task_id) is asyncio.current_task():
                 await close(task_id, Task.Status.FAILED, why)
             else:  # a newer turn took the task while the checks of this one were starting
