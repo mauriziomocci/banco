@@ -116,6 +116,14 @@ class TypeServer:
         return self._process is not None and self._process.returncode is None
 
     async def start(self, path: str) -> None:
+        """One that starts badly is closed: nobody else knows of its process."""
+        try:
+            await self._start(path)
+        except BaseException:  # Also when who asked has stopped waiting.
+            await self.close()
+            raise
+
+    async def _start(self, path: str) -> None:
         self._files = await in_thread(self._stamps)()
         self._roots = await in_thread(_import_roots)(self.root, self._files)
         self._folder = await in_thread(self._private_folder)()

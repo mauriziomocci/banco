@@ -175,6 +175,20 @@ def test_what_banco_tells_pyrefly_goes_away_with_it(project) -> None:
     assert not folder.exists()
 
 
+def test_a_pyrefly_that_does_not_answer_is_not_left_behind(project, monkeypatch) -> None:
+    started = []
+
+    async def silent(server: TypeServer, method: str, **params: object) -> None:
+        assert server.alive
+        started.append(server)
+        raise TimeoutError
+
+    monkeypatch.setattr(TypeServer, "_request", silent)
+    assert type_servers.problems(project, "caller.py", CALLER) == []
+    [server] = started
+    assert not server.alive and not server._file.parent.exists()
+
+
 def test_a_harmless_configuration_does_not_become_a_program_later(project, program) -> None:
     file = Path(project.worktree) / "pyrefly.toml"
     file.write_text("[errors]\nunbound-name = false\n")
