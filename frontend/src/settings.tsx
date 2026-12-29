@@ -39,13 +39,18 @@ export function ModelInput({ provider, value, onChange, id, label }: { provider?
   );
 }
 
-const EMPTY = { name: "", kind: "openai" as Provider["kind"], base_url: "http://localhost:1234/v1", model: "", context_tokens: 32000, is_default: false };
+/** Where LM Studio answers for each type that has an address. */
+const ADDRESSES: Partial<Record<Provider["kind"], string>> = { openai: "http://localhost:1234/v1", anthropic_compatible: "http://localhost:1234" };
+const EMPTY = { name: "", kind: "openai" as Provider["kind"], base_url: ADDRESSES.openai!, model: "", context_tokens: 32000, is_default: false };
 
 function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone: () => void }) {
   const { busy, run } = useAction();
   const [data, setData] = useState({ ...EMPTY, ...provider, api_key: "" });
   const [removing, setRemoving] = useState(false);
+  // An address somebody wrote or saved is theirs: only a proposed one follows the type.
+  const [written, setWritten] = useState(!!provider?.base_url);
   const set = (values: Partial<typeof data>) => setData({ ...data, ...values });
+  const retype = (kind: Provider["kind"]) => set({ kind, base_url: written ? data.base_url : ADDRESSES[kind] ?? data.base_url });
   const remote = data.kind === "openai" || data.kind === "anthropic_compatible";
   const save = async () => {
     const { api_key, ...rest } = data;
@@ -56,12 +61,12 @@ function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone:
     <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <Field label={t("Name")}><input id="provider-name" required value={data.name} onChange={(e) => set({ name: e.target.value })} /></Field>
       <Field label={t("Type")} hint={KINDS[data.kind][1]}>
-        <select id="provider-kind" value={data.kind} onChange={(e) => set({ kind: e.target.value as Provider["kind"] })}>
+        <select id="provider-kind" value={data.kind} onChange={(e) => retype(e.target.value as Provider["kind"])}>
           {Object.entries(KINDS).map(([kind, [label]]) => <option key={kind} value={kind}>{label}</option>)}
         </select>
       </Field>
-      {remote && <Field label={t("Address")} hint={data.kind === "openai" ? t("With the trailing /v1. LM Studio: http://localhost:1234/v1") : t("Without /v1. LM Studio: http://localhost:1234")}>
-        <input id="provider-url" type="url" required value={data.base_url} onChange={(e) => set({ base_url: e.target.value })} /></Field>}
+      {remote && <Field label={t("Address")} hint={[data.kind === "openai" ? t("With the trailing /v1. LM Studio: http://localhost:1234/v1") : t("Without /v1. LM Studio: http://localhost:1234"), provider && t("The conversations go on at the new address.")].filter(Boolean).join(" ")}>
+        <input id="provider-url" type="url" required value={data.base_url} onChange={(e) => { setWritten(true); set({ base_url: e.target.value }); }} /></Field>}
       {data.kind !== "subscription" && <Field label={t("API key")} hint={provider?.has_key ? t("Already saved. Type here only to replace it.") : remote ? t("Optional for local servers.") : undefined}>
         <input id="provider-key" type="password" autoComplete="off" value={data.api_key} onChange={(e) => set({ api_key: e.target.value })} /></Field>}
       <Field label={t("Default model")}>{provider
@@ -73,7 +78,7 @@ function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone:
       <div className="row"><button className="primary" disabled={busy}>{t("Save")}</button>
         {provider && <button type="button" disabled={busy} onClick={() => setRemoving(true)}>{t("Delete")}</button>}</div>
       {removing && <Confirm title={t("Delete this model?")} text={t("{0} and its key are removed from Banco.", provider!.name)} action={t("Delete")} onClose={() => setRemoving(false)}
-        onYes={() => run(() => api(`providers/${provider!.id}/`, "DELETE"), t("Model deleted.")).then((ok) => { setRemoving(false); if (ok) onDone(); })} />}
+        onYes={() => run(() => api(`providers/${provider!.id}/`, "DELETE"), t("Model deleted.")).then((ok) => { if (ok) onDone(); })} />}
     </form>
   );
 }
@@ -101,7 +106,7 @@ export function Providers({ providers, system, onChange, onClose }: { providers:
   );
 }
 
-export function ProjectSettings({ project, onChange, onClose }: { project: Project; onChange: () => void; onClose: () => void }) {
+export function ProjectSettings({ project, onChange, onRemoved, onClose }: { project: Project; onChange: () => void; onRemoved: () => void; onClose: () => void }) {
   const { busy, run } = useAction();
   const [data, setData] = useState({ ...project, checks: project.checks.join("\n") });
   const [removing, setRemoving] = useState(false);
@@ -110,7 +115,7 @@ export function ProjectSettings({ project, onChange, onClose }: { project: Proje
     if (await run(() => api(`projects/${project.id}/`, "PATCH", { ...data, checks: data.checks.split("\n") }), t("Project saved."))) { onChange(); onClose(); }
   };
   return (
-    <Dialog title={project.name} onClose={onClose}>
+    <Dialog title={t("Settings of {0}", project.name)} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <p className="muted"><code>{project.path}</code></p>
         <Field label={t("Base branch")}><input id="p-base" required value={data.base_branch} onChange={(e) => set({ base_branch: e.target.value })} /></Field>
@@ -126,7 +131,7 @@ export function ProjectSettings({ project, onChange, onClose }: { project: Proje
         <div className="row"><button className="primary" disabled={busy}>{t("Save")}</button><button type="button" onClick={() => setRemoving(true)}>{t("Remove from Banco")}</button></div>
       </form>
       {removing && <Confirm title={t("Remove the project?")} text={t("The repository on disk stays as it is.")} action={t("Remove")} onClose={() => setRemoving(false)}
-        onYes={() => run(() => api(`projects/${project.id}/`, "DELETE"), t("Project removed.")).then((ok) => { setRemoving(false); if (ok) { onChange(); onClose(); } })} />}
+        onYes={() => run(() => api(`projects/${project.id}/`, "DELETE"), t("Project removed.")).then((ok) => { if (ok) { onRemoved(); onClose(); } })} />}
     </Dialog>
   );
 }

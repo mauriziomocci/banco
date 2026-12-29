@@ -218,10 +218,14 @@ def remove(task: Task, key: str) -> None:
     item.delete()
 
 
+def _file(task: Task, item: Target) -> Path:
+    path = Path(item.database)
+    return path if path.is_absolute() else safe_path(task.worktree, item.database)
+
+
 def connect(task: Task, item: Target) -> Any:
     if item.engine == "sqlite":
-        path = Path(item.database)
-        path = path if path.is_absolute() else safe_path(task.worktree, item.database)
+        path = _file(task, item)
         if not path.is_file():
             raise WorkbenchError(_("The file {path} does not exist yet.").format(path=path))
         mode = "rw" if item.writable else "ro"
@@ -285,6 +289,8 @@ where schemaname not in ('pg_catalog', 'information_schema') order by 1, 2, 3
 
 def schema(task: Task, key: str) -> list[dict[str, Any]]:
     item = target(task, key)
+    if item.origin == "django" and item.engine == "sqlite" and not _file(task, item).is_file():
+        return []  # Its file is born with the first migration.
     connection = connect(task, item)
     try:
         return _sqlite_schema(connection) if item.engine == "sqlite" else _pg_schema(connection)

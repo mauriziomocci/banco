@@ -50,8 +50,8 @@ export function Kubernetes({ task, onOpen }: { task: Task; onOpen: (path: string
       </div>
       {!chosen && <p className="empty">{t("Banco reads the cluster only after you choose a context.")}{data.current && ` ${t("The one active in kubectl is {0}.", data.current)}`}</p>}
       {listing && <ul className="rows">{listing.items.map((item) => (
-        <li key={`${item.kind}/${item.name}`}><span className="kind-name">{KIND[item.kind] ?? item.kind}</span><div className="grow"><b>{item.name}</b>{item.images.length > 0 && <small>{item.images.join(", ")}</small>}</div>
-          <span className={item.healthy ? "ok" : "warn"}>{item.status}{item.restarts > 0 && `, ${t("{0} restarts", item.restarts)}`}</span>
+        <li key={`${item.kind}/${item.name}`}><span className="kind-name">{KIND[item.kind] ?? item.kind}</span><div className="of-row"><b>{item.name}</b>{item.images.length > 0 && <small>{item.images.join(", ")}</small>}</div>
+          <span className={`grow ${item.healthy ? "ok" : "warn"}`}>{item.status}{item.restarts > 0 && `, ${t("{0} restarts", item.restarts)}`}</span>
           {["pod", "deployment", "statefulset", "daemonset", "job"].includes(item.kind) && <button disabled={busy} onClick={() => show("logs", item, t("Log of"))}>Log</button>}
           <button disabled={busy} onClick={() => show("describe", item, t("Details of"))}>{t("Details")}</button><button disabled={busy} onClick={() => show("yaml", item, t("YAML of"))}>{t("YAML")}</button>
           {["deployment", "statefulset", "daemonset"].includes(item.kind) && <button disabled={busy} onClick={() => { setTyped(""); setChange({ title: t("Restart {0}/{1}?", item.kind, item.name), body: { action: "restart", kind: item.kind, name: item.name }, diff: "" }); }}>{t("Restart")}</button>}</li>))}

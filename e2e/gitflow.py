@@ -1,6 +1,6 @@
-import re,subprocess,pathlib,shutil
+import os,re,subprocess,pathlib,shutil
 from playwright.sync_api import sync_playwright, expect
-R=pathlib.Path('/tmp/gitdemo'); shutil.rmtree(R,ignore_errors=True); R.mkdir()
+R=pathlib.Path('/tmp/gitdemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp/banco-e2e')); shutil.rmtree(R,ignore_errors=True); R.mkdir()
 def g(*a,cwd=R/'shop'): return subprocess.check_output(['git',*a],cwd=cwd,text=True,stderr=subprocess.STDOUT).strip()
 subprocess.check_call(['git','clone','-q','/tmp/banco-e2e/ticketing-api',str(R/'shop')]); g('checkout','-qB','main'); g('remote','remove','origin'); g('config','user.name','Maurizio Mocci'); g('config','user.email','m@e.it')
 g('init','-q','--bare','-b','main',str(R/'r.git')); g('remote','add','origin',str(R/'r.git')); g('push','-qu','origin','main')
@@ -15,8 +15,8 @@ with sync_playwright() as pw:
     try:
         p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('text=Entra')
         p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R/'shop')); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
-        br=p.locator('.bar .branch'); expect(br).to_contain_text('feature/pagamenti'); expect(p.locator('.tree')).to_contain_text('appunti.txt'); step('opens on the current branch')
-        t=p.locator('.tree'); row=lambda n:t.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'$'))
+        br=p.locator('.status .branch'); expect(br).to_contain_text('feature/pagamenti'); expect(p.locator('.tree')).to_contain_text('appunti.txt'); step('opens on the current branch')
+        t=p.locator('.tree'); row=lambda n:t.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'([MAR].*)?$'))
         row('validations').dblclick(); row('services.py').dblclick(); expect(p.locator('.cm-content')).to_contain_text('or 1')
         p.click('text=Autori'); expect(p.locator('.author',has_text='Mocci').first).to_be_visible(); shot('blame'); step('blame')
         l=p.locator('.cm-line',has_text='or 1'); l.click(); p.keyboard.press('End'); p.keyboard.type('  # nota'); p.wait_for_timeout(1800); assert '# nota' in f.read_text(); step('edits the real file')
@@ -26,9 +26,19 @@ with sync_playwright() as pw:
         p.locator('.branches .name',has_text='main').first.click() if not p.locator('text=Passa a questo').is_visible() else None
         p.click('text=Passa a questo'); expect(p.locator('dialog')).to_have_count(0); expect(br).to_contain_text('main'); expect(p.locator('.cm-content')).to_contain_text('len(list('); assert g('branch','--show-current')=='main'; step('stash and switch')
         # merge with conflict
-        br.click(); p.locator('.branches .name',has_text='feature/pagamenti').first.click(); p.click('text=Unisci in main'); expect(p.locator('.unfinished')).to_contain_text('services.py'); expect(p.locator('.cm-content')).to_contain_text('<<<<<<<'); shot('conflict')
-        p.click('.unfinished >> text=Continua'); expect(p.locator('.notice.bad').first).to_contain_text('conflitti da risolvere')
+        br.click(); expect(p.locator('dialog h2')).to_have_text('Branch: main'); p.locator('dialog header button').click()
+        p.click('.menubar >> text=Git'); p.locator('.menubar .menu button',has_text='Merge…').click(); expect(p.locator('dialog h2')).to_have_text('Unisci in main')
+        assert p.locator('dialog button.primary').count()==0; p.locator('.branches .name',has_text='feature/pagamenti').first.click(); assert p.locator('dialog button.primary').all_inner_texts()==['Unisci in main'], p.locator('dialog button.primary').all_inner_texts()
+        for theme in ('light','dark'):
+            for width,height in ((1440,900),(375,800)): p.set_viewport_size({'width':width,'height':height}); p.emulate_media(color_scheme=theme); p.evaluate("(t) => document.documentElement.dataset.theme = t",theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'gitflow-merge-{width}-{theme}.png')
+        p.set_viewport_size({'width':1440,'height':900}); p.locator('.branches .name',has_text='feature/pagamenti').first.dblclick(); expect(p.locator('.unfinished')).to_contain_text('services.py'); p.locator('.conflict-bar').first.wait_for(); shot('conflict')
+        p.keyboard.press('ControlOrMeta+k'); expect(p.locator('#commit')).to_have_value("Merge branch 'feature/pagamenti'"); p.screenshot(path=OUT/'gitflow-message.png'); p.keyboard.press('ControlOrMeta+1')
+        expect(p.locator('.unfinished').get_by_role('button',name='Continua merge')).to_be_disabled()
         p.locator('.cm-content').click(); p.keyboard.press('ControlOrMeta+a'); p.keyboard.insert_text(base.replace('return len(ticket.validations)','return len(list(ticket.validations)) or 1')); p.wait_for_timeout(1800)
+        expect(p.locator('.unfinished')).to_contain_text('Tutto risolto.'); assert 'risolto' in p.locator('.unfinished li').inner_text() and not p.locator('.unfinished >> text=Risolvi con').count()
+        for theme in ('light','dark'):
+            for width,height in ((1440,900),(375,800)): p.set_viewport_size({'width':width,'height':height}); p.evaluate("(t) => document.documentElement.dataset.theme = t",theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'gitflow-resolved-{width}-{theme}.png')
+        p.set_viewport_size({'width':1440,'height':900})
         p.click('.unfinished >> text=Continua'); expect(p.locator('.unfinished')).to_have_count(0); assert len(g('log','-1','--format=%P').split())==2; step('merge with conflict')
         # history
         p.click('[aria-label^="Git ("]'); expect(p.locator('.log-rows')).to_contain_text('count payments'); p.locator('.log-rows button',has_text='count payments').click(); expect(p.locator('.history-diff')).to_contain_text('or 1'); shot('history'); step('history')
@@ -41,7 +51,7 @@ with sync_playwright() as pw:
         p.locator('.shell-tabs .tab > .name').first.click(); p.wait_for_timeout(600); expect(p.locator('.xterm-rows')).not_to_contain_text('secondo-42'); p.locator('.shell-tabs .tab > .name').nth(1).click(); expect(p.locator('.xterm-rows')).to_contain_text('secondo-42')
         p.select_option('#run-config','Test'); p.keyboard.press('Shift+F10'); expect(p.locator('.shell-tabs .on')).to_contain_text('Test'); p.wait_for_timeout(2500); p.keyboard.press('Shift+F10'); p.wait_for_timeout(2500); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(3); shot('terminals'); p.click('[aria-label="Chiudi Terminale 1"]'); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(2); step('terminals')
         p.reload(); expect(br).to_contain_text('main'); expect(p.locator('.shell-tabs .tab > .name')).to_have_count(2); step('survive a reload')
-        p.click('.gear summary'); p.click('text=Chiudi la cartella'); p.locator('dialog .danger').click(); expect(p.locator('.welcome')).to_contain_text('Apri la cartella'); assert (R/'shop/appunti.txt').exists(); step('closing keeps the files')
+        p.click('.menubar >> text=File'); p.click('text=Elimina la conversazione'); p.locator('dialog .danger').click(); expect(p.locator('.welcome')).to_contain_text('Apri la cartella'); assert (R/'shop/appunti.txt').exists(); step('closing keeps the files')
     except Exception as e: shot('ERR'); print('FAIL',str(e)[:900])
     print(errs)
 if broken: print('FAIL errors in the page',broken)

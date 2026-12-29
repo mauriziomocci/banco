@@ -1,13 +1,17 @@
 """Work in the project folder itself, with everyday git."""
 
+import inspect
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from tests.conftest import run
+from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
-from workbench.services import git
+from workbench.services import git, gitlab, history, repository
+from workbench.services.shell import capture
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -121,6 +125,368 @@ def test_pull_push_and_remote_branches(api, repo, remote, folder, call, detail) 
     assert (data["repository"]["ahead"], data["gate"]["can_push"]) == (0, False)
 
 
+@pytest.mark.parametrize(
+    "commands, branch, goes, follows",
+    [
+        (["push -qu fork HEAD:refs/heads/own", "switch -qc own fork/own"], "own", "fork", "fork"),
+        (["switch -qc own fork/main"], "own", "origin", "origin"),
+        (["config remote.pushDefault fork"], "main", "fork", "origin"),
+        (["config branch.main.pushRemote fork"], "main", "fork", "origin"),
+        (
+            ["config branch.main.pushRemote fork", "config remote.pushDefault origin"],
+            "main",
+            "fork",
+            "origin",
+        ),
+    ],
+    ids=["its own remote", "born from another branch", "asked for all", "asked for one", "both"],
+)
+def test_push_goes_where_git_would_send_it(
+    api, repo, remote, folder, detail, tmp_path, commands, branch, goes, follows
+) -> None:
+    """A commit sent to another remote may be public before anybody notices."""
+    run(tmp_path, "git", "init", "-q", "--bare", "fork.git")
+    run(repo, "git", "remote", "add", "fork", str(tmp_path / "fork.git"))
+    run(repo, "git", "push", "-q", "fork", "main")
+    run(repo, "git", "branch", "-q", "-u", "origin/main", "main")
+    for command in commands:
+        run(repo, "git", *command.split())
+    (repo / "c.txt").write_text("c")
+    body = {"message": "feat: c", "tree": detail()["gate"]["tree"]}
+    api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert detail()["gate"]["can_undo"]
+    assert api.post(f"/api/tasks/{folder.pk}/push/").status_code == 200
+    for name in ("origin", "fork"):
+        found = git.git(repo, "ls-remote", name, f"refs/heads/{branch}")
+        assert found.startswith(git.git(repo, "rev-parse", "HEAD").strip()) is (name == goes)
+    assert git.git(repo, "config", f"branch.{branch}.remote").strip() == follows
+    for name in ("origin", "fork"):
+        run(repo, "git", "remote", "set-url", name, f"https://git.example.com/{name}/shop.git")
+    folder.refresh_from_db()
+    assert git.remote_project(folder) == ("git.example.com", f"{goes}/shop")
+    after = detail()["gate"]
+    assert (after["can_push"], after["can_undo"]) == (False, False)
+    (repo / "c.txt").write_text("again")
+    body = {"message": "x", "tree": detail()["gate"]["tree"], "amend": True}
+    refused = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert refused.status_code == 409 and "already been pushed" in refused.json()["detail"]
+
+
+def test_a_commit_pushed_to_an_address_is_public(api, repo, remote, folder, detail, tmp_path):
+    """Git keeps no record of a remote that has no name: Banco remembers its own push."""
+    run(tmp_path, "git", "init", "-q", "--bare", "fork.git")
+    run(repo, "git", "config", "remote.pushDefault", str(tmp_path / "fork.git"))
+    (repo / "c.txt").write_text("c")
+    body = {"message": "feat: c", "tree": detail()["gate"]["tree"]}
+    api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert api.post(f"/api/tasks/{folder.pk}/push/").status_code == 200
+    gate = detail()["gate"]
+    assert (gate["can_push"], gate["can_undo"]) == (False, False)
+    (repo / "c.txt").write_text("again")
+    body = {"message": "x", "tree": detail()["gate"]["tree"], "amend": True}
+    assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 409
+    branch = git.git(repo, "branch", "--show-current").strip()
+    for step in (("restore", "c.txt"), ("switch", "-qc", "aside"), ("switch", "-q", branch)):
+        run(repo, "git", *step)
+        assert not detail()["gate"]["can_undo"]
+    assert not detail()["gate"]["can_push"]
+    (repo / "c.txt").write_text("again")
+    body["tree"] = detail()["gate"]["tree"]
+    assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 409
+
+
+def test_a_push_is_remembered_where_git_does_not_follow_it(api, repo, remote, folder, detail):
+    """A clone of one branch only: git keeps no trace of the others, not even after a push."""
+    run(repo, "git", "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+    for name in ("deep", "deep/er"):  # the second takes the place of the first, on the remote too
+        run(repo, "git", "switch", "-qC", name)
+        (repo / "c.txt").write_text(name)
+        body = {"message": f"feat: {name}", "tree": detail()["gate"]["tree"]}
+        assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 200
+        assert api.post(f"/api/tasks/{folder.pk}/push/").status_code == 200
+        (repo / "c.txt").write_text("again")
+        gate = detail()["gate"]
+        assert not gate["can_undo"]
+        body = {"message": "x", "tree": gate["tree"], "amend": True}
+        answer = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+        assert answer.status_code == 409
+        run(repo, "git", "restore", "c.txt")
+        run(repo, "git", "push", "-q", "origin", "--delete", name)
+        assert detail()["gate"]["can_push"]  # gone from there, it can be sent again
+        run(repo, "git", "switch", "-q", "main")
+        run(repo, "git", "branch", "-qD", name)
+
+
+def bring_ignored_file(call, repo: Path, action: str) -> None:
+    """Somebody has put in the repository a file that is ignored here, and git takes it as it is."""
+    sh(repo, "switch", "-qc", "theirs")
+    (repo / ".env").write_text("KEY=theirs\n")
+    sh(repo, "add", "-f", ".env")
+    if action == "unstash":
+        sh(repo, "stash", "push", "-q")
+        (repo / ".env").write_text("KEY=mine\n")
+        call(action, name="stash@{0}")
+        return
+    sh(repo, "commit", "-qm", "chore: add the settings")
+    if action == "revert":
+        sh(repo, "rm", "-q", ".env")
+        sh(repo, "commit", "-qm", "chore: take the settings away")
+    else:
+        sh(repo, "switch", "-q", "main")
+    if action == "pull":
+        sh(repo, "push", "-q", "origin", "theirs:main")
+        sh(repo, "branch", "-qD", "theirs")
+    if action in {"rebase", "pull again"}:  # the commits of this branch are the ones that bring it
+        sh(repo, "switch", "-q", "theirs")
+        sh(repo, "rm", "-q", ".env")
+        sh(repo, "commit", "-qm", "chore: take the settings away")
+        sh(repo, "switch", "-q", "main")
+        add(repo, "c.txt", "c", "feat: something else")
+        sh(repo, "switch", "-q", "theirs")
+    (repo / ".env").write_text("KEY=mine\n")
+    if action == "pull again":
+        sh(repo, "push", "-q", "origin", "main")
+        sh(repo, "branch", "-q", "-u", "origin/main")
+        call("pull", mode="rebase")
+        return
+    target = {"rebase": "main", "revert": "HEAD", "create": "new"}.get(action, "theirs")
+    call(action, name=target, **({"base": "theirs"} if action == "create" else {}))
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "switch",
+        "create",
+        "merge",
+        "pull",
+        "rebase",
+        "cherry-pick",
+        "revert",
+        "unstash",
+        "pull again",
+    ],
+)
+def test_an_ignored_file_that_git_writes_over_can_be_had_back(
+    api, call, folder, repo, remote, action
+):
+    bring_ignored_file(call, repo, action)
+    file = repo / ".env"
+    assert not file.exists() or file.read_text() == "KEY=theirs\n"  # git has not asked
+    path = f"/api/tasks/{folder.pk}/history/?path=.env"
+    kept = [version for version in api.get(path).json() if version["id"] != "current"]
+    assert [history.content(folder, ".env", version["id"]) for version in kept] == ["KEY=mine\n"]
+
+
+@pytest.mark.parametrize("action", ["switch", "merge"])
+def test_an_ignored_folder_that_gives_way_to_a_file_can_be_had_back(call, folder, repo, action):
+    (repo / ".gitignore").write_text("local\n")
+    sh(repo, "add", ".gitignore")
+    sh(repo, "commit", "-qm", "chore: ignore what is local")
+    sh(repo, "switch", "-qc", "theirs")
+    add(repo, "old-name", "theirs\n" * 9, "feat: a file")
+    sh(repo, "switch", "-q", "main")
+    sh(repo, "merge", "-q", "theirs")
+    sh(repo, "switch", "-q", "theirs")
+    sh(repo, "mv", "-f", "old-name", "local")  # git calls it a renamed file, not a new one
+    sh(repo, "commit", "-qm", "refactor: rename it")
+    sh(repo, "switch", "-q", "main")
+    (repo / "local/deep").mkdir(parents=True)
+    (repo / "local/deep/notes.txt").write_text("mine\n")
+    call(action, name="theirs")
+    assert (repo / "local").is_file()  # git has not asked
+    [kept] = folder.project.versions.all()
+    assert kept.path == "local/deep/notes.txt"
+    assert history.content(folder, kept.path, f"v{kept.pk}") == "mine\n"
+
+
+def test_a_branch_with_a_submodule_can_be_reached_again(call, folder, repo, tmp_path) -> None:
+    """Git leaves the folder of the submodule, a repository of its own, when the branch has none."""
+    run(tmp_path, "git", "clone", "-q", str(repo), "library")
+    sh(repo, "switch", "-qc", "theirs")
+    source = str(tmp_path / "library")
+    sh(repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", source, "library")
+    sh(repo, "commit", "-qm", "build: add the library")
+    sh(repo, "switch", "-q", "main")
+    assert (repo / "library/.git").exists()
+    call("switch", name="theirs")
+    assert not folder.project.versions.exists()
+
+
+def test_a_repository_that_gives_way_to_a_file_can_be_had_back(call, folder, repo) -> None:
+    """Git deletes it whole, when it is ignored and the other branch has a file with its name."""
+    (repo / ".gitignore").write_text("library\n")
+    sh(repo, "add", ".gitignore")
+    sh(repo, "commit", "-qm", "chore: ignore the library")
+    sh(repo, "switch", "-qc", "theirs")
+    (repo / "library").write_text("theirs\n")
+    sh(repo, "add", "-f", "library")
+    sh(repo, "commit", "-qm", "feat: a file")
+    sh(repo, "switch", "-q", "main")
+    run(repo, "git", "init", "-q", "library")
+    (repo / "library/notes.txt").write_text("mine\n")
+    call("switch", name="theirs")
+    assert (repo / "library").is_file()  # git has not asked
+    [kept] = folder.project.versions.all()
+    assert history.content(folder, "library/notes.txt", f"v{kept.pk}") == "mine\n"
+
+
+def test_a_link_in_the_way_is_not_followed(call, folder, repo, tmp_path) -> None:
+    """What it leads to stays where it is, and may be anything of this machine."""
+    (tmp_path / "secret").write_text("KEY=elsewhere\n")
+    sh(repo, "switch", "-qc", "theirs")
+    (repo / ".env").write_text("KEY=theirs\n")
+    sh(repo, "add", "-f", ".env")
+    sh(repo, "commit", "-qm", "chore: add the settings")
+    sh(repo, "switch", "-q", "main")
+    (repo / ".env").symlink_to(tmp_path / "secret")
+    call("switch", name="theirs")
+    assert not folder.project.versions.exists()
+
+
+@pytest.mark.parametrize(
+    "started, ended", [("merge", "abort"), ("rebase", "abort"), ("rebase", "continue")]
+)
+def test_what_was_written_while_git_was_waiting_can_be_had_back(call, folder, repo, started, ended):
+    """Going back, or on, brings files as going to a branch does."""
+    add(repo, "c.txt", "start", "feat: c")
+    sh(repo, "switch", "-qc", "theirs")
+    add(repo, "c.txt", "theirs", "feat: theirs")
+    if started == "merge":
+        sh(repo, "switch", "-q", "main")
+    (repo / ".env").write_text("KEY=committed\n")
+    sh(repo, "add", "-f", ".env")
+    sh(repo, "commit", "-qm", "chore: add the settings")
+    if started == "merge":
+        sh(repo, "switch", "-q", "theirs")
+        add(repo, "d.txt", "d", "feat: d")
+        sh(repo, "switch", "-q", "main")
+        sh(repo, "switch", "-qc", "mine", "main~1")
+        (repo / ".env").write_text("KEY=committed\n")
+        sh(repo, "add", "-f", ".env")
+        sh(repo, "commit", "-qm", "chore: add the settings")
+        add(repo, "c.txt", "mine", "feat: mine")
+        sh(repo, "switch", "-q", "theirs")
+        sh(repo, "merge", "-q", "--no-edit", "main")
+        sh(repo, "rm", "-q", ".env")
+        sh(repo, "commit", "-qm", "chore: take the settings away")
+        sh(repo, "switch", "-q", "mine")
+        sh(repo, "merge", "-q", "--no-edit", "-s", "ours", "main")
+        other = "theirs"
+    else:
+        sh(repo, "switch", "-q", "main")
+        add(repo, "c.txt", "mine", "feat: mine")
+        sh(repo, "switch", "-q", "theirs")
+        other = "main"
+    call(started, name=other)
+    assert repository.operation(folder) == started and not (repo / ".env").exists()
+    (repo / ".env").write_text("KEY=mine\n")
+    if ended == "continue":
+        (repo / "c.txt").write_text("both\n")
+        sh(repo, "add", "c.txt")
+    call(ended)
+    assert (repo / ".env").read_text() == "KEY=committed\n"  # git has not asked
+    [kept] = folder.project.versions.filter(path=".env")
+    assert history.content(folder, ".env", f"v{kept.pk}") == "KEY=mine\n"
+
+
+def test_a_local_branch_is_the_one_that_counts(call, folder, repo, remote) -> None:
+    """The name of the remote leads to the local branch, that may have files of its own."""
+    sh(repo, "push", "-q", "origin", "main:theirs")
+    sh(repo, "fetch", "-q")
+    sh(repo, "switch", "-qc", "theirs")
+    (repo / ".env").write_text("KEY=theirs\n")
+    sh(repo, "add", "-f", ".env")
+    sh(repo, "commit", "-qm", "chore: add the settings")
+    sh(repo, "switch", "-q", "main")
+    (repo / ".env").write_text("KEY=mine\n")
+    call("switch", name="origin/theirs")
+    assert [version.path for version in folder.project.versions.all()] == [".env"]
+
+
+def test_putting_aside_brings_back_the_files_of_the_last_commit(call, folder, repo) -> None:
+    """Git starts again from there, also for a file that was about to leave the repository."""
+    (repo / ".env").write_text("KEY=committed\n")
+    sh(repo, "add", "-f", ".env")
+    sh(repo, "commit", "-qm", "chore: add the settings")
+    sh(repo, "rm", "-q", "--cached", ".env")
+    (repo / ".env").write_text("KEY=mine\n")
+    call("stash")
+    assert (repo / ".env").read_text() == "KEY=committed\n"  # git has not asked
+    [kept] = folder.project.versions.filter(path=".env")
+    assert history.content(folder, ".env", f"v{kept.pk}") == "KEY=mine\n"
+
+
+@pytest.mark.parametrize("mode", [[], {}, None, 1])
+def test_any_body_for_a_pull_is_answered(call, repo, remote, mode) -> None:
+    call("pull", mode=mode)
+
+
+def test_every_git_operation_says_what_it_brings() -> None:
+    """A new one cannot write over the ignored files without anybody having thought of it."""
+    source = inspect.getsource(repository._perform)
+    actions = {name for line in re.findall(r"case (.+):", source) for name in line.split('"')[1::2]}
+    brings = {"switch", "create", "pull", "merge", "rebase", "cherry-pick", "revert", "unstash"}
+    brings |= {"continue", "abort", "stash"}
+    nothing = {"delete", "fetch", "drop", "rollback"}
+    assert actions == brings | nothing
+    named = inspect.getsource(repository._brings)
+    assert {name for name in actions if f'"{name}"' in named} == brings
+
+
+def test_a_pull_never_waits_for_a_password(call, repo, remote, monkeypatch) -> None:
+    monkeypatch.delenv("GIT_TERMINAL_PROMPT", raising=False)
+    seen = repo.parent / "seen"
+    hook = repo.parent / "transport"
+    hook.write_text(
+        f'#!/bin/sh\necho "[$GIT_TERMINAL_PROMPT]" >> {seen}\nexec git upload-pack "$1"\n'
+    )
+    hook.chmod(0o755)
+    sh(repo, "config", "remote.origin.uploadpack", str(hook))
+    call("pull")
+    assert set(seen.read_text().split()) == {"[0]"}
+
+
+def test_a_file_that_git_does_not_touch_is_not_kept(api, call, folder, repo):
+    (repo / ".env").write_text("KEY=mine\n")
+    sh(repo, "branch", "theirs")
+    call("switch", name="theirs")
+    assert not folder.project.versions.exists()
+
+
+def test_without_a_remote_the_push_says_so(folder, repo) -> None:
+    run(repo, "git", "config", "remote.pushDefault", "fork")
+    with pytest.raises(WorkbenchError, match="no remote configured"):
+        git.push(folder)
+
+
+def test_a_public_commit_is_not_amended_from_a_new_branch(repo, remote, folder, detail) -> None:
+    """The new branch is on no remote yet, and its last commit is: it came from there."""
+    run(repo, "git", "switch", "-qc", "own", "origin/main")
+    (repo / "pytest.ini").write_text("mine")
+    detail()
+    folder.refresh_from_db()
+    with pytest.raises(WorkbenchError, match="already been pushed"):
+        repository.commit(folder, "feat: mine", None, amend=True)
+
+
+def test_the_last_commit_of_main_is_not_amended_from_a_branch_made_here(
+    api, repo, remote, folder, call, detail
+) -> None:
+    """The new branch follows no remote, and its last commit is still the public one of main."""
+    call("create", name="own")
+    (repo / "pytest.ini").write_text("mine")
+    body = {"message": "feat: mine", "tree": detail()["gate"]["tree"], "amend": True}
+    answer = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert answer.status_code == 409
+    assert "To make a new one" in answer.json()["detail"]
+    body["amend"] = False
+    assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 200
+    (repo / "pytest.ini").write_text("mine again")
+    body = {"message": "feat: mine", "tree": detail()["gate"]["tree"], "amend": True}
+    assert api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").status_code == 200
+
+
 def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, detail) -> None:
     run(repo, "git", "switch", "-qc", "other")
     add(repo, "pytest.ini", "other\n", "test: other")
@@ -135,7 +501,12 @@ def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, det
     call("abort")
     assert (repo / "pytest.ini").read_text() == "main\n"
     call("merge", name="other")
+    (repo / "pytest.ini").write_text("<<<<<<< HEAD\nhalf done\n")
+    assert detail()["repository"]["conflicts"] == ["pytest.ini"]
     (repo / "pytest.ini").write_text("both\n")
+    # Corrected, not yet added to git: the operation waits only to go on.
+    state = detail()["repository"]
+    assert (state["operation"], state["conflicts"]) == ("merge", [])
     (repo / "private.txt").write_text("not part of the merge")
     state = call("continue")["repository"]
     assert (state["operation"], state["conflicts"]) == ("", [])
@@ -145,7 +516,7 @@ def test_conflicts_are_shown_resolved_and_committed(api, repo, folder, call, det
     assert sh(repo, "log", "-1", "--format=%B").strip() == "Merge branch 'other'"
 
 
-def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call) -> None:
+def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call, detail) -> None:
     """Git leaves one version in the folder and says nothing: going on would drop the other."""
     files = ["logo.bin", "old.txt", "kept.lock"]
     (repo / ".gitattributes").write_text("*.lock -merge\n")
@@ -170,6 +541,7 @@ def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call) -> No
     # Each way to choose: change it, delete it, or say that this version is the right one.
     (repo / "logo.bin").write_bytes(b"\0both\n")
     (repo / "old.txt").unlink()
+    assert detail()["repository"]["conflicts"] == ["kept.lock"]
     refused = str(call("continue", 409))
     assert "kept.lock" in refused
     assert "logo.bin" not in refused
@@ -179,6 +551,23 @@ def test_a_conflict_without_markers_waits_for_a_choice(repo, folder, call) -> No
     assert (state["operation"], state["conflicts"]) == ("", [])
     assert sh(repo, "show", "HEAD:kept.lock") == "main"
     assert not (repo / "old.txt").exists()
+
+
+def test_a_merge_stopped_on_what_git_remembers_still_waits_to_go_on(repo, folder, call) -> None:
+    """With rerere git writes the old correction and stops: nothing is left to correct."""
+    run(repo, "git", "config", "rerere.enabled", "true")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("both\n")
+    call("continue")
+    run(repo, "git", "reset", "-q", "--hard", "HEAD~1")
+    state = call("merge", name="other")["repository"]
+    assert (state["operation"], state["conflicts"]) == ("merge", [])
+    assert call("continue")["repository"]["operation"] == ""
+    assert (repo / "pytest.ini").read_text() == "both\n"
 
 
 def test_choosing_one_side_of_a_text_is_a_choice(repo, folder, call) -> None:
@@ -397,3 +786,249 @@ def test_task_worktrees_keep_their_branch(api, task) -> None:
     body = {"action": "switch", "name": "main"}
     assert api.post(f"/api/tasks/{task.pk}/git/", body, format="json").status_code == 409
     assert api.get(f"/api/tasks/{task.pk}/log/").status_code == 200
+
+
+def diverge(repo) -> None:
+    """The same file changed on main and on other."""
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "other\n", "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+
+
+@pytest.mark.parametrize("end", ["abort", "continue"])
+def test_a_stopped_merge_comes_with_the_message_of_git(repo, folder, call, end) -> None:
+    diverge(repo)
+    assert call("merge", name="other")["commit_message"] == "Merge branch 'other'"
+    (repo / "pytest.ini").write_text("both\n")
+    assert call(end)["commit_message"] == ""
+
+
+@pytest.mark.parametrize("end", ["abort", "continue"])
+def test_a_message_already_proposed_is_left_alone(repo, folder, call, end) -> None:
+    diverge(repo)
+    Task.objects.filter(pk=folder.pk).update(commit_message="feat: mine")
+    assert call("merge", name="other")["commit_message"] == "feat: mine"
+    (repo / "pytest.ini").write_text("both\n")
+    assert call(end)["commit_message"] == "feat: mine"
+
+
+def test_each_stop_of_a_rebase_brings_its_own_message(repo, folder, call) -> None:
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "pytest.ini", "other\n", "test: first\n\nWhy it changes.")
+    add(repo, "pytest.ini", "again\n", "test: second")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "pytest.ini", "main\n", "test: main")
+    call("switch", name="other")
+    assert call("rebase", name="main")["commit_message"] == "test: first\n\nWhy it changes."
+    (repo / "pytest.ini").write_text("both\n")
+    assert call("continue")["commit_message"] == "test: second"
+    (repo / "pytest.ini").write_text("all\n")
+    assert call("continue")["commit_message"] == ""
+
+
+def test_a_message_left_by_the_terminal_is_not_proposed(repo, folder, call) -> None:
+    """``cherry-pick -n`` leaves its message behind, with nothing under way."""
+    diverge(repo)
+    run(repo, "git", "cherry-pick", "-n", "-Xtheirs", "other")
+    assert call("fetch")["commit_message"] == ""
+
+
+def test_a_stop_told_as_an_error_brings_the_message_too(repo, folder, call, detail) -> None:
+    """With rerere also adding its correction, git stops with nothing left in conflict."""
+    run(repo, "git", "config", "rerere.enabled", "true")
+    run(repo, "git", "config", "rerere.autoupdate", "true")
+    diverge(repo)
+    call("merge", name="other")
+    (repo / "pytest.ini").write_text("both\n")
+    call("continue")
+    run(repo, "git", "reset", "-q", "--hard", "HEAD~1")
+    call("merge", 409, name="other")
+    assert detail()["repository"]["operation"] == "merge"
+    assert detail()["commit_message"] == "Merge branch 'other'"
+
+
+SIDES = {"other": "one\ntwo\nthree\n", "main": "uno\ntwo\ntre\n"}
+
+
+def two_sides(repo, sides=SIDES, name: str = "f.txt") -> None:
+    add(repo, name, "1\ntwo\n3\n", "test: base")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, name, sides["other"], "test: other")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, name, sides["main"], "test: main")
+
+
+@pytest.mark.parametrize("action", ["merge", "rebase", "cherry-pick"])
+def test_markers_already_added_to_git_are_still_conflicts(
+    repo, folder, call, detail, action
+) -> None:
+    """Whoever resolves a conflict adds the file: nothing but its text says it was not finished."""
+    two_sides(repo)
+    call(action, name="other")
+    marked = (repo / "f.txt").read_text()
+    assert "<<<<<<<" in marked
+    run(repo, "git", "add", "f.txt")
+    assert detail()["repository"]["conflicts"] == ["f.txt"]
+    assert "still conflicts to resolve" in str(call("continue", 409))
+    (repo / "f.txt").write_text("both\n")
+    run(repo, "git", "add", "f.txt")
+    assert detail()["repository"]["conflicts"] == []
+    # Undo in the editor brings the markers back.
+    (repo / "f.txt").write_text(marked)
+    assert detail()["repository"]["conflicts"] == ["f.txt"]
+    (repo / "f.txt").write_text("both\n")
+    call("continue")
+    assert sh(repo, "show", "HEAD:f.txt") == "both"
+
+
+@pytest.mark.parametrize("closed_by", ["banco", "terminal"])
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("result", ["both\n", SIDES["main"]])
+def test_a_line_like_a_marker_is_text_after_the_merge(
+    api, repo, folder, call, detail, result, staged, closed_by
+) -> None:
+    """Git remembers the conflicts it had after the commit too, until the branch changes."""
+    two_sides(repo)
+    call("merge", name="other")
+    (repo / "f.txt").write_text(result)
+    if closed_by == "banco":
+        call("continue")
+    else:
+        run(repo, "git", "commit", "-qam", "test: merge")
+    (repo / "f.txt").write_text(result + "<<<<<<< this is how git marks a conflict\n")
+    if staged:
+        run(repo, "git", "add", "f.txt")
+    assert detail()["repository"]["conflicts"] == []
+    commit(api, folder, detail, message="docs: explain the markers", paths=["f.txt"])
+    assert sh(repo, "status", "--porcelain", "--", "f.txt") == ""
+
+
+def test_markers_added_to_git_after_a_stash_are_still_conflicts(repo, call, detail) -> None:
+    """Git calls no operation what a stash leaves halfway."""
+    add(repo, "f.txt", "1\n", "test: base")
+    (repo / "f.txt").write_text("mine\n")
+    call("stash", name="mine")
+    add(repo, "f.txt", "theirs\n", "test: theirs")
+    state = call("unstash", name="stash@{0}")["repository"]
+    assert (state["operation"], state["conflicts"]) == ("", ["f.txt"])
+    run(repo, "git", "add", "f.txt")
+    assert detail()["repository"]["conflicts"] == ["f.txt"]
+
+
+@pytest.mark.parametrize("command", [("merge", "--squash"), ("cherry-pick", "-n")])
+@pytest.mark.parametrize(
+    "left", ["all", "<<<<<<< HEAD\n1\n", "<<<<<<< ours\n1\n=======\n2\n>>>>>>> theirs\n"]
+)
+def test_markers_that_git_leaves_without_an_operation_are_not_committed(
+    api, repo, folder, detail, command, left
+) -> None:
+    """Git forgets at once what it was doing, and whoever adds the file hides the conflict."""
+    two_sides(repo)
+    assert capture(["git", *command, "other"], str(repo)).returncode
+    if left != "all":
+        (repo / "f.txt").write_text(left)
+    run(repo, "git", "add", "f.txt")
+    state = detail()["repository"]
+    assert (state["operation"], state["conflicts"]) == ("", ["f.txt"])
+    answer = commit(api, folder, detail, 409, message="feat: both", paths=["f.txt"])
+    assert "still conflicts to resolve" in str(answer)
+
+
+@pytest.mark.parametrize("line", ["<<<<<<< ", ">>>>>>> other"])
+def test_one_line_that_git_did_not_name_is_text(repo, call, detail, line) -> None:
+    """Out of an operation nothing tells it from the text of a page about conflicts."""
+    two_sides(repo)
+    call("merge", name="other")
+    (repo / "f.txt").write_text("both\n")
+    call("continue")
+    (repo / "f.txt").write_text(f"both\n{line}\n")
+    assert detail()["repository"]["conflicts"] == []
+
+
+def test_after_a_squash_one_line_left_alone_is_text(repo, folder, detail) -> None:
+    """The limit of the check: the same file with two sides of the conflict is refused."""
+    two_sides(repo)
+    capture(["git", "merge", "-q", "--squash", "other"], repo)
+    for text in ("both\n<<<<<<< mine\n>>>>>>> other\n", "both\n>>>>>>> other\n"):
+        (repo / "f.txt").write_text(text)
+        sh(repo, "add", "f.txt")
+        left = detail()["repository"]["conflicts"]
+        assert left == (["f.txt"] if "<<<" in text else [])
+
+
+def test_markers_of_another_size_are_conflicts(repo, folder, call) -> None:
+    add(repo, ".gitattributes", "f.txt conflict-marker-size=9\n", "test: longer markers")
+    two_sides(repo)
+    assert call("merge", name="other")["repository"]["conflicts"] == ["f.txt"]
+    assert "still conflicts to resolve" in str(call("continue", 409))
+
+
+def test_a_file_about_markers_can_be_resolved(repo, folder, call) -> None:
+    """Its text had them before the merge, on both sides."""
+    page = "{}\n<<<<<<< HEAD\nyours\n=======\ntheirs\n>>>>>>> branch\n"
+    two_sides(repo, {side: page.format(side) for side in ("other", "main")})
+    assert call("merge", name="other")["repository"]["conflicts"] == ["f.txt"]
+    (repo / "f.txt").write_text(page.format("both"))
+    assert call("continue")["repository"]["conflicts"] == []
+
+
+@pytest.mark.parametrize("added", [False, True])
+def test_a_conflict_is_in_the_local_history(api, repo, folder, call, added) -> None:
+    """Both versions can be read again once the file is resolved or the merge is given up."""
+    two_sides(repo)
+    call("merge", name="other")
+    url = f"/api/tasks/{folder.pk}/history/"
+    [stopped] = api.get(url, {"path": "f.txt"}).json()
+    (repo / "f.txt").write_text("hours of work\n")
+    if added:
+        run(repo, "git", "add", "f.txt")
+    call("abort")
+    kept = api.get(url, {"path": "f.txt"}).json()
+    assert kept[1:] == [stopped]
+    restore = {"path": "f.txt", "version": kept[0]["id"]}
+    assert api.post(url, restore, format="json").status_code < 300
+    assert (repo / "f.txt").read_text() == "hours of work\n"
+
+
+def test_the_history_tells_where_each_conflict_starts(api, repo, folder, call) -> None:
+    """Who reads a conflict again stops there: before it, there are the conflicts of other times."""
+    add(repo, "f.txt", "a\n", "chore: f")
+    run(repo, "git", "switch", "-qc", "other")
+    run(repo, "git", "rm", "-q", "f.txt")
+    run(repo, "git", "commit", "-qm", "feat: gone")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "f.txt", "mine\n", "feat: mine")
+    history.remember(folder, "f.txt", "editing in the editor")
+    call("merge", name="other")
+    url = f"/api/tasks/{folder.pk}/history/"
+    ids = [row["id"] for row in api.get(url, {"path": "f.txt"}).json()]
+    assert [name[0] for name in ids] == ["m", "v"]
+    assert api.get(url, {"path": "f.txt", "version": ids[0]}).status_code == 200
+
+
+def test_a_branch_named_like_a_folder_has_its_log(api, repo, folder) -> None:
+    (repo / "docs").mkdir()
+    add(repo, "docs/a.md", "a", "docs: a page")
+    run(repo, "git", "branch", "docs")
+    answer = api.get(f"/api/tasks/{folder.pk}/log/", {"ref": "docs"})
+    assert answer.status_code == 200, answer.json()
+    assert "docs: a page" in str(answer.json())
+
+
+def test_the_draft_in_the_folder_tells_the_commits_of_the_branch(repo, folder) -> None:
+    run(repo, "git", "switch", "-qc", "feature/x")
+    add(repo, "a.txt", "a", "feat: a\n\nCHANGE: Why a.")
+    repository.sync(folder)
+    draft = gitlab.draft(folder)
+    assert (draft["title"], draft["description"].split("\n")[0]) == ("feat: a", "CHANGE: Why a.")
+
+
+def test_the_draft_starts_from_the_remote_base(repo, remote, folder) -> None:
+    """The local copy of the base may be behind: what is already on the remote is not told again."""
+    run(repo, "git", "switch", "-qc", "feature/x")
+    add(repo, "a.txt", "a", "feat: already there")
+    run(repo, "git", "push", "-q", "origin", "HEAD:main")
+    add(repo, "b.txt", "b", "feat: mine")
+    repository.sync(folder)
+    assert gitlab.draft(folder)["title"] == "feat: mine"

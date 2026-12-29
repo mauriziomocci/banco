@@ -1,86 +1,43 @@
 import { t } from "./i18n";
-import { useEffect, useMemo, useState } from "react";
-import { type DiffFile, type LogRow, type Repository, type Task, api, useResource } from "./api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { type DiffFile, type LogRow, type Task, api } from "./api";
+import { type Operation, oursOf } from "./boxes";
 import { FileIcon, Icon } from "./icons";
-import { Confirm, Dialog, moment, useAction } from "./ui";
+import { BranchColumn, BranchPick } from "./branches";
+import { Confirm, Letter, moment, useNarrow, useStored } from "./ui";
 
 export type GitAction = (action: string, values?: object, done?: string) => Promise<boolean>;
-const never = () => false;
 const OPERATIONS: Record<string, string> = { merge: t("Merge"), rebase: t("Rebase"), "cherry-pick": t("Cherry-pick"), revert: t("Revert") };
 
-/** Shown while a merge or a rebase waits for the user. */
-export function Unfinished({ task, onOpen, onAct, onAsk }: { task: Task; onOpen: (path: string) => void; onAct: GitAction; onAsk: (text: string) => void }) {
+const agentText = (files: string[]) => t("Resolve the conflicts in {0}.\n\nFor each one, look at what the two branches wanted, in their history too, and keep both intents. Then run the tests.\n\nDo not run git add and do not close the operation: I will, after reading. At the end tell me, file by file, what you chose and why.", files.join(", "));
+
+type UnfinishedProps = { task: Task; /** Without a model to ask, nothing is offered to ask. */ asking: boolean; onOpen: (path: string) => void; onReview: (path: string) => void; onAct: GitAction; onAsk: (text: string) => void };
+
+/** Shown while a merge or a rebase waits for the user. The files that are done stay in the list, to be read again before closing. */
+export function Unfinished({ task, asking, onOpen, onReview, onAct, onAsk }: UnfinishedProps) {
   const { operation, conflicts } = task.repository!;
-  if (!operation && !conflicts.length) return null;
+  const [met, setMet] = useStored<string[]>(`banco-conflicts-${task.id}`, []);
+  const [leaving, setLeaving] = useState(false);
+  const over = !operation && !conflicts.length;
+  useEffect(() => { setMet((old) => over ? [] : [...new Set([...old, ...conflicts])].sort()); }, [over, conflicts.join("\n")]);
+  if (over) return null;
+  const name = operation ? OPERATIONS[operation] : "", left = conflicts.length;
   return (
-    <div className="notice bad unfinished"><span className="grow">{operation ? t("{0} in progress", OPERATIONS[operation]) : t("Changes restored from the stash")}{conflicts.length ? t(", conflicts in: ") : t(". All resolved.")}
-      {conflicts.map((path) => <button key={path} className="link" onClick={() => onOpen(path)}>{path}</button>)}</span>
-      {conflicts.length > 0 && <button onClick={() => onAsk(t("Resolve the conflicts of this {0} in {1}. Keep the intent of both versions, remove the markers and run the tests. Explain the choices you made.", operation || "stash", conflicts.join(", ")))}>{t("Ask the agent")}</button>}
-      {operation && <><button onClick={() => void onAct("abort", {}, t("{0} aborted.", OPERATIONS[operation]))}>{t("Abort {0}", operation)}</button><button className="primary" onClick={() => void onAct("continue")}>{t("Continue")}</button></>}
+    <div className={`notice unfinished ${left ? "waits" : ""}`}><div className="grow"><b>{operation ? t("{0} in progress", name) : t("Files in conflict")}</b><span>{left ? left === 1 ? `${t("1 file to resolve")}.` : `${t("{0} files to resolve", left)}.` : t("All resolved.")} {left ? asking ? t("Choose in the code, write it by hand or ask the agent.") : t("Choose in the code or write it by hand.") : operation === "rebase" ? t("Continuing applies the remaining commits. Nothing is sent.") : operation && t("Continuing creates the commit on {0}. Nothing is sent.", task.branch)}</span>
+      <ul>{[...new Set([...met, ...conflicts])].map((path) => { const open = conflicts.includes(path); return <li key={path}><button className="link" title={open ? path : t("See the two versions and what came out of them")} onClick={() => open ? onOpen(path) : onReview(path)}>{path}</button><small className={open ? "warn" : "ok"}>{open ? t("to resolve") : t("resolved")}</small></li>; })}</ul></div>
+      {left > 0 && asking && <button onClick={() => onAsk(agentText(conflicts))}>{t("Resolve with the agent")}</button>}
+      {operation && <><button onClick={() => setLeaving(true)}>{t("Abort {0}", operation)}…</button><button className="primary" disabled={left > 0} title={left ? t("First resolve the files in the list") : undefined} onClick={() => void onAct("continue")}>{t("Continue {0}", operation)}</button></>}
+      {leaving && <Confirm title={t("Abort {0}?", operation)} text={t("The branch goes back to how it was before. What you corrected so far stays in the local history of each file.")} action={t("Abort {0}", operation)} onClose={() => setLeaving(false)} onYes={() => { setLeaving(false); void onAct("abort", {}, t("{0} aborted.", name)); }} />}
     </div>
   );
 }
 
-/** Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
-export function Branches({ task, onAct, onPush, onClose }: { task: Task; onAct: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string>; onClose: () => void }) {
-  const { data, error, reload } = useResource<Repository>(`tasks/${task.id}/git/`, never);
-  const [filter, setFilter] = useState("");
-  const [picked, setPicked] = useState("");
-  const [creating, setCreating] = useState<string | null>(null);
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState("");
-  const [problem, setProblem] = useState("");
-  const [force, setForce] = useState("");
-  const [note, setNote] = useState("");
-  const state = task.repository!;
-  const go = async (action: string, values: object = {}, label = t("One moment…"), leave = false) => {
-    setBusy(label); setProblem("");
-    const failure = action === "push" ? await onPush() : await onAct(action, values);
-    setBusy("");
-    if (failure) { setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return; }
-    if (leave) onClose(); else await reload();
-  };
-  const match = (item: { name: string }) => item.name.toLowerCase().includes(filter.trim().toLowerCase());
-  const tracked = new Set(data?.local.map((item) => item.upstream));
-  const local = data?.local.filter(match) ?? [];
-  const remote = data?.remote.filter((item) => match(item) && !tracked.has(item.name)) ?? [];
-  const diverged = state.ahead > 0 && state.behind > 0;
-  const row = (item: Repository["local"][number], kind: "local" | "remote") => {
-    const current = kind === "local" && item.name === task.branch;
-    const open = picked === `${kind}:${item.name}`;
-    const leave = () => void go("switch", { name: item.name }, t("Switching branch…"), true);
-    return (
-      <li key={item.name} className={open ? "open" : ""}><button className="name" aria-expanded={open} onClick={() => setPicked(open ? "" : `${kind}:${item.name}`)} onDoubleClick={() => { if (!current) leave(); }}>
-        <Icon name="branch" /><span>{item.name}</span>{current && <em>{t("current")}</em>}<small>{item.track.replace("ahead", t("ahead by")).replace("behind", t("behind by")).replace("gone", t("remote deleted"))}</small></button>
-        {open && <div className="row">
-          {!current && <button className="primary" disabled={!!busy} onClick={leave}>{t("Switch to this one")}</button>}
-          <button disabled={!!busy} onClick={() => { setCreating(item.name); setName(""); }}>{t("New branch from here")}</button>
-          {!current && <><button disabled={!!busy} onClick={() => void go("merge", { name: item.name }, t("Merge…"), true)}>{t("Merge into {0}", task.branch)}</button>
-            <button disabled={!!busy} onClick={() => void go("rebase", { name: item.name }, t("Rebase…"), true)}>{t("Rebase {0} onto this", task.branch)}</button></>}
-          {!current && kind === "local" && <button disabled={!!busy} onClick={() => void go("delete", { name: item.name })}>{t("Delete")}</button>}</div>}</li>);
-  };
-  return (
-    <Dialog title={t("Branch: {0}", task.branch)} onClose={onClose}>
-      <div className="row">
-        {state.remote && <><button disabled={!!busy} onClick={() => void go("fetch", {}, t("Fetch…"))}>{t("Fetch")}</button>
-          {diverged ? <><button disabled={!!busy} onClick={() => void go("pull", { mode: "merge" }, t("Pull…"))}>{t("Pull with merge")}</button><button disabled={!!busy} onClick={() => void go("pull", { mode: "rebase" }, t("Pull…"))}>{t("Pull with rebase")}</button></>
-            : <button disabled={!!busy || !state.upstream} onClick={() => void go("pull", {}, t("Pull…"))}>Pull{state.behind > 0 && ` (${state.behind})`}</button>}
-          <button disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, t("Push…"))}>Push{state.ahead > 0 && ` (${state.ahead})`}</button></>}
-        <button className={state.remote ? "" : "primary"} disabled={!!busy} onClick={() => { setCreating(""); setName(""); }}>{t("New branch")}</button>
-        {busy && <span className="pulse">{busy}</span>}
-      </div>
-      {creating !== null && <form className="row" onSubmit={(e) => { e.preventDefault(); void go("create", { name: name.trim(), base: creating }, t("Creating the branch…"), true); }}>
-        <input id="new-branch" className="mono grow" autoFocus required aria-label={t("Name of the new branch")} placeholder={t("feature/name")} value={name} onChange={(e) => setName(e.target.value)} /><button className="primary" disabled={!!busy}>{creating ? t("Create from {0}", creating) : t("Create")}</button></form>}
-      {(problem || error) && <pre className="bad" role="alert">{problem || error}</pre>}
-      <input id="branch-filter" aria-label={t("Filter branches")} placeholder={t("Filter branches")} value={filter} onChange={(e) => setFilter(e.target.value)} />
-      <ul className="folders branches">{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
-      <details open={!!data?.stashes.length || /would be overwritten|commit or stash|unstaged/.test(problem)}><summary>{t("Stash: changes put aside{0}", data?.stashes.length ? ` (${data.stashes.length})` : "")}</summary>
-        <form className="row" onSubmit={(e) => { e.preventDefault(); void go("stash", { name: note.trim() }).then(() => setNote("")); }}><input id="stash-note" className="grow" aria-label={t("Description")} placeholder={t("Description")} value={note} onChange={(e) => setNote(e.target.value)} /><button disabled={!!busy || !task.gate.changed}>{t("Stash the changes")}</button></form>
-        <ul className="rows">{data?.stashes.map((item) => <li key={item.ref}><span className="grow">{item.text}<small className="muted"> {moment(item.date)}</small></span><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref })}>{t("Pop")}</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>{t("Delete")}</button></li>)}</ul></details>
-      {force && <Confirm title={force.startsWith("stash@") ? t("Delete the stash?") : t("Delete {0}?", force)} text={force.startsWith("stash@") ? t("The changes set aside will be lost.") : t("Its commits are not in the current one and will be lost, unless they are also on another branch or on the remote.")} action={t("Delete")} onClose={() => setForce("")}
-        onYes={() => { const name = force; setForce(""); void go(name.startsWith("stash@") ? "drop" : "delete", { name, force: true }); }} />}
-    </Dialog>
-  );
+/** Where git writes no marks it leaves one version in the folder: a file deleted on one side only, a file that is not text. */
+export function OneVersion({ doing, path, text, onAct, onDelete }: { doing: Operation; path: string; text: boolean; onAct: GitAction; onDelete: () => void }) {
+  const quoted = `'${path.replaceAll("'", "'\\''")}'`;
+  return <div className="notice waits"><span className="grow">{text ? t("git left only one of the two versions of this file: choose which one to keep.") : t("The conflict of this file cannot be resolved here: choose one version.")}{" "}
+    {t("To take the version of the other branch, if it has one, run in the terminal:")} <code>{`git checkout --theirs -- ${quoted} && git add -- ${quoted}`}</code></span>
+    <button onClick={() => void onAct("rollback", { paths: [path] }, t("Version chosen."))}>{t("Use the version of {0}", oursOf(doing))}</button><button onClick={onDelete}>{t("Delete the file")}</button></div>;
 }
 
 export function DiffText({ file }: { file: DiffFile }) {
@@ -88,52 +45,98 @@ export function DiffText({ file }: { file: DiffFile }) {
   return <pre className="history-diff">{file.lines.map((line, index) => <span key={index} className={line.kind}>{line.kind === "hunk" ? `⋯ ${line.text}` : `${{ add: "+", del: "-", ctx: " " }[line.kind]}${line.text}`}{"\n"}</span>)}{file.truncated && "…"}</pre>;
 }
 
-export function History({ task, path, chosen, onTaken, onPath, onOpen, onAct }: { task: Task; path: string; chosen: LogRow | null; onTaken: () => void; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction }) {
-  const { busy, run } = useAction();
-  const [text, setText] = useState("");
-  const [query, setQuery] = useState("");
-  const [ref, setRef] = useState("");
+type HistoryProps = {
+  task: Task; path: string; chosen: LogRow | null; /** As large as the page, with the branches next to it. */ tall: boolean; onTaken: () => void; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction;
+  onBranch: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string>; onManage: (from?: string) => void; onStash: () => void;
+};
+
+/** The commits that answer a question, a hundred at a time. */
+function useLog(task: Task, { query, ref, path }: { query: string; ref: string; path: string }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [more, setMore] = useState(false);
+  // The last question wins: whoever clicks two branches in a row reads the second one.
+  const question = useRef(0);
+  const load = async (skip = 0) => {
+    const mine = ++question.current;
+    setBusy(true); setProblem("");
+    try {
+      const found = await api<LogRow[]>(`tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String(skip) })}`);
+      if (mine !== question.current) return;
+      setMore(found.length === 100);
+      setRows((old) => skip ? [...(old ?? []), ...found] : found);
+    } catch (reason) { if (mine === question.current) setProblem((reason as Error).message); }
+    if (mine === question.current) setBusy(false);
+  };
+  useEffect(() => { void load(); }, [query, ref, path, task.base_commit, task.commit_sha, task.branch]);
+  return { rows, more, busy, problem, load };
+}
+
+export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onManage, onStash }: HistoryProps) {
+  const [text, setText] = useState("");
+  const [query, setQuery] = useState("");
+  const [ref, setRef] = useState(task.in_place ? "*" : "");
+  const { rows, more, busy, problem, load } = useLog(task, { query, ref, path });
   const [sha, setSha] = useState("");
   // Opened from a line of code: it is shown once, and may be older than the rows read so far.
   const [opened, setOpened] = useState<LogRow | null>(null);
   useEffect(() => { if (chosen) { setOpened(chosen); setSha(chosen.sha); onTaken(); } }, [chosen]);
-  const [detail, setDetail] = useState<{ message: string; files: DiffFile[] } | null>(null);
-  const [asking, setAsking] = useState<"cherry-pick" | "revert" | null>(null);
-  const url = (skip: number) => `tasks/${task.id}/log/?${new URLSearchParams({ text: query, ref: path ? "" : ref, path, skip: String(skip) })}`;
-  const load = (skip = 0) => run(async () => {
-    const found = await api<LogRow[]>(url(skip));
-    setMore(found.length === 100);
-    setRows((old) => skip ? [...(old ?? []), ...found] : found);
-  });
-  useEffect(() => { void load(); }, [query, ref, path, task.base_commit, task.commit_sha, task.branch]);
-  useEffect(() => {
-    setDetail(null);
-    let current = true;
-    if (sha) void api<{ message: string; files: DiffFile[] }>(`tasks/${task.id}/log/${sha}/`).then((found) => { if (current) setDetail(found); });
-    return () => { current = false; };
-  }, [sha]);
   const row = useMemo(() => rows?.find((item) => item.sha === sha) ?? (opened?.sha === sha ? opened : undefined), [rows, sha, opened]);
+  // The branches have a column where there is room for one, and a menu elsewhere.
+  const columns = !useNarrow() && tall && task.in_place;
+  const branches = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setSha(""); setRef(name); }, onAct: onBranch, onPush, onManage, onStash };
   return (
-    <div className="fill history">
+    <div className={`fill history ${tall ? "tall" : ""} ${row ? "reading" : ""}`}>
       <div className="window-tools">
         <form onSubmit={(e) => { e.preventDefault(); setQuery(text.trim()); }}><input id="log-text" aria-label={t("Search messages")} placeholder={t("Search messages")} value={text} onChange={(e) => setText(e.target.value)} /></form>
         {path ? <button onClick={() => onPath("")} title={t("Show all commits")}>{path} <Icon name="close" /></button>
-          : <select id="log-ref" aria-label={t("Branch")} value={ref} onChange={(e) => setRef(e.target.value)}><option value="">{t("Current branch")}</option><option value="*">{t("All branches")}</option></select>}
+          : !task.in_place ? <select id="log-ref" aria-label={t("Branch")} value={ref} onChange={(e) => branches.onPick(e.target.value)}><option value="">{t("This task")}</option><option value="*">{t("All branches")}</option></select>
+          : !columns && <BranchPick {...branches} />}
         <button className="icon" aria-label={t("Refresh")} title={t("Refresh")} disabled={busy} onClick={() => void load()}><Icon name="refresh" /></button>
       </div>
+      {problem && <Failure text={problem} onRetry={() => void load()} />}
       <div className="columns">
+        {columns && <BranchColumn {...branches} />}
         <ul className="log-rows">{rows?.map((item) => <li key={item.sha}><button aria-current={item.sha === sha || undefined} onClick={() => setSha(item.sha)}>
-          <span className={`subject ${item.merge ? "muted" : ""}`}>{item.refs.map((name) => <em key={name}>{name}</em>)}{item.subject}</span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
-          {rows && !rows.length && <li className="empty">{t("No commits")}</li>}{more && <li><button onClick={() => void load(rows!.length)}>{t("More commits")}</button></li>}</ul>
-        <div className="log-detail">{!row ? <p className="empty">{t("Select a commit to see what changes")}</p> : <>
-          <pre className="message">{detail?.message ?? row.subject}</pre><p className="muted"><code>{row.sha.slice(0, 10)}</code> {row.author}, {moment(row.date)}</p>
-          <div className="row"><button onClick={() => void navigator.clipboard.writeText(row.sha)}>{t("Copy hash")}</button>{task.in_place && !row.merge && <><button onClick={() => setAsking("cherry-pick")}>{t("Cherry-pick")}</button><button onClick={() => setAsking("revert")}>{t("Revert")}</button></>}</div>
-          {detail?.files.map((file) => <details key={file.path} open={detail.files.length === 1 || file.path === path}><summary><FileIcon path={file.path} /> <span className={`name ${file.status}`}>{file.path}</span> <span className="count">+{file.added} −{file.removed}</span></summary>
-            <button className="link" onClick={() => onOpen(file.path)}>{t("Open the file")}</button><DiffText file={file} /></details>)}</>}</div>
+          <span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} /><span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
+          {rows && !rows.length && <li className="empty">{query ? t("No commits with “{0}”", query) : t("No commits")}</li>}{more && <li><button onClick={() => void load(rows!.length)}>{t("More commits")}</button></li>}</ul>
+        {row ? <Commit key={row.sha} task={task} row={row} path={path} onBack={() => setSha("")} onOpen={onOpen} onAct={onAct} /> : <div className="log-detail"><p className="empty">{t("Select a commit to see what changes")}</p></div>}
       </div>
-      {asking && row && <Confirm title={asking === "revert" ? t("Revert this commit?") : t("Bring this commit here?")} text={t("{0}. A new commit is created on {1}.", row.subject, task.branch)} action={asking === "revert" ? t("Create the revert") : t("Cherry-pick")} onClose={() => setAsking(null)}
+    </div>
+  );
+}
+
+/** One label for each row: the title of the commit is what is read. */
+function Refs({ names: [name, ...others] }: { names: string[] }) {
+  return name && <span className="refs" title={[name, ...others].join(", ")}><em>{name}</em>{others.length > 0 && <><em aria-hidden="true">+{others.length}</em><span className="said">{others.join(", ")}</span></>}</span>;
+}
+
+const Failure = ({ text, onRetry }: { text: string; onRetry: () => void }) =>
+  <div className="notice bad" role="alert"><span className="grow">{text}</span><button onClick={onRetry}>{t("Try again")}</button></div>;
+
+/** One commit: what it says, its files, and the changes of one file at a time. */
+function Commit({ task, row, path, onBack, onOpen, onAct }: { task: Task; row: LogRow; path: string; onBack: () => void; onOpen: (path: string) => void; onAct: GitAction }) {
+  const [detail, setDetail] = useState<{ message: string; files: DiffFile[] } | null>(null);
+  const [problem, setProblem] = useState("");
+  const [picked, setPicked] = useState(path);
+  const [asking, setAsking] = useState<"cherry-pick" | "revert" | null>(null);
+  const load = async () => {
+    setProblem("");
+    try { setDetail(await api(`tasks/${task.id}/log/${row.sha}/`)); } catch (reason) { setProblem((reason as Error).message); }
+  };
+  useEffect(() => { void load(); }, []);
+  const file = detail?.files.find((item) => item.path === picked) ?? detail?.files[0];
+  const [subject, ...body] = (detail?.message ?? row.subject).trim().split("\n");
+  return (
+    <div className="log-detail"><div className="about">
+      <button className="text back-to" onClick={onBack}>{t("Back to the history")}</button>
+      <h3>{subject}</h3>{body.length > 0 && <p className="plain">{body.join("\n").trim()}</p>}<p className="muted"><code>{row.sha.slice(0, 10)}</code> {row.author}, {moment(row.date)}</p>
+      <div className="row"><button onClick={() => void navigator.clipboard.writeText(row.sha)}>{t("Copy hash")}</button>{task.in_place && !row.merge && <><button onClick={() => setAsking("cherry-pick")}>{t("Cherry-pick")}</button><button onClick={() => setAsking("revert")}>{t("Revert")}</button></>}</div>
+      {problem && <Failure text={problem} onRetry={() => void load()} />}
+      <ul className="folders" aria-label={t("Files")}>{detail?.files.map((item) => <li key={item.path}><button className="name" title={item.path} aria-current={item === file || undefined} onClick={() => setPicked(item.path)} onDoubleClick={() => onOpen(item.path)}><FileIcon path={item.path} /><span className={item.status}>{item.path}</span><Letter status={item.status} /><small className="count">+{item.added} −{item.removed}</small></button></li>)}</ul></div>
+      {file && <div className="one-file"><p><b>{file.path}</b><button className="text" onClick={() => onOpen(file.path)}>{t("Open the file as it is now")}</button></p><DiffText file={file} /></div>}
+      {asking && <Confirm title={asking === "revert" ? t("Revert this commit?") : t("Bring this commit here?")} text={t("{0}. A new commit is created on {1}.", row.subject, task.branch)} action={asking === "revert" ? t("Create the revert") : t("Cherry-pick")} onClose={() => setAsking(null)}
         onYes={() => { const action = asking; setAsking(null); void onAct(action, { name: row.sha }, t("Commit created.")); }} />}
     </div>
   );

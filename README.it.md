@@ -1,4 +1,4 @@
-<h1><picture><source media="(prefers-color-scheme: dark)" srcset="assets/banco-dark.svg"><img src="assets/banco-light.svg" alt="Banco" height="56"></picture></h1>
+<h1><img src="assets/banco.svg" alt="" height="40"> Banco</h1>
 
 [Read in English](README.md)
 
@@ -10,7 +10,7 @@ Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude,
 
 ## Cosa offre
 
-- **Editor.** Scrivi direttamente nel file e si salva da solo. Completamento, vai alla definizione, ricerca, differenze modificabili sul posto.
+- **Editor.** Scrivi direttamente nel file e si salva da solo. Due file possono stare affiancati, ogni metà con le sue schede (tasto destro su una scheda, **Apri a lato**). Python, TypeScript, Java, HTML, CSS, JSON, YAML, SQL e Markdown hanno i loro colori, gli stessi in ogni linguaggio, nel tema chiaro e in quello scuro. Completamento, vai alla definizione, ricerca, differenze modificabili sul posto.
 - **Interprete locale o in container.** Esecuzione, debug, test, verifiche e `manage.py` girano nel virtualenv, in un servizio Docker Compose o in un'immagine Docker.
 - **Refactoring.** Rinomina, estrai, inline, sposta, cambia firma, con anteprima di ogni modifica.
 - **Debugger.** Python, Node e Java: breakpoint, passi, variabili ed espressioni. Python anche dentro il container.
@@ -25,7 +25,7 @@ Gira nel browser, sul tuo computer o su un tuo server, con l'abbonamento Claude,
 - **Spec Kit incluso.** Specifica, chiarimenti, piano, attività e realizzazione con [GitHub Spec Kit](https://github.com/github/spec-kit), in ogni progetto e con qualunque modello.
 - **Prima un piano.** L'agente legge il codice e propone un piano: lo modifichi, lo commenti, lo approvi, e solo dopo si tocca il codice.
 - **Prove.** L'agente usa il debugger vero, le richieste HTTP e un browser. Quello che ha eseguito resta accanto al diff, con l'indicazione di quale versione del codice riguarda.
-- **Sessioni persistenti.** I turni interrotti da uno spegnimento riprendono quando riavvii Banco.
+- **Sessioni persistenti.** I turni interrotti da uno spegnimento riprendono quando riavvii Banco. Claude Code cancella le sue conversazioni dopo un mese: Banco tiene una copia di quelle dei suoi task in `~/.banco/sessions` finché il task esiste, e la rimette al suo posto quando manca. La copia contiene ciò che l'agente ha letto e sparisce con il task; l'originale in `~/.claude/projects` resta finché Claude Code non lo pulisce. Un disco rotto resta scoperto.
 
 ## Installazione
 
@@ -43,7 +43,7 @@ Il primo avvio installa le dipendenze. Poi apri http://localhost:8765 e crea il 
 | --- | --- |
 | `./banco app` | Crea l'app per il Mac in `~/Applications` (scarica Electron, circa 120 MB, solo la prima volta). Un clic avvia Banco e apre la finestra |
 | `./banco` | Avvia il server nel Terminale |
-| `./banco open` | Avvia il server in background, se serve, e apre la finestra |
+| `./banco open` | Avvia il server in background, se serve, e apre la finestra. Se il server è più vecchio del codice riparte, e i turni riprendono |
 | `./banco stop` | Ferma il server e i programmi che stava eseguendo, anche nei container. I container avviati dalla loro finestra restano, e così i servizi che Compose avvia come dipendenze. Le sessioni riprendono al prossimo avvio |
 | `./banco update [FILE]` | Aggiorna Banco, dal remoto o da un file `.bundle` |
 | `./banco login` | Collega il tuo abbonamento Claude, se `claude` non è già collegato su questa macchina |
@@ -63,11 +63,11 @@ Il progetto si apre sulla tua cartella, come in ogni IDE: vedi e modifichi i fil
 
 ### Git
 
-Il nome del **branch**, in alto, apre l'elenco dei branch locali e remoti. Da lì cambi branch, ne crei uno, fai fetch, pull, push, merge, rebase e stash. Se un merge trova conflitti, una barra elenca i file: li correggi nell'editor, o chiedi all'agente, e premi **Continua**.
+Il nome del **branch**, in basso a sinistra, apre l'elenco dei branch locali e remoti. Da lì cambi branch, ne crei uno, fai fetch, pull, push, merge, rebase e stash. **Stash…** apre quello che hai messo da parte. Nella copia di un task queste voci non sono nel menu, e una riga dice dove si trovano. **Merge…** nel menu Git apre lo stesso elenco, pronto a unire nel branch in cui sei. Se un merge, un rebase, un cherry-pick o un revert trova conflitti, una barra elenca i file. Nel codice ogni conflitto mostra le due versioni, con il nome del loro branch: **Usa questa** ne tiene una, **Usa tutte e due, una dopo l'altra** tiene entrambe, e annullando il conflitto torna. **Risolvi con l'agente** scrive la richiesta nella conversazione, dove la rileggi prima di inviarla, e l'agente lavora con il modello, le istruzioni e le skill che ha sempre. Un file risolto resta nella barra: con un clic vedi le due versioni e, in mezzo, quello che c'è adesso nel file; **Riapri il conflitto** lo riporta com'era. **Continua** si accende quando non resta niente da risolvere, e **Annulla** chiede conferma; quello che hai corretto resta nella storia locale. Per un'operazione fatta qui, il messaggio di commit parte da quello che git ha pronto, se non ne hai già scritto uno.
 
-- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è ancora sul remoto. I file nuovi partono senza spunta, anche quelli creati dall'agente nella cartella del progetto: un file privato resta fuori finché non lo dici tu. Durante un merge i suoi file entrano comunque, e Banco non sa dirti quali dei nuovi sono.
-- **Git** (Cmd/Ctrl + 9): cronologia, contenuto dei commit, cherry-pick e revert. Per un solo file: tasto destro, **Cronologia**.
-- **Autori**, sopra l'editor o con il tasto destro sul margine sinistro, mostra chi ha scritto ogni riga, con giorno e ora. Lo stesso menu apre il commit della riga, la storia del file e il breakpoint, e manda a capo le righe lunghe.
+- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è mai stato inviato. Cmd/Ctrl + Invio nel messaggio fa il commit. I file nuovi partono senza spunta, anche quelli creati dall'agente nella cartella del progetto: un file privato resta fuori finché non lo dici tu. Durante un merge i suoi file entrano comunque, e Banco non sa dirti quali dei nuovi sono.
+- **Git** (Cmd/Ctrl + 9) occupa la pagina. A sinistra ci sono i branch: un clic mostra i commit di quello scelto senza spostarti, i tre puntini dicono che cosa puoi farci. A destra la storia, e sotto il commit con i suoi file, uno alla volta, cherry-pick e revert. Per un progetto su GitLab, fuori dal branch principale, **Apri merge request…** nel menu **Git** ne prepara una. Il pulsante in alto la riporta sotto il codice. Per un solo file: tasto destro, **Storia del file**.
+- **Autori**, sopra l'editor o con il tasto destro sul margine sinistro, mostra chi ha scritto ogni riga, con giorno e ora. Un clic sull'autore apre il commit sotto il codice; da tastiera è **Codice > Commit di questa riga**. Il menu del margine apre anche la storia del file e il breakpoint, e manda a capo le righe lunghe.
 
 Nella tua cartella le verifiche avvisano ma non bloccano il commit. Nei task lo bloccano.
 
@@ -81,7 +81,7 @@ Premi **+** e scrivi cosa va fatto, oppure scegli **Apri senza agente** per lavo
 
 Con **Prima un piano** l'agente non modifica niente finché non approvi. Il piano compare a destra: lo correggi a mano, oppure selezioni un punto e lo commenti.
 
-La conversazione sta a destra e il suo bordo si trascina: con un doppio clic riprende la sua larghezza. Senza file aperti prende il posto dell'editor. **Allarga** fa lo stesso con i file aperti, e aprire un file la rimette di lato. I permessi e il modello si scelgono sotto il testo: il pulsante del modello elenca quelli della sua connessione, con la versione, e le altre connessioni. **Modello predefinito** lascia la scelta alle impostazioni di Claude Code. Con Claude scegli anche l'impegno, da basso a massimo: più è alto, più il modello ragiona e consuma. Un modello di un'altra connessione non ricorda la conversazione. Quando l'agente vuole eseguire un comando puoi consentirlo, consentirlo per tutto il turno, oppure negarlo e dire cosa fare invece. Il **+** nel riquadro del testo prepara le richieste più comuni: test, documentazione, diagrammi, Docker, Kubernetes. Mentre l'agente lavora i file sono in sola lettura.
+La conversazione sta a destra e il suo bordo si trascina: con un doppio clic riprende la sua larghezza. Senza file aperti prende il posto dell'editor. **Allarga** fa lo stesso con i file aperti, e aprire un file la rimette di lato. Il suo titolo, in testa, apre le altre conversazioni del progetto; il **+** crea un nuovo task, e i tre puntini aprono al suo posto il piano, i subagenti e Spec Kit. Il riquadro in cui scrivi dice dove lavora l'agente e contiene il modello, i permessi e la freccia che invia: il pulsante del modello elenca quelli della sua connessione, con la versione, e le altre connessioni. **Modello predefinito** lascia la scelta alle impostazioni di Claude Code. Con Claude scegli anche l'impegno, da basso a massimo: più è alto, più il modello ragiona e consuma. Un modello di un'altra connessione riparte da un riepilogo della conversazione, scritto da Banco: che cosa hai chiesto, che cosa ha risposto, il piano, i file cambiati e le verifiche. La riga **Riepilogo** mostra il testo che riceve, prima che mandi il messaggio dopo. Quando l'agente vuole eseguire un comando puoi consentirlo, consentirlo per tutto il turno, oppure negarlo e dire cosa fare invece. Tutto il turno vuol dire quello stesso comando, o le modifiche a quello stesso file, e niente dopo il turno. Con Claude Code valgono le tue impostazioni, le tue skill e i tuoi hook: di quello che un hook dice al modello quando una conversazione comincia, in cima trovi una riga, al massimo di 200 caratteri. Anche gli hook e i server MCP scritti nel progetto partono da soli, quando comincia una conversazione: aggiungi solo progetti del cui autore ti fidi. Il **+** nel riquadro del testo prepara le richieste più comuni: test, documentazione, diagrammi, Docker, Kubernetes. Mentre l'agente lavora i file sono in sola lettura. Fra due risposte una riga grigia conta ciò che l'agente ha chiesto di fare («Ha chiesto 3 modifiche, 2 comandi»): si apre sull'elenco. La riga non dice com'è finito. I file nominati in una risposta si aprono nell'editor. I pezzi di codice e l'ultima risposta di un turno hanno un pulsante per copiarli, dove il browser lo permette: su questa macchina o in https. Una pagina che l'agente ha salvato come prova ha una piccola immagine che apre quella intera.
 
 **Task** (⌘2) è l'albero delle conversazioni di tutti i progetti. Un task creato con **Nuovo task da qui…** resta sotto quello da cui nasce. Un punto colorato e una parola dicono chi lavora, chi aspetta te e che cosa è da rivedere, e **Rispondi** risponde a una richiesta senza lasciare il task aperto. Il menu di una riga rinomina, archivia e riporta. Un task archiviato conserva file, branch e conversazione.
 
@@ -112,13 +112,15 @@ I file stanno a sinistra: doppio clic per aprire, tasto destro per creare, rinom
 | Cmd/Ctrl + W | Chiudi il file (nell'app) |
 | Alt + F12 | Terminale |
 | Cmd/Ctrl + Alt + R | Comandi `manage.py` |
-| Cmd/Ctrl + 1, 2, 3, 4, 5 | Progetto, task, agente, Spec Kit, debug |
+| Cmd/Ctrl + 1, 2, 3, 4, 5 | Progetto, task, conversazione, Spec Kit, debug |
 
 Banco mostra le scorciatoie come sono sulla tua tastiera. Nel terminale, fuori dal Mac, Ctrl con una lettera resta alla shell: Ctrl + K lì taglia la riga.
 
+La striscia a sinistra ha le finestre che servono di più; i tre puntini in fondo aprono le altre: endpoint, database, Docker, Kubernetes, prove. Un file cambiato dall'ultimo commit ha la lettera di git accanto al nome: M, A o R.
+
 Tutto si raggiunge anche dai menu in alto, con la scorciatoia accanto. **Aiuto** le elenca.
 
-Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo.
+Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo. Per i tipi Banco prende dalla configurazione di Pyrefly nella radice del progetto solo le regole del controllo: il preset, i tipi di errore, la versione di Python e la piattaforma, come si ricavano i tipi non scritti, che cosa fare con le funzioni senza tipi, con gli import che mancano e con le righe da ignorare. Se il Pyrefly di Banco non ne conosce una, non ne vale nessuna. Non legge percorsi di ricerca, file esclusi, sotto-configurazioni e programmi, né le configurazioni delle cartelle interne, e usa l'ambiente virtuale del progetto: un file del progetto non deve avviare programmi. Per lo stesso motivo non ci sono tipi quando la cartella temporanea del sistema sta dentro il progetto.
 
 ### Refactoring
 
@@ -135,7 +137,7 @@ Tasto destro nell'editor, oppure le scorciatoie di PyCharm. Vedi sempre un'antep
 
 Nella rinomina le occorrenze certe sono già selezionate. Quelle in stringhe, template e commenti, o di cui non si conosce il tipo, sono a parte e le scegli tu. Per Java e gli altri linguaggi la rinomina cerca solo il testo.
 
-La **storia locale**, nel menu di un file, conserva per 60 giorni la versione prima di ogni modifica fatta da Banco, anche se non committata. I file eliminati si ritrovano dal menu in alto a destra.
+La **storia locale**, nel menu di un file, conserva per 60 giorni la versione prima di ogni modifica fatta da Banco, anche se non committata. Conserva anche un file ignorato da git, come `.env`, quando un branch, un merge o un pull ne porta un altro con lo stesso nome: git ci scrive sopra senza chiedere. I file oltre 1,5 MB e i link non vengono conservati. I file eliminati si ritrovano dal menu File.
 
 ### Database
 
@@ -237,7 +239,7 @@ I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usan
 
 La versione 1.0 è nuova. I test automatici girano su Linux e macOS con modelli simulati, un debugger vero, container veri e PostgreSQL. Sul Mac ho provato davvero l'app, con chiusura e riapertura mentre un agente aspetta, e un turno con Claude: piano, debugger, browser, prove e il primo passo di Spec Kit. Kubernetes è stato provato con un `kubectl` simulato. LM Studio, un cluster vero e l'immagine Docker di Banco vanno ancora provati.
 
-Nel server ci sono già, senza ancora una finestra: Jira, merge request GitLab, rilasci guidati, analisi delle migrazioni, Celery e RabbitMQ, mappa, Markdown in Word, tentativi a confronto, task su più repository.
+Nel server ci sono già, senza ancora una finestra: Jira, rilasci guidati, analisi delle migrazioni, Celery e RabbitMQ, mappa, Markdown in Word, tentativi a confronto, task su più repository.
 
 ## Sviluppo
 

@@ -5,7 +5,7 @@ import { FileIcon } from "./icons";
 import { DiffText } from "./git";
 import { Dialog, useAction } from "./ui";
 
-type Version = { id: string; date: string; label: string };
+export type Version = { id: string; date: string; label: string };
 const when = (value: string) => new Date(value).toLocaleString(language, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 export function LocalHistory({ taskId, path, locked, onRestored, onClose }: { taskId: number; path: string; locked: boolean; onRestored: () => Promise<void>; onClose: () => void }) {
@@ -14,12 +14,19 @@ export function LocalHistory({ taskId, path, locked, onRestored, onClose }: { ta
   const { data, error } = useResource<Version[]>(url, () => false);
   const [picked, setPicked] = useState("");
   const [files, setFiles] = useState<DiffFile[] | null>(null);
+  const [problem, setProblem] = useState("");
   useEffect(() => { if (!picked && data?.length) setPicked(data[0].id); }, [data]);
-  useEffect(() => { setFiles(null); if (picked) void run(async () => setFiles(await api<DiffFile[]>(`${url}&version=${picked}`))); }, [picked]);
+  // The last version picked wins, however late the others answer.
+  useEffect(() => {
+    let left = false;
+    setFiles(null); setProblem("");
+    if (picked) api<DiffFile[]>(`${url}&version=${picked}`).then((found) => { if (!left) setFiles(found); }, (reason: Error) => { if (!left) setProblem(reason.message); });
+    return () => { left = true; };
+  }, [picked]);
   const restore = () => run(async () => { await api(`tasks/${taskId}/history/`, "POST", { path, version: picked }); await onRestored(); onClose(); }, t("Version restored."));
   return (
     <Dialog title={t("Local history: {0}", path.split("/").pop())} onClose={onClose}>
-      {error && <pre className="bad">{error}</pre>}
+      {(error || problem) && <pre className="bad">{error || problem}</pre>}
       {data && !data.length ? <p className="empty">{t("No versions. Banco keeps one before every change, for 60 days.")}</p> : <div className="versions">
         <ul className="folders">{data?.map((item) => <li key={item.id}><button className="name" aria-current={item.id === picked || undefined} onClick={() => setPicked(item.id)}><time>{when(item.date)}</time><span>{item.label}</span></button></li>)}</ul>
         <div><p className="muted">{t("From that version to today")}</p>{files?.map((file) => file.lines.length ? <DiffText key={file.path} file={file} /> : <p key={file.path} className="empty">{t("Same as now")}</p>)}</div></div>}

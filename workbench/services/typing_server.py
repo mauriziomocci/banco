@@ -5,7 +5,10 @@ import contextlib
 import json
 import shutil
 import sys
+import tempfile
 import time
+import tomllib
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -19,10 +22,75 @@ from workbench.services.shell import capture, kill_group, project_env, start
 MAX_SERVERS = 3
 # Seconds: on a very large project it is better to show late problems than none.
 RECHECK = 3
+PYREFLY = str(Path(sys.executable).parent / "pyrefly")
 # Without the project's packages these only say that a library is missing.
 UNRESOLVED = {"import-error", "missing-import", "missing-source", "untyped-import"}
 CREATED, CHANGED, DELETED = 1, 2, 3
 SEVERITY = {1: "error", 2: "warning"}
+# What a project may say about its types: how to check them. None of these takes a path or a
+# command, in the help of Pyrefly 1.5.3, and a setting that is not here does not count.
+RULES = (
+    "preset",
+    "errors",
+    "python-version",
+    "python-platform",
+    "check-unannotated-defs",
+    "untyped-def-behavior",
+    "infer-return-types",
+    "infer-with-first-use",
+    "ignore-missing-imports",
+    "replace-imports-with-any",
+    "permissive-ignores",
+    "enabled-ignores",
+)
+
+
+def _toml(value: Any) -> str:
+    """A value in the words of JSON, which are those of TOML for all that a rule needs."""
+    if isinstance(value, dict):
+        pairs = ", ".join(f"{_toml(name)} = {_toml(item)}" for name, item in value.items())
+        return f"{{{pairs}}}"
+    return json.dumps(value, default=str, ensure_ascii=False)
+
+
+def _rules(root: Path) -> str:
+    """How the project wants its types checked, without the rest of its configuration."""
+    for name, section in (("pyrefly.toml", ()), ("pyproject.toml", ("tool", "pyrefly"))):
+        try:
+            table: Any = tomllib.loads((root / name).read_text())
+            for key in section:
+                table = table[key]
+            return "".join(f"{rule} = {_toml(table[rule])}\n" for rule in RULES if rule in table)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            continue
+    return ""
+
+
+def _outermost(root: Path, file: Path) -> Path:
+    """The file, or the package that holds it: what an import has to begin with."""
+    while file.parent != root and (file.parent / "__init__.py").is_file():
+        file = file.parent
+    return file
+
+
+def _import_roots(root: Path, files: Iterable[str]) -> dict[Path, set[str]]:
+    """The folders that the imports start from, each with the names that it offers.
+
+    One with a module named as one of Python is left out: it would take its place everywhere.
+    """
+    roots: dict[Path, set[str]] = {}
+    for file in files:
+        top = _outermost(root, root / file)
+        roots.setdefault(top.parent, set()).add(top.stem)
+    return {top: names for top, names in roots.items() if not names & sys.stdlib_module_names}
+
+
+def _search_path(root: Path, roots: dict[Path, set[str]], file: str) -> list[str]:
+    """The project first, unless another folder offers the same names as the one of the file."""
+    own = _outermost(root, root / file).parent
+    names = roots.get(own, set())
+    shared = any(names & others for top, others in roots.items() if top != own)
+    return list(dict.fromkeys(map(str, [*([own] if shared else []), root, *sorted(roots)])))
 
 
 class TypeServer:
@@ -38,18 +106,23 @@ class TypeServer:
         self._files: dict[str, int] = {}
         self._checked = asyncio.Event()
         self._lock = asyncio.Lock()
+        self._roots: dict[Path, set[str]] = {}
+        # What Banco said when the server started, and the rules of the project.
+        self._configuration = "", ""
+        self._folder: tempfile.TemporaryDirectory[str] | None = None
 
     @property
     def alive(self) -> bool:
         return self._process is not None and self._process.returncode is None
 
-    async def start(self) -> None:
+    async def start(self, path: str) -> None:
         self._files = await in_thread(self._stamps)()
+        self._roots = await in_thread(_import_roots)(self.root, self._files)
+        self._folder = await in_thread(self._private_folder)()
+        self._configuration = await in_thread(self._configure)(path)
+        await in_thread(self._write_configuration)()
         self._process = await start(
-            [
-                str(Path(sys.executable).parent / "pyrefly"),
-                "lsp",
-            ],
+            [PYREFLY, "lsp"],
             cwd=self.root,
             env=self._env,
             stdin=asyncio.subprocess.PIPE,
@@ -71,8 +144,48 @@ class TypeServer:
         )
         await self._notify("initialized")
 
+    def _private_folder(self) -> tempfile.TemporaryDirectory[str]:
+        """Outside of the project: who may write its files must not reach this one.
+
+        In a home folder opened as a project the temporary files may be inside it.
+        """
+        parent = Path(tempfile.gettempdir()).resolve()
+        if any(folder.samefile(self.root) for folder in (parent, *parent.parents)):
+            raise WorkbenchError(_("Type checking is not active."))
+        return tempfile.TemporaryDirectory(prefix="banco-types-", dir=parent)
+
+    def _configure(self, file: str) -> tuple[str, str]:
+        """The only configuration that Pyrefly will read, for this file.
+
+        It looks for one in every folder, at any time, and runs the programs that it names: a file
+        of the project, written by an agent or by a stranger, must not choose them.
+        """
+        # These are also the words of TOML for a list of texts.
+        roots = json.dumps(_search_path(self.root, self._roots, file), ensure_ascii=False)
+        files = json.dumps([f"{self.root}/**/*.py*"], ensure_ascii=False)
+        return f"search-path = {roots}\nproject-includes = {files}\n", _rules(self.root)
+
+    @property
+    def _file(self) -> Path:
+        assert self._folder
+        return Path(self._folder.name, "pyrefly.toml")
+
+    def _write_configuration(self) -> None:
+        """Pyrefly leaves out a whole file for one word that it does not know.
+
+        Then the rules of the project do not count, and what Banco says still does.
+        """
+        own, rules = self._configuration
+        self._file.write_text(own + rules)
+        nothing = self._file.with_name("nothing.py")
+        nothing.touch()
+        look = [PYREFLY, "check", "--skip-interpreter-query", "-c", str(self._file), str(nothing)]
+        if rules and capture(look, str(nothing.parent)).returncode:
+            self._file.write_text(own)
+
     def _options(self) -> dict[str, Any]:
-        return {"pythonPath": self.python, "pyrefly": {"displayTypeErrors": "force-on"}}
+        own = {"displayTypeErrors": "force-on", "configPath": str(self._file)}
+        return {"pythonPath": self.python, "pyrefly": own}
 
     async def _send(self, message: dict[str, Any]) -> None:
         if not self.alive:
@@ -153,6 +266,8 @@ class TypeServer:
             for kind, names in kinds.items()
             for name in names
         ]
+        if before.keys() != now.keys():
+            self._roots = await in_thread(_import_roots)(self.root, now)
         if changes and self._open:
             await self._recheck("workspace/didChangeWatchedFiles", changes=changes)
         elif changes:
@@ -190,6 +305,10 @@ class TypeServer:
     async def problems(self, path: str, text: str) -> list[dict[str, Any]]:
         async with self._lock:
             await self._follow_disk()
+            if await in_thread(self._configure)(path) != self._configuration:
+                await self.close()
+                self._open = None
+                await self.start(path)
             document = await self._sync(path, text)
             result = await self._request("textDocument/diagnostic", textDocument=document)
         found = []
@@ -229,6 +348,8 @@ class TypeServer:
         if self._process and self._process.returncode is None:
             kill_group(self._process)
             await self._process.wait()
+        if self._folder:
+            await in_thread(self._folder.cleanup)()
 
 
 class TypeServers:
@@ -236,7 +357,7 @@ class TypeServers:
         self._servers: dict[str, TypeServer] = {}
         self._starting: asyncio.Lock | None = None
 
-    async def _get(self, task: Task) -> TypeServer:
+    async def _get(self, task: Task, path: str) -> TypeServer:
         if self._starting is None:
             self._starting = asyncio.Lock()
         async with self._starting:
@@ -246,7 +367,7 @@ class TypeServers:
                 names = (shutil.which(name, path=env["PATH"]) for name in ("python", "python3"))
                 python = next(filter(None, names), sys.executable)
                 server = TypeServer(task.worktree, python, env)
-                await server.start()
+                await server.start(path)
                 self._servers[task.worktree] = server
                 while len(self._servers) > MAX_SERVERS:
                     oldest = min(self._servers, key=lambda key: self._servers[key].used)
@@ -256,7 +377,7 @@ class TypeServers:
 
     def problems(self, task: Task, path: str, text: str) -> list[dict[str, Any]]:
         async def ask() -> list[dict[str, Any]]:
-            return await (await self._get(task)).problems(path, text)
+            return await (await self._get(task, path)).problems(path, text)
 
         try:
             return runtime.run(ask(), 25)
@@ -266,7 +387,7 @@ class TypeServers:
 
     def hover(self, task: Task, path: str, text: str, line: int, column: int) -> str:
         async def ask() -> str:
-            return await (await self._get(task)).hover(path, text, line, column)
+            return await (await self._get(task, path)).hover(path, text, line, column)
 
         try:
             return runtime.run(ask(), 25)

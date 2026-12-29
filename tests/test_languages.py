@@ -51,6 +51,19 @@ def test_english_until_the_user_chooses(api, task) -> None:
     assert answer.json() == {"detail": WRITE["en"]}
 
 
+def test_the_agents_of_banco_are_described_in_the_language_of_the_user(api, task) -> None:
+    """The ones the user wrote stay as they are, also with the words of Banco."""
+    folder = Path(task.project.path, ".claude", "agents")
+    folder.mkdir(parents=True)
+    words = "Reads the codebase and explains how something works."
+    (folder / "mine.md").write_text(f"---\nname: mine\ndescription: {words}\n---\nExplain.")
+    speak(api, "it")
+    found = api.get(f"/api/projects/{task.project_id}/agents/").json()
+    told = {item["name"]: item["description"] for item in found}
+    assert told["tester"] == "Scrive ed esegue i test, compresi i casi limite e la concorrenza."
+    assert told["mine"] == words
+
+
 @pytest.mark.parametrize("language", ["en", "it", "de"])
 def test_a_request_is_answered_in_the_language_of_the_cookie(api, task, language: str) -> None:
     speak(api, language)
@@ -122,15 +135,15 @@ def test_the_agent_knows_of_a_restore_made_in_another_language(task, monkeypatch
     monkeypatch.setattr(manager, "_launch", wait)
     write(task.worktree, {"mine.txt": "keep\n"})
     manager.send(task, "Fix the bug")
-    type(task).objects.filter(pk=task.pk).update(status="idle", queue=[])
+    type(task).objects.filter(pk=task.pk).update(status="idle", queue=[], session_id="s1")
     with translation.override("it"):
         restore(task, task.messages.filter(role="user").get())
     with translation.override("de"):
         manager.send(task, "Again")
     task.refresh_from_db()
-    assert task.queue == [
-        "Note: I restored the files to an earlier state. Read them again.\n\nAgain"
-    ]
+    job = manager._next_job(task.pk)
+    assert job
+    assert job.prompt == "Note: I restored the files to an earlier state. Read them again.\n\nAgain"
 
 
 def test_git_answers_in_english_whatever_the_machine_speaks(repo, monkeypatch) -> None:
@@ -219,8 +232,15 @@ def test_the_history_keeps_its_labels_in_english() -> None:
         for node in ast.walk(tree)
         if called(node) == "remember" and len(node.args) > 2
     ]
+    # A label that says more than itself has a name: it is written once, in the same way.
+    named = {
+        node.targets[0].id
+        for __, tree in sources()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and called(node.value) == "noop"
+    }
     assert len(labels) > 5
-    assert {called(label) for label in labels} == {"noop"}
+    assert not [x for x in labels if called(x) != "noop" and getattr(x, "attr", "") not in named]
 
 
 ITALIAN = re.compile(

@@ -12,7 +12,7 @@ export const mediaUrl = (taskId: number, path: string) => `/api/tasks/${taskId}/
 let drawn = 0;
 async function drawDiagram(source: string, dark: boolean): Promise<string> {
   const { default: mermaid } = await import("mermaid");
-  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default", fontFamily: "Inter Tight Variable, sans-serif" });
+  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default", fontFamily: "system-ui" });
   const id = `diagram-${++drawn}`;
   try {
     // A picture without a name is skipped by who listens to the page.

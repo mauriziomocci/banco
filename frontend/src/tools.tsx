@@ -3,7 +3,7 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
 import { FileIcon, Icon, type IconName } from "./icons";
-import { Dialog, useAction, moveInTree } from "./ui";
+import { Dialog, Letter, Window, useAction, moveInTree } from "./ui";
 
 // --- project files --------------------------------------------------------------------
 type Node = { name: string; path: string; children: Node[] | null };
@@ -34,11 +34,13 @@ function buildTree(files: string[]): Node[] {
   return top;
 }
 
+const CHANGED: Record<string, string> = { added: t("New since the last commit"), modified: t("Changed since the last commit"), renamed: t("Renamed since the last commit") };
+
 export type FileAction = "create" | "rename" | "delete" | "history" | "local" | "rollback";
 
-export function Files({ name, files, status, active, locked, revertible, onOpen, onAction }: {
-  name: string; files: string[]; status: Map<string, string>; active: string; locked: boolean; revertible: boolean;
-  onOpen: (path: string) => void; onAction: (action: FileAction, path: string) => void;
+export function Files({ title, onHide, name, files, status, active, locked, revertible, onOpen, onAside, onAction }: {
+  title: string; onHide: () => void; name: string; files: string[]; status: Map<string, string>; active: string; locked: boolean; revertible: boolean;
+  onOpen: (path: string) => void; onAside: (path: string) => void; onAction: (action: FileAction, path: string) => void;
 }) {
   const tree = useMemo(() => buildTree(files), [files]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -77,12 +79,10 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
     moveInTree(event, rows, row, { select: ({ node }) => setSelected(node.path), toggle: ({ node }) => toggle(node.path), activate: ({ node }) => activate(node) });
   };
   return (
-    <>
-      <div className="window-tools">
+    <Window title={title} onHide={onHide} extra={<>
         <button className="icon" title={t("New file")} aria-label={t("New file")} disabled={locked} onClick={() => onAction("create", parentOf(selected))}><Icon name="plus" /></button>
         <button className="icon" title={t("Show the open file")} aria-label={t("Show the open file")} onClick={() => reveal(active)}><Icon name="target" /></button>
-        <button className="icon" title={t("Collapse all")} aria-label={t("Collapse all")} onClick={() => setOpen(new Set())}><Icon name="hide" /></button>
-      </div>
+        <button className="icon" title={t("Collapse all")} aria-label={t("Collapse all")} onClick={() => setOpen(new Set())}><Icon name="collapse" /></button></>}>
       <div className="tree" role="tree" aria-label={t("Files of {0}", name)} tabIndex={0} ref={list} onKeyDown={key}>
         {rows.map(({ node, depth }) => (
           <div key={node.path} role="treeitem" aria-selected={selected === node.path} aria-expanded={node.children ? open.has(node.path) : undefined} aria-level={depth + 1}
@@ -91,12 +91,13 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
             onContextMenu={(e) => { e.preventDefault(); setSelected(node.path); setMenu({ x: Math.min(e.clientX, innerWidth - 200), y: Math.min(e.clientY, innerHeight - 180), node }); }}>
             {node.children ? <span className={`arrow ${open.has(node.path) ? "open" : ""}`} onClick={(e) => { e.stopPropagation(); toggle(node.path); }}><Icon name="chevron" /></span> : <span className="arrow" />}
             {node.children ? <Icon name="files" /> : <FileIcon path={node.path} />}<span>{node.name}</span>
+            {!node.children && status.has(node.path) && <><span className="grow" /><Letter status={status.get(node.path)!} since={CHANGED} /></>}
           </div>
         ))}
         {!files.length && <p className="empty">{t("No files")}</p>}
       </div>
       {menu && <div className="menu" role="menu" style={{ left: menu.x, top: menu.y }}>
-        {!menu.node.children && <button role="menuitem" onClick={() => onOpen(menu.node.path)}>{t("Open")}</button>}
+        {!menu.node.children && <><button role="menuitem" onClick={() => onOpen(menu.node.path)}>{t("Open")}</button><button role="menuitem" onClick={() => onAside(menu.node.path)}>{t("Open beside")}</button></>}
         <button role="menuitem" disabled={locked} onClick={() => onAction("create", parentOf(menu.node.path))}>{t("New file")}</button>
         {!menu.node.children && <><button role="menuitem" disabled={locked} onClick={() => onAction("rename", menu.node.path)}>{t("Rename or move")}</button>
           <button role="menuitem" disabled={locked} onClick={() => onAction("delete", menu.node.path)}>{t("Delete")}</button></>}
@@ -105,7 +106,7 @@ export function Files({ name, files, status, active, locked, revertible, onOpen,
         {revertible && status.has(menu.node.path) && <button role="menuitem" disabled={locked} onClick={() => onAction("rollback", menu.node.path)}>{t("Discard changes")}</button>}
         <button role="menuitem" onClick={() => void navigator.clipboard.writeText(menu.node.path)}>{t("Copy path")}</button>
       </div>}
-    </>
+    </Window>
   );
 }
 
@@ -125,7 +126,7 @@ export function Search({ taskId, wanted, onWanted, onOpen }: { taskId: number; w
       {busy && <p className="empty">{t("Searching…")}</p>}
       {hits && <p className="muted">{hits.length === 300 ? t("First 300 results") : hits.length === 1 ? t("1 result") : t("{0} results", hits.length)}</p>}
       {[...groups].map(([path, found]) => (
-        <details key={path} open className="hits"><summary><FileIcon path={path} /> {path}</summary>
+        <details key={path} open className="hits"><summary><span className="file"><FileIcon path={path} /><span>{path}</span></span></summary>
           {found.map((hit) => <button key={hit.line} onClick={() => onOpen(hit.path, hit.line)}><i>{hit.line}</i>{hit.text.trim()}</button>)}</details>
       ))}
     </div>
@@ -202,9 +203,10 @@ export function HttpClient({ taskId, draft, setDraft }: { taskId: number; draft:
   );
 }
 
-export function ManageDialog({ taskId, onRun, onClose }: { taskId: number; onRun: (command: string) => void; onClose: () => void }) {
+/** `asked` is the command another window proposes: it is read here before it runs. */
+export function ManageDialog({ taskId, asked, onRun, onClose }: { taskId: number; asked: string; onRun: (command: string) => void; onClose: () => void }) {
   const { data, error } = useResource<DjangoInfo>(`tasks/${taskId}/django/`, () => false);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(asked);
   const word = text.trim().split(/\s+/)[0] ?? "";
   const found = data?.commands.filter((item) => item.name.includes(word)) ?? [];
   const go = (command: string) => { onRun(command); onClose(); };
@@ -262,12 +264,12 @@ export function Debugger({ taskId, project, command, view, frame, onAction, onFr
         {button("continue", "resume", t("Resume (F9)"), halted ?? false)}{button("pause", "pause", t("Pause"), view?.state === "running")}
         {button("next", "over", t("Step over (F8)"), halted ?? false)}{button("step_in", "into", t("Step into (F7)"), halted ?? false)}{button("step_out", "out", t("Step out (Shift+F8)"), halted ?? false)}
         {!active && project.debug_attach && <button onClick={() => onAction("attach")}>{t("Attach to {0}", project.debug_attach)}</button>}
-        <span className="muted">{halted ? t("Paused at {0}:{1}", top?.file, top?.line) : active ? t("Program running") : command}</span>
+        <span className="muted doing" title={active ? undefined : command}>{halted ? t("Paused at {0}:{1}", top?.file, top?.line) : active ? t("Program running") : command}</span>
         {view?.reason && <span className="warn">{view.reason}</span>}
       </div>
       <div className="columns">
         {halted && <>
-          <ul className="frames" aria-label={t("Stack")}>{view.frames.map((item) => <li key={item.id}><button aria-current={item.id === frame || undefined} onClick={() => onFrame(item.id)}>{item.name}<span className="where">{item.file}:{item.line}</span></button></li>)}</ul>
+          <ul className="frames" aria-label={t("Stack")}>{view.frames.map((item) => <li key={item.id}><button aria-current={item.id === frame || undefined} title={`${item.name}, ${item.file}:${item.line}`} onClick={() => onFrame(item.id)}><span>{item.name}</span><span className="where">{item.file}:{item.line}</span></button></li>)}</ul>
           <div className="vars"><input id="expression" className="mono" aria-label={t("Evaluate an expression")} placeholder={t("Evaluate an expression, then Enter")} value={expression} onChange={(e) => setExpression(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void evaluate(); }} />
             {results.map((item, index) => <code key={index} className="result">{item}</code>)}
             <ul key={`${frame}-${top?.line}`}>{(variables ?? view.variables).map((item) => <VariableRow key={item.name} item={item} taskId={taskId} />)}</ul></div>
@@ -305,9 +307,9 @@ export function Docker({ task, onShell }: { task: Task; onShell: (name: string, 
         {view.error && <pre className="bad">{view.error}</pre>}
         <ul className="rows">{view.services.map((service) => (
           <li key={service.name}>
-            <b className="grow">{service.name}</b>
+            <b className="of-row">{service.name}</b>
             <span className={`state ${service.state === "running" ? "passed" : ""}`}>{SERVICE_STATE[service.state] ?? service.state}{service.health && `, ${service.health}`}</span>
-            <span className="ports">{service.ports.map(link)}</span>
+            <span className="ports grow">{service.ports.map(link)}</span>
             <button disabled={busy} onClick={() => act("logs", service.name)}>Log</button>
             {service.state === "running" && <><button onClick={() => onShell(t("{0} (container)", service.name), `docker compose -p banco-${task.id} -f ${view.compose} exec ${service.name} sh`)}>{t("Terminal")}</button><button disabled={busy} onClick={() => act("restart", service.name)}>{t("Restart")}</button></>}
             <button disabled={busy} onClick={() => act(service.state === "running" ? "stop" : "start", service.name)}>{service.state === "running" ? t("Stop") : t("Start")}</button>

@@ -12,6 +12,7 @@ from tests.test_sessions import settled
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
 from workbench.services import agent_tools, browser, evidence, git, plans
+from workbench.services.engines.base import describe_tool
 from workbench.services.runtime import runtime
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -177,3 +178,35 @@ def test_a_plan_written_in_the_answer_is_kept(task) -> None:
     plans.settle(job({"planning": True, "task_id": task.pk}), "Il piano")
     task.refresh_from_db()
     assert task.plan == "Il piano" and git.head(task)[0] == task.base_commit
+
+
+def test_a_file_is_named_from_the_folder_also_when_it_is_reached_by_another_name(tmp_path) -> None:
+    """On macOS /tmp is a link to /private/tmp: the agent may use either."""
+    folder, link = tmp_path / "real", tmp_path / "link"
+    folder.mkdir()
+    link.symlink_to(folder)
+    for root, other in ((folder, link), (link, folder)):
+        payload = {"file_path": f"{other}/validations/services.py"}
+        assert describe_tool("Edit", payload, str(root)) == "Edit: validations/services.py"
+    # Another folder keeps the name the agent used, a link included.
+    (tmp_path / "realistic").mkdir()
+    (tmp_path / "other").symlink_to(tmp_path / "realistic")
+    for path in (f"{tmp_path}/realistic/notes.md", f"{tmp_path}/other/notes.md"):
+        assert describe_tool("Read", {"file_path": path}, str(folder)) == f"Read: {path}"
+    assert describe_tool("Read", {"path": "src/a.py"}, str(folder)) == "Read: src/a.py"
+
+
+@pytest.mark.parametrize(
+    ("command", "line"),
+    [
+        ("ls -la", "ls -la"),
+        ("ls -la\n", "ls -la"),
+        ("cd api\nrm -r build", "cd api …"),
+        ("\n  cd api\n", "cd api"),
+        ("x" * 240, "x" * 240),
+        ("x" * 241, "x" * 240 + " …"),
+        (" \n ", ""),
+    ],
+)
+def test_a_command_that_goes_on_says_so(command, line) -> None:
+    assert describe_tool("Bash", {"command": command}) == f"Bash: {line}".rstrip()

@@ -36,7 +36,7 @@ def sqlite(do, task):
             create table ticket (id integer primary key, code text, line_id integer
                 references line (id));
             create index ticket_code on ticket (code);
-            insert into line values (1, 'PF'), (2, 'CTM');
+            insert into line values (1, 'LA'), (2, 'LB');
             insert into ticket values (1, 'T-1', 1), (2, null, 2);"""
         )
     found = do("save", name="Locale", engine="sqlite", database="app.db")["connections"]
@@ -71,12 +71,12 @@ def test_read_only_until_asked_then_confirmed(do, sqlite, task) -> None:
 
     data = do("run", connection=sqlite, sql=change)
     assert data["results"][0]["count"] == 1
-    assert data["pending"] and names() == ["PF", "CTM"]
+    assert data["pending"] and names() == ["LA", "LB"]
     do("rollback", token=data["pending"])
-    assert names() == ["PF", "CTM"]
+    assert names() == ["LA", "LB"]
     token = do("run", connection=sqlite, sql=change)["pending"]
     do("commit", token=token)
-    assert names() == ["X", "CTM"]
+    assert names() == ["X", "LB"]
     do("commit", 409, token=token)
     assert not do("run", connection=sqlite, sql="select 1")["pending"]
 
@@ -143,6 +143,17 @@ def test_django_databases_are_found(do, api, task, monkeypatch) -> None:
     assert "hidden" not in str(data)
 
 
+def test_a_new_django_project_has_no_tables_and_no_error(do, task, monkeypatch) -> None:
+    """Its SQLite file is born with the first migration. A saved path that is wrong is an error."""
+    empty = dict.fromkeys(("USER", "PASSWORD", "HOST", "PORT"), "")
+    name = f"{task.worktree}/db.sqlite3"
+    value = {"ENGINE": "django.db.backends.sqlite3", "NAME": name, **empty}
+    monkeypatch.setattr(databases, "django_settings", lambda task: {"default": value})
+    assert do("schema", connection="django:default") == []
+    [saved] = do("save", name="Wrong", engine="sqlite", database="gone.db")["connections"][1:]
+    assert "gone.db" in do("schema", 409, connection=saved["key"])["detail"]
+
+
 # --- PostgreSQL ------------------------------------------------------------------------------
 @pytest.fixture
 def postgres(do):
@@ -156,7 +167,7 @@ def postgres(do):
             line_id int references shop.line (id), at timestamptz default now());
         create function shop.touch() returns int language plpgsql as $$
             begin insert into shop.line (name) values ('f;x'); return 1; end; $$;
-        insert into shop.line (name, meta) values ('PF', '{"a": "è"}');"""
+        insert into shop.line (name, meta) values ('LA', '{"a": "è"}');"""
     do("commit", token=do("run", connection=key["key"], sql=setup)["pending"])
     do("write", connection=key["key"], writable=False)
     return key["key"]
@@ -170,7 +181,7 @@ def test_postgres_schema_and_values(do, postgres) -> None:
     assert columns["line_id"]["fk"] == "shop.line.id"
     assert tables["line"]["columns"][0]["pk"]
     row = do("table", connection=postgres, schema="shop", table="line")["results"][0]["rows"][0]
-    assert row == [1, "PF", '{"a": "è"}']
+    assert row == [1, "LA", '{"a": "è"}']
 
 
 @needs_postgres

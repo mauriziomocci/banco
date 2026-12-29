@@ -1,5 +1,5 @@
 """Where the agent works and where one is writing: the project folder or the copy of the task. Marks of the margin too."""
-import os, sys
+import os, re, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 SAMPLE=Path('/tmp/banco-e2e/ticketing-api'); OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out'))
@@ -13,10 +13,18 @@ with sync_playwright() as pw:
     title=lambda: p.locator('.side > .window > header h2').first.inner_text(); words=lambda s: p.locator(s).first.inner_text() if p.locator(s).count() else ''
     p.goto('http://localhost:8799/'); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(SAMPLE)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
-    p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); p.fill('#provider-name','Claude Code locale'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1298'); p.fill('#provider-model','qwen3-coder-30b'); p.locator('form .primary').click(); p.locator('dialog header button').click()
-    p.locator('.bar .branch').wait_for(); p.locator('#message').wait_for()
+    p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); url=p.locator('#provider-url'); seen=[url.input_value()]
+    for kind in ('anthropic_compatible','openai'): p.select_option('#provider-kind',kind); seen.append(url.input_value())
+    check('the address proposed follows the type', seen==['http://localhost:1234/v1','http://localhost:1234','http://localhost:1234/v1'], seen)
+    url.fill('http://localhost:9999')
+    for kind in ('anthropic_compatible','subscription','openai'): p.select_option('#provider-kind',kind)
+    check('an address written by hand stays', url.input_value()=='http://localhost:9999', url.input_value())
+    p.fill('#provider-name','Claude Code locale'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1298'); p.fill('#provider-model','qwen3-coder-30b'); p.locator('form .primary').click(); p.locator('dialog li',has_text='Claude Code locale').get_by_role('button',name='Modifica').click(); p.select_option('#provider-kind','openai'); check('and so does a saved one', url.input_value()=='http://localhost:1298', url.input_value()); p.locator('dialog header button').click()
+    p.locator('.status .branch').wait_for(); p.locator('#message').wait_for()
     check('folder: the tree has the name of the project', title()=='ticketing-api', title())
     check('folder: the agent says where it works, before sending', words('.composer .place')=='Lavora nella cartella del progetto, su main', words('.composer .place'))
+    for item, primary in (('Branch…',['Nuovo branch']),('Merge…',[])):
+        p.click('.menubar >> text=Git'); p.locator('.menubar .menu button',has_text=item).click(); found=p.locator('dialog button.primary'); p.locator('.branches li').first.wait_for(); check(f'no remote, {item} one filled button at most', found.all_inner_texts()==primary, found.all_inner_texts()); p.locator('dialog header button').click()
     for name in ('halved.py','broken.py'):
         p.locator('.tree [role=treeitem]',has_text=name).first.dblclick(); mark=p.locator('.editor:not([hidden]) .cm-lint-marker:visible').first; mark.wait_for()
         shape=mark.evaluate("(e) => [e.className.replace('cm-lint-marker ', ''), getComputedStyle(e).clipPath.slice(0, 8), getComputedStyle(e).forcedColorAdjust, getComputedStyle(e).backgroundColor]"); check(f'{name}: the mark has a shape of its own', shape[1]=='polygon(' and shape[2]=='none', shape)
@@ -33,13 +41,48 @@ with sync_playwright() as pw:
         p.mouse.move(700,700,steps=5); p.wait_for_timeout(1800)
     check('folder: the path over the editor is short', words('.crumbs .grow')=='broken.py', words('.crumbs .grow'))
     p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\nRispondi 409.'); p.select_option('#provider',label='Claude Code locale'); p.click("text=Avvia l'agente"); request=p.locator('.request'); expect(request).to_contain_text('make deploy-staging')
+    p.click('.menubar >> text=Git'); off=[x for x in p.locator('.menubar .menu button').all_inner_texts() if x.split('\n')[0] in ('Push…','Branch…','Merge…','Stash…')]; check('task: what is made in the project folder only is not offered', not off, off); check('task: and the menu says so', p.locator('.menubar .menu',has_text='Push, branch, merge e stash si fanno dalla cartella del progetto').count()==1); p.keyboard.press('Escape')
+    p.keyboard.press('ControlOrMeta+9'); ref=p.locator('.history #log-ref'); ref.wait_for(); check('task: its own history first, and the others a choice away', ref.locator('option').all_inner_texts()==['Questo task','Tutti i branch'] and ref.input_value()=='', (ref.locator('option').all_inner_texts(),ref.input_value())); p.keyboard.press('ControlOrMeta+9')
     check('task: the tree says it is a copy', title()=='Copia del task', title())
-    check('task: the place stays in sight while the agent asks', words('.composer .place')=='Lavora nella copia del task', words('.composer .place'))
+    check('task: the place stays in sight while the agent asks', words('.composer .place')=='Lavora in una copia del progetto', words('.composer .place'))
+    said=lambda: p.locator('.talk').inner_text(); check('a command that waits is not said to be done', 'Comando make deploy-staging' in ' '.join(said().split()) and 'Eseguito' not in said(), said()[:200])
     check('task: why the agent wants the command', 'L\'agente scrive: «Deploy the branch to staging»' in request.inner_text(), request.inner_text()[:160].replace('\n',' | '))
+    check('the request says where the command runs', 'Lavora in una copia del progetto' in request.inner_text(), request.inner_text()[:120].replace('\n',' | '))
+    # Answered from the list of the tasks, while the folder of the project is open.
+    copy=p.input_value('#task'); p.select_option('#task',label='Cartella del progetto'); expect(p.locator('.composer .place')).to_contain_text('cartella del progetto'); p.keyboard.press('ControlOrMeta+2'); p.locator('.waiting >> text=Rispondi').click(); away=p.locator('.waiting .request'); away.wait_for()
+    check('from the list too, it says where', 'Lavora in una copia del progetto' in away.inner_text(), away.inner_text()[:120].replace('\n',' | ')); p.screenshot(path=OUT/'where-waiting.png'); p.select_option('#task',value=copy); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); expect(request).to_have_count(1)
+    # The other tools: no name of the inside, and JSON only for what is made of parts.
+    # The same words, one command and two: what is granted is never in doubt.
+    odd={'one':['a; b','c'],'two':['a','b','c'],'three':[['a','b'],'c'],'four':{'a':{'x':1},'b':2},'five':{'a':{'x':1,'b':2}},'number':3,'digits':'3','empty':'','edges':' a','ends':'a ','quoted':'"a"','tab':'a\tb','hidden':'a\u202eb\u00a0','text':'first\nurl: http://other','mixed':'a\u202e\nb','x: 1\ny':2,'a_b':'one','a b':'two','two_words':'plain: and simple','tag':'a\U000E0041b','end':'a \nb','tabs':'if x:\n\ta\tb','indent':'if x:\n\ta'}
+    odd_text='\n'.join(['one: ["a; b","c"]','two: ["a","b","c"]','three: [["a","b"],"c"]','four: {"a":{"x":1},"b":2}','five: {"a":{"x":1,"b":2}}','number: 3','digits: "3"','empty: ""','edges: " a"','ends: "a "','quoted: "\\"a\\""','tab: "a\\tb"','hidden: "a\\u202eb\\u00a0"','text:','    first','    url: http://other','mixed: "a\\u202e\\nb"','"x: 1\\ny": 2','a b: one','"a b": two','two words: plain: and simple','tag: "a\\udb40\\udc41b"','end: "a \\nb"','tabs: "if x:\\n\\ta\\tb"','indent:','    if x:','    \ta'])
+    asked=[('odd`one**',odd,'Posso usare lo strumento odd`one**?',odd_text),('mcp__banco__debug_start',{'program':'manage.py test','breakpoints':[{'path':'validations/services.py','line':9}]},'Posso avviare il debugger su manage.py test?','program: manage.py test\nbreakpoints: [{"path":"validations/services.py","line":9}]'),
+        ('http_request',{'method':'POST','url':'http://localhost:8001/refunds/','headers':{'X-Trace':'1'}},'Posso inviare questa richiesta a localhost:8001?','method: POST\nurl: http://localhost:8001/refunds/\nheaders: {"X-Trace":"1"}'),
+        ('mcp__github__create_issue',{'title':'Bug','labels':['a','b']},'Posso usare lo strumento create issue (github)?','title: Bug\nlabels: ["a","b"]'),
+        ('NotebookEdit',{'notebook_path':'a.ipynb'},'Posso usare lo strumento Notebook Edit?','notebook path: a.ipynb')]
+    def fake(route):
+        response=route.fetch(); data=response.json(); data['approvals']=[{'id':9000+n,'tool':tool,'payload':payload,'status':'pending'} for n,(tool,payload,*_) in enumerate(asked)]; route.fulfill(response=response,json=data)
+    real=f'**/api/tasks/{copy}/'; p.route(real,fake); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(len(asked))
+    for n,(tool,_,title,body) in enumerate(asked):
+        card=request.nth(n); check(f'{tool}: asked in words', card.locator('h3').inner_text()==title and card.locator('pre').inner_text()==body and 'Lavora in una copia del progetto' in card.inner_text(), (card.locator('h3').inner_text(), card.locator('pre').inner_text()))
+    for theme in ('light','dark'):
+        p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-tools-{theme}.png')
+        p.set_viewport_size({'width':375,'height':900}); p.wait_for_timeout(300); request.first.scroll_into_view_if_needed(); p.screenshot(path=OUT/f'where-tools-375-{theme}.png'); p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(200)
+    p.unroute(real); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(1)
+    p.keyboard.press('ControlOrMeta+1')  # the phone widths closed the files
     p.locator('.tree [role=treeitem]',has_text='manage.py').first.dblclick(); p.locator('.crumbs').wait_for(); check('task: the path over the editor starts from the copy', words('.crumbs .grow')=='Copia del task › manage.py', words('.crumbs .grow'))
     for theme in ('light','dark'):
         p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-task-{theme}.png')
     for width in (320,375,768,1024,1280): p.set_viewport_size({'width':width,'height':812}); p.wait_for_timeout(150); over=p.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"); check(f'nothing sticks out at {width}', over<=0, over)
-    p.screenshot(path=OUT/'where-1280.png'); p.set_viewport_size({'width':1440,'height':900}); p.fill('.request input','Niente deploy.'); p.click('.request >> text=Nega'); note=p.locator('.talk',has_text='Non eseguito, perché'); expect(note).to_be_visible()
-    talk=p.locator('.talk').inner_text(); check('the denied command is written, with the reason', 'Bash: make deploy-staging' in talk and "Hai scritto all'agente: «Niente deploy.»" in talk); p.screenshot(path=OUT/'where-denied.png'); b.close()
+    p.screenshot(path=OUT/'where-1280.png'); p.set_viewport_size({'width':1440,'height':900}); 
+    # The command is in sight when the question arrives, next to the button that allows it: on a short window, and at 200%, too.
+    any_task=re.compile(r'/api/tasks/\d+/$')
+    def quiet(route): response=route.fetch(); route.fulfill(response=response,json=response.json()|{'approvals':[]})
+    INSIDE="(e) => { const r = e.getBoundingClientRect(), b = e.closest('.window-body').getBoundingClientRect(); return r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1; }"
+    for width,height in ((720,450),(844,390),(640,400),(375,800)):
+        p.route(any_task,quiet); p.set_viewport_size({'width':width,'height':height}); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(0); p.unroute(any_task,quiet); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(1); p.wait_for_timeout(400)
+        seen=[p.locator('.request pre').evaluate(INSIDE), p.locator('.request .primary').evaluate(INSIDE)]; check(f'{width}x{height}: the command and its button are seen together', seen==[True,True], seen); p.wait_for_timeout(1500); check(f'{width}x{height}: and they stay there', p.locator('.request pre').evaluate(INSIDE)); p.screenshot(path=OUT/f'where-asked-{width}x{height}.png')
+    p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(200)
+    # An empty answer decides nothing: Enter denies when it says what to do instead.
+    p.press('.request input','Enter'); p.wait_for_timeout(600); check('Enter on an empty answer does not deny', request.count()==1, request.count()); p.fill('.request input','Niente deploy.'); p.press('.request input','Enter'); note=p.locator('.talk',has_text='Non eseguito, perché'); expect(note).to_be_visible()
+    talk=p.locator('.talk').inner_text(); check('the denied command is written, with the reason', '\nmake deploy-staging' in talk and 'Bash' not in talk and 'Eseguito' not in talk and "Hai scritto all'agente: «Niente deploy.»" in talk); p.screenshot(path=OUT/'where-denied.png'); b.close()
 print('failed:',failed); sys.exit(1 if failed else 0)

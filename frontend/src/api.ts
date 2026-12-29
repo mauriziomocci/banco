@@ -22,7 +22,7 @@ export type Model = { id: string; name: string; efforts: string[] };
 export const nameOf = (item: Pick<Provider, "name">) => FIRST.test(item.name) ? t("Claude subscription") : item.name;
 /** The folder of the project is not a task somebody named: its title follows the language. */
 export const titleOf = (item: Pick<TaskItem, "title" | "in_place">) => item.in_place ? t("Project folder") : item.title;
-export type Message = { id: number; role: "user" | "assistant" | "tool" | "system"; author: string; text: string; checkpoint: string };
+export type Message = { id: number; role: "user" | "assistant" | "tool" | "system"; author: string; text: string; checkpoint: string; created_at: string };
 export type AgentRun = {
   id: number; name: string; description: string; activity: string; status: string; can_stop: boolean;
 };
@@ -52,7 +52,7 @@ export type Task = {
   pushed_sha: string; breakpoints: Record<string, number[]>; messages: Message[];
   agents: AgentRun[]; approvals: Approval[]; comments: Comment[]; checks: Check[]; gate: Gate;
   plan: string; plan_state: "" | "writing" | "draft" | "approved";
-  queued: number; reviewing: boolean; request_url: string;
+  queued: number; reviewing: boolean; request_url: string; /** Whether the merge request can be opened from here. */ gitlab: boolean;
 };
 export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx"; old: number | null; new: number | null; text: string };
 export type DiffFile = {

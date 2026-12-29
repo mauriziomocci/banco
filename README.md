@@ -1,4 +1,4 @@
-<h1><picture><source media="(prefers-color-scheme: dark)" srcset="assets/banco-dark.svg"><img src="assets/banco-light.svg" alt="Banco" height="56"></picture></h1>
+<h1><img src="assets/banco.svg" alt="" height="40"> Banco</h1>
 
 [Leggi in italiano](README.it.md)
 
@@ -10,7 +10,7 @@ It runs in the browser, on your computer or on your own server, with a Claude su
 
 ## Features
 
-- **Editor.** Type straight into the file and it saves itself. Completion, go to definition, search, and diffs you can edit in place.
+- **Editor.** Type straight into the file and it saves itself. Two files can stay side by side, each half with its own tabs (right click on a tab, **Open beside**). Python, TypeScript, Java, HTML, CSS, JSON, YAML, SQL and Markdown have their colours, the same in every language, in a light and a dark theme. Completion, go to definition, search, and diffs you can edit in place.
 - **Local or container interpreter.** Run, debug, tests, checks and `manage.py` use the virtualenv, a Docker Compose service or a Docker image.
 - **Refactoring.** Rename, extract, inline, move, change signature, with a preview of every change.
 - **Debugger.** Python, Node and Java: breakpoints, stepping, variables and expressions. Python inside containers too.
@@ -25,7 +25,7 @@ It runs in the browser, on your computer or on your own server, with a Claude su
 - **Spec Kit included.** Specification, clarification, plan, tasks and implementation with [GitHub Spec Kit](https://github.com/github/spec-kit), in every project and with any model.
 - **Plan first.** The agent reads the code and proposes a plan: you edit it, comment on it and approve it, and only then does the code change.
 - **Evidence.** The agent uses the real debugger, HTTP requests and a browser. What it ran stays next to the diff, marked with the version of the code it refers to.
-- **Durable sessions.** Turns interrupted by a shutdown resume when you restart Banco.
+- **Durable sessions.** Turns interrupted by a shutdown resume when you restart Banco. Claude Code deletes its conversations after a month: Banco keeps a copy of those of its tasks in `~/.banco/sessions` for as long as the task exists, and puts it back when it is missing. The copy holds what the agent has read, and goes away with the task; the original in `~/.claude/projects` stays until Claude Code cleans it up. A broken disk is not covered.
 
 ## Install
 
@@ -42,7 +42,7 @@ The first start installs the dependencies. Then open http://localhost:8765 and c
 | Command | What it does |
 | --- | --- |
 | `./banco app` | Creates the Mac app in `~/Applications` (downloads Electron, about 120 MB, the first time only). One click starts Banco and opens its window |
-| `./banco open` | Starts the server in the background, if needed, and opens the window |
+| `./banco open` | Starts the server in the background, if needed, and opens the window. A server older than the code starts again, and its turns resume |
 | `./banco stop` | Stops the server and the programs it was running, in containers too. Containers started from their window stay, and so do the services Compose starts as dependencies. Sessions resume at the next start |
 | `./banco` | Starts the server |
 | `./banco update [FILE]` | Updates Banco, from the remote or from a `.bundle` file |
@@ -63,11 +63,11 @@ The project opens on your own folder, like in any IDE: you see and edit the real
 
 ### Git
 
-The **branch** name at the top opens the list of local and remote branches. From there you switch, create, fetch, pull, push, merge, rebase and stash. If a merge finds conflicts, a bar lists the files: fix them in the editor, or ask the agent, and press **Continue**.
+The **branch** name at the bottom left opens the list of local and remote branches. From there you switch, create, fetch, pull, push, merge, rebase and stash. **Stash…** opens what was put aside. In the copy of a task these entries are not in the menu, and a line says where they are. **Merge…** in the Git menu opens the same list, ready to merge into the branch you are on. If a merge, a rebase, a cherry-pick or a revert finds conflicts, a bar lists the files. In the code each conflict shows the two versions, with the name of their branch: **Use this** keeps one, **Use both, one after the other** keeps the two, and undo brings the conflict back. **Resolve with the agent** writes the request in the conversation, where you read it before you send it, and the agent works with the model, the instructions and the skills it always has. A resolved file stays in the bar: a click shows the two versions with what is in the file between them, and **Open the conflict again** brings it back. **Continue** wakes up when nothing is left to resolve, and **Abort** asks first; what you corrected stays in the local history. For an operation made here, the commit message starts from the one git has ready, unless you already wrote one.
 
-- **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it is not on the remote yet. New files start without a tick, also those the agent creates in the project folder: a private file stays out until you say so. During a merge its own files go in anyway, and Banco cannot tell you which of the new ones they are.
-- **Git** (Cmd/Ctrl + 9): history, what each commit changed, cherry-pick and revert. For a single file: right click, **History**.
-- **Authors**, above the editor or with a right click on the left margin, shows who wrote each line, with day and time. The same menu opens the commit of the line, the history of the file and the breakpoint, and wraps long lines.
+- **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it was never pushed. Cmd/Ctrl + Enter in the message commits. New files start without a tick, also those the agent creates in the project folder: a private file stays out until you say so. During a merge its own files go in anyway, and Banco cannot tell you which of the new ones they are.
+- **Git** (Cmd/Ctrl + 9) takes the page. The branches are on the left: a click shows the commits of one without moving you there, the three dots say what you can do with it. The history is on the right, and under it the commit with its files, one at a time, cherry-pick and revert. For a project on GitLab, away from the main branch, **Open merge request…** in the **Git** menu prepares one. The button at the top puts it back under the code. For a single file: right click, **File history**.
+- **Authors**, above the editor or with a right click on the left margin, shows who wrote each line, with day and time. A click on the author opens the commit under the code; from the keyboard it is **Code > Commit of this line**. The menu of the margin also opens the history of the file and the breakpoint, and wraps long lines.
 
 In your own folder checks warn but do not block the commit. In tasks they do.
 
@@ -81,7 +81,7 @@ Press **+** and write what has to be done, or choose **Open without agent** to w
 
 With **Plan first** the agent changes nothing until you approve. The plan opens on the right: edit it by hand, or select a passage and comment on it.
 
-The conversation is on the right, and its edge can be dragged: a double click gives it back its own width. Without open files it takes the place of the editor. **Expand** does the same with files open, and opening a file moves it back to the side. Permissions and model are chosen under the text: the button of the model lists the ones of its connection, with their version, and the other connections. **Default model** leaves the choice to the settings of Claude Code. With Claude you also choose the effort, from low to maximum: the higher it is, the longer the model thinks and the more it uses. A model of another connection does not remember the conversation. When the agent wants to run a command you can allow it, allow it for the whole turn, or deny it and say what to do instead. The **+** in the box of the text prepares common requests: tests, documentation, diagrams, Docker, Kubernetes. Files are read-only while the agent works.
+The conversation is on the right, and its edge can be dragged: a double click gives it back its own width. Without open files it takes the place of the editor. **Expand** does the same with files open, and opening a file moves it back to the side. Its title, above, opens the other conversations of the project; **+** starts a new task, and the three dots open the plan, the subagents and Spec Kit in its place. The box where you write says where the agent works, and holds the model, the permissions and the arrow that sends: the button of the model lists the ones of its connection, with their version, and the other connections. **Default model** leaves the choice to the settings of Claude Code. With Claude you also choose the effort, from low to maximum: the higher it is, the longer the model thinks and the more it uses. A model of another connection starts from a handoff of the conversation, which Banco writes: what you asked, what was answered, the plan, the changed files and the checks. The row **Handoff** shows the text it receives, before you send the next message. When the agent wants to run a command you can allow it, allow it for the whole turn, or deny it and say what to do instead. The whole turn means that same command, or changes to that same file, and nothing after the turn. With Claude Code your own settings, skills and hooks are in force: of what a hook tells the model when a conversation starts, one line of at most 200 characters is written at its top. The hooks and the MCP servers written in the project start by themselves too, when a conversation begins: add only projects whose author you trust. The **+** in the box of the text prepares common requests: tests, documentation, diagrams, Docker, Kubernetes. Files are read-only while the agent works. What the agent did between two answers is one grey line that counts what it asked for («Asked for 3 changes, 2 commands»): it opens on the list. The line does not say how it ended. Files named in an answer open in the editor. Pieces of code and the last answer of a turn have a button to copy them, where the browser allows it: on this machine or over https. A page the agent saved as evidence has a small picture that opens the whole one.
 
 **Task** (⌘2) is the tree of the conversations of every project. A task made with **New task from here…** stays under the one it came from. A coloured dot and a word say who works, who waits for you and what is to be reviewed, and **Answer** replies to a request without leaving the open task. The menu of a row renames, archives and brings back. An archived task keeps its files, its branch and its conversation.
 
@@ -112,13 +112,15 @@ Files are on the left: double click to open, right click to create, rename or de
 | Cmd/Ctrl + W | Close the file (in the app) |
 | Alt + F12 | Terminal |
 | Cmd/Ctrl + Alt + R | `manage.py` commands |
-| Cmd/Ctrl + 1, 2, 3, 4, 5 | Project, tasks, agent, Spec Kit, debug |
+| Cmd/Ctrl + 1, 2, 3, 4, 5 | Project, tasks, conversation, Spec Kit, debug |
 
 Banco shows the shortcuts as your keyboard has them. In the terminal, outside the Mac, Ctrl with a letter belongs to the shell: Ctrl + K cuts the line there.
 
+The strip on the left has the windows used most; the three dots at its bottom open the others: endpoints, database, Docker, Kubernetes, evidence. A file changed since the last commit has the letter of git next to its name: M, A or R.
+
 Everything is also in the menus at the top, with its shortcut. **Help** lists them.
 
-Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next.
+Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next. For the types Banco takes from the Pyrefly configuration at the root of the project only the rules of the check: the preset, the kinds of error, the version of Python and the platform, how the types that are not written are worked out, what to do with functions without types, missing imports and ignored lines. If the Pyrefly of Banco does not know one of them, none counts. It does not read search paths, excluded files, sub-configurations and programs, nor the configurations of the folders below, and uses the virtual environment of the project: a file of the project must not start programs. For the same reason there are no types when the temporary folder of the system is inside the project.
 
 ### Refactoring
 
@@ -135,7 +137,7 @@ Right click in the editor, or use PyCharm's shortcuts. You always see a preview 
 
 When renaming, the certain occurrences are already ticked. Those in strings, templates and comments, or whose type is unknown, are listed apart for you to choose. For Java and other languages a rename only looks at the text.
 
-**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. Deleted files are in the menu at the top right.
+**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. A file that git ignores, as `.env`, is kept too when a branch, a merge or a pull brings another with its name: git writes over it without asking. Files over 1.5 MB and links are not kept. Deleted files are in the File menu.
 
 ### Databases
 
@@ -237,7 +239,7 @@ New worktrees receive the project's `.env` and `node_modules`, and commands use 
 
 Version 1.0 is new. The automated tests run on Linux and macOS with scripted models, a real debugger, real containers and PostgreSQL. On a Mac the app was tried for real, closed and reopened while an agent was waiting, and so was a turn with Claude: plan, debugger, browser, evidence and the first Spec Kit step. Kubernetes was tested against a simulated `kubectl`. All five languages were tried in the browser, in light and dark theme, but nobody who speaks French, Spanish or German as a first language has read the texts yet. LM Studio, a real cluster and the Docker image of Banco still need testing.
 
-The server already has these, still without a window: Jira, GitLab merge requests, guided releases, migration analysis, Celery and RabbitMQ, map, Markdown to Word, compared attempts, tasks over several repositories.
+The server already has these, still without a window: Jira, guided releases, migration analysis, Celery and RabbitMQ, map, Markdown to Word, compared attempts, tasks over several repositories.
 
 ## Development
 

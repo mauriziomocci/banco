@@ -2,13 +2,14 @@ import { t } from "./i18n";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { keys as shown } from "./keys";
+import { useNarrow } from "./ui";
 
-export type MenuItem = { label: string; keys?: string; run: () => void; off?: boolean; on?: boolean; note?: boolean } | "-";
+export type MenuItem = { label: string; keys?: string; run: () => void; off?: boolean; on?: boolean; /** A line to read, not to choose. */ note?: string; /** The note that tells what this choice does. */ told?: string } | "-";
 export type Menu = { title: string; items: MenuItem[] };
 
 function Items({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
   return items.map((item, row) => item === "-" ? <hr key={row} /> : (
-    <button key={row} role="menuitem" className={item.note ? "note" : undefined} disabled={item.off} onClick={() => { onDone(); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{shown(item.keys)}</kbd>}</button>));
+    <button key={row} role="menuitem" id={item.note} aria-describedby={item.told} className={item.note && "note"} disabled={item.off} onClick={() => { onDone(); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{shown(item.keys)}</kbd>}</button>));
 }
 
 const inside = (menu: Element) => [...menu.querySelectorAll<HTMLElement>("button:not(:disabled)")];
@@ -42,7 +43,7 @@ export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number
   return <div className="menu" role="menu" ref={menu} style={place} onKeyDown={press}><Items items={items} onDone={leave} /></div>;
 }
 
-/** The menus of a desktop program: click to open, then move with the mouse or the arrows. */
+/** The menus of a desktop program: click to open, then move with the mouse or the arrows. On a narrow page one button lists them. */
 export function MenuBar({ menus }: { menus: Menu[] }) {
   const [open, setOpen] = useState(-1);
   const bar = useRef<HTMLElement>(null);
@@ -56,14 +57,16 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
   // At once: the next key may come before a timer, and would start from the old place.
   const move = (index: number, selector: string) => { flushSync(() => setOpen(index)); bar.current?.querySelector<HTMLElement>(selector)?.focus(); };
   const itemsOf = () => { const menu = bar.current!.querySelector(".menu"); return menu ? inside(menu) : []; };
+  const compact = useNarrow(700), first = ".menu button:not(:disabled)", list = menus.length;
+  useEffect(() => setOpen(-1), [compact]);
   const keys = (event: KeyboardEvent) => {
     const side = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (event.key === "Escape" && open >= 0) move(-1, `[data-menu="${open}"]`);
-    else if (side) {
+    if (event.key === "Escape" && open >= 0) move(-1, `[data-menu="${compact ? list : open}"]`);
+    else if (side && !compact) {
       const now = Number((document.activeElement as HTMLElement).dataset.menu ?? open);
       const next = (now + side + menus.length) % menus.length;
       move(open >= 0 ? next : -1, `[data-menu="${next}"]`);
-    } else if (event.key === "ArrowDown" && open < 0) move(Number((document.activeElement as HTMLElement).dataset.menu ?? 0), ".menu button:not(:disabled)");
+    } else if (event.key === "ArrowDown" && open < 0) move(Number((document.activeElement as HTMLElement).dataset.menu ?? 0), first);
     else if (event.key === "ArrowDown") step(itemsOf(), 1);
     else if (event.key === "ArrowUp") step(itemsOf(), -1);
     else return;
@@ -72,11 +75,15 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
   };
   return (
     <nav className="menubar" ref={bar} aria-label={t("Main menu")} onKeyDown={keys}>
-      {menus.map((menu, index) => (
+      {!compact ? menus.map((menu, index) => (
         <div key={menu.title}>
           <button data-menu={index} aria-haspopup="menu" aria-expanded={open === index} onClick={() => setOpen(open === index ? -1 : index)} onPointerEnter={() => { if (open >= 0) setOpen(index); }}>{menu.title}</button>
           {open === index && <div className="menu" role="menu"><Items items={menu.items} onDone={() => setOpen(-1)} /></div>}
-        </div>))}
+        </div>)) : <div>
+        <button data-menu={list} aria-haspopup="menu" aria-expanded={open >= 0} onClick={() => setOpen(open < 0 ? list : -1)}>{t("Menu")}</button>
+        {open >= 0 && <div className="menu" role="menu"><Items onDone={() => setOpen(-1)} items={open === list ? menus.map(({ title }, index) => ({ label: title, run: () => move(index, first) }))
+          : [{ label: `‹ ${menus[open].title}`, run: () => move(list, first) }, "-", ...menus[open].items]} /></div>}
+      </div>}
     </nav>
   );
 }

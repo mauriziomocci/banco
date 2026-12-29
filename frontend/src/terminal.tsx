@@ -15,22 +15,29 @@ const bytes = (data: string) => Uint8Array.from(data, (char) => char.charCodeAt(
 export function Terminals({ task, command, onSent }: { task: Task; command: ShellCommand | null; onSent: () => void }) {
   const [names, setNames] = useState<string[] | null>(null);
   const [active, setActive] = useState("");
+  // Opened here and not yet in a list of the server: one already on its way must not close them.
+  const opened = useRef(new Set<string>());
   const list = () => emit({ type: "terminal.list", task: task.id });
   useEffect(list, [task.id]);
   useLive((event) => {
     if (event.type === "reconnected") list();
-    if (event.type === "terminals" && event.task === task.id) setNames(event.names!);
+    if (event.type === "terminals" && event.task === task.id) {
+      event.names!.forEach((name) => opened.current.delete(name));
+      setNames([...event.names!, ...opened.current]);
+    }
   });
   const add = () => {
     let number = 1;
     while (names?.includes(t("Terminal {0}", number))) number++;
-    setNames((old) => [...(old ?? []), t("Terminal {0}", number)]);
-    setActive(t("Terminal {0}", number));
+    const name = t("Terminal {0}", number);
+    opened.current.add(name);
+    setNames((old) => [...(old ?? []), name]);
+    setActive(name);
   };
   const first = useRef(true);
   useEffect(() => {
     if (!names) return;
-    if (command) { if (!names.includes(command.name)) setNames([...names, command.name]); setActive(command.name); }
+    if (command) { if (!names.includes(command.name)) { opened.current.add(command.name); setNames([...names, command.name]); } setActive(command.name); }
     else if (!names.length && first.current) add();
     else if (!names.includes(active)) setActive(names.at(-1) ?? "");
     first.current = false;
@@ -39,7 +46,7 @@ export function Terminals({ task, command, onSent }: { task: Task; command: Shel
   return (
     <div className="fill terminals">
       <div className="shells">
-        <Tabs label={t("Open terminals")} className="shell-tabs" items={names} active={active} closing={t("Close, and stop what is running")} onPick={setActive} onClose={(name) => emit({ type: "terminal.close", task: task.id, name })}>{(name) => name}</Tabs>
+        <Tabs label={t("Open terminals")} className="shell-tabs" items={names} active={active} closing={t("Close, and stop what is running")} onPick={setActive} onClose={(name) => { opened.current.delete(name); emit({ type: "terminal.close", task: task.id, name }); }}>{(name) => name}</Tabs>
         <button className="icon" title={t("New terminal")} aria-label={t("New terminal")} onClick={add}><Icon name="plus" /></button>
       </div>
       {names.includes(active) ? <Shell key={active} task={task} name={active} command={command?.name === active ? command.text : ""} onSent={onSent} /> : <p className="empty">{t("No open terminals")}</p>}

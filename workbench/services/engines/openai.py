@@ -15,10 +15,14 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.services import agent_tools
 from workbench.services.engines.base import (
+    CHARS_PER_TOKEN,
+    HANDOFF,
+    HANDOFF_SHARE,
     AgentSpec,
     Engine,
     EngineError,
     Job,
+    Reach,
     Sink,
     describe_tool,
 )
@@ -29,7 +33,6 @@ from workbench.services.shell import capture, project_env, stream
 MAX_STEPS = 80
 MAX_AGENT_STEPS = 40
 TOOL_OUTPUT_LIMIT = 16_000
-CHARS_PER_TOKEN = 3.5
 OMITTED = "[Old output removed to save context. Read it again if you need it.]"
 
 RULES = """\
@@ -127,6 +130,13 @@ TOOLS.append(
 )
 
 
+READING = {"list_files", "search", "read_file"}
+
+
+def allows(reach: Reach, name: str) -> bool:
+    return reach == Reach.ALL or (reach == Reach.READ and name in READING)
+
+
 class ToolError(Exception):
     """Returned to the model as the result of the call."""
 
@@ -134,8 +144,8 @@ class ToolError(Exception):
 class Toolbox:
     """Executes tool calls, confined to the worktree and subject to the user's approval."""
 
-    def __init__(self, job: Job, sink: Sink, always: set[str]) -> None:
-        self.job, self.sink, self.always = job, sink, always
+    def __init__(self, job: Job, sink: Sink) -> None:
+        self.job, self.sink = job, sink
         self.root = Path(job.worktree).resolve()
         self.roots = [self.root, *(Path(path).resolve() for path in job.companions)]
 
@@ -155,13 +165,11 @@ class Toolbox:
         mode = self.job.permission_mode
         if mode == "plan":
             raise ToolError("Plan mode: do not change anything, describe the plan instead.")
-        if (edits and mode == "acceptEdits") or name in self.always:
+        if edits and mode == "acceptEdits":
             return
         decision = await self.sink.ask(name, payload)
         if not decision.allowed:
             raise ToolError(decision.message or "The user did not allow this action.")
-        if decision.always:
-            self.always.add(name)
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
         handlers: dict[str, Callable[..., Awaitable[str]]] = {
@@ -173,6 +181,8 @@ class Toolbox:
             "run_command": self.run_command,
             "ask_user": self.ask_user,
         }
+        if not allows(self.job.reach, name):
+            raise ToolError(f"Unknown tool: {name}")
         if name in agent_tools.TOOLS:
             return await self.banco_tool(name, arguments)
         if name not in handlers:
@@ -283,7 +293,10 @@ def repair(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def fit(messages: list[dict[str, Any]], context_tokens: int) -> list[dict[str, Any]]:
-    """Drop the oldest tool outputs, then the oldest turns, until the context has room."""
+    """Drop the oldest tool outputs, then the oldest turns, until the context has room.
+
+    The first message, the request that is running and the last step always stay.
+    """
     budget = int(context_tokens * CHARS_PER_TOKEN * 0.75)
     fitted = [dict(item) for item in messages]
 
@@ -295,11 +308,41 @@ def fit(messages: list[dict[str, Any]], context_tokens: int) -> list[dict[str, A
             return fitted
         if item["role"] == "tool":
             item["content"] = OMITTED
-    while size() > budget and len(fitted) > 8:
-        del fitted[2]
-        while len(fitted) > 8 and fitted[2]["role"] == "tool":
-            del fitted[2]
+    asked = next((item for item in reversed(fitted) if item["role"] == "user"), None)
+    while size() > budget and len(fitted) > 2:
+        start = 3 if fitted[2] is asked else 2
+        end = start + 1
+        # The outputs go with their call: endpoints reject one without the other.
+        while end < len(fitted) and fitted[end]["role"] == "tool":
+            end += 1
+        if end >= len(fitted):
+            break
+        del fitted[start:end]
     return fitted
+
+
+class _Cut:
+    """The handoff in the place of the messages that left the history of a turn."""
+
+    def __init__(self, sink: Sink, context_tokens: int) -> None:
+        self.sink, self.context_tokens = sink, context_tokens
+        self.kept, self.handoff = -1, ""
+
+    async def told(
+        self, messages: list[dict[str, Any]], history: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        # The room is taken before the handoff is written: it tells what the cut leaves out.
+        room = int(self.context_tokens * CHARS_PER_TOKEN * HANDOFF_SHARE)
+        opening, _room, *rest = fit(
+            [messages[0], {"role": "user", "content": "x" * room}, *history], self.context_tokens
+        )
+        kept = sum(item["role"] == "user" and HANDOFF not in item for item in rest)
+        # Writing it reads the files with git: again only when something more has left.
+        if kept != self.kept:
+            self.kept, self.handoff = kept, await self.sink.overflow(rest)
+        if not self.handoff:
+            return messages
+        return [opening, {"role": "user", "content": self.handoff}, *rest]
 
 
 def strip_reasoning(text: str) -> str:
@@ -309,7 +352,6 @@ def strip_reasoning(text: str) -> str:
 class OpenAIEngine(Engine):
     def __init__(self) -> None:
         self._agents: dict[str, asyncio.Task[str]] = {}
-        self._always: set[str] = set()
 
     async def run(self, job: Job, sink: Sink) -> str:
         if not job.base_url:
@@ -322,7 +364,7 @@ class OpenAIEngine(Engine):
             history = [*repair(job.history), {"role": "user", "content": job.prompt}]
             system = f"{RULES}\n\n{job.system_prompt}"
             guide = Path(job.worktree) / "CLAUDE.md"
-            if guide.is_file():
+            if job.reach == Reach.ALL and guide.is_file():
                 system += f"\n\nCLAUDE.md:\n{guide.read_text(errors='replace')[:12_000]}"
             return await self._loop(client, job, sink, system, history, MAX_STEPS)
 
@@ -338,12 +380,17 @@ class OpenAIEngine(Engine):
         call_id: str = "",
     ) -> str:
         main = not agent
-        toolbox = Toolbox(job, sink, self._always)
-        tools = TOOLS + ([self._delegate_tool(job.team)] if main and job.team else [])
+        toolbox = Toolbox(job, sink)
+        tools = [item for item in TOOLS if allows(job.reach, item["function"]["name"])]
+        if main and job.team:
+            tools.append(self._delegate_tool(job.team))
+        cut = _Cut(sink, job.context_tokens) if main else None
         for _step in range(steps):
             if main:
                 await sink.history(history)
             messages = fit([{"role": "system", "content": system}, *history], job.context_tokens)
+            if cut and len(messages) <= len(history):
+                messages = await cut.told(messages, history)
             reply = await self._complete(client, job, messages, tools)
             calls = reply.get("tool_calls") or []
             text = strip_reasoning(reply.get("content") or "")
@@ -476,7 +523,8 @@ class OpenAIEngine(Engine):
         tools: list[dict[str, Any]],
     ) -> dict[str, Any]:
         url = f"{job.base_url.rstrip('/')}/chat/completions"
-        body = {"model": job.model, "messages": messages, "tools": tools}
+        known = [{key: item[key] for key in item if key != HANDOFF} for item in messages]
+        body = {"model": job.model, "messages": known} | ({"tools": tools} if tools else {})
         for attempt in range(4):
             try:
                 response = await client.post(url, json=body)

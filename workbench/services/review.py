@@ -11,7 +11,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import Comment, Message, Provider, Task
 from workbench.services import git, vault
 from workbench.services.engines import engine_for
-from workbench.services.engines.base import Decision, EngineError, Job
+from workbench.services.engines.base import Decision, EngineError, Job, Reach
 from workbench.services.runtime import hub, in_thread, runtime
 
 PROMPT = """\
@@ -39,6 +39,13 @@ class ReviewSink:
     """Keeps nothing of the reviewer's work except its report, and allows no action."""
 
     async def session(self, session_id: str) -> None: ...
+    async def compacted(self) -> None: ...
+    async def lost(self) -> str:
+        return ""
+
+    async def overflow(self, kept: list[dict[str, Any]]) -> str:
+        return ""
+
     async def history(self, history: list[dict[str, Any]]) -> None: ...
     async def say(self, text: str, author: str = "") -> None: ...
     async def activity(self, text: str, author: str = "", call_id: str = "") -> None: ...
@@ -88,7 +95,8 @@ class Reviews:
             api_key=vault.get(provider.pk),
             model=model or provider.model,
             context_tokens=provider.context_tokens,
-            permission_mode="plan",
+            permission_mode="default",
+            reach=Reach.READ,
             session_id="",
             instructions=task.project.instructions,
         )

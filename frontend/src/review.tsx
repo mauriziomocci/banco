@@ -1,9 +1,9 @@
 import { language, t } from "./i18n";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf } from "./api";
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf, useResource } from "./api";
 import { FileIcon, Icon } from "./icons";
 import { keys } from "./keys";
-import { Confirm, Rich, useAction, useStored } from "./ui";
+import { Confirm, Copy, Letter, Rich, moment, useAction, useStored } from "./ui";
 
 export const submitKey = (action: () => void) => (event: KeyboardEvent) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); action(); }
@@ -49,44 +49,137 @@ function Questions({ approval, decide }: { approval: Approval; decide: (body: ob
   );
 }
 
-export function Request({ approval }: { approval: Approval }) {
+/** Where the agent of a task works, in the words used next to its message. */
+const place = (task: Task) => task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in a copy of the project");
+
+/** `file_path` reads "file path", `WebFetch` reads "Web Fetch". */
+const words = (name: string) => name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+
+/** JSON where also the characters that nobody sees are written out. */
+const exact = (value: unknown) => JSON.stringify(value).replace(/[^\P{C} ]|[^\P{Z} ]/gu, (hidden) => hidden.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+const isJson = (text: string) => { try { JSON.parse(text); return true; } catch { return false; } };
+/** Whether a text can stand without quotes: nothing hidden, and no other value reads the same. */
+const isPlain = (text: string) => !/^ | $|^$|[^\P{C}]|[^\P{Z} ]/u.test(text) && !isJson(text);
+
+/** One entry of what a tool receives. Two that differ never look the same: this is what the user grants. */
+function entry([key, value]: [string, unknown]): string {
+  const name = /^\w+$/.test(key) ? key.replaceAll("_", " ") : exact(key);
+  if (typeof value !== "string") return `${name}: ${exact(value)}`;
+  const lines = value.split("\n");
+  // The lines of a long text stay whole, and under their name. A tab is in sight only where a line starts, a space where it does not end.
+  if (lines.length > 1 && !lines.some((line) => / $|[^\P{C}]|[^\P{Z} ]/u.test(line.replace(/^\t+(?=.)/, "")))) return [`${name}:`, ...lines.map((line) => `    ${line}`)].join("\n");
+  return `${name}: ${isPlain(value) ? value : exact(value)}`;
+}
+
+/** What a tool that is not a command asks to do. Banco's engine names its own tools without the prefix. */
+function question(tool: string, payload: Approval["payload"]) {
+  const name = tool.replace(/^mcp__banco__/, "");
+  const [sentence, what] = name === "debug_start" ? [t("May I start the debugger on {0}?", "{0}"), String(payload.program)]
+    : name === "http_request" ? [t("May I send this request to {0}?", "{0}"), String(payload.url).replace(/^\w+:\/\//, "").split(/[/?#]/)[0]]
+    : [t("May I use the tool {0}?", "{0}"), words(name.replace(/^mcp__(.+?)__(.+)$/, "$2 ($1)"))];
+  const [before, after] = sentence.split("{0}");
+  return <>{before}<code>{what.split("\n")[0]}</code>{after}</>;
+}
+
+export function Request({ approval, task }: { approval: Approval; task: Task }) {
   const { busy, run } = useAction();
   const [reason, setReason] = useState("");
   const { payload, tool } = approval;
   const decide = (body: object) => run(() => api(`approvals/${approval.id}/`, "POST", body));
+  const deny = () => decide({ allow: false, message: reason });
   if (Array.isArray(payload.questions)) {
     return <section className="request"><h3>{t("A question for you")}</h3><Questions approval={approval} decide={decide} /></section>;
   }
   const plan = typeof payload.plan === "string" ? payload.plan : "";
   const command = typeof payload.command === "string" ? payload.command : "";
+  const file = CHANGE.test(tool);
   const why = command && typeof payload.description === "string" ? payload.description : "";
   return (
     <section className="request">
-      <h3>{plan ? t("The plan is ready") : command ? t("May I run this command?") : t("May I use {0}?", tool)}</h3>
-      {plan ? <Rich text={plan} /> : <pre>{command || JSON.stringify(payload, null, 2)}</pre>}
+      <h3>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
+      {!plan && <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>}
+      {plan ? <Rich text={plan} /> : <pre>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
-      <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If you deny: what to do instead (optional)")}
-        value={reason} onChange={(e) => setReason(e.target.value)} />
       <div className="row">
         <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>
           {plan ? t("Approve and proceed") : t("Allow")}
         </button>
-        {!plan && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{t("Always allow in this turn")}</button>}
-        <button disabled={busy} onClick={() => decide({ allow: false, message: reason })}>{t("Deny")}</button>
+        {!plan && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{command ? t("Allow this command for the whole turn") : file ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn")}</button>}
+        <button disabled={busy} onClick={deny}>{t("Deny")}</button>
       </div>
+      <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If you deny: what to do instead (optional)")}
+        value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && reason.trim()) void deny(); }} />
     </section>
   );
 }
 
-function Tools({ items }: { items: Message[] }) {
-  const last = items[items.length - 1];
-  const said = `${last.author && `${last.author}: `}${last.text}`;
+/** The names that the models give to their tools, in words. The others are read as they are.
+ * The line is written when the agent asks: it names the operation, and does not say that it was done. */
+const COMMAND = /^(Bash|run_command|record_command)$/, CHANGE = /^(Write|write_file|Edit|MultiEdit|NotebookEdit|edit_file)$/, PAGE = /^(browser_open|browser_click)$/;
+const OPERATIONS: [RegExp, string][] = [
+  [COMMAND, t("Command|noun")], [/^(Read|read_file)$/, t("Reading")], [/^(Write|write_file)$/, t("Writing")], [CHANGE, t("Change|noun")],
+  [/^(Grep|Glob|WebSearch|ToolSearch|search|list_files)$/, t("Search|noun")], [/^WebFetch$/, t("Page|noun")], [PAGE, t("Page|noun")],
+];
+function parts({ text }: Message) {
+  const [, name = "", what = ""] = text.match(/^(?:mcp__banco__)?([\w-]+)(?:: ([^]*))?$/) ?? [];
+  return { name, what };
+}
+function Operation({ item }: { item: Message }) {
+  const { name, what } = parts(item);
+  if (!name) return item.text;
+  const word = OPERATIONS.find(([names]) => names.test(name))?.[1] ?? words(name);
+  return what ? <>{word} <code>{what}</code></> : word;
+}
+
+/** A command as a terminal shows it: the programs, what is between quotes and the variables have a colour. */
+function Shell({ text }: { text: string }) {
+  let first = true;
   return (
-    <details className="tools">
-      <summary><span>{items.length > 1 ? t("{0} operations, the last one: {1}", items.length, said) : said}</span><Icon name="chevron" /></summary>
-      <ol>{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{item.text}</li>)}</ol>
-    </details>
+    <span className="cmd"><i>$</i><code>{text.split(/("(?:[^"\\]|\\.)*"?|'[^']*'?|\$\{[^}]*\}|\$\w+|&&|\|\|?|;|\s+)/).filter(Boolean).map((part, n) => {
+      if (/^(&&|\|\|?|;)$/.test(part)) { first = true; return part; }
+      if (!part.trim()) return part;
+      const kind = /^["']/.test(part) ? "text" : part.startsWith("$") ? "var" : first ? "name" : "";
+      first = false;
+      return kind ? <span key={n} className={`sh-${kind}`}>{part}</span> : part;
+    })}</code></span>
   );
+}
+
+/** Changes first, then commands, then the rest. What the agent asked for: how each one ended is not known here. */
+function count(items: Message[]) {
+  const names = items.map((item) => parts(item).name), changes = names.filter((name) => CHANGE.test(name)).length, commands = names.filter((name) => COMMAND.test(name)).length;
+  const rest = items.length - changes - commands;
+  return t("Asked for {0}", [
+    changes === 1 ? t("1 change") : changes > 1 && t("{0} changes", changes),
+    commands === 1 ? t("1 command") : commands > 1 && t("{0} commands", commands),
+    rest === items.length ? t("{0} operations", rest) : rest === 1 ? t("1 other operation") : rest > 1 && t("{0} other operations", rest),
+  ].filter(Boolean).join(", "));
+}
+
+function Tools({ items, shot }: { items: Message[]; shot?: ReactNode }) {
+  return (
+    <div className="op">
+      <details className="tools">
+        <summary><span className={items.length > 1 ? "kinds" : undefined}>{items.length > 1 ? count(items) : <>{items[0].author && `${items[0].author}: `}<Operation item={items[0]} /></>}</span><Icon name="chevron" /></summary>
+        <ol className="sheet">{items.map((item) => <li key={item.id}>{item.author && <b>{item.author} </b>}{COMMAND.test(parts(item).name) ? <Shell text={parts(item).what} /> : <Operation item={item} />}</li>)}</ol>
+      </details>{shot}
+    </div>
+  );
+}
+
+type Shot = { id: number; title: string; image: boolean; created_at: string };
+/** The picture a group of operations took: the last one between its first page and what was said after it.
+ * The list is read only when there is a page among the operations: it is long. */
+function useShots(task: Task, groups: Message[][]) {
+  const pages = groups.some((group) => group.some((item) => item.role === "tool" && PAGE.test(parts(item).name)));
+  const { data } = useResource<Shot[]>(pages ? `tasks/${task.id}/evidence/` : null, (e) => e.type === "evidence" && e.task === task.id);
+  return (at: number) => {
+    const first = groups[at].find((item) => PAGE.test(parts(item).name)), next = groups[at + 1]?.[0];
+    const taken = first && data?.filter(({ image, created_at }) => image && created_at >= first.created_at && (!next || created_at < next.created_at)).pop();
+    if (!taken) return undefined;
+    const url = `/api/tasks/${task.id}/evidence/${taken.id}/`;
+    return <a className="thumb" href={url} target="_blank" rel="noreferrer" title={taken.title}><img loading="lazy" src={url} alt={taken.title} /></a>;
+  };
 }
 
 /** The conversation follows whoever is at its end. Who reads above stays there, and is told that something came. */
@@ -95,7 +188,15 @@ function useFollow(task: Task) {
   const atEnd = useRef(true);
   const seen = useRef(0);
   const [fresh, setFresh] = useState(false);
-  const goDown = () => { const box = talk.current?.parentElement; if (!box) return; box.scrollTop = box.scrollHeight; setFresh(false); };
+  const goDown = () => {
+    const box = talk.current?.parentElement;
+    if (!box) return;
+    box.scrollTop = box.scrollHeight;
+    // What is asked is read from its start: the buttons alone do not say what they allow.
+    const asked = [...box.querySelectorAll(".request > pre")].at(-1);
+    if (asked) box.scrollTop += Math.min(0, asked.getBoundingClientRect().top - box.getBoundingClientRect().top - 4);
+    setFresh(false);
+  };
   useEffect(() => {
     const box = talk.current!.parentElement!;
     const look = () => { atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40; if (atEnd.current) setFresh(false); };
@@ -117,56 +218,78 @@ function useFollow(task: Task) {
   return { talk, fresh, goDown };
 }
 
-export function Conversation({ task, text, setText, start, quick, controls }: {
-  task: Task; text: string; setText: (text: string | ((old: string) => string)) => void; start: ReactNode; quick: ReactNode; controls: ReactNode;
-}) {
-  const { busy, run } = useAction();
-  const [undoing, setUndoing] = useState<Message | null>(null);
-  const { talk, fresh, goDown } = useFollow(task);
+/** The messages as the page shows them: what the agent did between two answers is one line. */
+function grouped(messages: Message[]) {
   const groups: Message[][] = [];
-  for (const message of task.messages) {
+  for (const message of messages) {
     const last = groups[groups.length - 1];
     if (message.role === "tool" && last?.[0].role === "tool") last.push(message);
     else groups.push([message]);
   }
+  return groups;
+}
+
+/** Whether this is the last answer of a turn that is over. */
+function isLast(groups: Message[][], at: number, working: boolean) {
+  const speaks = ([item]: Message[]) => item.role === "assistant" && !item.author, later = groups.slice(at + 1), next = later.findIndex(([item]) => item.role === "user");
+  return speaks(groups[at]) && (next >= 0 || !working) && !later.slice(0, next < 0 ? undefined : next).some(speaks);
+}
+
+export function Conversation({ task, files, onOpen, text, setText, aside, quick, controls }: {
+  task: Task; files: string[]; onOpen: (path: string, line?: number) => void; text: string; setText: (text: string | ((old: string) => string)) => void; aside: ReactNode; quick: ReactNode; controls: ReactNode;
+}) {
+  const { busy, run } = useAction();
+  const [undoing, setUndoing] = useState<Message | null>(null);
+  const { talk, fresh, goDown } = useFollow(task);
+  const groups = grouped(task.messages);
   const working = task.status === "working" || task.status === "queued";
+  const shot = useShots(task, groups);
+  const known = useMemo(() => new Set(files), [files]);
+  const opener = (name: string) => {
+    const [, path, line] = name.match(/^(.+?)(?::(\d+))?$/) ?? [];
+    return known.has(path) ? () => onOpen(path, line ? Number(line) : undefined) : undefined;
+  };
   const send = async () => {
     if (busy || !text.trim()) return;
     setText(""); // At once: what is written meanwhile is the next message.
     if (!await run(() => api(`tasks/${task.id}/messages/`, "POST", { text }))) setText((later) => later ? `${text}\n\n${later}` : text);
   };
   return (
-    <div className="talk" ref={talk}>
-      {!task.messages.length && start}
-      {groups.map((group) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} /> : (
+    <>
+      {/* The box where one writes is out of what scrolls: nothing that has the focus can end under it. */}
+      <div className="window-body" tabIndex={0} role="region" aria-label={t("Messages")}><div className="talk" ref={talk}>
+      {!task.messages.length && <p className="start">{t("What shall we do?")}</p>}
+      {groups.map((group, at) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} shot={shot(at)} /> : (
         <article key={group[0].id} className={group[0].role}>
           <h3 className={group[0].role === "user" || !group[0].author ? "said" : ""}>{group[0].role === "user" ? t("You") : group[0].author || t("Agent")}</h3>
-          {group[0].role === "user" ? <p className="plain">{group[0].text}</p> : <Rich text={group[0].text} />}
+          {group[0].role === "user" ? <p className="plain">{group[0].text}</p> : <Rich text={group[0].text} opener={opener} />}
+          {isLast(groups, at, working) && <div className="after"><Copy text={group[0].text} label={t("Copy the answer")} /><time dateTime={group[0].created_at}>{moment(group[0].created_at)}</time></div>}
           {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>{t("Restore to before")}</button>}
         </article>
       ))}
-      {task.approvals.map((approval) => <Request key={approval.id} approval={approval} />)}
+      {task.approvals.map((approval) => <Request key={approval.id} approval={approval} task={task} />)}
       {task.error && <pre className="bad">{task.error}</pre>}
       {working && !task.approvals.length && (
-        <p className="pulse">{task.status === "queued" ? t("Waiting for a free session") : t("Working")}
+        <p className="pulse"><i className="spin" />{task.status === "queued" ? t("Waiting for a free session") : t("Working")}
           {task.queued > 0 && task.status === "working" && t(", {0} queued", task.queued)}</p>
       )}
+      </div></div>
       <div className="composer">
         {fresh && <button className="fresh" onClick={goDown}>{t("New messages")}</button>}
         {!working && task.queued > 0 && <p className="warn">{task.queued === 1 ? t("One message is still waiting: it goes before the next one you send.") : t("{0} messages are still waiting: they go before the next one you send.", task.queued)}</p>}
         <div className="box">
+        <p className="place"><Icon name="files" /><span className="grow">{place(task)}</span>{aside}</p>
         <textarea id="message" aria-label={t("New instruction")} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={submitKey(send)}
           placeholder={working ? t("It will be read at the end of the current turn") : t("Say what to do. {0} to send", keys("⌘↩"))} />
-        <div className="row">{quick}<span className="grow" />
-          {working && <button disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/stop/`, "POST"))}>{t("Stop")}</button>}
-          <button className="primary" disabled={busy || !text.trim()} onClick={send}>{working ? t("Add to queue") : t("Send")}</button>
+        <div className="row">{quick}{controls}
+          {working && <button className="stop" disabled={busy} onClick={() => run(() => api(`tasks/${task.id}/stop/`, "POST"))}>{t("Stop")}</button>}
+          <button className="primary send" title={`${working ? t("Add to queue") : t("Send")} (${keys("⌘↩")})`} aria-label={working ? t("Add to queue") : t("Send")} disabled={busy || !text.trim()} onClick={send}><Icon name="send" /></button>
         </div></div>
-        <div className="row controls"><p className="place">{task.in_place ? t("Works in the project folder, on {0}", task.branch) : t("Works in the task copy")}</p>{controls}</div>
       </div>
       {undoing && <Confirm title={t("Go back to before this point?")} action={t("Restore files")} onClose={() => setUndoing(null)}
-        text={t("The task's files go back to how they were. The conversation and the commits stay, and you can undo this restore too.")}
+        text={t("Every file goes back to how it was before this message, also what you changed by hand since then. The conversation and the commits stay, and you can undo this restore too.")}
         onYes={() => { const { id } = undoing; setUndoing(null); void run(() => api(`tasks/${task.id}/messages/${id}/restore/`, "POST"), t("Files restored.")); }} />}
-    </div>
+    </>
   );
 }
 
@@ -243,17 +366,23 @@ export const checkText = ({ state, failed }: Task["gate"]["checks"]) => CHECK_TE
 /** What goes in the commit and what it says, kept while the window is closed. */
 function useDraft(task: Task, files: DiffFile[]) {
   const [ticks, setTicks] = useStored<Record<string, boolean>>(`banco-ticks-${task.id}`, {});
-  const [draft, setDraft] = useStored(`banco-commit-${task.id}`, { proposal: task.commit_message, text: task.commit_message });
+  const proposal = task.commit_message;
+  const [draft, setDraft] = useStored(`banco-commit-${task.id}`, { proposal, text: proposal });
+  const written = !!draft.text.trim() && draft.text !== draft.proposal;
   // A new file may be private: it waits for a tick.
   const ticked = (file: DiffFile) => !task.in_place || (ticks[file.path] ?? file.status !== "added");
   return {
     ticked, chosen: files.filter(ticked),
     // Forgets the files no longer listed: one that comes back there is new again.
     settle: () => setTicks((old) => Object.fromEntries(files.map((file) => [file.path, old[file.path] ?? file.status !== "added"]))),
+    // What was committed is no longer a text to keep.
+    restart: () => setDraft({ proposal, text: task.in_place ? "" : proposal }),
     tick: (some: DiffFile[], on: boolean) => setTicks((old) => ({ ...old, ...Object.fromEntries(some.map((file) => [file.path, on])) })),
-    // A new proposal of the agent takes the place of what was written for the one before.
-    message: draft.proposal === task.commit_message ? draft.text : task.commit_message,
-    setMessage: (text: string) => setDraft({ proposal: task.commit_message, text }),
+    // A new proposal takes the place of the one before, never of what the user wrote.
+    message: written || draft.proposal === proposal ? draft.text : proposal,
+    setMessage: (text: string) => setDraft({ proposal: written ? draft.proposal : proposal, text }),
+    newer: written && draft.proposal !== proposal && draft.text !== proposal ? proposal : "",
+    take: () => setDraft({ proposal, text: proposal }),
   };
 }
 
@@ -264,7 +393,7 @@ const named = (files: DiffFile[], phrase: (names: string) => string) => {
 };
 
 export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
-  task: Task; files: DiffFile[]; providers: Provider[]; unsaved: boolean; onOpen: (path: string) => void; onChecks: () => void;
+  task: Task; files: DiffFile[]; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void;
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
@@ -272,7 +401,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const [amend, setAmend] = useState(false);
   const [undoing, setUndoing] = useState("");
   const pick = task.in_place;
-  const { ticked, chosen: chosenFiles, tick, settle, message, setMessage } = useDraft(task, files);
+  const { ticked, chosen: chosenFiles, tick, settle, restart, message, setMessage, newer, take } = useDraft(task, files);
   const added = pick ? files.filter((file) => file.status === "added") : [];
   // Git closes a merge with the files it brought, ticked or not.
   const operation = task.repository?.operation;
@@ -280,7 +409,8 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
     const paths = operation || chosenFiles.length < files.length ? chosenFiles.flatMap((file) => [...new Set([file.path, file.old_path])]) : undefined;
     await api(`tasks/${task.id}/commit/`, "POST", { message, tree: gate.tree, amend, paths });
     setAmend(false);
-    if (task.in_place) { setMessage(""); settle(); }
+    restart();
+    if (task.in_place) settle();
     if (push) await api(`tasks/${task.id}/push/`, "POST", {});
   }, (push ? t("Commit created and pushed.") : t("Commit created.")) + (operation ? "" : named(files.filter((file) => !ticked(file)), (names) => t("Left out: {0}.", names))));
   const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
@@ -289,6 +419,8 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const others = providers.filter((p) => p.id !== task.provider);
   const chosen = reviewer || others[0]?.id || task.provider;
   const some = chosenFiles.length > 0 || !!operation;
+  // One answer for the two buttons and for the key.
+  const committable = !busy && !unsaved && gate.ready && !!message.trim() && some;
   // One filled button: the next step of what is ticked.
   const next = drafts ? "comments" : gate.changed && some ? "commit" : "push";
   const row = (file: DiffFile) => {
@@ -297,14 +429,14 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
       <li key={file.path}>{pick && <label className="tick"><input type="checkbox" aria-label={t("Include {0}", file.path)} checked={ticked(file)} onChange={(e) => tick([file], e.target.checked)} /></label>}<button onClick={() => onOpen(file.path)} title={file.path}>
         <FileIcon path={file.path} /><span className={`name ${file.status}`}>{file.path.split("/").pop()}</span>
         <span className="where">{file.path.split("/").slice(0, -1).join("/")}</span>
-        {notes > 0 && <span className="badge">{notes}</span>}<span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title={t("Discard changes")} aria-label={t("Discard changes to {0}", file.path)} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
+        {notes > 0 && <span className="badge">{notes}</span>}<Letter status={file.status} /><span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title={t("Discard changes")} aria-label={t("Discard changes to {0}", file.path)} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
     );
   };
   return (
     <div className="window-body commit">
       <ul className="changes">
         {files.filter((file) => !added.includes(file)).map(row)}
-        {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("New: tick the ones to commit")}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
+        {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("All new files ({0})", added.length)}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
         {added.map(row)}
         {!files.length && <li className="empty">{t("No changes")}</li>}
       </ul>
@@ -314,14 +446,15 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
         <button disabled={busy || working || task.reviewing} onClick={() => call("review", { provider: chosen })}>{task.reviewing ? t("Review in progress…") : t("Request review")}</button>
       </div>}
       {gate.changed ? <>
-        <textarea id="commit" className="mono" rows={5} aria-label={t("Commit message")} placeholder={t("Say what changes: the commit needs it")} value={message} onChange={(e) => setMessage(e.target.value)} />
+        <textarea id="commit" className="mono" rows={5} aria-label={t("Commit message")} placeholder={t("Say what changes: the commit needs it")} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={submitKey(() => { if (committable) void commit(false); })} />
+        {newer && <div className="row"><button title={newer} onClick={take}>{t("Use the proposed message")}</button></div>}
         <ul className="gates">
           <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{working ? t("The agent is working") : checkText(gate.checks)}</button></li>
           <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? t("1 open comment") : t("{0} open comments", gate.open_comments) : t("No open comments")}</li>
-          {unsaved && <li className="warn">{t("Saving")}</li>}
+          {unsaved && <li className="warn">{unsaved}</li>}
         </ul>
-        <button className={next === "commit" ? "primary" : ""} disabled={busy || unsaved || !gate.ready || !message.trim() || !some} onClick={() => void commit(false)}>{t("Commit")}</button>
-        {task.in_place && <div className="row"><button disabled={busy || unsaved || !gate.ready || !message.trim() || !some || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
+        <button className={next === "commit" ? "primary" : ""} title={t("Commit ({0})", keys("⌘↩"))} disabled={!committable} onClick={() => void commit(false)}>{t("Commit")}</button>
+        {task.in_place && <div className="row"><button disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
           {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
       </> : <p className="empty">{gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>}
       <div className="row">

@@ -6,27 +6,35 @@ import { html } from "@codemirror/lang-html";
 import { java } from "@codemirror/lang-java";
 import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
+import { sql } from "@codemirror/lang-sql";
 import { yaml } from "@codemirror/lang-yaml";
-import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
 import { unifiedMergeView } from "@codemirror/merge";
 import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror/lint";
 import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
-import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
 import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
+import { type Operation, conflictBoxes, toConflict } from "./boxes";
+import { readConflicts } from "./conflicts";
+import { codeColours } from "./highlight";
 import { MAC } from "./keys";
 import { moment } from "./ui";
 
 const LANGUAGES: [RegExp, () => ReturnType<typeof python>][] = [
   [/\.pyi?$/, python], [/\.tsx?$/, () => javascript({ typescript: true, jsx: true })],
   [/\.[mc]?jsx?$/, () => javascript({ jsx: true })], [/\.java$/, java], [/\.json$/, json],
-  [/\.(html|vue|svg|xml)$/, html], [/\.s?css$/, css], [/\.ya?ml$/, yaml],
+  [/\.(html|vue|svg|xml)$/, html], [/\.s?css$/, css], [/\.ya?ml$/, yaml], [/\.sql$/, () => sql()],
+  [/\.(md|markdown)$/, () => markdown({ base: markdownLanguage, codeLanguages })],
 ];
+// The fences of a document name their language as a person would.
+const FENCES: Record<string, string> = { python: "py", typescript: "ts", javascript: "js", yaml: "yml" };
+const codeLanguages = (name: string) => LANGUAGES.find(([kind]) => !kind.test(".md") && kind.test(`.${FENCES[name] ?? name}`))?.[1]().language ?? null;
 const TEST_LINE = /^(\s*)(?:async\s+)?(?:def\s+(test\w*)|class\s+(Test\w*|\w+Tests?))\b/;
 const external = Annotation.define<boolean>();
 
@@ -75,7 +83,11 @@ class Author extends GutterMarker {
     const node = document.createElement("span");
     node.className = "author";
     const date = this.line.time ? moment(Number(this.line.time) * 1000) : "";
-    node.textContent = this.line.sha ? `${date} ${this.line.author.split(" ").at(-1)}` : "";
+    if (this.line.sha) {
+      const when = node.appendChild(document.createElement("time"));
+      when.textContent = `${date} `;
+      node.append(this.line.author.split(" ").at(-1)!);
+    }
     node.title = this.line.sha ? `${this.line.summary}\n${this.line.author}, ${date}\n${this.line.sha.slice(0, 10)}` : t("Not committed yet");
     return node;
   }
@@ -149,8 +161,9 @@ type Problem = Spot & { message: string; code: string | number; severity: "error
 const filesChanged = StateEffect.define<null>();
 
 /** Problems found by the project's own tools, on the text as it is now. */
-const problems = (taskId: number, path: string) => {
-  const inspect = (doc: Text) => api<Problem[]>(`tasks/${taskId}/inspect/`, "POST", { path, content: doc.toString() }).catch(() => []);
+const problems = (taskId: number, path: string, inConflict: () => boolean) => {
+  // The marks of git are no mistake of who writes: until they are there, every tool would complain of them.
+  const inspect = async (doc: Text) => inConflict() && readConflicts(doc.toString().split("\n")).length ? [] : api<Problem[]>(`tasks/${taskId}/inspect/`, "POST", { path, content: doc.toString() }).catch(() => []);
   const at = (doc: Text, line: number, column: number) => { const row = doc.line(Math.min(Math.max(line, 1), doc.lines)); return Math.min(row.from + column - 1, row.to); };
   // The text may be newer than the look that found the problem: look again, and fix the same problem where it is now.
   const fix = async (view: EditorView, item: Problem, seen: Text, from: number) => {
@@ -170,16 +183,22 @@ const problems = (taskId: number, path: string) => {
     delay: path.endsWith(".py") ? 600 : 2200, needsRefresh: (update) => update.transactions.some((item) => item.effects.some((effect) => effect.is(filesChanged))) });
 };
 
-const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic };
+/** The words that CodeMirror writes by itself. It puts its number in the place of $. */
+const WORDS = {
+  Find: t("Find"), Replace: t("Replace"), next: t("Next|match"), previous: t("Previous|match"), all: t("All|matches"), "match case": t("Match case"), regexp: t("Regular expression"), "by word": t("Whole words"), replace: t("Replace"), "replace all": t("Replace all"), close: t("Close"),
+  "current match": t("current match"), "on line": t("on line"), "replaced match on line $": t("match replaced on line {0}", "$"), "replaced $ matches": t("{0} matches replaced", "$"), "Go to line": t("Go to line"), go: t("Go"),
+  "$ unchanged lines": t("{0} unchanged lines", "$"), "Revert this chunk": t("Restore these lines"), "Selection deleted": t("Selection deleted"), "folded code": t("folded code"), unfold: t("Unfold"), to: t("to|lines"), "Control character": t("Control character"), Diagnostics: t("Problems"), "No diagnostics": t("No problems"), Completions: t("Suggestions"),
+};
+const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic, conflict: (view: EditorView) => toConflict(view) };
 export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
 export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
 type Props = {
-  taskId: number; path: string; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; version: string;
+  taskId: number; path: string; /** What git is doing, when this file is in conflict. */ conflict: Operation | null; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; /** The one that has the keyboard. */ working: boolean; version: string;
   target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null; wrap: boolean;
   renderComment: (comment: Comment) => ReactNode; renderDraft: (line: number, text: string, close: () => void) => ReactNode;
   onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
   onDefinition: (line: number, column: number) => void; onCursor: (line: number, column: number) => void;
-  onTest: (name: string, debug: boolean) => void; onAsk: () => void; onFormat: () => void; onRefactor: (action: Refactoring) => void; onUsages: () => void; onMenu: (x: number, y: number) => void; onMargin: (x: number, y: number, line: number) => void; handle: (handle: EditorHandle | null) => void;
+  onTest: (name: string, debug: boolean) => void; onAsk: () => void; onFormat: () => void; onRefactor: (action: Refactoring) => void; onUsages: () => void; onMenu: (x: number, y: number) => void; onMargin: (x: number, y: number, line: number) => void; /** The author of a line was chosen. */ onAuthor: (line: number) => void; handle: (handle: EditorHandle | null) => void;
 };
 
 export function Editor(props: Props) {
@@ -187,10 +206,10 @@ export function Editor(props: Props) {
   const view = useRef<EditorView>(null);
   const latest = useRef(props);
   latest.current = props;
-  const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment(), blame: new Compartment(), wrap: new Compartment() });
+  const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment(), blame: new Compartment(), wrap: new Compartment(), conflict: new Compartment() });
   const slots = useRef(new Map<string, HTMLElement>());
   const [draft, setDraft] = useState<{ line: number; text: string } | null>(null);
-  const theme = (dark: boolean) => [syntaxHighlighting(dark ? oneDarkHighlightStyle : defaultHighlightStyle), EditorView.theme({}, { dark })];
+  const theme = (dark: boolean) => EditorView.theme({}, { dark });
   const diff = (original: string | null) => original === null ? [] : [
     diffView(original),
     gutter({
@@ -234,7 +253,7 @@ export function Editor(props: Props) {
       state: EditorState.create({
         doc: props.loaded.text,
         extensions: [
-          parts.current.blame.of([]), parts.current.wrap.of([]), points, stopped, notes,
+          parts.current.blame.of([]), parts.current.wrap.of([]), parts.current.conflict.of([]), points, stopped, notes,
           gutter({
             class: "points", markers: (v) => v.state.field(points), initialSpacer: () => dot,
             domEventHandlers: press((line) => latest.current.onToggle(line)),
@@ -248,12 +267,12 @@ export function Editor(props: Props) {
               if (name) latest.current.onTest(name, event.altKey);
             }),
           }) : [],
-          /\.(pyi?|json|[mc]?jsx?|tsx?)$/.test(path) ? [problems(taskId, path), lintGutter()] : [],
+          /\.(pyi?|json|[mc]?jsx?|tsx?)$/.test(path) ? [problems(taskId, path, () => !!latest.current.conflict), lintGutter()] : [],
           foldGutter(), highlightActiveLineGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
           rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(), search({ top: true }), indentUnit.of(isPython || path.endsWith(".java") ? "    " : "  "),
-          EditorState.allowMultipleSelections.of(true),
+          EditorState.allowMultipleSelections.of(true), EditorState.phrases.of(WORDS),
           autocompletion(isPython ? { override: [complete] } : {}),
-          parts.current.theme.of(theme(props.dark)),
+          codeColours, parts.current.theme.of(theme(props.dark)),
           language ? language[1]() : [],
           parts.current.locked.of(EditorState.readOnly.of(props.readOnly)),
           parts.current.diff.of(diff(props.original)),
@@ -367,9 +386,16 @@ export function Editor(props: Props) {
     const { blame } = props;
     view.current!.dispatch({ effects: parts.current.blame.reconfigure(!blame ? [] : gutter({
       class: "blame", lineMarker: (v, block) => { const line = blame[v.state.doc.lineAt(block.from).number - 1]; return line ? new Author(line) : null; },
+      domEventHandlers: { click: (v, block) => { latest.current.onAuthor(v.state.doc.lineAt(block.from).number); return true; } },
     })) });
   }, [props.blame]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.wrap.reconfigure(props.wrap ? EditorView.lineWrapping : []) }); }, [props.wrap, props.path]);
+  const doing = props.conflict && JSON.stringify(props.conflict);
+  useEffect(() => {
+    const editor = view.current!;
+    editor.dispatch({ effects: parts.current.conflict.reconfigure(doing ? conflictBoxes(JSON.parse(doing)) : []) });
+    if (doing && latest.current.working) toConflict(editor, -1);
+  }, [doing, props.path]);
   const margin = (event: PageMouseEvent) => {
     if (!(event.target as Element).closest(".cm-gutters")) return;
     event.preventDefault();
@@ -401,7 +427,7 @@ export function Editor(props: Props) {
   }, [props.stoppedAt, props.target, props.visible]);
 
   // A hidden editor must not keep the keyboard: keys would go to the wrong file.
-  useEffect(() => { if (props.visible) view.current!.focus(); else view.current!.contentDOM.blur(); }, [props.visible]);
+  useEffect(() => { if (!props.visible) view.current!.contentDOM.blur(); else if (props.working) view.current!.focus(); }, [props.visible, props.working]);
 
   // Comments show in the diff, anchored to their line.
   const placed: { key: string; line: number; content: ReactNode }[] = [];

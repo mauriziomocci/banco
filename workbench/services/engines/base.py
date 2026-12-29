@@ -1,9 +1,16 @@
 """Contract between the session manager and the engines."""
 
+import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, Protocol
 
+CHARS_PER_TOKEN = 3.5
+# The part of the context that a handoff may take.
+HANDOFF_SHARE = 0.25
+# In an entry of the history: Banco wrote it, for a model that does not remember the rest.
+HANDOFF = "handoff"
 INSTRUCTIONS = """\
 You are working inside Banco, a review workbench. Your working directory is {place}. Rules:
 - Work only inside this directory. Do not commit, push, switch branch or touch other worktrees: \
@@ -32,6 +39,7 @@ in the language of the user: goal, what you found in the code with file paths, t
 data and API changes, tests, risks and what stays out. Add a Mermaid diagram only where it helps. \
 After save_plan end your turn with one sentence. Do not change any file.
 """
+RESTORED = "Note: I restored the files to an earlier state. Read them again."
 WORKTREE = "a dedicated git worktree on branch {branch}"
 OWN_FOLDER = (
     "the user's own project folder, on branch {branch}. It may hold uncommitted work of theirs: "
@@ -45,6 +53,13 @@ class AgentSpec:
     description: str
     prompt: str
     source: str = "banco"
+
+
+class Reach(StrEnum):
+    """What a model may touch in a turn."""
+
+    ALL = "all"
+    READ = "read"
 
 
 @dataclass(frozen=True)
@@ -71,6 +86,9 @@ class Job:
     companions: list[str] = field(default_factory=list)
     planning: bool = False
     effort: str = ""
+    # A reviewer or a judge: nothing of the user's settings, of the project's or of Banco's tools
+    # reaches it, so no text that it reads can make it act.
+    reach: Reach = Reach.ALL
 
     @property
     def system_prompt(self) -> str:
@@ -107,6 +125,18 @@ class Sink(Protocol):
     """Where an engine reports progress. Implemented by the session manager."""
 
     async def session(self, session_id: str) -> None: ...
+    async def lost(self) -> str:
+        """The saved session is gone. Returns the handoff the model starts from, if there is one."""
+
+    async def compacted(self) -> None:
+        """The model's own memory was summarized to make room."""
+
+    async def overflow(self, kept: list[dict[str, Any]]) -> str:
+        """The history does not fit any more: only what is `kept` of it is still sent.
+
+        Returns the handoff that stands for the rest.
+        """
+
     async def history(self, history: list[dict[str, Any]]) -> None: ...
     async def say(self, text: str, author: str = "") -> None: ...
     async def activity(self, text: str, author: str = "", call_id: str = "") -> None: ...
@@ -114,6 +144,11 @@ class Sink(Protocol):
     async def agent_linked(self, call_id: str, sdk_task_id: str) -> None: ...
     async def agent_finished(self, call_id: str, status: str) -> None: ...
     async def ask(self, tool: str, payload: dict[str, Any]) -> Decision: ...
+
+
+def in_front(handoff: str, prompt: str) -> str:
+    """What a model without memory reads before the message of the user."""
+    return f"{handoff}\n\n---\n\nThe user now writes:\n\n{prompt}"
 
 
 class EngineError(Exception):
@@ -130,8 +165,16 @@ class Engine(ABC):
         return False
 
 
+def _from_folder(path: str, root: str) -> str:
+    """The path inside the folder, whatever name the folder was reached by."""
+    if not root or not os.path.isabs(path) or path.startswith(root + os.sep):
+        return path
+    real, inside = os.path.realpath(path), os.path.realpath(root) + os.sep
+    return real.removeprefix(inside) if real.startswith(inside) else path
+
+
 def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
-    """One readable line for a tool call."""
+    """One readable line for a tool call. The dots say that it goes on."""
     name = name.removeprefix("mcp__banco__")
     for key in (
         "file_path",
@@ -150,6 +193,9 @@ def describe_tool(name: str, payload: dict[str, Any], root: str = "") -> str:
         "skill",
     ):
         if value := payload.get(key):
-            text = str(value).replace(f"{root}/", "") if root else str(value)
-            return f"{name}: {text.splitlines()[0][:240]}"
+            text = _from_folder(str(value), root) if key.endswith("path") else str(value)
+            text = text.replace(f"{root}/", "") if root else text
+            first, _, rest = text.strip().partition("\n")
+            more = " …" if rest or len(first) > 240 else ""
+            return f"{name}: {first[:240]}{more}".rstrip()
     return name

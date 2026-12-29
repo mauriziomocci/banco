@@ -14,11 +14,13 @@ from workbench.errors import WorkbenchError
 from workbench.models import Project, Provider, Task
 from workbench.services import git as core
 from workbench.services import history
-from workbench.services.modules import safe_path
+from workbench.services.modules import inside_git, safe_path
 from workbench.services.shell import capture
 
 FIELD, RECORD = "\x1f", "\x1e"
 SHA = re.compile(r"[0-9a-f]{7,64}")
+# How git calls a side of a conflict that no operation explains: the branch, or a stash.
+SIDES = {b"HEAD", b"Updated upstream", b"Stashed changes"}
 OPERATIONS = {
     "MERGE_HEAD": "merge",
     "rebase-merge": "rebase",
@@ -26,10 +28,19 @@ OPERATIONS = {
     "CHERRY_PICK_HEAD": "cherry-pick",
     "REVERT_HEAD": "revert",
 }
+DIRTY = lazy(
+    "You have uncommitted changes: commit them or put them aside with Stash, then try again"
+)
 HINTS = (
-    ("would be overwritten", lazy("You have uncommitted changes to files that would change")),
-    ("commit or stash", lazy("You have uncommitted changes")),
-    ("unstaged changes", lazy("You have uncommitted changes")),
+    (
+        "would be overwritten",
+        lazy(
+            "You have uncommitted changes to files that would change: commit them or put them "
+            "aside with Stash, then try again"
+        ),
+    ),
+    ("commit or stash", DIRTY),
+    ("unstaged changes", DIRTY),
     (
         "Not possible to fast-forward",
         lazy("The local and remote branches have both moved on"),
@@ -97,15 +108,38 @@ def sync(task: Task) -> None:
             setattr(task, field, value)
 
 
+def _git_folder(task: Task) -> Path:
+    return Path(task.worktree, core.git(task.worktree, "rev-parse", "--git-dir").strip())
+
+
 def operation(task: Task) -> str:
     """The merge, rebase, cherry-pick or revert left halfway, if any."""
-    folder = Path(task.worktree, core.git(task.worktree, "rev-parse", "--git-dir").strip())
+    folder = _git_folder(task)
     return next((name for file, name in OPERATIONS.items() if (folder / file).exists()), "")
 
 
+def prepared_message(task: Task) -> str:
+    """The message git has ready for the operation under way, without its notes."""
+    file = _git_folder(task) / "MERGE_MSG"
+    if not operation(task) or not file.is_file():
+        return ""
+    text = file.read_text(errors="replace")
+    return core.git(task.worktree, "stripspace", "--strip-comments", stdin=text).strip()
+
+
+def _propose_message(task: Task, before: str) -> None:
+    """Propose the message of git where there is none, and take it back once it is of no use."""
+    if task.commit_message not in ("", before):
+        return
+    if (message := prepared_message(task)) != task.commit_message:
+        task.commit_message = message
+        task.save(update_fields=["commit_message", "updated_at"])
+
+
 def conflicts(task: Task) -> list[str]:
-    raw = core.git(task.worktree, "diff", "--name-only", "--diff-filter=U", "-z")
-    return sorted(filter(None, raw.split("\0")))
+    """The files still to correct or to choose, added to git or not."""
+    left, waiting = _unresolved(task)
+    return sorted(left + waiting)
 
 
 def brought(task: Task) -> list[str]:
@@ -115,7 +149,8 @@ def brought(task: Task) -> list[str]:
     revert. Other changes in the folder are not part of it.
     """
     raw = core.git(task.worktree, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")
-    return sorted({*conflicts(task), *filter(None, raw.split("\0"))})
+    # A file still in conflict is listed too.
+    return sorted(filter(None, raw.split("\0")))
 
 
 def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) -> str:
@@ -130,7 +165,12 @@ def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) ->
     if paths == []:
         raise WorkbenchError(_("Select at least one file."))
     if amend and core.is_pushed(task):
-        raise WorkbenchError(_("The last commit is already on the remote: make a new one."))
+        raise WorkbenchError(
+            _(
+                "The last commit has already been pushed to a remote. "
+                "To make a new one, untick “Amend last commit”."
+            )
+        )
     return core.commit(task, message, paths, amend=amend)
 
 
@@ -203,17 +243,74 @@ def valid_revision(task: Task, name: str) -> str:
     return name
 
 
+def _brings(task: Task, action: str, data: dict[str, Any]) -> str:
+    """The commit that an operation takes the files of. Nothing for one that brings no file."""
+    name = str(data.get("name", "")).strip()
+    match action:
+        case "switch":
+            return _local_name(task, name) or name
+        case "merge" | "rebase" | "cherry-pick" | "unstash":
+            return name
+        case "revert":
+            return f"{name}^"
+        case "create":
+            return str(data.get("base", "")).strip()
+        case "pull":
+            return "@{upstream}"
+        case "continue" | "abort" | "stash":
+            # A rebase keeps aside where the branch was: it goes back there, or takes what is left.
+            started = (_git_folder(task) / name / "orig-head" for name in OPERATIONS)
+            return next((file.read_text().strip() for file in started if file.is_file()), "HEAD")
+    return ""
+
+
+def _keep_ignored(task: Task, revision: str, *, replayed: bool) -> None:
+    """Git writes over the files that it ignores without a word: the local history has them first.
+
+    A rebase also writes again, one by one, the commits of the branch (`replayed`): they may bring
+    files that the last one no longer has. A submodule brings no file: git leaves its folder there.
+    """
+    known = ["git", "rev-parse", "-q", "--verify", "--end-of-options", f"{revision}^{{commit}}"]
+    if not revision or capture(known, task.worktree).returncode:
+        return
+    rows = core.git(task.worktree, "ls-tree", "-r", "-z", revision).split("\0")
+    brought = {row.partition("\t")[2] for row in rows if not row.startswith("160000 ")}
+    if replayed:
+        own = "--format=", "--name-only", "--no-renames", "--relative", "--ignore-submodules", "-z"
+        brought |= set(core.git(task.worktree, "log", *own, f"{revision}...HEAD").split("\0"))
+    tracked = set(core.git(task.worktree, "ls-files", "-z").split("\0"))
+    root = Path(task.worktree).resolve()
+    for name in sorted(brought - tracked - {""}):
+        for file in _in_the_way(root, root / name):
+            path = str(file.relative_to(root))
+            if path not in tracked:
+                history.remember(task, path, noop("a git operation"))
+
+
+def _in_the_way(root: Path, target: Path) -> list[Path]:
+    """What goes away to make room: a file, the whole folder that has its name, or a file that
+    has the name of one of its folders. Of a link only the link is lost."""
+    if target.is_dir():
+        found = [file for file in target.rglob("*") if not inside_git(file.relative_to(root))]
+    else:
+        found = [target, *(folder for folder in target.parents if folder != root)]
+    return [file for file in found if file.is_file() and file.resolve() == file]
+
+
+def _local_name(task: Task, name: str) -> str:
+    """The local branch for a name, that may be the one of its copy on a remote."""
+    for local in (name, name.partition("/")[2]):
+        known = ["git", "show-ref", "--verify", "-q", f"refs/heads/{local}"]
+        if local and capture(known, task.worktree).returncode == 0:
+            return local
+    return ""
+
+
 def switch(task: Task, name: str) -> None:
     """Go to a local branch, or create the local copy of a remote one."""
     valid_revision(task, name)
-    local = capture(["git", "show-ref", "--verify", "-q", f"refs/heads/{name}"], task.worktree)
-    if local.returncode == 0:
-        run(task, "switch", name, timeout=180)
-        return
-    short = name.partition("/")[2]
-    known = capture(["git", "show-ref", "--verify", "-q", f"refs/heads/{short}"], task.worktree)
-    if known.returncode == 0:
-        run(task, "switch", short, timeout=180)
+    if local := _local_name(task, name):
+        run(task, "switch", local, timeout=180)
     else:
         run(task, "switch", "--track", name, timeout=180)
 
@@ -223,8 +320,11 @@ def _interruptible(task: Task, *args: str) -> None:
     try:
         run(task, *args, timeout=300)
     except WorkbenchError:
-        if not conflicts(task):
+        if not (stopped := _stages(task)):
             raise
+        # The two versions can be read again after somebody has resolved the conflict.
+        for path in stopped:
+            history.remember(task, path, history.CONFLICT)
 
 
 def _resume(task: Task) -> None:
@@ -243,16 +343,9 @@ def _resume(task: Task) -> None:
 def refuse_markers(task: Task) -> None:
     """Committing a file with conflict markers inside is never what one wants.
 
-    Nor is dropping one of two versions without a word: where git cannot write
-    markers, it leaves one version in the folder and the user has to choose.
+    Nor is dropping one of two versions without a word.
     """
-    left, waiting = [], []
-    for path, stages in _stages(task).items():
-        file = Path(task.worktree, path)
-        if file.is_file() and re.search(rb"^(<{7}|>{7}) ", file.read_bytes(), re.MULTILINE):
-            left.append(path)
-        elif (file.exists() or file.is_symlink()) and _untouched(task, path, stages):
-            waiting.append(path)
+    left, waiting = _unresolved(task)
     if left:
         raise WorkbenchError(_("There are still conflicts to resolve in: ") + ", ".join(left))
     if waiting:
@@ -266,10 +359,53 @@ def refuse_markers(task: Task) -> None:
         )
 
 
-def _stages(task: Task) -> dict[str, dict[str, str]]:
-    """The versions of each file in conflict: 1 is the common one, 2 and 3 are the two sides."""
+def _unresolved(task: Task) -> tuple[list[str], list[str]]:
+    """The files with conflict markers, and the ones where nobody has chosen yet.
+
+    Where git cannot write markers, it leaves one version in the folder and the user has to choose.
+    """
+    # A file added to git may still have its markers: an agent adds too early, an undo brings them.
+    added = _stages(task, "--resolve-undo")
+    # Git keeps these records after the commit too, when the same signs may be text.
+    over = not operation(task)
+    left = [path for path, stages in added.items() if _has_markers(task, path, stages, over)]
+    waiting = []
+    for path, stages in _stages(task).items():
+        file = Path(task.worktree, path)
+        if _has_markers(task, path, stages):
+            left.append(path)
+        elif (file.exists() or file.is_symlink()) and _untouched(task, path, stages):
+            waiting.append(path)
+    return left, waiting
+
+
+def _has_markers(task: Task, path: str, stages: dict[str, str], over: bool = False) -> bool:
+    """Whether git wrote markers in the file: one that was in a version already is its text.
+
+    With the operation `over`, or never there as after `merge --squash`, one line alone may be text
+    too: it takes both sides of a conflict, or a name that git gives. So after `merge --squash` a
+    line that names a branch, left alone, is committed: git keeps no record that tells it from text.
+    """
+    file = Path(task.worktree, path)
+    found = _markers(file.read_bytes()) if file.is_file() else set()
+    for blob in stages.values() if found else ():
+        found -= _markers(core.git(task.worktree, "cat-file", "blob", blob).encode())
+    if over and len({line[:1] for line in found}) < 2:
+        return any(line.partition(b" ")[2] in SIDES for line in found)
+    return bool(found)
+
+
+def _markers(content: bytes) -> set[bytes]:
+    return {line.strip() for line in re.findall(rb"^(?:<{7,}|>{7,}) .*", content, re.MULTILINE)}
+
+
+def _stages(task: Task, which: str = "-u") -> dict[str, dict[str, str]]:
+    """The versions of each file in conflict: 1 is the common one, 2 and 3 are the two sides.
+
+    With `--resolve-undo`, of the files whose conflict was closed with `git add`.
+    """
     found: dict[str, dict[str, str]] = {}
-    for row in core.git(task.worktree, "ls-files", "-u", "-z").split("\0"):
+    for row in core.git(task.worktree, "ls-files", which, "-z").split("\0"):
         if row:
             meta, path = row.split("\t", 1)
             _, blob, stage = meta.split()
@@ -310,6 +446,26 @@ def rollback(task: Task, path: str) -> None:
 
 
 def act(task: Task, action: str, data: dict[str, Any]) -> None:
+    before = prepared_message(task)
+    if action == "pull":
+        run(task, "fetch", timeout=180)  # What comes has to be here, to say which files it brings.
+    replayed = "rebase" in (action, data.get("mode"), operation(task))
+    _keep_ignored(task, _brings(task, action, data), replayed=replayed)
+    try:
+        _perform(task, action, data)
+    finally:
+        _propose_message(task, before)
+
+
+def _abort(task: Task) -> None:
+    if not (current := operation(task)):
+        raise WorkbenchError(_("There is nothing to abort."))
+    for path in _stages(task) | _stages(task, "--resolve-undo"):
+        history.remember(task, path, noop("giving up the operation"))
+    run(task, current, "--abort", timeout=180)
+
+
+def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
     name = str(data.get("name", "")).strip()
     match action:
         case "switch":
@@ -338,9 +494,7 @@ def act(task: Task, action: str, data: dict[str, Any]) -> None:
         case "continue":
             _resume(task)
         case "abort":
-            if not (current := operation(task)):
-                raise WorkbenchError(_("There is nothing to abort."))
-            run(task, current, "--abort", timeout=180)
+            _abort(task)
         case "stash":
             run(task, "stash", "push", "-u", "-m", name or "Banco", timeout=180)
         case "unstash" | "drop":
@@ -372,7 +526,9 @@ def log(
         args.append(valid_revision(task, ref))
     if path:
         safe_path(task.worktree, path)
-        args += ["--follow", "--", path]
+        args.append("--follow")
+    # Always: a branch may have the name of a folder.
+    args += ["--", path] if path else ["--"]
     rows = []
     for record in core.git(task.worktree, *args, timeout=120).split(RECORD):
         if not record.strip():

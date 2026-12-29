@@ -1,6 +1,6 @@
 import { type Language, LANGUAGES, choose, language, t } from "./i18n";
 import { Icon } from "./icons";
-import { useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 export const Notice = createContext<(text: string, bad?: boolean) => void>(() => {});
 
@@ -25,9 +25,24 @@ export function useAction() {
   return { busy, run };
 }
 
-export function LanguageField() {
-  return <label className="language">{t("Language")}<select id="language" value={language} onChange={(e) => choose(e.target.value as Language)}>
-    {Object.entries(LANGUAGES).map(([key, name]) => <option key={key} value={key} lang={key}>{name}</option>)}</select></label>;
+/** Is the page narrower than this? Under 900 pixels, as in the style sheet, one window at a time is open. */
+export function useNarrow(width = 900) {
+  const query = useMemo(() => matchMedia(`(max-width: ${width}px)`), [width]);
+  return useSyncExternalStore((changed) => { query.addEventListener("change", changed); return () => query.removeEventListener("change", changed); }, () => query.matches);
+}
+
+const STATES: Record<string, string> = { added: t("New file"), modified: t("Changed"), renamed: t("Renamed"), deleted: t("Deleted") };
+/** What happened to a file, for who does not tell its colour. */
+export function Letter({ status, since }: { status: string; /** What it is compared with, when it is not the commit in sight. */ since?: Record<string, string> }) {
+  const words = since?.[status] ?? STATES[status];
+  return words ? <><span className="letter" aria-hidden="true" title={words}>{status[0].toUpperCase()}</span><span className="said">{words}</span></> : null;
+}
+
+/** Bare on the page to sign in: who does not read English knows the name of the language, not the word "Language". */
+export function LanguageField({ bare = false }: { bare?: boolean }) {
+  const select = <select id="language" aria-label={t("Language")} value={language} onChange={(e) => choose(e.target.value as Language)}>
+    {Object.entries(LANGUAGES).map(([key, name]) => <option key={key} value={key} lang={key}>{name}</option>)}</select>;
+  return bare ? select : <label className="language">{t("Language")}{select}</label>;
 }
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -59,16 +74,22 @@ export function Confirm({ title, text, action, onYes, onClose }: {
   );
 }
 
+/** One window: its title or what stands for it, its commands, and how to put it away. */
+export function Window({ title, head, extra, className = "", onHide, children }: { title: string; head?: ReactNode; extra?: ReactNode; className?: string; onHide: () => void; children: ReactNode }) {
+  return <section className={`window ${className}`} aria-label={title}><header>{head ?? <h2>{title}</h2>}<span className="grow" />{extra}<button className="icon" title={t("Hide")} aria-label={t("Hide {0}", title)} onClick={onHide}><Icon name="hide" /></button></header>{children}</section>;
+}
+
 /** A strip of open things: a click shows one, its cross or the middle button closes it. */
-export function Tabs({ label, className, items, active, title, closing, onPick, onClose, children }: {
+export function Tabs({ label, className, items, active, title, closing, onPick, onClose, onMenu, children }: {
   label: string; className: string; items: string[]; active: string; title?: (item: string) => string; closing?: string;
-  onPick: (item: string) => void; onClose: (item: string) => void; children: (item: string) => ReactNode;
+  onPick: (item: string) => void; onClose: (item: string) => void; onMenu?: (x: number, y: number, item: string) => void; children: (item: string) => ReactNode;
 }) {
   // Not a tablist: a tab may not hold the button that closes it.
   return (
     <div className={className} role="group" aria-label={label}>
       {items.map((item) => (
-        <div key={item} className={`tab ${item === active ? "on" : ""}`} title={title?.(item)} onAuxClick={(e) => { if (e.button === 1) onClose(item); }}>
+        <div key={item} className={`tab ${item === active ? "on" : ""}`} title={title?.(item)} onAuxClick={(e) => { if (e.button === 1) onClose(item); }}
+          onContextMenu={onMenu && ((e) => { e.preventDefault(); const at = e.currentTarget.getBoundingClientRect(); onMenu(e.clientX || at.left, e.clientY || at.bottom, item); })}>
           <button className="name" aria-current={item === active || undefined} onClick={() => onPick(item)}>{children(item)}</button>
           <button className="icon" title={closing} aria-label={t("Close {0}", item)} onClick={() => onClose(item)}><Icon name="close" /></button>
         </div>
@@ -84,24 +105,45 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   return <label className="field"><b>{label}</b>{children}{hint && <small>{hint}</small>}</label>;
 }
 
-function inline(text: string): ReactNode[] {
+/** Copies a text, and says that it did in its own place. */
+export function Copy({ text, label }: { text: string; label: string }) {
+  const notify = useContext(Notice);
+  const [done, setDone] = useState(false);
+  const copy = () => navigator.clipboard.writeText(text).then(() => setDone(true), () => notify(t("The browser did not let Banco copy."), true));
+  useEffect(() => { const timer = done ? window.setTimeout(() => setDone(false), 2000) : undefined; return () => clearTimeout(timer); }, [done]);
+  if (!navigator.clipboard) return null; // Without https the browser gives none.
+  return <><button className="icon copy" title={label} aria-label={label} onClick={() => void copy()}><Icon name={done ? "check" : "copy"} /></button><span className="said" role="status">{done && t("Copied")}</span></>;
+}
+
+/** What opens a file named in a text, or nothing when there is no such file. */
+type Opener = (name: string) => (() => void) | undefined;
+
+function inline(text: string, opener?: Opener): ReactNode[] {
   return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part, index) => {
-    if (part.startsWith("`") && part.length > 2) return <code key={index}>{part.slice(1, -1)}</code>;
+    if (part.startsWith("`") && part.length > 2) {
+      const name = part.slice(1, -1), open = opener?.(name);
+      return open ? <a key={index} className="file" href="#" onClick={(event) => { event.preventDefault(); open(); }}>{name}</a> : <code key={index}>{name}</code>;
+    }
     if (part.startsWith("**") && part.length > 4) return <strong key={index}>{part.slice(2, -2)}</strong>;
     return part;
   });
 }
 
 /** The small part of Markdown that answers use. Everything stays text: no HTML is injected. */
-export function Rich({ text }: { text: string }) {
+export function Rich({ text, opener }: { text: string; opener?: Opener }) {
   const blocks: ReactNode[] = [];
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^\s*```/.test(line)) {
+    const fence = line.match(/^\s*(`{3,})([^`]*)$/);
+    if (fence) {
       const start = ++i;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) i++;
-      blocks.push(<pre key={start}>{lines.slice(start, i).join("\n")}</pre>);
+      const isEnd = (item: string) => /^`{3,}$/.test(item.trim()) && item.trim().length >= fence[1].length;
+      while (i < lines.length && !isEnd(lines[i])) i++;
+      const block = lines.slice(start, i).join("\n");
+      blocks.push(fence[2].trim() === "handoff"
+        ? <details key={start} className="handoff"><summary><span>{t("Handoff")}</span><Icon name="chevron" /></summary><pre tabIndex={0}>{block}</pre></details>
+        : <div key={start} className="code"><pre>{block}</pre><Copy text={block} label={t("Copy the code")} /></div>);
     } else if (/^\s*([-*]|\d+\.)\s/.test(line)) {
       const start = i;
       while (i + 1 < lines.length && /^\s*([-*]|\d+\.)\s/.test(lines[i + 1])) i++;
@@ -109,14 +151,14 @@ export function Rich({ text }: { text: string }) {
       const List = /^\s*\d/.test(line) ? "ol" : "ul";
       blocks.push(
         <List key={start}>
-          {items.map((item, n) => <li key={n}>{inline(item.replace(/^\s*([-*]|\d+\.)\s/, ""))}</li>)}
+          {items.map((item, n) => <li key={n}>{inline(item.replace(/^\s*([-*]|\d+\.)\s/, ""), opener)}</li>)}
         </List>);
     } else if (/^#{1,6}\s/.test(line)) {
-      blocks.push(<p key={i}><strong>{inline(line.replace(/^#+\s/, ""))}</strong></p>);
+      blocks.push(<p key={i}><strong>{inline(line.replace(/^#+\s/, ""), opener)}</strong></p>);
     } else if (line.trim()) {
       const start = i;
       while (i + 1 < lines.length && lines[i + 1].trim() && !/^\s*(```|[-*]\s|\d+\.\s|#{1,6}\s)/.test(lines[i + 1])) i++;
-      blocks.push(<p key={start}>{inline(lines.slice(start, i + 1).join("\n"))}</p>);
+      blocks.push(<p key={start}>{inline(lines.slice(start, i + 1).join("\n"), opener)}</p>);
     }
   }
   return <div className="rich">{blocks}</div>;

@@ -3,9 +3,11 @@
 import asyncio
 import base64
 import contextlib
+import json
 import re
 import time
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +44,10 @@ from workbench.services.engines.base import (
     Engine,
     EngineError,
     Job,
+    Reach,
     Sink,
     describe_tool,
+    in_front,
 )
 from workbench.services.runtime import in_thread
 from workbench.services.shell import project_env
@@ -91,6 +95,21 @@ def claude_cli() -> str:
         return settings.BANCO_CLAUDE_CLI
     bundled = Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude"
     return str(bundled) if bundled.is_file() else "claude"
+
+
+def told_by_hook(output: object) -> list[str]:
+    """What a hook adds to the conversation, on one short line: its context, or its plain words.
+
+    A hook is a program of the user, and may answer anything.
+    """
+    try:
+        text = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    except ValueError:
+        text = output
+    except (KeyError, TypeError):
+        text = ""
+    line = " ".join(text.split()) if isinstance(text, str) else ""
+    return [line if len(line) <= 200 else f"{line[:199]}…"] if line else []
 
 
 # The CLI takes a second to start, and its list changes with its release or with the account.
@@ -174,23 +193,32 @@ def banco_server(job: Job) -> Any:
 class ClaudeEngine(Engine):
     def __init__(self) -> None:
         self._client: ClaudeSDKClient | None = None
+        self._answered = False
         self._names: dict[str, str] = {}
+        self._hooks: list[str] = []
         self._calls: dict[str, str] = {}
 
     async def run(self, job: Job, sink: Sink) -> str:
         errors: deque[str] = deque(maxlen=20)
         try:
             return await self._turn(job, sink, job.session_id, errors)
-        except ClaudeSDKError as error:
-            detail = "\n".join(errors) or str(error)
-            if job.session_id and "No conversation found" in detail:
-                await sink.say(_("The saved session is gone: starting a new one."), "Banco")
-                return await self._turn(job, sink, "", errors)
-            raise EngineError(detail[-2000:]) from error
+        except (ClaudeSDKError, EngineError) as error:
+            # Said at the start or by the first answer, sometimes among other lines.
+            # After the work has begun, starting again would do it twice.
+            refused = job.session_id and not self._answered
+            if refused and "No conversation found" in "\n".join([*errors, str(error)]):
+                if told := await sink.lost():
+                    job = replace(job, prompt=in_front(told, job.prompt))
+                else:
+                    await sink.say(_("The saved session is gone: starting a new one."), "Banco")
+                return await self._turn(job, sink, "", deque(maxlen=20))
+            if isinstance(error, EngineError):
+                raise
+            raise EngineError(("\n".join(errors) or str(error))[-2000:]) from error
 
     def _options(self, job: Job, sink: Sink, resume: str, errors: deque[str]) -> ClaudeAgentOptions:
         async def can_use_tool(
-            tool: str, payload: dict[str, Any], context: ToolPermissionContext
+            tool: str, payload: dict[str, Any], _context: ToolPermissionContext
         ) -> PermissionResultAllow | PermissionResultDeny:
             own = tool.removeprefix(agent_tools.PREFIX)
             if own != tool and not agent_tools.needs_approval(own, payload):
@@ -209,8 +237,7 @@ class ClaudeEngine(Engine):
             updated = payload
             if decision.answers is not None:
                 updated = payload | {"answers": decision.answers}
-            permissions = context.suggestions if decision.always else None
-            return PermissionResultAllow(updated_input=updated, updated_permissions=permissions)
+            return PermissionResultAllow(updated_input=updated)
 
         own_agents = {
             agent.name: AgentDefinition(description=agent.description, prompt=agent.prompt)
@@ -218,26 +245,34 @@ class ClaudeEngine(Engine):
             if agent.source == "banco"
         }
         environment = project_env(job.project_path)
+        preset = {"type": "preset", "preset": "claude_code", "append": job.system_prompt}
+        common: dict[str, Any] = {
+            "cwd": job.worktree,
+            "model": job.model or None,
+            "can_use_tool": can_use_tool,
+            "env": {"PATH": environment["PATH"]} | provider_env(job),
+            "cli_path": settings.BANCO_CLAUDE_CLI,
+            "stderr": errors.append,
+            "max_buffer_size": 20 * 1024 * 1024,
+        }
+        if job.reach == Reach.READ:
+            return ClaudeAgentOptions(
+                **common,
+                tools=["Read", "Grep", "Glob"],
+                system_prompt=preset,  # type: ignore[arg-type]
+                setting_sources=[],
+                strict_mcp_config=True,
+            )
         return ClaudeAgentOptions(
-            cwd=job.worktree,
+            **common,
             resume=resume or None,
-            model=job.model or None,
             effort=job.effort or None,  # type: ignore[arg-type]
             permission_mode=job.permission_mode,  # type: ignore[arg-type]
-            can_use_tool=can_use_tool,
-            system_prompt={
-                "type": "preset",
-                "preset": "claude_code",
-                "append": job.system_prompt,
-            },
+            system_prompt=preset,  # type: ignore[arg-type]
             setting_sources=["user", "project", "local"],
             agents=own_agents or None,
             mcp_servers={"banco": banco_server(job)},
             add_dirs=list(job.companions),
-            env={"PATH": environment["PATH"]} | provider_env(job),
-            cli_path=settings.BANCO_CLAUDE_CLI,
-            stderr=errors.append,
-            max_buffer_size=20 * 1024 * 1024,
             wait_for_background_agents=True,
         )
 
@@ -254,6 +289,7 @@ class ClaudeEngine(Engine):
                         raise EngineError(self._explain(message, errors))
                     final = message.result or final
                 else:
+                    self._answered |= isinstance(message, AssistantMessage)
                     final = await self._handle(message, job, sink) or final
             return final
         finally:
@@ -263,7 +299,7 @@ class ClaudeEngine(Engine):
 
     @staticmethod
     def _explain(message: ResultMessage, errors: deque[str]) -> str:
-        text = message.result or "\n".join(errors) or message.subtype
+        text = message.result or "\n".join(message.errors or errors) or message.subtype
         if "login" in text.lower():
             return _(
                 "Claude Code is not connected to your subscription on this machine. In the "
@@ -295,9 +331,23 @@ class ClaudeEngine(Engine):
                 call = self._calls.get(message.task_id)
                 if call and message.status in TERMINAL_TASK_STATUSES:
                     await sink.agent_finished(call, FINAL_STATUS.get(message.status, "stopped"))
+            case SystemMessage(subtype="hook_response", data={"hook_name": "SessionStart:startup"}):
+                self._hooks += told_by_hook(message.data.get("output"))
             case SystemMessage(subtype="init"):
                 await sink.session(message.data["session_id"])
+                await self._say_hooks(sink)
+            case SystemMessage(subtype="compact_boundary") if not message.data.get(
+                "parent_tool_use_id"
+            ):
+                await sink.compacted()
         return ""
+
+    async def _say_hooks(self, sink: Sink) -> None:
+        """The model may answer them before the user: they must be seen."""
+        if self._hooks:
+            title = _("Before your message, your Claude Code settings (hooks) told the model:")
+            await sink.say("\n\n".join([title, *(f"> {text}" for text in self._hooks)]), "Banco")
+            self._hooks.clear()
 
     async def _assistant(self, message: AssistantMessage, job: Job, sink: Sink) -> str:
         parent = message.parent_tool_use_id or ""

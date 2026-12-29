@@ -56,7 +56,7 @@ function Waiting({ projects, tasks }: { projects: Project[]; tasks: TaskItem[] }
     <section className="waiting" aria-label={t("Waiting for you")}>
       <div className="row"><span className="grow">{tasks.length === 1 ? t("1 task is waiting for you") : t("{0} tasks are waiting for you", tasks.length)}</span>
         <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t("Close") : t("Answer")}</button></div>
-      {open && task && <><p className="muted">{projects.find((item) => item.id === task.project)?.name} › {titleOf(task)}</p>{task.approvals.slice(0, 1).map((approval) => <Request key={approval.id} approval={approval} />)}</>}
+      {open && task && <><p className="muted">{projects.find((item) => item.id === task.project)?.name} › {titleOf(task)}</p>{task.approvals.slice(0, 1).map((approval) => <Request key={approval.id} approval={approval} task={task} />)}</>}
     </section>
   );
 }
@@ -97,7 +97,6 @@ export function TaskTree({ projects, tasks, current, held, onPick, onNew }: {
   const name = (row: Row): ReactNode => <span className="name"><b>{row.title}</b>{row.word && <small className={row.tone}>{row.word}</small>}</span>;
   return (
     <div className="window-body tasks">
-      <button onClick={() => onNew()}>{t("New task")}</button>
       <Waiting projects={projects} tasks={tasks.filter((item) => item.state === "approval" && item.id !== current)} />
       <div className="forest" role="tree" ref={place} aria-label={t("Task")} onKeyDown={(event) => {
         const row = rows.find((item) => item.key === stop);

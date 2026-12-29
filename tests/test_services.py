@@ -123,6 +123,18 @@ def test_merge_request(task, service) -> None:
     with pytest.raises(WorkbenchError, match="Push"):
         gitlab.open_request(task, draft)
     task.pushed_sha = git.head(task)[0]
+    run(Path(task.worktree), "git", "remote", "add", "fork", "https://127.0.0.1/me/app.git")
+    run(Path(task.worktree), "git", "config", "remote.pushDefault", "fork")
+    assert not gitlab.available(task)
+    with pytest.raises(WorkbenchError, match="another remote"):
+        gitlab.open_request(task, draft)
+    run(Path(task.worktree), "git", "remote", "set-url", "origin", "https://other.example/a/b.git")
+    assert gitlab.available(task)  # two servers are not a project and its fork
+    run(Path(task.worktree), "git", "remote", "set-url", "origin", "git@127.0.0.1:team/shop.git")
+    address = "https://127.0.0.1/you/app.git"
+    run(Path(task.worktree), "git", "config", "remote.pushDefault", address)
+    assert git.remote_project(task) == ("127.0.0.1", "you/app")
+    run(Path(task.worktree), "git", "config", "--unset", "remote.pushDefault")
     assert gitlab.open_request(task, draft) == "https://g.it/mr/1"
     _, path, body, headers = service.seen[-1]
     assert path == "/api/v4/projects/team%2Fshop/merge_requests"
@@ -320,3 +332,28 @@ def test_several_attempts_and_several_repositories(
     assert follower.project == second
     Task.objects.filter(pk=lead).update(status="working")
     assert Task.objects.get(pk=follower.pk).is_busy
+
+
+def test_a_file_that_vanishes_while_git_reads_does_not_fail_the_page(api, task) -> None:
+    """A check that runs, or the editor, writes and deletes files of its own at any moment."""
+    folder = Path(task.worktree)
+    git.git(folder, "config", "filter.gone.clean", "cat; rm -f z-gone.txt")
+    (folder / ".gitattributes").write_text("a.txt filter=gone\n")
+    (folder / "a.txt").write_text("kept\n")
+    (folder / "z-gone.txt").write_text("for a moment\n")
+    answer = api.get(f"/api/tasks/{task.pk}/")
+    assert answer.status_code == 200, answer.json()
+    assert git.git(folder, "show", f"{git.snapshot(task)}:a.txt") == "kept\n"
+    (folder / "a.txt").write_text("staged\n")
+    (folder / "z-gone.txt").write_text("for a moment\n")
+    git.stage(task, None)
+    assert git.git(folder, "show", ":a.txt") == "staged\n"
+
+
+def test_a_file_that_git_cannot_read_is_still_said(task) -> None:
+    """A copy of the files without one of them would lose it at the first restore."""
+    closed = Path(task.worktree, "closed.txt")
+    closed.write_text("mine\n")
+    closed.chmod(0)
+    with pytest.raises(WorkbenchError, match="Permission denied"):
+        git.snapshot(task)
