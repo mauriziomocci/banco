@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ import pytest
 from tests.conftest import wait_for
 from workbench.errors import WorkbenchError
 from workbench.models import Approval, Message, Provider, Task
-from workbench.services import vault
+from workbench.services import checks, vault
 from workbench.services.engines.base import Decision, EngineError
 from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.handoff import RESUME
@@ -423,3 +424,66 @@ def test_the_page_knows_the_tools_that_write() -> None:
     page = (Path(__file__).parent.parent / "frontend/src/review.tsx").read_text()
     [names] = re.findall(r"CHANGE = /\^\(([\w|]+)\)\$/", page)
     assert set(names.split("|")) == set(WRITERS)
+
+
+def hold_the_checks(monkeypatch) -> tuple[threading.Event, threading.Event]:
+    """Stop the checks that follow a turn after the turn has ended and before they start."""
+    reached, go_on = threading.Event(), threading.Event()
+    summary = checks.summary
+
+    def held(task, tree):
+        if not reached.is_set():
+            reached.set()
+            assert go_on.wait(30)
+        return summary(task, tree)
+
+    monkeypatch.setattr(checks, "summary", held)
+    return reached, go_on
+
+
+def test_a_message_sent_as_the_checks_start_keeps_its_turn(task, fake_claude, monkeypatch) -> None:
+    """The task is busy again: the checks are left to the end of the new turn."""
+    reached, go_on = hold_the_checks(monkeypatch)
+    manager.send(task, "Fix the bug")
+    assert reached.wait(30)
+    first = manager._runs[task.pk]
+    manager.send(task, "run a command")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    go_on.set()
+    wait_for(first.done)
+    task.refresh_from_db()
+    approval.refresh_from_db()
+    assert (task.status, task.error, approval.status) == ("working", "", "pending")
+    assert not task.check_runs.exists()
+    manager.decide(approval, Decision(True))
+    settled(task)
+    assert task.check_runs.get().status == "passed"
+
+
+def test_checks_asked_as_a_turn_ends_do_not_fail_it(
+    api, task, fake_claude, monkeypatch, tmp_path
+) -> None:
+    gate = tmp_path / "go"
+    task.project.checks = [f"while [ ! -e '{gate}' ]; do sleep 0.05; done"]
+    task.project.save()
+    reached, go_on = hold_the_checks(monkeypatch)
+    manager.send(task, "Fix the bug")
+    assert reached.wait(30)
+    first = manager._runs[task.pk]
+    assert api.post(f"/api/tasks/{task.pk}/checks/run/").status_code == 200
+    go_on.set()
+    wait_for(first.done)
+    gate.touch()
+    settled(task)
+    assert not task.error
+    assert task.check_runs.get().status == "passed"
+
+
+def test_checks_that_cannot_start_are_said(task, fake_claude, monkeypatch) -> None:
+    def broken(*args):
+        raise WorkbenchError("Git does not answer")
+
+    monkeypatch.setattr(checks, "summary", broken)
+    manager.send(task, "Fix the bug")
+    settled(task, "failed")
+    assert "Git does not answer" in task.error
