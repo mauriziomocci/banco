@@ -84,9 +84,18 @@ export function Tabs({ label, className, items, active, title, closing, onPick, 
   label: string; className: string; items: string[]; active: string; title?: (item: string) => string; closing?: string;
   onPick: (item: string) => void; onClose: (item: string) => void; onMenu?: (x: number, y: number, item: string) => void; children: (item: string) => ReactNode;
 }) {
+  const strip = useRef<HTMLDivElement>(null);
+  // The open one is in sight whole, also when the strip gets narrower.
+  useEffect(() => {
+    const show = () => strip.current?.querySelector(".tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    show();
+    const watch = new ResizeObserver(show);
+    watch.observe(strip.current!);
+    return () => watch.disconnect();
+  }, [active]);
   // Not a tablist: a tab may not hold the button that closes it.
   return (
-    <div className={className} role="group" aria-label={label}>
+    <div ref={strip} className={className} role="group" aria-label={label}>
       {items.map((item) => (
         <div key={item} className={`tab ${item === active ? "on" : ""}`} title={title?.(item)} onAuxClick={(e) => { if (e.button === 1) onClose(item); }}
           onContextMenu={onMenu && ((e) => { e.preventDefault(); const at = e.currentTarget.getBoundingClientRect(); onMenu(e.clientX || at.left, e.clientY || at.bottom, item); })}>

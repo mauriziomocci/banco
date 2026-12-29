@@ -36,5 +36,15 @@ with sync_playwright() as pw:
     # Saving looks at the file again: what the reader is reading stays open.
     p.locator('.cm-line').first.click(); p.keyboard.press('ControlOrMeta+Home'); p.keyboard.insert_text('import re\n'); wrong=p.locator('.cm-lintRange-warning',has_text='re').first; wrong.wait_for(); wrong.hover(); p.locator('.cm-tooltip-hover').wait_for()
     p.wait_for_timeout(400); (SAMPLE/'note.txt').write_text('x'); p.evaluate("window.dispatchEvent(new Event('focus'))"); p.wait_for_timeout(3500); check('a problem stays open while it is read', p.locator('.cm-tooltip-hover').count()==1)
+    # The position is the one of the open file, and its tab is in sight whole.
+    at=p.locator('.status .cursor'); here=p.locator('.file-tabs .on'); p.locator('.cm-content:visible').click(); p.keyboard.press('ControlOrMeta+End'); far=at.inner_text(); check(f'the caret is away from the start ({far})', far!='1:1')
+    for name in ('Dockerfile','compose.yaml','pyproject.toml'): p.locator('.tree [role=treeitem]',has_text=name).first.dblclick(); expect(here).to_contain_text(name); p.wait_for_timeout(500); check(f'{name}: the position is its own ({at.inner_text()})', at.inner_text()=='1:1')
+    p.locator('.file-tabs button.name',has_text='manage.py').click(); p.wait_for_timeout(300); check(f'and the first file has kept its own ({at.inner_text()})', at.inner_text()==far)
+    whole="""e => { const r = e.getBoundingClientRect(), s = e.parentElement.getBoundingClientRect(); return Math.round(Math.max(s.left - r.left, r.right - Math.min(s.right, innerWidth))); }"""
+    p.locator('.file-tabs button.name',has_text='pyproject.toml').click()
+    for width in (1440,375,320):
+        p.set_viewport_size({'width':width,'height':800}); p.wait_for_timeout(400); cut=here.evaluate(whole); check(f'{width}: the tab of the open file is whole ({cut} px out)', cut<=0)
+    for name in ('manage.py','pyproject.toml'): p.evaluate("name => [...document.querySelectorAll('.file-tabs button.name')].find(e => e.textContent.includes(name)).click()",name); p.wait_for_timeout(300); cut=here.evaluate(whole); check(f'320: so is the one just chosen, {name} ({cut} px out)', cut<=0)
+    p.screenshot(path=OUT/'margin-tabs-320.png')
     b.close()
 print('failed:',failed)
