@@ -223,7 +223,8 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       <span onClick={(e) => e.stopPropagation()}><LanguageField /></span></div></details>);
   const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), models: () => setDialog("providers"), theme: toggle, logout: onLogout };
   const said = notice.text ? <div ref={shown} className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label={t("Close notice")} onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
-  const banner = !notice.over ? said : notice.over.isConnected && createPortal(said, notice.over); // A dialog takes its errors with it.
+  // A dialog takes its errors with it. What is not an error is about another command: the page says it too, for when the dialog is gone.
+  const banner = <>{(!notice.over || !notice.bad) && said}{notice.over?.isConnected && createPortal(said, notice.over)}</>;
 
   return (
     <Notice.Provider value={notify}>

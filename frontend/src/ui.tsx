@@ -172,7 +172,7 @@ export function Rich({ text, opener }: { text: string; opener?: Opener }) {
         : <div key={start} className="code"><pre>{block}</pre><Copy text={block} label={t("Copy the code")} /></div>);
     } else if (ITEM.test(line)) {
       const start = i;
-      const goesOn = (next: string) => ITEM.test(next) && (depthOf(next) > depthOf(line) || numbered(next) === numbered(line));
+      const goesOn = (next: string) => ITEM.test(next) && (depthOf(next) > depthOf(line) || (depthOf(next) === depthOf(line) && numbered(next) === numbered(line)));
       while (i + 1 < lines.length && goesOn(lines[i + 1])) i++;
       blocks.push(<Fragment key={start}>{listOf(lines.slice(start, i + 1), opener)}</Fragment>);
     } else if (/^#{1,6}\s/.test(line)) {
