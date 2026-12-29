@@ -81,12 +81,22 @@ def media(root: str, relative: str) -> tuple[Path, str]:
 
 
 def write_file(root: str, relative: str, content: str, expected: str) -> None:
-    """Save only if nobody, agent included, changed the file since it was opened."""
-    path = safe_path(root, relative)
-    if read_file(root, relative) != expected:
+    """Save what the editor holds."""
+    read_file(root, relative)  # refuses what the editor cannot open
+    replace(safe_path(root, relative), content.encode(), expected.encode())
+
+
+def held(path: Path) -> bytes | None:
+    """What is in a file, None when there is no file."""
+    return path.read_bytes() if path.exists() else None
+
+
+def replace(path: Path, content: bytes, expected: bytes | None) -> None:
+    """Write only if nobody, agent included, changed the file since `expected` was read."""
+    if held(path) != expected:
         raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
     try:
-        path.write_bytes(content.encode())
+        path.write_bytes(content)
     except PermissionError as error:
         text = _("You may not write this file: check its permissions, then try again.")
         raise WorkbenchError(text) from error

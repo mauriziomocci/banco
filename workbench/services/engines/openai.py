@@ -26,7 +26,7 @@ from workbench.services.engines.base import (
     Sink,
     describe_tool,
 )
-from workbench.services.modules import inside_git
+from workbench.services.modules import held, inside_git, replace
 from workbench.services.runtime import in_thread
 from workbench.services.shell import capture, project_env, stream
 
@@ -193,6 +193,8 @@ class Toolbox:
             raise ToolError(f"Wrong arguments: {error}") from error
         except OSError as error:
             raise ToolError(f"{type(error).__name__}: {error.strerror}") from error
+        except WorkbenchError as error:
+            raise ToolError(str(error)) from error
 
     async def banco_tool(self, name: str, arguments: dict[str, Any]) -> str:
         if agent_tools.needs_approval(name, arguments):
@@ -244,24 +246,31 @@ class Toolbox:
 
     async def write_file(self, path: str, content: str) -> str:
         target = self.path(path)
+        before = held(target)
         await self.allow("write_file", {"path": path, "content": content}, edits=True)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
+        replace(target, content.encode(), before)
         return "Written."
 
     async def edit_file(
         self, path: str, old_text: str, new_text: str, replace_all: bool = False
     ) -> str:
         target = self.path(path)
-        content = target.read_text()
-        found = content.count(old_text) if old_text else 0
-        if found == 0:
-            raise ToolError("old_text not found. Read the file and copy the exact text.")
-        if found > 1 and not replace_all:
-            raise ToolError(f"old_text appears {found} times: add context or use replace_all.")
+
+        def content() -> str:
+            text = target.read_text()
+            found = text.count(old_text) if old_text else 0
+            if found == 0:
+                raise ToolError("old_text not found. Read the file and copy the exact text.")
+            if found > 1 and not replace_all:
+                raise ToolError(f"old_text appears {found} times: add context or use replace_all.")
+            return text
+
+        content()  # nothing to ask about an edit that cannot be made
         payload = {"path": path, "old_text": old_text, "new_text": new_text}
         await self.allow("edit_file", payload, edits=True)
-        target.write_text(content.replace(old_text, new_text))
+        # The answer may come after hours: the edit goes in the file as it is now.
+        target.write_text(content().replace(old_text, new_text))
         return "Edited."
 
     async def run_command(self, command: str) -> str:
