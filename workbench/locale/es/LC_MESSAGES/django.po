@@ -323,8 +323,9 @@ msgid "Exception: {detail}"
 msgstr "Excepción: {detail}"
 
 #: workbench/services/databases.py
-msgid "The CSV runs the text again, without writing: leave out what changes the data."
-msgstr "El CSV vuelve a ejecutar el texto sin escribir: quita lo que cambia los datos."
+#, python-brace-format
+msgid "The CSV runs the text again, without writing: leave out what changes the data.\n{text}"
+msgstr "El CSV vuelve a ejecutar el texto sin escribir: quita lo que cambia los datos.\n{text}"
 
 #: workbench/services/modules.py
 msgid "File too large for the editor."

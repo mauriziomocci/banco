@@ -535,7 +535,11 @@ def _has_written(running: Running, wrote: bool) -> bool:
 
 
 def _is_refused_write(error: Exception) -> bool:
-    return "read-only" in str(error) or "readonly" in str(error)
+    """By its kind: the words may be in the name of a table, or in another language."""
+    if isinstance(error, sqlite3.Error):
+        code = getattr(error, "sqlite_errorcode", 0)  # The low byte is the kind, the rest the case.
+        return code & 0xFF == sqlite3.SQLITE_READONLY
+    return isinstance(error, psycopg.errors.ReadOnlySqlTransaction)
 
 
 def _explain(error: Exception, item: Target) -> str:
@@ -654,9 +658,11 @@ def export(task: Task, key: str, text: str) -> str:
         return output.getvalue()
     except (psycopg.Error, sqlite3.Error) as error:
         if _is_refused_write(error):
-            raise WorkbenchError(
-                _("The CSV runs the text again, without writing: leave out what changes the data.")
-            ) from error
+            why = _(
+                "The CSV runs the text again, without writing: leave out what changes the data."
+                "\n{text}"
+            )
+            raise WorkbenchError(why.format(text=str(error).strip())) from error
         raise WorkbenchError(_explain(error, item)) from error
     finally:
         connection.close()

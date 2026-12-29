@@ -7,6 +7,7 @@ import threading
 import time
 from typing import Any
 
+import psycopg
 import pytest
 
 from tests.test_editor import FRONTEND, in_node
@@ -224,10 +225,20 @@ def test_the_csv_is_that_of_the_rows_on_screen(do, sqlite) -> None:
     assert in_page("rowsOf", view, True) == view.removesuffix("\nLIMIT 200 OFFSET 0")
 
 
+def test_a_missing_table_is_not_taken_for_a_refused_write(do, sqlite) -> None:
+    """What was refused is told by the kind of the error, and not by its words."""
+    for action in ("run", "csv"):
+        told = do(action, 409, connection=sqlite, sql='select * from "read-only"')["detail"]
+        assert told == "no such table: read-only"
+    other_language = psycopg.errors.ReadOnlySqlTransaction("transazione in sola lettura")
+    assert databases._is_refused_write(other_language)
+
+
 def test_the_csv_runs_all_the_text_and_writes_nothing(do, sqlite, task) -> None:
     do("write", connection=sqlite, writable=True)
     change = "update line set name = 'X'; select name from line"
-    assert "without writing" in str(do("csv", 409, connection=sqlite, sql=change))
+    told = do("csv", 409, connection=sqlite, sql=change)["detail"]
+    assert "without writing" in told and "attempt to write a readonly database" in told
     pragma = "select 1; pragma user_version = 1"
     assert "without writing" in str(do("csv", 409, connection=sqlite, sql=pragma))
     without_rows = "select 1; create temp table other (id integer)"
