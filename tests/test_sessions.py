@@ -455,6 +455,8 @@ def test_a_message_sent_as_the_checks_start_keeps_its_turn(task, fake_claude, mo
     approval.refresh_from_db()
     assert (task.status, task.error, approval.status) == ("working", "", "pending")
     assert not task.check_runs.exists()
+    # The end of the old turn must not take away what stops an agent of the new one.
+    assert task.pk in manager._engines
     manager.decide(approval, Decision(True))
     settled(task)
     assert task.check_runs.get().status == "passed"

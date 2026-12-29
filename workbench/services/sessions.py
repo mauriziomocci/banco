@@ -503,6 +503,8 @@ class SessionManager:
             final = await engine.run(job, sink)
             await in_thread(plans.settle)(job, final)
         finally:
+            # Here and not at the end of _run: by then a newer run may have put its own.
+            self._engines.pop(job.task_id, None)
             await agent_tools.release(job.task_id)
             await in_thread(self._keep)(job.task_id)
             if sink.was_compacted:
@@ -529,7 +531,6 @@ class SessionManager:
             logger.exception("Task %s failed", task_id)
             await close(task_id, Task.Status.FAILED, f"{type(error).__name__}: {error}")
         finally:
-            self._engines.pop(task_id, None)
             if self._runs.get(task_id) is asyncio.current_task():
                 self._runs.pop(task_id, None)
 
