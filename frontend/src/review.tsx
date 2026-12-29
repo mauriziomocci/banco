@@ -74,6 +74,7 @@ function entry([key, value]: [string, unknown]): string {
 /** What a tool that is not a command asks to do. Banco's engine names its own tools without the prefix. */
 function question(tool: string, payload: Approval["payload"]) {
   const name = tool.replace(/^mcp__banco__/, "");
+  if (name === "debug_evaluate") return t("May I evaluate this expression in the program under the debugger?");
   const [sentence, what] = name === "debug_start" ? [t("May I start the debugger on {0}?", "{0}"), String(payload.program)]
     : name === "http_request" ? [t("May I send this request to {0}?", "{0}"), String(payload.url).replace(/^\w+:\/\//, "").split(/[/?#]/)[0]]
     : [t("May I use the tool {0}?", "{0}"), words(name.replace(/^mcp__(.+?)__(.+)$/, "$2 ($1)"))];
@@ -96,9 +97,9 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   const why = command && typeof payload.description === "string" ? payload.description : "";
   return (
     <section className="request">
-      <h3>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
+      <h3 id={`request-${approval.id}`}>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
       <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>
-      {plan ? <Rich text={plan} /> : <pre>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
+      {plan ? <Rich text={plan} /> : <pre tabIndex={0} role="region" aria-labelledby={`request-${approval.id}`}>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">
         <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>

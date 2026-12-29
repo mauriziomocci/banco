@@ -93,7 +93,7 @@ The **Spec Kit** window (Cmd/Ctrl + 4) leads one step at a time: specify, clarif
 
 ### Evidence
 
-The **Evidence** window collects commands, requests, screenshots and debugger stops. Banco ties each one to a version of the code: before the change, current, or outdated. The agents' browser reaches only `localhost` and needs Chrome, Chromium, Edge or Brave.
+The **Evidence** window collects commands, requests, screenshots and debugger stops. Banco ties each one to a version of the code: before the change, current, or outdated. The agents' browser reaches only `localhost` and needs Chrome, Chromium, Edge or Brave. The agent asks before it runs a command, starts the debugger, evaluates an expression in the stopped program, sends a request that may change something or clicks in a page.
 
 ### 3. Write code
 

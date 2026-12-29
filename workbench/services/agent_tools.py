@@ -365,6 +365,8 @@ TOOLS = {
                 "frame": {"type": "integer", "description": "Number of a stack frame"},
             },
             ("expression",),
+            # It may do whatever a command can, and nobody read it when the debugger started.
+            asks=True,
         ),
         AgentTool(
             "debug_evidence",

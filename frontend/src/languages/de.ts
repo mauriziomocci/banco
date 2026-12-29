@@ -422,6 +422,7 @@ const de: Record<Phrase, string> = {
   "Match case": "Groß-/Kleinschreibung",
   "match replaced on line {0}": "Treffer in Zeile {0} ersetzt",
   "Maximum": "Maximal",
+  "May I evaluate this expression in the program under the debugger?": "Darf ich diesen Ausdruck im Programm unter dem Debugger auswerten?",
   "May I run this command?": "Darf ich diesen Befehl ausführen?",
   "May I send this request to {0}?": "Darf ich diese Anfrage an {0} senden?",
   "May I start the debugger on {0}?": "Darf ich den Debugger für {0} starten?",

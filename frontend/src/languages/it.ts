@@ -421,6 +421,7 @@ const it = {
   "Match case": "Maiuscole e minuscole",
   "match replaced on line {0}": "risultato sostituito alla riga {0}",
   "Maximum": "Massimo",
+  "May I evaluate this expression in the program under the debugger?": "Posso valutare questa espressione nel programma sotto debug?",
   "May I run this command?": "Posso eseguire questo comando?",
   "May I send this request to {0}?": "Posso inviare questa richiesta a {0}?",
   "May I start the debugger on {0}?": "Posso avviare il debugger su {0}?",

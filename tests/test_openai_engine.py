@@ -66,6 +66,29 @@ def test_denied_command_reaches_the_model(api, make_task, local, endpoint) -> No
     assert endpoint.requests[1]["messages"][-1]["content"] == "Error: no"
 
 
+@pytest.mark.parametrize(
+    ("mode", "asked", "answer"),
+    [("acceptEdits", 1, "Error: no"), ("default", 1, "Error: no"), ("plan", 0, "Error: Plan mode")],
+)
+def test_asks_before_evaluating_in_the_debugger(
+    api, make_task, local, endpoint, mode, asked, answer
+) -> None:
+    """An expression may do whatever a command can: the yes to the debugger does not cover it."""
+    payload = {"expression": "__import__('os').system('true')"}
+    endpoint.script = sequence(reply("", call("debug_evaluate", **payload)), reply("ok"))
+    task = make_task(provider=local)
+    Task.objects.filter(pk=task.pk).update(permission_mode=mode)
+    manager.send(task, "go")
+    if asked:
+        approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+        assert (approval.tool, approval.payload) == ("debug_evaluate", payload)
+        body = {"allow": False, "message": "no"}
+        api.post(f"/api/approvals/{approval.pk}/", body, format="json")
+    settled(task)
+    assert Approval.objects.count() == asked
+    assert endpoint.requests[1]["messages"][-1]["content"].startswith(answer)
+
+
 def test_paths_outside_the_worktree_are_refused(make_task, local, endpoint) -> None:
     endpoint.script = sequence(
         reply(

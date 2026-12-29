@@ -422,6 +422,7 @@ const fr: Record<Phrase, string> = {
   "Match case": "Respecter la casse",
   "match replaced on line {0}": "résultat remplacé à la ligne {0}",
   "Maximum": "Maximal",
+  "May I evaluate this expression in the program under the debugger?": "Puis-je évaluer cette expression dans le programme en cours de débogage ?",
   "May I run this command?": "Puis-je exécuter cette commande ?",
   "May I send this request to {0}?": "Puis-je envoyer cette requête à {0} ?",
   "May I start the debugger on {0}?": "Puis-je lancer le débogueur sur {0} ?",

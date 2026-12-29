@@ -13,6 +13,7 @@ from workbench.services.sessions import TaskSink, manager
 from .conftest import wait_for
 
 RUN = {"command": "make deploy"}
+EVALUATE = {"expression": "total * 2"}
 FILE = {"file_path": "/work/app.py", "content": "x"}
 
 
@@ -40,6 +41,7 @@ def asked(sink: TaskSink, *requests: tuple[str, dict]) -> int:
         (("Bash", RUN), ("Bash", RUN)),
         (("Bash", RUN | {"description": "Deploy"}), ("Bash", RUN | {"description": "Again"})),
         (("run_command", RUN), ("run_command", RUN)),
+        (("debug_evaluate", EVALUATE), ("debug_evaluate", EVALUATE)),
         (("Write", FILE), ("Edit", {"file_path": "/work/app.py", "old_string": "x"})),
         (("write_file", {"path": "app.py"}), ("edit_file", {"path": "app.py", "old_text": "x"})),
     ],
@@ -55,6 +57,9 @@ def test_the_same_thing_is_not_asked_twice(task, first, then) -> None:
         (("Bash", RUN), ("Bash", RUN | {"dangerouslyDisableSandbox": True})),
         (("run_command", RUN), ("run_command", {"command": "make deploy-production"})),
         (("Write", FILE), ("Write", FILE | {"file_path": "/etc/hosts"})),
+        (("debug_start", {"program": "a.py"}), ("debug_evaluate", EVALUATE)),
+        (("debug_evaluate", EVALUATE), ("debug_evaluate", {"expression": "os.remove('x')"})),
+        (("debug_evaluate", EVALUATE), ("debug_evaluate", EVALUATE | {"frame": 2})),
         (("WebFetch", {"url": "https://a.example"}), ("WebFetch", {"url": "https://b.example"})),
         (("mcp__log__add", {"description": "A"}), ("mcp__log__add", {"description": "B"})),
     ],
@@ -84,6 +89,18 @@ def test_the_other_models_ask_for_every_command(task) -> None:
     for command in ("true", "true", "echo other"):
         runtime.run(box.run_command(command))
     assert Approval.objects.count() == 2
+
+
+@pytest.mark.parametrize("mode", ["acceptEdits", "default"])
+def test_claude_asks_before_evaluating_in_the_debugger(api, task, fake_claude, mode) -> None:
+    """An expression may do whatever a command can: the yes to the debugger does not cover it."""
+    Task.objects.filter(pk=task.pk).update(permission_mode=mode)
+    manager.send(task, "evaluate")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    assert approval.tool == "mcp__banco__debug_evaluate"
+    assert approval.payload == {"expression": "open('x', 'w')\n", "frame": 2}
+    api.post(f"/api/approvals/{approval.pk}/", {"allow": False}, format="json")
+    assert wait_for(lambda: task.messages.filter(text="Decision: deny").first())
 
 
 def test_claude_code_is_given_no_rule_to_keep(api, task, fake_claude) -> None:
