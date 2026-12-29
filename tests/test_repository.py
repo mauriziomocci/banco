@@ -916,6 +916,22 @@ def test_markers_added_to_git_after_a_stash_are_still_conflicts(repo, call, deta
     assert detail()["repository"]["conflicts"] == ["f.txt"]
 
 
+def test_a_file_added_while_banco_looks_is_still_a_conflict(repo, folder, call, monkeypatch):
+    """An agent or a terminal may add the file at any moment, its markers still there."""
+    two_sides(repo)
+    call("merge", name="other")
+    git = repository.core.git
+
+    def then_somebody_adds(root, *args: str, **options) -> str:
+        found = git(root, *args, **options)
+        if args[0] == "ls-files":
+            sh(repo, "add", "f.txt")
+        return found
+
+    monkeypatch.setattr(repository.core, "git", then_somebody_adds)
+    assert repository.conflicts(folder) == ["f.txt"]
+
+
 @pytest.mark.parametrize("command", [("merge", "--squash"), ("cherry-pick", "-n")])
 @pytest.mark.parametrize(
     "left", ["all", "<<<<<<< HEAD\n1\n", "<<<<<<< ours\n1\n=======\n2\n>>>>>>> theirs\n"]
