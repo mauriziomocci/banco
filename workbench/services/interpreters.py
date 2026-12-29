@@ -164,16 +164,25 @@ class Interpreter:
         return remote
 
     def advice(self) -> str:
-        """Tell the agents how to run the project's code."""
+        """Tell the agents how to run the project's code.
+
+        A line is run where nobody asks whose the services are: where they may be of another
+        Banco, the agent gets the tool that asks at every command.
+        """
         if not self.is_container:
             return ""
-        try:
-            prefix = shlex.join(self.wrap([self.python()]))
-        except NotOurServices as error:
-            return f"This project's Python lives in a container that cannot be used: {error}"
+        place = (
+            "This project's Python and its dependencies live in a container, not on this machine."
+        )
+        if self.kind == "compose" and not self.task.docker_mark:
+            return (
+                f"{place} Run every command that needs them with the tool record_command, which "
+                "mounts this worktree there. Do not run docker compose yourself for this, also if "
+                "you were given a line for it before: it may reach the data of another project."
+            )
+        prefix = shlex.join(self.wrap([self.python()]))
         return (
-            "This project's Python and its dependencies live in a container, not on this machine. "
-            f"To run Python there, with this worktree mounted, use:\n{prefix} <arguments>"
+            f"{place} To run Python there, with this worktree mounted, use:\n{prefix} <arguments>"
         )
 
 

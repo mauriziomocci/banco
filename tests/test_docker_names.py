@@ -19,8 +19,10 @@ from workbench.services import agent_tools
 from workbench.services.containers import containers
 from workbench.services.databases import published
 from workbench.services.debug import debugger
+from workbench.services.engines.base import Job
 from workbench.services.interpreters import Interpreter, run_line
 from workbench.services.runtime import runtime
+from workbench.services.sessions import manager
 from workbench.services.shell import installation
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -321,11 +323,38 @@ def test_a_check_says_why_it_did_not_run(api, inside, asked) -> None:
 
 def test_an_agent_is_told_why(inside, asked) -> None:
     log = asked(folder=ELSEWHERE)
-    place, arguments = Interpreter(inside), {"command": "ls", "title": "Files"}
-    assert ELSEWHERE in place.advice() and "compose" not in place.advice()
+    arguments = {"command": "ls", "title": "Files"}
     with pytest.raises(WorkbenchError, match=ELSEWHERE):
         runtime.run(agent_tools.call(inside.pk, "acceptEdits", "record_command", arguments))
     assert not did(log, "compose", "run")
+
+
+def turn(task: Task, prompt: str = "Go on") -> Job:
+    Task.objects.filter(pk=task.pk).update(queue=[prompt])
+    return manager._next_job(task.pk)
+
+
+def test_every_turn_says_how_to_run_whatever_docker_says(inside, asked) -> None:
+    """Not in the instructions: a resumed conversation keeps those of its first turn."""
+    log = asked(folder=ELSEWHERE)
+    job = turn(inside)
+    assert "record_command" in job.prompt and job.prompt.endswith("Go on")
+    # The line would run among the services of whoever has them then: nobody asks in a shell.
+    assert f"-p {inside.docker_name}" not in job.prompt
+    assert job.instructions == "" and not log.exists()
+
+
+def test_a_name_of_its_own_gives_the_line_at_every_turn(inside) -> None:
+    Task.objects.filter(pk=inside.pk).update(docker_mark="0a1b2c3d")
+    job = turn(inside)
+    assert f"docker compose -p banco-{inside.pk}-0a1b2c3d" in job.prompt
+    assert job.instructions == ""
+    Project.objects.update(interpreter="image:shop")
+    assert "compose" not in turn(inside).prompt
+
+
+def test_a_command_of_claude_code_stays_the_first_word(inside) -> None:
+    assert turn(inside, "/compact").prompt == "/compact"
 
 
 def test_the_terminal_says_why_instead_of_the_line(api, inside, asked) -> None:
@@ -359,7 +388,6 @@ def test_what_is_ours_runs_among_its_services(inside, asked, mine) -> None:
         inside.docker_mark = "0a1b2c3d"
     line = Interpreter(inside).wrap(["python"])
     assert line[:4] == ["docker", "compose", "-p", inside.docker_name] and "run" in line
-    assert shlex.join(line) in Interpreter(inside).advice()
     assert shlex.join(line[:4]) in run_line(inside, {"type": "python", "command": "x.py"})
 
 
