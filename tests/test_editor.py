@@ -35,7 +35,7 @@ def compared(before: str, after: str, then: str) -> Any:
     """`then` runs on the state of an editor that compares two lists of lines. All in JavaScript."""
     return in_node(f"""
 import {{ BY_LINES }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
-import {{ getChunks, getOriginalDoc, unifiedMergeView }} from "@codemirror/merge";
+import {{ getChunks, getOriginalDoc, presentableDiff, unifiedMergeView }} from "@codemirror/merge";
 import {{ EditorState }} from "@codemirror/state";
 const many = (count, line) => Array.from({{ length: count }}, (_, n) => line(n));
 const order = many(180, (n) => n).sort((a, b) => a * 7919 % 181 - b * 7919 % 181);
@@ -55,6 +55,7 @@ SPARSE = "before.map((line, n) => n % 60 === 30 ? `    changed(${n})` : line)"
 # Every line is there twice, so none tells where it was: nothing to hold on to.
 TWICE = "many(5000, (n) => row(n % 2500))"
 HALF = "before.map((line, n) => n % 2 ? `changed(${n})` : line)"
+MANY = "many(56400, row)"
 REWRITTEN = "before.map((_, n) => `const v${n * 7919 % before.length} = other(${n});`)"
 
 
@@ -89,7 +90,7 @@ def test_a_line_that_moved_far_does_not_hide_the_others() -> None:
 
 
 def test_the_comparison_does_not_take_a_new_line_for_an_old_one() -> None:
-    """A line is one character, and there are 65,536: the next would look like the first."""
+    """Lines are compared as numbers: the line 65,537 is not the first one again."""
     after = "['changed', ...before.slice(1)]"
     lines = (
         "console.log(JSON.stringify(getChunks(state).chunks.map((chunk) => number(chunk.fromB))));"
@@ -133,8 +134,13 @@ console.log(JSON.stringify(chunk.changes.map(text)));
         ("many(61, row)", "[...before.slice(30, 60), ...before.slice(0, 30), before[60]]", 2),
         (TWICE, HALF, 2500),
         ("many(600, (n) => row(n % 300))", HALF, 300),
-        # More different lines than a text has letters.
         ("many(70000, row)", SPARSE, 1167),
+        # For the package a line is a character. Over 65,536 different lines the characters
+        # start again, and new lines look like old ones.
+        ("many(15000, row)", "many(60000, (n) => `const v${n} = 0;`)", 1),
+        # Over 55,296 a character is half of another, and the package never ends: here one line
+        # comes back between two halves.
+        (f"[...{MANY}, ...{MANY}.toSpliced(0xdbff, 1)]", f"[...{MANY}, ...{MANY}]", 1),
     ],
 )
 def test_a_block_holds_only_lines_that_changed(before: str, after: str, blocks: int) -> None:
@@ -222,6 +228,19 @@ console.log(Math.min(...times));
     # Pieces of 200 lines in another order, always the same one.
     after = "order.flatMap((piece) => before.slice(piece * 200, piece * 200 + 200))"
     assert compared("many(36000, row)", after, opening) < 250
+
+
+def test_the_package_is_given_no_small_changes_to_join() -> None:
+    """It joins them one at a time and moves all the others: 122,860 stopped it for 8 seconds."""
+    before = "many(1100, (n) => n % 10 ? row(n) : '}')"
+    after = "before.map((line, n) => n % 10 ? `const v${n} = 0;` : line)"
+    count = """
+const old = getOriginalDoc(state).toString(), now = state.doc.toString();
+const given = BY_LINES.override(old, now).length;
+console.log(JSON.stringify([given, presentableDiff(old, now, BY_LINES).length]));
+"""
+    given, shown = compared(before, after, count)
+    assert given == shown
 
 
 @pytest.mark.parametrize(

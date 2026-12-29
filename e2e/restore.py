@@ -1,6 +1,6 @@
 """Taking back one change of a long file, also when no line tells where it was, and a search that says where it stopped.
 
-It measures with axe too when AXE is the path of axe.min.js, and says so when it is not.
+In both themes and at every width. It measures with axe too when AXE is the path of axe.min.js, and says so when it is not.
 """
 
 import os
@@ -72,6 +72,11 @@ KEY = """async () => {
   return times.sort((a, b) => a - b).map((time) => Math.round(time * 10) / 10);
 }"""
 # Whether what is seen in the middle of an element is the element.
+# The boxes that go out of the window at the left or at the right, and by how much the page does.
+OUTSIDE = """(node) => {
+  const out = [node, ...node.querySelectorAll('input, button, label')].filter((e) => { const r = e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; });
+  return [...out.map((e) => e.name || e.className), document.documentElement.scrollWidth - innerWidth];
+}"""
 ON_TOP = """(node) => { const r = node.getBoundingClientRect(); return node.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); }"""
 WRONG = "axe.run(%r, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }).then((r) => r.violations.map((v) => v.id + ': ' + v.nodes[0].target))"
 
@@ -154,6 +159,10 @@ with sync_playwright() as pw:
                 check(f"the search bar stays under the conversation, {theme} {width}", bar.evaluate(ON_TOP) is False)
                 talk.click()
             check(f"the search bar is in sight, {theme} {width}", bar.evaluate(ON_TOP) is True)
+            outside = bar.evaluate(OUTSIDE)
+            check(f"the search bar fits, {theme} {width}", outside == [0], outside)
+            box = bar.locator("[name=close]").bounding_box()
+            check(f"the search bar closes with a button of 24 px, {theme} {width}", min(box["width"], box["height"]) >= 24, box)
             p.screenshot(path=OUT / f"restore-{theme}-{width}.png")
         p.set_viewport_size({"width": 1440, "height": 900})
         measured(p, f"the comparison, {theme}", ".editor:not([hidden])")

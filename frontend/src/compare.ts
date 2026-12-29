@@ -1,8 +1,8 @@
-import { Change, diff } from "@codemirror/merge";
+import { Change, diff, presentableDiff } from "@codemirror/merge";
 
 /** How far the package looks before it gives up. A count, not a time: on a busy computer the same file must give the same answer. */
 const LIMIT = { scanLimit: 500 };
-/** Different lines that fit in one character each: from here on, a character is half of another. */
+/** Different lines that fit in one character each: from here on, a character is half of another, and the package can look for ever. */
 const LETTERS = 0xd800;
 
 /** A change found inside a piece, as places in the whole. */
@@ -97,7 +97,8 @@ function compare(a: string, b: string): Change[] {
     // The last line has no line break after it: lines added or removed there take the one before.
     const back = before.starts[change.fromA] > a.length || after.starts[change.fromB] > b.length ? 1 : 0;
     const fromA = before.starts[change.fromA] - back, fromB = after.starts[change.fromB] - back;
-    return diff(a.slice(fromA, before.starts[change.toA]), b.slice(fromB, after.starts[change.toB]), LIMIT).map(from(fromA, fromB));
+    // The words are joined here, a change at a time: the package joins them all together, and on thousands of changes it stops the editor.
+    return presentableDiff(a.slice(fromA, before.starts[change.toA]), b.slice(fromB, after.starts[change.toB]), LIMIT).map(from(fromA, fromB));
   });
 }
 
