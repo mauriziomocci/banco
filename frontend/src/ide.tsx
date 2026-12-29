@@ -261,6 +261,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       if (!query.matches || !right) return;
       // A form is part of its window: closing that one would lose what is written in it.
       if (document.querySelector(".under dialog[open]")) { putLeft(null); putRight(null); }
+      else if (document.querySelector(".side dialog[open]")) { putRight(null); putBottom(null); }
       else { putLeft(null); putBottom(null); }
     };
     fit();
