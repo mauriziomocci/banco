@@ -1,7 +1,6 @@
 """The whole board, as the window reads it: the items by hand and the epics of Spec Kit."""
 
 import subprocess
-import time
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +13,7 @@ from tests.conftest import run
 from tests.test_copies import EPIC, KEY, card, merge, save, take, tick
 from tests.test_copies import root as root  # the project with an epic
 from workbench.models import Evidence, Project, Task, WorkItem
-from workbench.services import repository
+from workbench.services import backlog, git, repository
 
 CARD = {
     "id",
@@ -333,16 +332,23 @@ def test_more_cards_do_not_ask_the_database_more_often(project, root, make_task,
     assert asked(KEY) == asked("Try it")
 
 
-def test_many_copies_do_not_slow_the_board(project, root, make_task, read) -> None:
+def test_many_copies_do_not_slow_the_board(project, root, make_task, read, monkeypatch) -> None:
     for number in range(10):
         task = make_task(title=f"Copy {number}")
         write(task.worktree, "".join(f"- [x] T{n:03} Item {n}\n" for n in range(1, 61)))
         for n in range(1, 4):
             key = f"Item {number * 3 + n}"
             project.work_items.create(epic=EPIC, key=key, state="done", task=task)
-    started = time.perf_counter()
+    asked: list[list[str]] = []
+    capture = git.capture
+    for module in (git, backlog):
+        monkeypatch.setattr(
+            module, "capture", lambda *a, **k: asked.append(a[0]) or capture(*a, **k)
+        )
+    backlog.done_when_parted.cache_clear()
     assert len(read()["epics"]) == 10
-    assert time.perf_counter() - started < 3  # 0.8 on a free machine, 5 asking git each time.
+    # Each question to git is a process: some for each copy, none for each item or card.
+    assert 0 < len(asked) <= 10 * 10
 
 
 def test_a_folder_that_is_gone_is_said_in_plain_words(api, project) -> None:
