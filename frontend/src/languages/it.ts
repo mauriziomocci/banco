@@ -902,6 +902,7 @@ const it = {
   "YAML": "YAML",
   "YAML of": "YAML di",
   "You": "Tu",
+  "You are still signed in: {0} is not saved yet.": "Non sei uscito: {0} non è ancora salvato.",
   "You are working in your own folder, on the current branch. A new feature is better off in a task, with its own branch.": "Lavori nella tua cartella, sul branch corrente. Per una funzione nuova conviene un task, con il suo branch.",
   "yours": "tuo",
   "{\"field\": \"value\"}": "{\"campo\": \"valore\"}",

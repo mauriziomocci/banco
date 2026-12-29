@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Icon } from "./icons";
-import { type Commands, forgetBuffers, Ide, saveAll } from "./ide";
+import { type Commands, forgetBuffers, Ide, saveAll, type Unsaved } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
 import { TaskTree } from "./tree";
 import { submitKey } from "./review";
@@ -196,7 +196,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       if (text) { const note = new Notification(titleOf(item), { body: text, tag: `task-${item.id}` }); note.onclick = () => { window.focus(); pick(item.id); }; }
     }
   }, [tasks.data]);
-  const pick = (id: number | null) => { setTaskId(id); store("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
+  const pick = (id: number | null) => { setTaskId(id); setFront(null); store("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
   // Like any IDE: opening a project shows its folder, on the branch it is on.
   const openFolder = async (id: number) => {
     pick(null);
@@ -207,13 +207,16 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     } catch (reason) { notify((reason as Error).message, true); }
   };
   const choose = (id: number) => { setProjectId(id); store("banco-project", String(id)); void openFolder(id); };
-  // Leaving would leave behind what is not saved: the file says why, and one stays.
-  const leave = async () => {
+  // Leaving would leave behind what is not saved: the file comes in front, and one is told why one stays.
+  const [front, setFront] = useState<Unsaved | null>(null);
+  const leave = async (): Promise<void> => {
     const left = await saveAll();
     if (!left) return onLogout();
-    if (left.task === selected?.id) return;
+    // Of a task that another window deleted nothing can be saved any more.
+    if (tasks.data && !tasks.data.some((item) => item.id === left.task)) { forgetBuffers(left.task); return leave(); }
     pick(left.task);
-    notify(t("{0} stays open: it is not saved yet.", left.path), true);
+    setFront(left);
+    notify(t("You are still signed in: {0} is not saved yet.", left.path), true);
   };
   const close = () => setDialog(null);
   const startTask = (from?: TaskItem) => { setOrigin(from ?? null); setDialog("task"); };
@@ -237,7 +240,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   return (
     <Notice.Provider value={notify}>
       {selected && project && providers.data
-        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine} tree={tree} waiting={waiting}
+        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} front={front} tasks={mine} tree={tree} waiting={waiting}
           onPick={pick} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu}</header>{banner}
           <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
