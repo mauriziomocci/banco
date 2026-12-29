@@ -28,6 +28,13 @@ image_ready = (
     ).returncode
 )
 needs_image = pytest.mark.skipif(not image_ready, reason=f"{IMAGE} is not on this machine")
+# An older Node answers "undefined" or "false".
+reads_typescript = shutil.which("node") and subprocess.run(
+    ["node", "-p", "process.features.typescript"], capture_output=True, text=True, check=False
+).stdout.strip() in {"strip", "transform"}
+needs_typescript = pytest.mark.skipif(
+    not reads_typescript, reason="Node 22.18, 23.6 or later is needed to read TypeScript"
+)
 PROGRAM = "import os\nvalue = 40 + 2\nprint('value', value, os.getcwd(), flush=True)\n"
 
 
@@ -39,7 +46,7 @@ def test_local_commands_are_left_alone(task) -> None:
     assert run_line(task, config) == "python manage.py check --tag 'a b'"
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="Node is not installed")
+@needs_typescript
 @pytest.mark.parametrize("folder", ["tests", "my tests", "l'altro", 'the "old"', "$HOME", "a\\b"])
 def test_a_single_test_runs_from_a_folder_with_any_name(task, folder) -> None:
     """The page writes the command. The terminal and the debugger both divide it into words."""
@@ -54,19 +61,27 @@ console.log(testCommand({json.dumps(folder)} + "/test_a.py", "TestCart::test_tot
     assert shlex.split(line) == ["python", *words]
 
 
-@pytest.mark.parametrize("command", ["-m pytest 'my tests", 'app.py "', "app.py \\"])
+@pytest.mark.parametrize("rest", ["'my file", 'app "', "app \\"])
 @pytest.mark.parametrize(
-    ("route", "extra"), [("run-line", {"type": "python"}), ("debug", {"action": "launch"})]
+    ("route", "extra", "program", "state"),
+    [
+        ("run-line", {"type": "python"}, "-m pytest", "off"),
+        ("debug", {"action": "launch"}, "-m pytest", "ended"),
+        ("debug", {"action": "launch", "type": "shell"}, "node", "off"),
+        ("debug", {"action": "launch", "type": "shell"}, "mvn", "off"),
+    ],
 )
-def test_a_command_with_an_open_quote_says_so(api, task, command, route, extra) -> None:
+def test_a_command_with_an_open_quote_says_so(
+    api, task, rest, route, extra, program, state
+) -> None:
     api.raise_request_exception = False
-    data = {"command": command, **extra}
+    data = {"command": f"{program} {rest}", **extra}
     answer = api.post(f"/api/tasks/{task.pk}/{route}/", data, format="json")
     assert answer.status_code == 409
     assert answer.json() == {
         "detail": "The command has a quote that is not closed, or a backslash at the end."
     }
-    assert debugger.view(task.pk)["state"] in {"off", "ended"}
+    assert debugger.view(task.pk)["state"] == state
 
 
 def test_image_interpreter_mounts_the_worktree(task) -> None:

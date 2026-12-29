@@ -5,7 +5,6 @@ import contextlib
 import importlib.util
 import json
 import os
-import shlex
 import shutil
 import socket
 from collections import deque
@@ -532,12 +531,8 @@ NODE_COMMANDS = {"node", "npm", "npx", "yarn", "pnpm", "tsx", "ts-node", "vite",
 JAVA_COMMANDS = {"java", "mvn", "mvnw", "gradle", "gradlew"}
 
 
-def language(command: str) -> str:
+def language(words: list[str]) -> str:
     """Which debugger a run configuration of type command can use, if any."""
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return ""
     if any(set(word) <= set("&|;<>") for word in words if word):
         return ""
     name = Path(words[0]).name if words else ""
@@ -584,10 +579,10 @@ class DebugManager:
                     "machine in the configuration, or start the command with host:"
                 )
             )
-        command = command.removeprefix(HOST_PREFIX).strip()
         self.stop(task.pk)
+        words = split_words(command.removeprefix(HOST_PREFIX).strip())
         kinds = {"node": NodeSession, "java": JavaSession}
-        kind = kinds.get(language(command))
+        kind = kinds.get(language(words))
         if kind is None:
             raise WorkbenchError(
                 _(
@@ -598,7 +593,7 @@ class DebugManager:
         session = self._sessions[task.pk] = kind(task.pk, task.worktree)
         env = project_env(task.project.path)
         try:
-            runtime.run(session.start(shlex.split(command), env, task.breakpoints), 90)
+            runtime.run(session.start(words, env, task.breakpoints), 90)
         except (WorkbenchError, TimeoutError, OSError) as error:
             session.error = str(error) or _("The debugger is not responding.")
             runtime.run(session.close())
