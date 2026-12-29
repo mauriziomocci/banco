@@ -252,6 +252,21 @@ def test_two_services_may_have_a_package_with_the_same_name(project) -> None:
         assert type_servers.problems(project, path, text) == []
 
 
+def test_a_hover_reads_a_file_under_its_own_configuration(project) -> None:
+    """The problems may have looked last at a file of another service."""
+    root = Path(project.worktree)
+    first, second = sells(root, "services/one", "sell"), sells(root, "services/two", "refund")
+    type_servers.problems(project, *first)
+    assert "def refund" in type_servers.hover(project, *second, 3, 5)
+
+
+def test_a_hover_follows_the_rules_that_came_later(project) -> None:
+    text = "import sys\n\nif sys.version_info >= (3, 9):\n    a = 1\nelse:\n    a = 'x'\na\n"
+    assert "Literal[1]" in type_servers.hover(project, "desk.py", text, 7, 0)
+    (Path(project.worktree) / "pyrefly.toml").write_text('python-version = "3.8"\n')
+    assert "Literal['x']" in type_servers.hover(project, "desk.py", text, 7, 0)
+
+
 def test_a_package_that_comes_later_is_found(project) -> None:
     missing(project)
     path, text = sells(Path(project.worktree), "services/shop", "sell")
