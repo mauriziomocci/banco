@@ -115,7 +115,7 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = window.setTimeout(() => setReady(true), JUST_CAME); return () => clearTimeout(timer); }, []);
   const { payload, tool } = approval;
-  const decide = (body: object) => run(() => api(`approvals/${approval.id}/`, "POST", body));
+  const decide = async (body: object) => ready && run(() => api(`approvals/${approval.id}/`, "POST", body));
   const deny = () => decide({ allow: false, message: reason });
   if (tool === "AskUserQuestion" && Array.isArray(payload.questions)) {
     return <section className="request"><h3>{t("A question for you")}</h3><Questions approval={approval} decide={decide} /></section>;
@@ -131,9 +131,9 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
       {rest && <Lines text={rest} />}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">
-        <button className="primary" disabled={busy} aria-disabled={!ready} onClick={() => ready && decide({ allow: true })}>{yes}</button>
-        {always && <button disabled={busy} aria-disabled={!ready} onClick={() => ready && decide({ allow: true, always: true })}>{always}</button>}
-        <button disabled={busy} aria-disabled={!ready} onClick={() => ready && deny()}>{t("Deny")}</button>
+        <button className="primary" disabled={busy} aria-disabled={!ready} onClick={() => decide({ allow: true })}>{yes}</button>
+        {always && <button disabled={busy} aria-disabled={!ready} onClick={() => decide({ allow: true, always: true })}>{always}</button>}
+        <button disabled={busy} aria-disabled={!ready} onClick={deny}>{t("Deny")}</button>
       </div>
       <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If not: what to do instead")}
         value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && reason.trim()) void deny(); }} />

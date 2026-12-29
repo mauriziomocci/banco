@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import re
+import unicodedata
 from typing import Any
 
 from django.conf import settings
@@ -209,6 +210,14 @@ def _note_answers(approval: Approval, answers: dict[str, str]) -> None:
     _note(approval.task_id, [_("You answered:"), *blocks])
 
 
+def _in_sight(value: object) -> str:
+    """As JSON, with what nobody sees written out: a letter with an accent is not one of those."""
+    return "".join(
+        char if char == " " or unicodedata.category(char)[0] not in "CZ" else json.dumps(char)[1:-1]
+        for char in json.dumps(value, ensure_ascii=False)
+    )
+
+
 def _quoted(approval: Approval) -> str:
     """The whole command, or what the tool was going to touch, in blocks of code.
 
@@ -218,9 +227,11 @@ def _quoted(approval: Approval) -> str:
     payload, name = approval.payload, approval.tool.removeprefix(agent_tools.PREFIX)
     if name == "debug_evaluate":
         frame = payload.get("frame")
-        texts = [f"{name}, frame {frame}" if frame else name, str(payload.get("expression"))]
+        texts = [f"{name}, frame {frame}" if frame else name]
+        if expression := payload.get("expression"):
+            texts.append(str(expression))
     elif name.startswith("mcp__"):
-        texts = [name, json.dumps(payload)]
+        texts = [name, _in_sight(payload)]
     else:
         line = payload.get("command") or describe_tool(name, payload, approval.task.worktree)
         texts = [str(line)]
