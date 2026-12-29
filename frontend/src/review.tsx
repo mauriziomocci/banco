@@ -351,8 +351,7 @@ export function Draft({ task, path, draft, onChange, onClose }: { task: Task; pa
   };
   return (
     <div className="note">
-      {/* One that comes back does not take the keyboard from who is doing something else. */}
-      <textarea autoFocus={!body} rows={2} aria-label={t("Comment on the line")} placeholder={t("What needs to change here?")} value={body} onChange={(e) => onChange(e.target.value)}
+      <textarea rows={2} aria-label={t("Comment on the line")} placeholder={t("What needs to change here?")} value={body} onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Escape" && !body.trim()) onClose(); submitKey(save)(e); }} />
       <div className="row"><button className="primary" disabled={busy || !body.trim()} onClick={save}>{t("Add comment")}</button><button onClick={onClose}>{t("Cancel")}</button></div>
     </div>

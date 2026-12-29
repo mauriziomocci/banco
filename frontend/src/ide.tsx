@@ -79,6 +79,9 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   const origin = useRef(task.base_commit);
   const tip = useRef(task.base_commit);
   tip.current = task.base_commit;
+  const tree = useRef(task.gate.tree);
+  tree.current = task.gate.tree;
+  const unsure = useRef("");
 
   /** The file, or why it cannot be shown. Without a server, or with one that breaks, it fails. */
   const read = (path: string) => api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`)
@@ -88,9 +91,11 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const began = ++count.current;
     const old = buffers.current.get(path);
     const change = latestFiles.current.find((item) => item.path === path);
-    const base = { text: "", disk: "", original: "", diff: wantDiff ?? (old ? old.diff && !old.deleted : false), deleted: false, error: "", conflict: "" as const, why: "", refused: "", uses: [] as string[], usedBy: [] as string[] };
+    // Read when the answer lands: the differences may be asked for in the meantime.
+    const chosen = () => { const now = buffers.current.get(path); return wantDiff ?? (!!now?.diff && !now.deleted); };
+    const base = () => ({ text: "", disk: "", original: "", diff: chosen(), deleted: false, error: "", conflict: "" as const, why: "", refused: "", uses: [] as string[], usedBy: [] as string[] });
     if (previewKind(path) === "media") {
-      buffers.current.set(path, { ...base, loaded: { text: "" } });
+      buffers.current.set(path, { ...base(), loaded: { text: "" } });
       refresh();
       return;
     }
@@ -102,13 +107,13 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       const now = buffers.current.get(path);
       const links = source && !(source instanceof ApiError) ? { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by } : {};
       if (now && unsavedIn(now)) { Object.assign(now, links, { original }); meet(now, source); if (!now.conflict) schedule(path); }
-      else if (!source) buffers.current.set(path, { ...base, original, deleted: true, diff: true, loaded: { text: "" } });
+      else if (!source) buffers.current.set(path, { ...base(), original, deleted: true, diff: true, loaded: { text: "" } });
       else if (source instanceof ApiError) throw source;
       else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original });
-      else buffers.current.set(path, { ...base, ...links, original, disk: source.content, text: source.content, loaded: { text: source.content } });
+      else buffers.current.set(path, { ...base(), ...links, original, disk: source.content, text: source.content, loaded: { text: source.content } });
     } catch (error) {
       if (!landed(path, began) || unsavedIn(buffers.current.get(path))) return;
-      buffers.current.set(path, { ...base, loaded: { text: "" }, error: (error as Error).message });
+      buffers.current.set(path, { ...base(), loaded: { text: "" }, error: (error as Error).message });
     }
     refresh();
   };
@@ -132,6 +137,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       await api(url, "PUT", { path, content: text, expected: buffer.disk });
       buffer.disk = text;
       buffer.conflict = "";  // the server compared it with the disk
+      unsure.current = tree.current;
       settle(path);
     } catch (error) {
       // Either the file changed on disk, or a turn or check has just started: tell them apart.
@@ -197,7 +203,10 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   // A tab without a buffer: restored from the last visit, or just renamed.
   useEffect(() => { tabs.forEach((path) => { if (!buffers.current.has(path)) void load(path); }); }, [tabs]);
   // The tree hash changes with every edit on disk, ours or the agent's.
-  useEffect(() => { void Promise.all(tabs.map((path) => load(path))).then(() => { origin.current = task.base_commit; }); }, [task.gate.tree, task.base_commit, changes]);
+  const again = () => Promise.all(tabs.map((path) => load(path)));
+  useEffect(() => { void again().then(() => { origin.current = task.base_commit; }); }, [task.gate.tree, task.base_commit, changes]);
+  // After a save the hash of before proves nothing: another hand may have put the file back.
+  useEffect(() => { if (unsure.current !== task.gate.tree) unsure.current = ""; else void again(); }, [task]);
   useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (unsavedIn(b)) schedule(path); }); }, [task.status, task.gate.checks.state]);
   const pendingIn = (path: string) => {
     const buffer = buffers.current.get(path);
@@ -538,7 +547,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (!buffer) return null;
     const version = (text: boolean) => conflictIn(path) && <OneVersion doing={conflictIn(path)!} path={path} text={text} onAct={git} onDelete={() => fileAction("delete", path)} />;
     if (buffer.error) return <>{version(false)}<p className="empty">{buffer.error}</p></>;
-    const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
+    const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.text.split("\n"))) : [];
     return <>{crumbsOf(path, buffer)}
       {buffer.conflict && <div className="notice bad" role="alert"><span className="grow">{buffer.conflict === "unread" ? `${buffer.why} ${t("What you wrote is still here.")}` : t("The file changed on disk while you were editing it.")}</span><button onClick={() => buffer.conflict === "unread" ? setDiscarding(path) : void run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Delete my text…") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
       {buffer.refused && unsavedIn(buffer) && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad" role="alert"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused)}</span><button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
@@ -627,7 +636,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             <main className="editors" ref={editors}>
               {open.tabs.length > 0 && <Halves open={open.files} nodeOf={nodeOf} tab={tabOf} top={topOf} after={previewOf} onPick={pick} onClose={(path) => open.close(path)} onMenu={(x, y, path) => setMenuAt({ x, y, items: tabMenu(path) })} />}
               {open.tabs.map((path) => { const b = open.buffers.get(path); return b && !b.error && previewKind(path) !== "media" ? createPortal(
-                <Editor taskId={task.id} path={path} conflict={conflictIn(path)} version={task.gate.tree} loaded={b.loaded} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} working={path === open.active} visible={(path === open.active || path === open.files.other) && lookOf(path) !== "preview"} target={target?.path === path ? target : null}
+                <Editor taskId={task.id} path={path} conflict={conflictIn(path)} version={task.gate.tree} loaded={b.loaded} now={() => b.text} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} working={path === open.active} visible={(path === open.active || path === open.files.other) && lookOf(path) !== "preview"} target={target?.path === path ? target : null}
                   blame={annotated === path ? blame : null} breakpoints={task.breakpoints[path] ?? []} stoppedAt={current?.path === path ? current.line : null} comments={task.comments.filter((c) => c.path === path && c.state !== "resolved")}
                   renderComment={(comment) => <Note comment={comment} task={task} />} renderDraft={(draft, onChange, onClose) => <Draft task={task} path={path} draft={draft} onChange={onChange} onClose={onClose} />}
                   onChange={(text) => open.change(path, text)} onBlur={() => void open.flush(path)} onToggle={(line) => togglePoint(path, line)} onAuthor={(line) => { const written = blame?.[line - 1]; if (written?.sha) showCommit(path, written); }} onCursor={(line, column) => { if (path === open.active) setCursor({ line, column }); }} onTest={(name, withDebug) => runTest(path, name, withDebug)} onAsk={() => ask(path)} onFormat={() => void run(async () => { await handles.current.get(path)?.reformat(); })} onRefactor={refactor} onUsages={usages} onMenu={(x, y) => setMenuAt({ x, y, items: codeMenu(path) })} onMargin={(x, y, line) => setMenuAt({ x, y, items: marginMenu(path, line) })} wrap={wrap}
