@@ -3,6 +3,7 @@
 import json
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -144,6 +145,51 @@ def test_arguments_that_cannot_be_read_do_not_end_the_turn(
     settled(task)
     answer = endpoint.requests[1]["messages"][-1]["content"]
     assert answer.startswith("Error: ") and said in answer
+    assert not Approval.objects.filter(task=task).exists()
+
+
+HALF = "caf\u00e9 \ud83d"  # what is left of an emoji cut in two
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        call("write_file", path="notes.txt", content=HALF),
+        call("edit_file", path="notes.txt", old_text="two", new_text=HALF),
+    ],
+    ids=["write", "edit"],
+)
+def test_half_an_emoji_leaves_the_file_as_it_was(make_task, local, endpoint, wrong) -> None:
+    """Written as it is, it emptied the file and then failed."""
+    task = make_task(provider=local, permission_mode="acceptEdits")
+    file = Path(task.worktree, "notes.txt")
+    file.write_bytes(b"one\ntwo\n")
+    endpoint.script = sequence(reply("", wrong), reply("ok"))
+    manager.send(task, "go")
+    try:
+        settled(task)
+    finally:
+        assert file.read_bytes() == b"one\ntwo\n"
+    assert "half a character" in endpoint.requests[1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize(
+    ("wrong", "said"),
+    [
+        (call("list_files", contains=None), "shop/services.py"),
+        (call("read_file", path="shop/services.py", start=float("inf")), "not finite"),
+        (call("http_request", method=None, url="http://localhost"), "'method' is a required"),
+    ],
+    ids=["contains", "start", "method"],
+)
+def test_a_null_or_an_infinity_does_not_end_the_turn(
+    make_task, local, endpoint, wrong, said
+) -> None:
+    endpoint.script = sequence(reply("", wrong), reply("ok"))
+    task = make_task(provider=local)
+    manager.send(task, "go")
+    settled(task)
+    assert said in endpoint.requests[1]["messages"][-1]["content"]
     assert not Approval.objects.filter(task=task).exists()
 
 
