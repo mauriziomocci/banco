@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import shutil
 from collections import deque
@@ -14,9 +15,12 @@ from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.interpreters import compose_command, compose_file
 from workbench.services.runtime import hub, runtime
-from workbench.services.shell import capture, project_env, stream
+from workbench.services.shell import capture, image_label, project_env, stream
 
+logger = logging.getLogger(__name__)
 SERVICE_ACTIONS = {"start", "stop", "restart"}
+# Seconds a Docker that does not answer may hold up the deletion of a task.
+PATIENCE = 60
 
 
 class Containers:
@@ -117,8 +121,9 @@ class Containers:
             }
             steps = [commands.get(action, [*base, action, *target])]
         elif action == "run":
+            build = ["docker", "build", "--progress", "plain", "--label", image_label()]
             steps = [
-                ["docker", "build", "--progress", "plain", "-t", name, "."],
+                [*build, "-t", name, "."],
                 ["docker", "rm", "-f", name],
                 ["docker", "run", "-d", "-P", "--name", name, name],
             ]
@@ -167,12 +172,32 @@ class Containers:
             hub.publish({"type": "docker", "task": task_id})
 
     def forget(self, task: Task) -> None:
-        """Remove the containers and built images of a deleted task, keeping its volumes."""
+        """Remove the containers and built images of a deleted task, keeping its volumes.
+
+        The task goes also when Docker does not answer: only the log says what may be left.
+        """
         if not shutil.which("docker"):
             return
         self.act(task, "cancel")
-        env = project_env(task.project.path)
-        capture(["docker", "rm", "-f", self._name(task)], task.worktree, env=env)
+        try:
+            self._remove(task)
+        except WorkbenchError as error:
+            logger.warning(
+                "Docker may still hold what %s built or ran: %s", self._name(task), error
+            )
+
+    def _remove(self, task: Task) -> None:
+        env, name = project_env(task.project.path), self._name(task)
+
+        def docker(*args: str) -> str:
+            line = ["docker", *args]
+            return capture(line, task.worktree, env=env, timeout=PATIENCE).stdout.strip()
+
+        docker("rm", "-f", name)
+        # The name is not enough: another Banco or the user may have given it to an image of theirs.
+        ours = ("--filter", f"label={image_label()}", "--filter", f"reference={name}:latest")
+        if docker("images", "-q", *ours):
+            docker("rmi", name)  # without -f Docker keeps an image that a container uses
         if self.modes(task)["compose"]:
             capture(
                 [*compose_command(task), "down", "--remove-orphans", "--rmi", "local"],
