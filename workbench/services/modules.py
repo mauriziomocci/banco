@@ -87,6 +87,9 @@ def write_file(root: str, relative: str, content: str, expected: str) -> None:
         raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
     try:
         path.write_bytes(content.encode())
+    except PermissionError as error:
+        text = _("You may not write this file: check its permissions, then try again.")
+        raise WorkbenchError(text) from error
     except OSError as error:
         text = _("Cannot write it: {error}").format(error=error.strerror)
         raise WorkbenchError(text) from error

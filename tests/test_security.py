@@ -160,4 +160,5 @@ def test_a_file_that_cannot_be_written_says_why(api, task) -> None:
     file.chmod(0o444)
     body = {"path": "locked.txt", "content": "two\n", "expected": "one\n"}
     answer = api.put(f"/api/tasks/{task.pk}/file/", body, format="json")
-    assert (answer.status_code, "Permission denied" in answer.json()["detail"]) == (409, True)
+    assert answer.status_code == 409
+    assert "check its permissions, then try again" in answer.json()["detail"]
