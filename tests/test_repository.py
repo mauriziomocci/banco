@@ -1070,9 +1070,11 @@ def test_commits_on_no_branch_are_counted(repo, folder, detail) -> None:
     for n in range(2):
         add(repo, f"{n}.txt", "mine", f"feat: {n}")
     assert (detail()["branch"][:5], ahead(), detail()["gate"]["can_push"]) == ("HEAD ", 2, False)
-    # A name keeps them: a tag as well as a branch.
+    # A name keeps them: a tag as well as a branch, here or on the remote.
     run(repo, "git", "tag", "kept", "HEAD~1")
     assert ahead() == 1
+    run(repo, "git", "update-ref", "refs/remotes/origin/kept", "HEAD")
+    assert ahead() == 0
 
 
 @pytest.mark.parametrize("action", ["cherry-pick", "revert"])
@@ -1143,7 +1145,7 @@ def test_a_new_branch_keeps_the_commits_made_on_none(repo, folder, call, detail)
     assert detail()["repository"]["ahead"] == 0
 
 
-@pytest.mark.parametrize("changed", ["mine.txt", "pytest.ini"])
+@pytest.mark.parametrize("changed", ["", "mine.txt", "pytest.ini"])
 @pytest.mark.parametrize("action", ["cherry-pick", "revert"])
 def test_a_commit_that_brings_nothing_leaves_nothing_halfway(
     repo, folder, call, detail, action, changed
@@ -1155,10 +1157,22 @@ def test_a_commit_that_brings_nothing_leaves_nothing_halfway(
     if action == "revert":
         run(repo, "git", "revert", "--no-edit", made)
     before = sh(repo, "rev-parse", "HEAD")
-    (repo / changed).write_text("mine")
+    if changed:
+        (repo / changed).write_text("mine")
     assert "nothing to bring" in str(call(action, 409, name=made))
     assert detail()["repository"]["operation"] == ""
-    assert (sh(repo, "rev-parse", "HEAD"), (repo / changed).read_text()) == (before, "mine")
+    assert sh(repo, "rev-parse", "HEAD") == before
+    assert not changed or (repo / changed).read_text() == "mine"
+
+
+def test_a_check_that_fails_in_a_rebase_is_not_passed_over(repo, folder, call, detail) -> None:
+    """Asked for in the terminal. What it writes may look like the words of git."""
+    add(repo, "a.txt", "one", "feat: one")
+    add(repo, "b.txt", "two", "feat: two")
+    check = ["git", "rebase", "-q", "-x", "echo nothing to commit; exit 1", "HEAD~2"]
+    subprocess.run(check, cwd=repo, capture_output=True)
+    call("continue", 409)
+    assert detail()["repository"]["operation"] == "rebase"
 
 
 def test_a_commit_is_found_by_its_hash(api, repo, folder) -> None:
@@ -1173,6 +1187,8 @@ def test_a_commit_is_found_by_its_hash(api, repo, folder) -> None:
     run(repo, "git", "branch", "old", start)
     assert find(text=made, ref="old") == [made]
     assert find(text=made, skip=100) == []
+    # In the history of a file too, when the commit is there.
+    assert (find(text=made, path="a.txt"), find(text=made, path="b.txt")) == ([made], [])
 
 
 def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, call) -> None:

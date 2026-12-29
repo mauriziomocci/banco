@@ -523,7 +523,7 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "cherry-pick":
             _bring(task, "cherry-pick", valid_revision(task, name))
         case "revert":
-            _bring(task, "revert", "--no-edit", valid_revision(task, name))
+            _interruptible(task, "revert", "--no-edit", valid_revision(task, name))
         case "continue":
             _resume(task)
         case "abort":
@@ -551,7 +551,7 @@ def log(
     # Not %s: without a blank line under it, git joins the subject and the body.
     form = FIELD.join(["%H", "%P", "%an", "%aI", "%D", "%B"]) + RECORD
     args = ["log", f"-n{limit}", f"--skip={skip}", f"--format={form}", "--date-order"]
-    if not path and (commit := _by_hash(task, text)):
+    if commit := _by_hash(task, text):
         args.append("--no-walk")
         ref = commit
     elif text:
@@ -589,7 +589,7 @@ def _by_hash(task: Task, text: str) -> str:
 
     A shorter one may be a year or a ticket.
     """
-    if not re.fullmatch(r"[0-9a-f]{7,40}", text, re.IGNORECASE):
+    if not re.fullmatch(r"[0-9a-f]{7,}", text, re.IGNORECASE):
         return ""
     name = f"{text}^{{commit}}"
     found = capture(["git", "rev-parse", "--verify", "-q", name], task.worktree).stdout.strip()
