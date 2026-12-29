@@ -343,17 +343,19 @@ export function Note({ comment, task }: { comment: Comment; task: Task }) {
   );
 }
 
-export function Draft({ task, path, draft, onChange, onClose }: { task: Task; path: string; draft: HalfComment; onChange: (body: string) => void; onClose: () => void }) {
+export function Draft({ task, path, draft, onChange, onClose }: { task: Task; path: string; draft: HalfComment; onChange: (body: string) => void; onClose: (added?: number) => void }) {
   const { busy, run } = useAction();
   const { body } = draft;
   const save = async () => {
-    if (body.trim() && await run(() => api(`tasks/${task.id}/comments/`, "POST", { path, ...draft }))) onClose();
+    let added = 0;
+    const send = async () => { ({ id: added } = await api<Comment>(`tasks/${task.id}/comments/`, "POST", { path, ...draft })); };
+    if (body.trim() && await run(send)) onClose(added);
   };
   return (
     <div className="note">
       <textarea rows={2} aria-label={t("Comment on the line")} placeholder={t("What needs to change here?")} value={body} onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Escape" && !body.trim()) onClose(); submitKey(save)(e); }} />
-      <div className="row"><button className="primary" disabled={busy || !body.trim()} onClick={save}>{t("Add comment")}</button><button onClick={onClose}>{t("Cancel")}</button></div>
+      <div className="row"><button className="primary" disabled={busy || !body.trim()} onClick={save}>{t("Add comment")}</button><button onClick={() => onClose()}>{t("Cancel")}</button></div>
     </div>
   );
 }

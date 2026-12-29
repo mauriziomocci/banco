@@ -5,7 +5,7 @@ import { type Bottom, type Left, type Right, Strip, TITLES } from "./strip";
 import { Talk } from "./talk";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, ApiError, api, useResource } from "./api";
-import { type EditAction, Editor, type EditorHandle, placeOf } from "./editor";
+import { type EditAction, Editor, type EditorHandle } from "./editor";
 import { beside, closed, Halves, moved, renamed, shown, useOpenFiles, useRoom } from "./halves";
 import { Splitter } from "./splitter";
 import { Kubernetes } from "./kubernetes";
@@ -204,7 +204,8 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   useEffect(() => { tabs.forEach((path) => { if (!buffers.current.has(path)) void load(path); }); }, [tabs]);
   // The tree hash changes with every edit on disk, ours or the agent's.
   const again = () => Promise.all(tabs.map((path) => load(path)));
-  useEffect(() => { void again().then(() => { origin.current = task.base_commit; }); }, [task.gate.tree, task.base_commit, changes]);
+  const [seen, setSeen] = useState<string>();  // the last tree that all the open files were read for
+  useEffect(() => { void again().then(() => { origin.current = task.base_commit; if (tree.current === task.gate.tree) setSeen(tree.current); }); }, [task.gate.tree, task.base_commit, changes]);
   // After a save the hash of before proves nothing: another hand may have put the file back.
   useEffect(() => { if (unsure.current !== task.gate.tree) unsure.current = ""; else void again(); }, [task]);
   useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (unsavedIn(b)) schedule(path); }); }, [task.status, task.gate.checks.state]);
@@ -226,7 +227,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     buffer.loaded = { text: buffer.text };  // what the next editor starts with
     void flush(path);
   }), []);
-  return { buffers: buffers.current, files, tabs, active, pick: (path: string) => setFiles((old) => shown(old, path)), move: (path: string) => setFiles((old) => moved(old, path)), aside: (path: string) => setFiles((old) => beside(old, path)), open, close, retry: flush, unsavedAs, change, flush, resolve, rename, unsaved, toggleDiff: (path: string) => { const b = buffers.current.get(path); if (b) { b.diff = !b.diff; refresh(); } } };
+  return { buffers: buffers.current, behind: seen !== task.gate.tree, files, tabs, active, pick: (path: string) => setFiles((old) => shown(old, path)), move: (path: string) => setFiles((old) => moved(old, path)), aside: (path: string) => setFiles((old) => beside(old, path)), open, close, retry: flush, unsavedAs, change, flush, resolve, rename, unsaved, toggleDiff: (path: string) => { const b = buffers.current.get(path); if (b) { b.diff = !b.diff; refresh(); } } };
 }
 
 // --- layout -------------------------------------------------------------------------------
@@ -547,14 +548,11 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (!buffer) return null;
     const version = (text: boolean) => conflictIn(path) && <OneVersion doing={conflictIn(path)!} path={path} text={text} onAct={git} onDelete={() => fileAction("delete", path)} />;
     if (buffer.error) return <>{version(false)}<p className="empty">{buffer.error}</p></>;
-    const lines = buffer.diff ? buffer.text.split("\n") : [];
-    const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeOf(c, buffer.loaded, lines)) : [];
     return <>{crumbsOf(path, buffer)}
       {buffer.conflict && <div className="notice bad" role="alert"><span className="grow">{buffer.conflict === "unread" ? `${buffer.why} ${t("What you wrote is still here.")}` : t("The file changed on disk while you were editing it.")}</span><button onClick={() => buffer.conflict === "unread" ? setDiscarding(path) : void run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Delete my text…") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
       {buffer.refused && unsavedIn(buffer) && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad" role="alert"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused)}</span><button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
       {/* As it was read from the disk: a choice made here takes the marks away before the server knows. */}
-      {!buffer.deleted && !readConflicts(buffer.loaded.text.split("\n")).length && !/^<{7,} /m.test(buffer.loaded.text) && version(previewKind(path) !== "media")}
-      {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}</>;
+      {!buffer.deleted && !readConflicts(buffer.loaded.text.split("\n")).length && !/^<{7,} /m.test(buffer.loaded.text) && version(previewKind(path) !== "media")}</>;
   };
   const previewOf = (path: string) => {
     const buffer = open.buffers.get(path);
@@ -637,7 +635,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             <main className="editors" ref={editors}>
               {open.tabs.length > 0 && <Halves open={open.files} nodeOf={nodeOf} tab={tabOf} top={topOf} after={previewOf} onPick={pick} onClose={(path) => open.close(path)} onMenu={(x, y, path) => setMenuAt({ x, y, items: tabMenu(path) })} />}
               {open.tabs.map((path) => { const b = open.buffers.get(path); return b && !b.error && previewKind(path) !== "media" ? createPortal(
-                <Editor taskId={task.id} path={path} conflict={conflictIn(path)} version={task.gate.tree} loaded={b.loaded} now={() => b.text} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} working={path === open.active} visible={(path === open.active || path === open.files.other) && lookOf(path) !== "preview"} target={target?.path === path ? target : null}
+                <Editor taskId={task.id} path={path} conflict={conflictIn(path)} version={task.gate.tree} loaded={b.loaded} behind={open.behind} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} working={path === open.active} visible={(path === open.active || path === open.files.other) && lookOf(path) !== "preview"} target={target?.path === path ? target : null}
                   blame={annotated === path ? blame : null} breakpoints={task.breakpoints[path] ?? []} stoppedAt={current?.path === path ? current.line : null} comments={task.comments.filter((c) => c.path === path && c.state !== "resolved")}
                   renderComment={(comment) => <Note comment={comment} task={task} />} renderDraft={(draft, onChange, onClose) => <Draft task={task} path={path} draft={draft} onChange={onChange} onClose={onClose} />}
                   onChange={(text) => open.change(path, text)} onBlur={() => void open.flush(path)} onToggle={(line) => togglePoint(path, line)} onAuthor={(line) => { const written = blame?.[line - 1]; if (written?.sha) showCommit(path, written); }} onCursor={(line, column) => { if (path === open.active) setCursor({ line, column }); }} onTest={(name, withDebug) => runTest(path, name, withDebug)} onAsk={() => ask(path)} onFormat={() => void run(async () => { await handles.current.get(path)?.reformat(); })} onRefactor={refactor} onUsages={usages} onMenu={(x, y) => setMenuAt({ x, y, items: codeMenu(path) })} onMargin={(x, y, line) => setMenuAt({ x, y, items: marginMenu(path, line) })} wrap={wrap}

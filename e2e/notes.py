@@ -25,8 +25,9 @@ with sync_playwright() as pw:
     row=p.locator('.tree [role=treeitem]',has_text='orders.py'); row.wait_for(); row.dblclick(); p.locator('.cm-line').first.wait_for(); p.wait_for_timeout(300); check('a file without comments leaves none in the browser', not p.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('banco-note-'))"), p.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('banco-note-'))"))
     page=p.locator('.cm-content:visible'); box=p.locator('.note textarea'); look=p.locator('.crumbs button',has_text='Differenze'); look.click(); p.locator('.cm-changedLine').first.wait_for()
     line=lambda text: p.locator('.cm-line').get_by_text(text,exact=True)
-    def plus(text):
-        line(text).scroll_into_view_if_needed(); at=line(text).bounding_box(); gutter=p.locator('.note-gutter:visible').bounding_box(); p.mouse.click(gutter['x']+8,at['y']+8); box.wait_for()
+    def pick(row):  # the button beside that line
+        row.scroll_into_view_if_needed(); at=row.bounding_box(); gutter=p.locator('.note-gutter:visible').bounding_box(); p.mouse.click(gutter['x']+8,at['y']+8); box.wait_for()
+    plus=lambda text: pick(line(text))
     def saved(done):  # the file, when what was typed is in it
         for _ in range(100):
             if done(F.read_text()): break
@@ -98,11 +99,11 @@ with sync_playwright() as pw:
     p.emulate_media(color_scheme='light'); shown=above(); told=sent(); check('a comment without its line goes with the line it was written for', shown is None and told[1:]==['step_20 = 20',1], [shown,told])
     # The same for one that was added: it is said that its line is gone, and it goes back under it.
     plus('step_18 = 18'); box.fill('Why?'); p.get_by_role('button',name='Aggiungi commento').click(); expect(box).to_have_count(0); added.wait_for(); under=lambda: p.evaluate("document.querySelector('.cm-content .note')?.closest('.note-host').previousElementSibling?.textContent"); where=lambda: [under(), p.locator('.orphans .note').count()]
-    def settles(want):
+    def settles(want, seen=where):
         for _ in range(40):
-            if where()==want: break
+            if seen()==want: break
             p.wait_for_timeout(100)
-        return where()==want
+        return seen()==want
     line('step_18 = 18').click(); p.keyboard.press('ControlOrMeta+y'); check('the line of a comment that was added is cut away: it is said', settles([None,1]), where()); page.press('ControlOrMeta+z'); check('and its line comes back', settles(['step_18 = 18',0]), where())
     with p.expect_response(lambda r: r.request.method=='PUT' and '/file/' in r.url): after('step_18 = 18',['0'])
     check('it follows its line', settles(['step_18 = 180',0]), where()); p.wait_for_timeout(300)  # a text still to save would wait here, differences and all
@@ -110,6 +111,68 @@ with sync_playwright() as pw:
     # Reformatted, the lines between two that change keep their comments, and the ones that change too.
     plus('step_18 = 180'); box.fill('Why?'); p.get_by_role('button',name='Aggiungi commento').click(); expect(box).to_have_count(0); added.wait_for()
     after('step_18 = 180',['Enter','a=1','Enter','step_19b=19','Enter','b=2']); settles(['step_18 = 180',0]); line('step_18 = 180').click(); p.keyboard.press('Home'); p.keyboard.press('ArrowRight'); [p.keyboard.press('ArrowRight') for _ in range(6)]; p.keyboard.type(' '); settles(['step_18  = 180',0]); page.press('ControlOrMeta+Alt+l'); line('b = 2').wait_for(); check('a comment follows its line when the file is reformatted', settles(['step_18 = 180',0]), where()); added.get_by_role('button',name='Elimina').click(); expect(p.locator('.note')).to_have_count(0)
+    # --- equal lines: the comment is on the second of three, four lines from each of the others
+    TWINS=[*rows[:12],*[x for name,one in (('a','one = 1'),('b','two = 2'),('c','three = 3')) for x in (f'def {name}():',f'    {one}','    return None','')],*rows[24:]]; twin=lambda n: line('return None').nth(n); LOST=[None,None,1]; OWN=['    two = 2','    return None',0]
+    spot=lambda: p.evaluate("() => { const box = document.querySelector('.cm-content .note')?.closest('.note-host'), own = box?.previousElementSibling; return [own?.previousElementSibling?.textContent ?? null, own?.textContent ?? null, [...document.querySelectorAll('.note')].filter((e) => !e.closest('.cm-content')).length]; }"); stands=lambda want: settles(want,spot); told_above=lambda: p.evaluate("document.querySelector('.orphans')?.innerText ?? ''")
+    look_back=lambda: p.evaluate("window.dispatchEvent(new Event('focus'))"); calm=lambda: expect(p.locator('.file-tabs .unsaved')).to_have_count(0); cut=lambda at: (at.click(), p.keyboard.press('ControlOrMeta+y'), p.wait_for_timeout(600))  # apart, so that they are undone apart
+    calm(); before_twins=F.read_text().rstrip('\n').split('\n')
+    def fresh(lines): calm(); return back(lines).rstrip('\n').split('\n')
+    def write(at, add):
+        pick(at); box.fill('Why?')
+        if add: p.get_by_role('button',name='Aggiungi commento').click(); expect(box).to_have_count(0); added.wait_for()
+    def drop(add): p.locator('.note').get_by_role('button',name='Elimina' if add else 'Annulla',exact=True).first.click(); expect(p.locator('.note')).to_have_count(0)
+    for who,add in (('being written',False),('that was added',True)):
+        fresh(TWINS); write(twin(1),add); check(f'a comment {who} is on the line that was chosen among three equal ones', stands(OWN), spot())
+        cut(twin(1)); check(f'its line is cut away: a comment {who} goes to no equal one', stands(LOST), spot()); check(f'and it says which line is gone, {who}', "La riga 19 non c'è più: return None" in told_above(), told_above()[:80])
+        cut(twin(0)); page.press('ControlOrMeta+z'); p.wait_for_timeout(600); check(f'undo gives back another equal line: it is not the one of a comment {who}', stands(LOST), spot()); page.press('ControlOrMeta+z'); check(f'undo gives back its own, {who}', stands(OWN), spot())
+        if add: drop(True)
+        else: told=sent(); check('and it is sent with that line', told==[19,'    return None',1], told)
+        now=fresh(TWINS); write(twin(1),add); now[18]='    return 1'; put(now); look_back(); line('return 1').wait_for(); check(f'another program changes its line: a comment {who} goes to no equal one', stands(LOST), spot())
+        drop(add)
+        now=fresh(TWINS); write(twin(1),add); put([now[0],'new_1 = 1','new_2 = 2','new_3 = 3','new_4 = 4',*now[1:]]); look_back(); line('new_4 = 4').wait_for(); check(f'another program adds four lines above: a comment {who} goes down with its line', stands(OWN), spot())
+        if add: drop(True)
+        else: told=sent(); check('and it is sent with the new number', told==[23,'    return None',1], told)
+    # Typed in while it has no line. An accent half typed is lost when the box is taken away and put back.
+    now=fresh(TWINS); write(line('two = 2'),False); now[17]='    two = 20'; put(now); look_back(); line('two = 20').wait_for(); stands(LOST)
+    p.evaluate("() => { window.again = 0; new MutationObserver((found) => { window.again += found.length; }).observe(document.querySelector('.note textarea').closest('.note-host').parentElement, { childList: true }); }"); p.keyboard.type(' Because'); p.wait_for_timeout(300)
+    check('typed in without its line, the comment keeps the keyboard and stays where it is', spot()==LOST and box.input_value()=='Why? Because' and box.evaluate('e => e === document.activeElement') and p.evaluate('window.again')==0, [spot(), box.input_value(), p.evaluate('window.again')]); drop(False)
+    # An empty line is a line too.
+    fresh(TWINS); blank=twin(1).locator('xpath=ancestor-or-self::*[contains(@class,"cm-line")][1]/following-sibling::*[contains(@class,"cm-line")][1]'); write(blank,False); check('a comment on an empty line', stands(['    return None','',0]), spot())
+    blank.click(); p.keyboard.press('Backspace'); check('the empty line is joined to the one above: the comment does not go with it', stands(LOST), spot()); check('and it says that it was empty', "La riga 20 non c'è più: era vuota" in told_above(), told_above()[:80])
+    page.press('ControlOrMeta+z'); check('the empty line comes back, and the comment with it', stands(['    return None','',0]), spot()); told=sent(); check('and it is sent as empty', told==[20,'',1], told)
+    # The file is closed and opened again, with nobody that writes in it in the meantime: only the text tells where the comment is.
+    for name,want in (('and is on its line',OWN),('and, without its line, goes to no equal one',LOST)):
+        fresh(TWINS); write(twin(1),False)
+        if want==LOST: cut(twin(1))
+        calm(); p.locator('.file-tabs .tab',has_text='orders.py').locator('.icon').click(); expect(box).to_have_count(0); row.dblclick(); look.wait_for()
+        if look.get_attribute('aria-pressed')!='true': look.click()
+        box.wait_for(); check(f'closed and opened again, the comment is still there {name}', stands(want) and box.input_value()=='Why?', [spot(), box.input_value()]); drop(False)
+    # The comment was sent and has not come yet: what is typed in the meantime moves its line.
+    def hold(url, then):
+        held=[]; p.route(url,lambda r: held.append(r)); then()
+        for _ in range(100):
+            if held: break
+            p.wait_for_timeout(100)
+        return held, lambda: ([r.continue_() for r in held], p.unroute(url))
+    fresh(TWINS); pick(twin(1)); box.fill('Why?'); held,release=hold(task,lambda: p.get_by_role('button',name='Aggiungi commento').click()); expect(box).to_have_count(0); after('step_2 = 2',['Enter','n = 1','Enter','n = 2','Enter','n = 3','Enter','n = 4']); release(); added.wait_for(); check('lines written above before the comment comes: it is on its line', bool(held) and stands(OWN), [len(held), spot()]); drop(True)
+    # It comes with the news that the file has changed: until the file is read, its number is about another text.
+    now=fresh(TWINS)
+    with p.expect_request(lambda r: r.method=='GET' and bool(task.search(r.url))) as asked: look_back()
+    asked.value.response().finished(); url=asked.value.url; put([now[0],'new_1 = 1','new_2 = 2','new_3 = 3','new_4 = 4',*now[1:]])
+    held,release=hold(slow,lambda: p.evaluate("async (url) => { const { csrf } = await (await fetch('/api/auth/')).json(); await fetch(url + 'comments/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ path: 'orders.py', side: 'new', line: 23, line_text: '    return None', body: 'Why?' }) }); window.dispatchEvent(new Event('focus')); }",url))
+    p.wait_for_timeout(500); early=spot(); release(); line('new_4 = 4').wait_for(); check('a comment that comes before its text waits for it', bool(held) and early==[None,None,0], [len(held), early]); check('and is on its line', stands(OWN), spot()); drop(True)
+    # The formatter changes the lines above and below it, and its own blanks.
+    fresh([*rows[:20],'if step_2 :','  b=1','  c = 1','  d=1',*rows[24:]]); write(line('c = 1'),True); line('c = 1').click(); page.press('ControlOrMeta+Alt+l'); line('d = 1').wait_for(); check('reformatted, a comment between two lines that change keeps its line', stands(['    b = 1','    c = 1',0]), spot()); drop(True)
+    # Without the other windows, on its line and then without it, at the widths of a computer and of a phone.
+    def pictures(name):
+        for width,height in ((1280,800),(375,800),(320,800),(320,256)):
+            p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(300); box.scroll_into_view_if_needed(); wide=p.evaluate('document.documentElement.scrollWidth'); check(f'{width} x {height}: a comment {name} is not wider than the page', wide<=width, wide)
+            for theme in ('dark','light'): p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f"notes-{name.replace(' ','-')}-{width}x{height}-{theme}.png")
+    fresh(TWINS); write(line('two = 2'),False); p.keyboard.press('ControlOrMeta+Shift+F12'); pictures('on its line'); p.set_viewport_size({'width':1440,'height':900}); cut(line('two = 2')); stands(LOST); pictures('without a line')
+    # The last is a low window, as with 400% zoom: the code stays in sight, and the box above it scrolls.
+    room=p.evaluate("() => { const holder = document.querySelector('.note textarea').closest('.note-host').parentElement, own = holder.getBoundingClientRect(), code = document.querySelector('.cm-editor').getBoundingClientRect(); return [Math.round(Math.min(code.bottom, innerHeight) - Math.max(code.top, 0)), holder.scrollHeight > holder.clientHeight, getComputedStyle(holder).overflowY, Math.round(own.height)]; }"); check('320 x 256: two lines of code under a comment without its line, which scrolls', room[0]>=40 and room[1:3]==[True,'auto'], room)
+    last=p.locator('.note').get_by_role('button',name='Annulla',exact=True); last.scroll_into_view_if_needed(); part=last.evaluate("(e) => { const r = e.getBoundingClientRect(), o = e.closest('.note-host').parentElement.getBoundingClientRect(); return Math.round(Math.min(r.bottom, o.bottom, innerHeight) - Math.max(r.top, o.top, 0)); }"); check('320 x 256: its buttons come in sight', part>=20, part)
+    drop(False); p.set_viewport_size({'width':1440,'height':900}); p.locator('.bar [aria-label^="Conversazione"]').click(); p.keyboard.press('ControlOrMeta+1'); row.wait_for(); fresh(before_twins)
     # The button beside a line takes the keyboard to the comment, also when it has words already.
     plus('step_11 = 11'); check('the keyboard goes to a new comment', box.evaluate('e => e === document.activeElement')); box.fill('Half'); plus('step_13 = 13'); expect(box).to_have_value('Half'); check('and to one that moves', box.evaluate('e => e === document.activeElement') and above()=='step_13 = 13', above()); p.keyboard.press('End'); p.keyboard.type(' done'); check('what is typed goes there', box.input_value()=='Half done', box.input_value())
     # Back among the lines that did not change, which the differences fold away.

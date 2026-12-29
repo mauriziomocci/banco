@@ -11,16 +11,18 @@ import { python } from "@codemirror/lang-python";
 import { sql } from "@codemirror/lang-sql";
 import { yaml } from "@codemirror/lang-yaml";
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
-import { diff, unifiedMergeView, uncollapseUnchanged } from "@codemirror/merge";
+import { unifiedMergeView, uncollapseUnchanged } from "@codemirror/merge";
 import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror/lint";
 import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorState, type Line, MapMode, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, GutterMarker, type ViewUpdate, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
-import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef } from "react";
+import { Compartment, EditorState, type Line, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
+import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { DRAFT, type Home, external, homeOf, homeOn, moveHomes, remember } from "./anchor";
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
 import { type Operation, conflictBoxes, toConflict } from "./boxes";
+import { changesBetween, inAnyStyle } from "./compare";
 import { readConflicts } from "./conflicts";
 import { codeColours } from "./highlight";
 import { MAC } from "./keys";
@@ -36,7 +38,6 @@ const LANGUAGES: [RegExp, () => ReturnType<typeof python>][] = [
 const FENCES: Record<string, string> = { python: "py", typescript: "ts", javascript: "js", yaml: "yml" };
 const codeLanguages = (name: string) => LANGUAGES.find(([kind]) => !kind.test(".md") && kind.test(`.${FENCES[name] ?? name}`))?.[1]().language ?? null;
 const TEST_LINE = /^(\s*)(?:async\s+)?(?:def\s+(test\w*)|class\s+(Test\w*|\w+Tests?))\b/;
-const external = Annotation.define<boolean>();
 
 // --- gutters: breakpoints, tests, comments -----------------------------------------
 class Mark extends GutterMarker {
@@ -108,7 +109,7 @@ const stopped = StateField.define<DecorationSet>({
 });
 
 // --- notes: React content inside block widgets -----------------------------------------
-type Slot = { key: string; line: number; host: HTMLElement };
+type Slot = { key: number; line: number; host: HTMLElement };
 class Note extends WidgetType {
   constructor(readonly slot: Slot) { super(); }
   eq(other: Note) { return other.slot.key === this.slot.key; }
@@ -136,44 +137,7 @@ const notes = StateField.define<DecorationSet>({
 });
 
 /** A comment being written: kept until it is added or cancelled. */
-export type HalfComment = Home & Pick<Comment, "body">;
-/** The line a comment is about. */
-type Home = Pick<Comment, "side" | "line" | "line_text">;
-
-/** The line a comment talks about: same number, or the nearest line with the same text. Never another one: without its line there is none. */
-function placeComment(comment: Home, lines: string[]): number | null {
-  if (comment.side === "old") return null;
-  if (lines[comment.line - 1] === comment.line_text) return comment.line;
-  let best: number | null = null;
-  lines.forEach((line, index) => {
-    if (line === comment.line_text && (best === null || Math.abs(index + 1 - comment.line) < Math.abs(best - comment.line))) best = index + 1;
-  });
-  return best;
-}
-
-/** It follows its line while somebody types, above it or in it. A line cut away, whole or at one of its ends, may come back: its text is kept, at the same height. */
-function follow<T extends Home>(home: T, { startState, state, changes }: ViewUpdate, before: string[]): T {
-  const line = placeComment(home, before) ?? Math.min(home.line, before.length), { from, to } = startState.doc.line(line);
-  const at = (place: number, side: number) => state.doc.lineAt(changes.mapPos(place, side));
-  const cut = changes.mapPos(from, 1, MapMode.TrackDel) === null || changes.mapPos(to, -1, MapMode.TrackDel) === null;
-  if (cut) return { ...home, line: Math.max(at(from, -1).number, Math.min(line, at(to, 1).number)) };
-  const now = at(to, -1);
-  return { ...home, line: now.number, line_text: before[line - 1] === home.line_text ? now.text : home.line_text };
-}
-
-/** Where the comments already added are, for each text as it was read from the disk: they follow their lines until it is read again. */
-const homes = new WeakMap<Props["loaded"], Map<number, Home>>();
-function homesOf(loaded: Props["loaded"]) {
-  if (!homes.has(loaded)) homes.set(loaded, new Map());
-  return homes.get(loaded)!;
-}
-
-/** The line of a comment that was added, on the text as it was read and then changed here: none when the line is gone. */
-export function placeOf({ id, side, line, line_text }: Comment, loaded: Props["loaded"], lines: string[]): number | null {
-  const known = homesOf(loaded), home = known.get(id) ?? { side, line, line_text }, place = placeComment(home, lines);
-  if (place && !known.has(id)) known.set(id, { ...home, line: place });
-  return place;
-}
+export type HalfComment = Pick<Comment, "side" | "line" | "line_text" | "body">;
 
 /** Where the differences fold away what did not change, over this place. */
 function foldsOver(state: EditorState, place: number): number[] {
@@ -233,9 +197,9 @@ const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine,
 export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
 export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
 type Props = {
-  taskId: number; path: string; /** What git is doing, when this file is in conflict. */ conflict: Operation | null; loaded: { text: string }; /** The text as it is now, with what is still to save. */ now: () => string; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; /** The one that has the keyboard. */ working: boolean; version: string;
+  taskId: number; path: string; /** What git is doing, when this file is in conflict. */ conflict: Operation | null; loaded: { text: string }; /** The files are being read again: the comments may talk about a text that is not here yet. */ behind: boolean; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; /** The one that has the keyboard. */ working: boolean; version: string;
   target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null; wrap: boolean;
-  renderComment: (comment: Comment) => ReactNode; renderDraft: (draft: HalfComment, onChange: (body: string) => void, onClose: () => void) => ReactNode;
+  renderComment: (comment: Comment) => ReactNode; renderDraft: (draft: HalfComment, onChange: (body: string) => void, onClose: (added?: number) => void) => ReactNode;
   onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
   onDefinition: (line: number, column: number) => void; onCursor: (line: number, column: number) => void;
   onTest: (name: string, debug: boolean) => void; onAsk: () => void; onFormat: () => void; onRefactor: (action: Refactoring) => void; onUsages: () => void; onMenu: (x: number, y: number) => void; onMargin: (x: number, y: number, line: number) => void; /** The author of a line was chosen. */ onAuthor: (line: number) => void; handle: (handle: EditorHandle | null) => void;
@@ -247,17 +211,29 @@ export function Editor(props: Props) {
   const latest = useRef(props);
   latest.current = props;
   const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment(), blame: new Compartment(), wrap: new Compartment(), conflict: new Compartment() });
-  const slots = useRef(new Map<string, HTMLElement>());
+  const slots = useRef(new Map<number, HTMLElement>());
+  const above = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useStored<HalfComment | null>(`banco-note-${props.taskId}-${props.path}`, null);
-  const drafting = useRef(draft);
-  drafting.current = draft;
+  const homes = useRef(new Map<number, Home | null>());
+  const [moved, redraw] = useState({});  // the lines of the comments are others
+  const close = (added?: number) => {
+    const home = homes.current.get(DRAFT);
+    if (added && home) homes.current.set(added, home);  // the text may have changed since it was sent
+    homes.current.delete(DRAFT);
+    setDraft(null);
+  };
   const asked = useRef(false);  // the button beside a line, which takes the keyboard to the comment
   const theme = (dark: boolean) => EditorView.theme({}, { dark });
   const differences = (original: string | null) => original === null ? [] : [
     diffView(original),
     gutter({
       class: "note-gutter", lineMarker: () => plus, initialSpacer: () => plus,
-      domEventHandlers: press((line, v) => { asked.current = true; setDraft((old) => ({ side: "new", line, line_text: v.state.doc.line(line).text, body: old?.body ?? "" })); }),
+      domEventHandlers: press((n, v) => {
+        const home = homeOn(v.state.doc.line(n)), { line, line_text } = home;
+        asked.current = true;
+        homes.current.set(DRAFT, home);
+        setDraft((old) => ({ side: "new", line, line_text, body: old?.body ?? "" }));
+      }),
     }),
   ];
 
@@ -311,7 +287,7 @@ export function Editor(props: Props) {
             }),
           }) : [],
           /\.(pyi?|json|[mc]?jsx?|tsx?)$/.test(path) ? [problems(taskId, path, () => !!latest.current.conflict), lintGutter()] : [],
-          foldGutter(), highlightActiveLineGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
+          foldGutter(), highlightActiveLineGutter(), history(), remember(homes.current), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
           rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(), search({ top: true }), indentUnit.of(isPython || path.endsWith(".java") ? "    " : "  "),
           EditorState.allowMultipleSelections.of(true), EditorState.phrases.of(WORDS),
           autocompletion(isPython ? { override: [complete] } : {}),
@@ -356,14 +332,12 @@ export function Editor(props: Props) {
             blur: () => { latest.current.onBlur(); },
           }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged && !update.transactions.some((item) => item.annotation(external))) {
-              latest.current.onChange(update.state.doc.toString());
-              const added = homesOf(latest.current.loaded);
-              if (drafting.current || added.size) {
-                const before = update.startState.doc.toString().split("\n");
-                added.forEach((home, id) => added.set(id, follow(home, update, before)));
-                if (drafting.current) setDraft((old) => old && follow(old, update, before));
-              }
+            if (update.docChanged) {
+              if (!update.transactions.some((item) => item.annotation(external))) latest.current.onChange(update.state.doc.toString());
+              moveHomes(homes.current, update);
+              const home = homes.current.get(DRAFT);
+              if (home) setDraft((old) => old && { ...old, line: home.line, line_text: home.line_text });
+              if (homes.current.size) redraw({});
             }
             if (update.selectionSet || update.docChanged) {
               const line = update.state.doc.lineAt(update.state.selection.main.head);
@@ -393,8 +367,7 @@ export function Editor(props: Props) {
         const { content } = await api<{ content: string }>(`tasks/${latest.current.taskId}/format/`, "POST", { path: latest.current.path, content: before.toString() });
         const old = before.toString();
         if (editor.state.doc !== before || content === old) return;
-        // Only what changes, so the cursor, the breakpoints and the comments stay where they are.
-        editor.dispatch({ changes: diff(old, content).map(({ fromA, toA, fromB, toB }) => ({ from: fromA, to: toA, insert: content.slice(fromB, toB) })) });
+        editor.dispatch({ changes: changesBetween(old, content, inAnyStyle) });
       },
       edit: async (action) => {
         editor.focus();
@@ -411,21 +384,15 @@ export function Editor(props: Props) {
     return () => { latest.current.handle(null); editor.destroy(); };
   }, [props.path]);
 
-  // New text from disk: change only what differs, so cursor and scroll stay put.
+  // New text from disk. The one before is still here: the comments follow the differences.
   useEffect(() => {
     const editor = view.current!;
-    const old = editor.state.doc.toString();
-    const { text } = props.loaded;
-    if (old === text) return;
-    let from = 0;
-    while (from < old.length && old[from] === text[from]) from++;
-    let end = 0;
-    while (end < Math.min(old.length, text.length) - from && old[old.length - 1 - end] === text[text.length - 1 - end]) end++;
-    editor.dispatch({ changes: { from, to: old.length - end, insert: text.slice(from, text.length - end) }, annotations: external.of(true) });
+    const old = editor.state.doc.toString(), text = props.loaded.text.replace(/\r\n?/g, "\n");  // as the editor ends its lines
+    if (old !== text) editor.dispatch({ changes: changesBetween(old, text), annotations: external.of(true) });
   }, [props.loaded]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.locked.reconfigure(EditorState.readOnly.of(props.readOnly)) }); }, [props.readOnly]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.theme.reconfigure(theme(props.dark)) }); }, [props.dark]);
-  useEffect(() => { view.current!.dispatch({ effects: parts.current.diff.reconfigure(differences(props.original)) }); if (props.original === null && draft && !draft.body.trim()) setDraft(null); }, [props.original]);
+  useEffect(() => { view.current!.dispatch({ effects: parts.current.diff.reconfigure(differences(props.original)) }); if (props.original === null && draft && !draft.body.trim()) close(); }, [props.original]);
   useEffect(() => {
     const { blame } = props;
     view.current!.dispatch({ effects: parts.current.blame.reconfigure(!blame ? [] : gutter({
@@ -473,47 +440,56 @@ export function Editor(props: Props) {
   // A hidden editor must not keep the keyboard: keys would go to the wrong file.
   useEffect(() => { if (!props.visible) view.current!.contentDOM.blur(); else if (props.working) view.current!.focus(); }, [props.visible, props.working]);
 
-  // Comments show in the diff, anchored to their line. One being written that lost it stays above the code, and goes with the line it was written for.
-  const placed: { key: string; line: number | null; content: ReactNode }[] = [];
-  if (props.original !== null) {
-    const lines = props.now().split("\n");
-    for (const comment of props.comments) {
-      const line = placeOf(comment, props.loaded, lines);
-      if (line) placed.push({ key: `c${comment.id}`, line, content: props.renderComment(comment) });
-    }
-    if (draft) {
-      const line = placeComment(draft, lines);
-      placed.push({ key: "draft", line, content: props.renderDraft({ ...draft, line: line ?? draft.line }, (body) => setDraft({ ...draft, body }), () => { setDraft(null); view.current?.focus(); }) });
-    }
+  // Each comment is on its line, which is followed also while the differences are closed. Without one it stays above the code, the one being written first, and says which line it was.
+  const told: { id: number; said: Pick<Comment, "side" | "line" | "line_text">; content: ReactNode }[] = props.comments.map((comment) => ({ id: comment.id, said: comment, content: props.renderComment(comment) }));
+  if (draft) {
+    const { line, line_text } = homes.current.get(DRAFT) ?? draft;
+    told.unshift({ id: DRAFT, said: draft, content: props.renderDraft({ ...draft, line, line_text }, (body) => setDraft((old) => old && { ...old, body }), (added) => { close(added); view.current?.focus(); }) });
   }
-  const hostFor = (key: string) => {
-    let node = slots.current.get(key);
+  // One that has just come looks for its line by its text, in the text that it was written on. If it finds none, it looks again when the file is read again.
+  const looked = useRef(props.loaded);
+  useEffect(() => {
+    if (props.behind) return;
+    const again = looked.current !== props.loaded, { doc } = view.current!.state;
+    const lost = told.filter(({ id }) => again ? !homes.current.get(id) : !homes.current.has(id));
+    looked.current = props.loaded;
+    lost.forEach(({ id, said }) => homes.current.set(id, homeOf(said, doc)));
+    if (lost.length) redraw({});
+  });
+  const lineOf = (id: number) => { const home = homes.current.get(id); return home && !home.cut ? home.line : null; };
+  const placed = props.original === null ? [] : told.filter(({ id }) => homes.current.has(id));
+  const hostFor = (id: number) => {
+    let node = slots.current.get(id);
     if (!node) {
       node = document.createElement("div");
       node.className = "note-host";
       node.contentEditable = "false";
-      slots.current.set(key, node);
+      slots.current.set(id, node);
     }
     return node;
   };
-  const layout = placed.map((item) => `${item.key}:${item.line}`).join();
+  const layout = placed.map(({ id }) => `${id}:${lineOf(id)}`).join(), written = homes.current.get(DRAFT);
   useEffect(() => {
-    const editor = view.current!;
-    const written = placed.find(({ key }) => key === "draft"), box = slots.current.get("draft");
-    const writing = asked.current || !!box?.contains(document.activeElement);
-    const folds = written?.line ? foldsOver(editor.state, editor.state.doc.line(Math.min(written.line, editor.state.doc.lines)).to) : [];
-    editor.dispatch({ effects: [setNotes.of(placed.flatMap(({ key, line }) => line ? [{ key, line, host: hostFor(key) }] : [])), ...folds.map((from) => uncollapseUnchanged.of(from))] });
-    if (box && written && !written.line) host.current!.prepend(box);
-    else if (box?.parentElement === host.current) box!.remove();
-    if (written && writing) box?.querySelector("textarea")?.focus();
+    const editor = view.current!, now = placed.map(({ id }) => ({ key: id, line: lineOf(id), host: hostFor(id) }));
+    const box = slots.current.get(DRAFT), writing = asked.current || !!box?.contains(document.activeElement);
+    const line = now.find(({ key }) => key === DRAFT)?.line, folds = line ? foldsOver(editor.state, editor.state.doc.line(line).to) : [];
+    editor.dispatch({ effects: [setNotes.of(now.flatMap(({ line, ...slot }) => line ? [{ ...slot, line }] : [])), ...folds.map((from) => uncollapseUnchanged.of(from))] });
+    const lost = now.flatMap(({ line, host }) => line ? [] : [host]), { children } = above.current!;
+    // Put there again, a box loses the keyboard, the accent that is being typed and how far it was scrolled.
+    if (lost.length !== children.length || lost.some((host, n) => host !== children[n])) above.current!.replaceChildren(...lost);
+    if (writing) box?.querySelector("textarea")?.focus();
     asked.current = false;
     const observer = new ResizeObserver(() => editor.requestMeasure());
-    placed.forEach(({ key }) => observer.observe(hostFor(key)));
+    now.forEach(({ host }) => observer.observe(host));
     return () => observer.disconnect();
-  }, [layout, draft, props.loaded, props.original]);
+  }, [layout, moved, written, props.original]);
+  const gone = ({ line, line_text }: Pick<Comment, "line" | "line_text">) => <p>{t("Line {0} is gone: {1}", line, line_text.trim() || t("it was empty"))}</p>;
 
   return <>
-    <div className="editor" ref={host} hidden={!props.visible} onContextMenu={margin} />
-    {placed.map((item) => createPortal(item.content, hostFor(item.key), item.key))}
+    <div className="editor" hidden={!props.visible} onContextMenu={margin}>
+      <div className={placed.some(({ id }) => !lineOf(id)) ? "orphans" : undefined} ref={above} />
+      <div className="slot" ref={host} />
+    </div>
+    {placed.map(({ id, said, content }) => createPortal(<>{!lineOf(id) && gone(homes.current.get(id) ?? said)}{content}</>, hostFor(id), `${id}`))}
   </>;
 }
