@@ -249,4 +249,4 @@ The server already has these, still without a window: Jira, guided releases, mig
 cd frontend && npm ci && npm run build
 ```
 
-One ASGI process: Django and DRF for the API, a WebSocket for events, and a background event loop for whatever outlives a request. The rules live in `workbench/services/`. Conventions are in `CLAUDE.md`, browser walkthroughs in `e2e/`. Agent engines live in `workbench/services/engines/`, behind the `Engine` interface. The built interface is committed in `workbench/web`, so rebuild it when you change `frontend`.
+One ASGI process: Django and DRF for the API, a WebSocket for events, and a background event loop for whatever outlives a request. The rules live in `workbench/services/`. Conventions are in `CLAUDE.md`, browser walkthroughs in `e2e/`. Agent engines live in `workbench/services/engines/`, behind the `Engine` interface. The built interface is committed in `workbench/web`, so rebuild it when you change `frontend`. The build also writes the licences of the packages inside the page, in `workbench/web/licenses.md`.

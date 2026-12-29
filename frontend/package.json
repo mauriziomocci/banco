@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && node phrases.mjs && vite build",
+    "build": "tsc --noEmit && node phrases.mjs && vite build && node licences.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
