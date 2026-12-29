@@ -1474,3 +1474,7 @@ msgstr "Die Unterhaltungen dieses Projekts verwenden seine Einstellungen für Cl
 #: workbench/services/sessions.py
 msgid "The agent stopped before you answered about the Claude Code settings of this project. At your next message I will ask you again."
 msgstr "Der Agent hat angehalten, bevor du die Frage zu den Einstellungen dieses Projekts für Claude Code beantwortet hast. Bei deiner nächsten Nachricht frage ich dich erneut."
+
+#: workbench/services/refactoring.py
+msgid "When you apply, {old} becomes {new}."
+msgstr "Beim Anwenden wird aus {old} {new}."

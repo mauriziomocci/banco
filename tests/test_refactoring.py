@@ -2,6 +2,7 @@
 
 import re
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -248,6 +249,40 @@ def test_renaming_a_module_updates_its_imports(api, code) -> None:
     body = {"action": "rename", "path": "shop/entities.py", "to": "shop/models.py"}
     api.post(f"/api/tasks/{code.pk}/files/", body, format="json")
     assert "from shop.entities import" in read(code, "shop/views.py")
+
+
+def test_renaming_a_module_from_the_code_renames_its_file(code, do, at) -> None:
+    """Imports that name a file which is not there stop the program."""
+    old, new = (Path(code.worktree, "shop", name) for name in ("models.py", "entities.py"))
+    found = do(action="rename", name="entities", **at("shop/views.py", "models import"))
+    assert any("shop/entities.py" in note for note in found["notes"])
+    assert old.exists() and not new.exists()
+    do(action="apply", edits=found["edits"], stamps=found["stamps"])
+    assert new.read_text() == MODELS and not old.exists()
+    assert "from shop.entities import Ticket, cheap" in read(code, "shop/views.py")
+    assert do(action="undo")["count"] == len({edit["path"] for edit in found["edits"]})
+    assert old.read_text() == MODELS and not new.exists()
+    assert read(code, "shop/views.py") == VIEWS
+
+
+def test_renaming_a_package_from_the_code_renames_its_folder(code, do, at) -> None:
+    write(code.worktree, {"shop/__init__.py": "", "shop/views.py": VIEWS})
+    root = Path(code.worktree)
+    found = do(action="rename", name="store", **at("shop/views.py", "shop.models"))
+    do(action="apply", edits=found["edits"], stamps=found["stamps"])
+    assert (root / "store/models.py").read_text() == MODELS and not (root / "shop").exists()
+    assert "from store.models import" in read(code, "store/views.py")
+    do(action="undo")
+    assert (root / "shop/models.py").read_text() == MODELS and not (root / "store").exists()
+    assert read(code, "shop/views.py") == VIEWS
+
+
+def test_a_module_rename_that_cannot_be_done_writes_nothing(code, do, at) -> None:
+    found = do(action="rename", name="entities", **at("shop/views.py", "models import"))
+    write(code.worktree, {"shop/entities.py": "OTHER = 1\n"})
+    do(409, action="apply", edits=found["edits"], stamps=found["stamps"])
+    assert read(code, "shop/views.py") == VIEWS and read(code, "shop/entities.py") == "OTHER = 1\n"
+    assert Path(code.worktree, "shop/models.py").read_text() == MODELS
 
 
 def test_usages(api, code, at) -> None:

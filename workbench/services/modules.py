@@ -142,12 +142,20 @@ def create_file(root: str, relative: str) -> None:
         raise WorkbenchError(_("Cannot create it: {error}").format(error=error.strerror)) from error
 
 
-def rename_file(root: str, relative: str, target: str) -> None:
+def movable(root: str, relative: str, target: str) -> tuple[Path, Path]:
+    """The two ends of a rename of a file or of a folder, if it can be done."""
     source, destination = safe_path(root, relative), safe_path(root, target)
-    if not source.is_file():
+    if not source.exists():
         raise WorkbenchError(_("The file does not exist."))
     if destination.exists():
         raise WorkbenchError(_("A file with that name already exists."))
+    return source, destination
+
+
+def rename_file(root: str, relative: str, target: str) -> None:
+    if safe_path(root, relative).is_dir():
+        raise WorkbenchError(_("The file does not exist."))
+    source, destination = movable(root, relative, target)
     destination.parent.mkdir(parents=True, exist_ok=True)
     source.rename(destination)
 
