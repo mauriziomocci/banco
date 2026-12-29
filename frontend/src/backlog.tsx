@@ -41,7 +41,7 @@ export function Backlog({ project, tasks, start, onJob, onGo, onModels }: { proj
   // From a card one goes to its epic and to others: the keyboard comes back to the first, or to the search if it is not on the board any more.
   useEffect(() => {
     if (open) { from.current ||= open; return; }
-    if (from.current && document.activeElement === document.body) (root.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(from.current)}"] > button`) ?? search.current)?.focus();
+    if (from.current) (root.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(from.current)}"] > button`) ?? search.current)?.focus();
     from.current = "";
   }, [open]);
 

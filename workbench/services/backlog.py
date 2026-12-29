@@ -174,9 +174,8 @@ def title(epic: Epic) -> str:
 
 
 def in_conflict(epic: Epic) -> bool:
-    # The folder has no conversation until the user opens it, and git is asked by folder.
-    task = epic.task or Task(worktree=str(epic.root))
-    return f"{epic.path}/tasks.md" in repository.conflicts(task)
+    # Git is asked by folder: the one of the project may have no conversation yet.
+    return f"{epic.path}/tasks.md" in repository.conflicts(Task(worktree=str(epic.root)))
 
 
 def _texts(root: Path) -> Texts:
@@ -223,7 +222,7 @@ def _changed(root: Path, other: Path, names: set[str]) -> set[str]:
     if tracked.returncode:
         return names  # No history in common, or more than one: both rows are shown.
     paths = tracked.stdout + git(root, "ls-files", "--others", "-z", "--", *files)
-    return names & {Path(path).parent.name for path in paths.split("\0") if path}
+    return names & {Path(path).parent.name for path in paths.split("\0")}
 
 
 def tips(project: Project) -> dict[Path, str]:

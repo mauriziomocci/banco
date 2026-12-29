@@ -37,10 +37,10 @@ function wholeEpic(epic: Epic, copy?: string): Face {
   return { source: epic, inside: epic.state === null, key: epicKey(epic), state: epic.state ?? "backlog", title: epic.title, path: epic.path, copy, note, warning: epic.error || undefined, words: lines.map((line) => `${line.number} ${line.title}`).join(" ") };
 }
 
-/** By its number, that stays when the text is corrected. Two equal numbers, or none, are told apart by the text. */
+/** By its number, that stays when the text is corrected. Two equal numbers, or two items without one, are told apart by the text. */
 function keyOf(epic: Epic, line: EpicLine) {
   const same = linesOf(epic).filter((other) => other.number === line.number).length > 1;
-  return `line-${placeOf(epic)}-${line.number}${same || !line.number ? `-${line.title}-${line.line}` : ""}`;
+  return `line-${placeOf(epic)}-${line.number}${same ? `-${line.title}-${line.line}` : ""}`;
 }
 
 export function lineFace(epic: Epic, line: EpicLine, copy?: string): Face {

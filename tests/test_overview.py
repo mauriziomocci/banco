@@ -345,10 +345,13 @@ def test_many_copies_do_not_slow_the_board(project, root, make_task, read, monke
         monkeypatch.setattr(
             module, "capture", lambda *a, **k: asked.append(a[0]) or capture(*a, **k)
         )
+    content, files = backlog.content, []
+    monkeypatch.setattr(backlog, "content", lambda epic: files.append(epic) or content(epic))
     backlog.done_when_parted.cache_clear()
     assert len(read()["epics"]) == 10
     # Each question to git is a process: some for each copy, none for each item or card.
     assert 0 < len(asked) <= 10 * 10
+    assert len(files) == 10
 
 
 def test_a_folder_that_is_gone_is_said_in_plain_words(api, project) -> None:

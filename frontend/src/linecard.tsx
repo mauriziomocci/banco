@@ -102,7 +102,7 @@ export function LineCard({ project, face, tint, card, tasks, gone, onEpic, onGo,
           {!gone && <LineActions face={face} busy={busy} onMove={move} onTake={() => void change({ action: "take" })} onBring={() => void act(() => bring(project, epic, [line]))} onVisit={visit} />}
           {!gone && <LineNotice face={face} number={line.number} />}</>}
       <section><h3>{t("Details")}<button className="text" onClick={() => visit({ path: `${epic.path}/tasks.md` })}>{t("Open tasks.md")}</button></h3>{line.details ? <Rich text={line.details} /> : <p className="muted">{t("None in tasks.md.")}</p>}</section>
-      <section><h3>{t("Evidence")}</h3>{epic.task && line.evidence.length ? <EvidenceList task={{ id: epic.task }} only={line.evidence} none={NO_PROOF} /> : <p className="muted">{NO_PROOF}</p>}</section>
+      <section><h3>{t("Evidence")}</h3>{epic.task ? <EvidenceList task={{ id: epic.task }} only={line.evidence} none={NO_PROOF} /> : <p className="muted">{NO_PROOF}</p>}</section>
       {line.card ? <Comments base={`projects/${project.id}/backlog/${line.card}/`} hint={epic.busy ? t("The agent will read it the next time it takes this item. To talk to it now, open the conversation.") : undefined} />
         : <section><h3>{t("Comments")}</h3><p className="muted">{t("Bring the item to the board to comment on it.")}</p></section>}
       {dropping === "card" && <Confirm title={t("Take this item off the board?")} text={t("“{0}” stays in tasks.md. Its comments are deleted.", line.title)} action={t("Take off")} onClose={() => setDropping(null)}

@@ -164,7 +164,8 @@ def _corrected_elsewhere(
     alone = {item.text for item in items if item.done} - cards.keys()
     moved = cards.keys() - texts
     found: set[str] = set()
-    for other, tip in tips.items() if alone and moved else ():
+    # Reading every copy for every copy is slow: only when a card has lost its line here.
+    for other, tip in tips.items() if moved else ():
         try:
             there = {it.text for it in backlog.flat(backlog.content(Epic(epic.path, other, None)))}
         except WorkbenchError:

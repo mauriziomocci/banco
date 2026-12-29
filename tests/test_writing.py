@@ -115,6 +115,15 @@ def test_a_text_that_another_copy_has_too_does_not_change(
     assert NEW in file(a).read_text()
 
 
+def test_a_copy_without_the_item_does_not_hold_its_text(project, root, a, line) -> None:
+    tasks = Path(root, EPIC, "tasks.md")
+    tasks.write_text(tasks.read_text().replace(KEY, "Something else"))
+    item = card(project, a)
+    write(a, "edit", line, text=NEW)
+    item.refresh_from_db()
+    assert item.key == NEW
+
+
 def test_the_project_folder_is_called_so_even_with_a_conversation(
     project, root, a, line, subscription
 ) -> None:

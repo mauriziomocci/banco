@@ -11,7 +11,7 @@ type Acts = { onOpen: (key: string) => void; onBring: (lines: EpicLine[]) => voi
 /** A new item, at the end of its section. The field stays: often there is another one to write. */
 function NewLine({ draft, busy, onWrite, onSave, onCancel }: { draft: string; busy: boolean; onWrite: (text: string) => void; onSave: () => void; onCancel: () => void }) {
   return (
-    <form className="do" onSubmit={(event) => { event.preventDefault(); if (draft.trim()) onSave(); }}>
+    <form className="do" onSubmit={(event) => { event.preventDefault(); onSave(); }}>
       <input autoFocus className="wide" maxLength={500} aria-label={t("Text of the new item")} placeholder={t("Text of the new item")} value={draft} onChange={(event) => onWrite(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); } }} />
       <button className="primary" disabled={busy || !draft.trim()}>{t("Add")}</button><button type="button" onClick={onCancel}>{t("Cancel")}</button>
@@ -63,7 +63,7 @@ export function EpicCard({ project, face, copies, tint, gone, onModels, onOpen, 
   const epic = face.source!;
   const { busy, run } = useAction();
   const lines = linesOf(epic);
-  const next = lines.find((line) => !line.done && ["backlog", "todo"].includes(line.state));
+  const next = lines.find((line) => ["backlog", "todo"].includes(line.state));
   const act = async (action: () => Promise<unknown>) => { const ok = await run(action); if (!ok) onStale(); return ok; };
   const visit = (at: Goal["at"]) => void run(async () => onGo({ task: await taskOf(project, epic), at }));
   const several = copies.length > 1 && !gone;

@@ -299,6 +299,18 @@ def test_a_card_goes_to_an_item_of_any_copy(project, root, make_task, patch) -> 
     assert patch(item, key="Only in A").data["number"] == "T004"
 
 
+def test_a_card_does_not_go_to_an_item_of_another_epic(project, root, patch) -> None:
+    other = Path(root, "specs/002-offline")
+    other.mkdir()
+    (other / "tasks.md").write_text("- [ ] T001 Keep the tickets\n")
+    item = project.work_items.create(epic=EPIC, key="Gone", state="todo")
+    refused = patch(item, key="Keep the tickets")
+    assert (refused.status_code, refused.data["detail"]) == (
+        409,
+        "“Keep the tickets” is not in the specification any more.",
+    )
+
+
 def test_nothing_is_attached_while_a_copy_cannot_be_read(project, root, make_task, patch) -> None:
     Path(make_task(title="A").worktree, EPIC, "tasks.md").write_text("x" * 2_000_000)
     item = project.work_items.create(epic=EPIC, key="Gone", state="todo")
@@ -357,6 +369,13 @@ def test_work_that_is_not_accepted_yet_keeps_its_card(project, root, make_task, 
 def test_a_ticked_text_that_is_twice_keeps_its_card(project, root, remove) -> None:
     add(root, f"- [x] T004 {KEY}")
     assert remove(card(project)).status_code == 409
+
+
+def test_the_same_text_ticked_in_another_epic_does_not_keep_a_card(project, root, remove) -> None:
+    other = Path(root, "specs/002-offline")
+    other.mkdir()
+    (other / "tasks.md").write_text(f"- [x] T001 {KEY}\n")
+    assert remove(card(project, state="todo")).status_code == 204
 
 
 def test_a_card_whose_epic_is_put_away_waits_for_it(project, make_task, remove) -> None:
