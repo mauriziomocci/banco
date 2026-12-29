@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
 import { type Operation, conflictBoxes, toConflict } from "./boxes";
+import { PRECISION } from "./compare";
 import { readConflicts } from "./conflicts";
 import { codeColours } from "./highlight";
 import { MAC } from "./keys";
@@ -143,7 +144,7 @@ export function placeComment(comment: Comment, lines: string[]): number | null {
 }
 
 const diffView = (original: string) => unifiedMergeView({
-  original, gutter: true, highlightChanges: true, collapseUnchanged: { margin: 4, minSize: 8 },
+  original, gutter: true, highlightChanges: true, collapseUnchanged: { margin: 4, minSize: 8 }, diffConfig: PRECISION,
   mergeControls: (type, action) => {
     const button = document.createElement("button");
     button.textContent = t("Restore");

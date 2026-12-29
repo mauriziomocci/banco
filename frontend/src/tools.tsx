@@ -2,6 +2,7 @@ import { t } from "./i18n";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
+import { IN_A_FILE, stoppedAt } from "./hits";
 import { FileIcon, Icon, type IconName } from "./icons";
 import { Dialog, Letter, Window, useAction, moveInTree } from "./ui";
 
@@ -119,14 +120,15 @@ export function Search({ taskId, wanted, onWanted, onOpen }: { taskId: number; w
   const go = () => run(async () => setHits(await api<Hit[]>(`tasks/${taskId}/search/?text=${encodeURIComponent(wanted)}`)));
   useEffect(() => { setText(wanted); if (wanted) void go(); }, [wanted]);
   const groups = new Map<string, Hit[]>();
+  const stopped = hits && stoppedAt(hits);
   hits?.forEach((hit) => groups.set(hit.path, [...(groups.get(hit.path) ?? []), hit]));
   return (
     <div className="window-body">
       <form onSubmit={(e) => { e.preventDefault(); if (text === wanted) void go(); else onWanted(text); }}><input id="search" type="search" autoFocus aria-label={t("Find in files")} placeholder={t("Search in files, then Enter")} value={text} onChange={(e) => setText(e.target.value)} /></form>
       {busy && <p className="empty">{t("Searching…")}</p>}
-      {hits && <p className="muted">{hits.length === 300 ? t("First 300 results") : hits.length === 1 ? t("1 result") : t("{0} results", hits.length)}</p>}
+      {hits && <p className="muted">{stopped?.any ? t("First {0} results", hits.length) : hits.length === 1 ? t("1 result") : t("{0} results", hits.length)}</p>}
       {[...groups].map(([path, found]) => (
-        <details key={path} open className="hits"><summary><span className="file"><FileIcon path={path} /><span>{path}</span></span></summary>
+        <details key={path} open className="hits"><summary><span className="file"><FileIcon path={path} /><span>{path}</span></span>{stopped?.files.has(path) && <em>{t("First {0} results", IN_A_FILE)}</em>}</summary>
           {found.map((hit) => <button key={hit.line} onClick={() => onOpen(hit.path, hit.line)}><i>{hit.line}</i>{hit.text.trim()}</button>)}</details>
       ))}
     </div>
