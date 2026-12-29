@@ -1,7 +1,7 @@
 """The Database window never loses a value or a change: long cells, a window closed too early, the CSV."""
 import os, pathlib, shutil, sqlite3, subprocess
 from playwright.sync_api import sync_playwright, expect
-URL=os.environ.get('E2E_URL','http://localhost:8799/'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); R=OUT/'databasedemo'; failed=[]; AXE=pathlib.Path(os.environ['E2E_AXE']).read_text() if 'E2E_AXE' in os.environ else ''
+URL=os.environ.get('E2E_URL','http://localhost:8799/'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); R=OUT/'databasedemo'; failed=[]; AXE=pathlib.Path(os.environ['AXE']).read_text() if 'AXE' in os.environ else ''
 shutil.rmtree(R,ignore_errors=True); R.mkdir(parents=True); (R/'notes.md').write_text('# Notes\n')
 for command in (['init','-q','-b','main'],['config','user.name','Dev'],['config','user.email','dev@example.com'],['add','-A'],['commit','-qm','chore: start']): subprocess.run(['git',*command],cwd=R,check=True)
 LONG='a'*6000
