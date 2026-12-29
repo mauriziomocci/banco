@@ -35,7 +35,10 @@ ITEM = re.compile(r"^\s*[-*] \[[ xX]\]", re.MULTILINE)
 
 
 def feature_folder(root: Path) -> Path | None:
-    """The feature this worktree is on: the one Spec Kit recorded, or the latest."""
+    """The feature this worktree is on: the one Spec Kit recorded, or the only one there is.
+
+    The record stays out of git: a new copy of the project starts without it.
+    """
     try:
         name = json.loads((root / ".specify/feature.json").read_text())["feature_directory"]
         folder = (root / str(name)).resolve()
@@ -43,7 +46,8 @@ def feature_folder(root: Path) -> Path | None:
             return folder
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    return None
+    found = features(root)
+    return root / found[0] if len(found) == 1 else None
 
 
 def view(task: Task) -> dict[str, Any]:
@@ -62,7 +66,7 @@ def view(task: Task) -> dict[str, Any]:
         "own": own(root),
         "feature": _name(root),
         "features": features(root),
-        "constitution": CONSTITUTION if (root / CONSTITUTION).is_file() else "",
+        "constitution": CONSTITUTION if _has_constitution(root) else "",
         "documents": documents,
         "done": len(DONE.findall(tasks)),
         "total": len(ITEM.findall(tasks)),
@@ -71,6 +75,12 @@ def view(task: Task) -> dict[str, Any]:
             for name, (needs, text) in STEPS.items()
         ],
     }
+
+
+def _has_constitution(root: Path) -> bool:
+    """The step starts from an empty model: until the agent fills it, there is none."""
+    file = root / CONSTITUTION
+    return file.is_file() and file.read_bytes() != (KIT / "constitution.md").read_bytes()
 
 
 def _name(root: Path) -> str:
@@ -88,6 +98,10 @@ def choose(task: Task, name: str) -> None:
     if name not in features(root):
         raise WorkbenchError(_("This specification is gone."))
     install(root)
+    _record(root, name)
+
+
+def _record(root: Path, name: str) -> None:
     (root / ".specify/feature.json").write_text(json.dumps({"feature_directory": name}))
 
 
@@ -133,6 +147,8 @@ def prompt(task: Task, step: str, text: str) -> tuple[str, str]:
     folder = feature_folder(root)
     if needs and not (folder and (folder / needs).is_file()):
         raise WorkbenchError(_("{file} is needed first: run the previous step.").format(file=needs))
+    if needs:
+        _record(root, _name(root))  # the scripts of the kit read it there
     if step == "constitution" and not (root / CONSTITUTION).is_file():
         (root / CONSTITUTION).parent.mkdir(exist_ok=True)
         shutil.copyfile(KIT / "constitution.md", root / CONSTITUTION)
