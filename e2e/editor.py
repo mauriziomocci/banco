@@ -79,8 +79,8 @@ with sync_playwright() as pw:
     begin('eight'); detail=re.compile(r'/api/tasks/\d+/$')
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)
     p.route(detail,checking)
-    with p.expect_response(detail): look()  # the turn of the checks is known to the page
-    p.wait_for_timeout(500); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('during the checks'); slow[0]='down'; (R/'more.txt').write_text('x\n'); look(); check('a reading fails', comes(lambda: down)); p.wait_for_timeout(300); slow[0]=False; check('a reading that fails leaves what was written', 'during the checks' in page.inner_text() if page.count() else False); close(); p.wait_for_timeout(700)
+    look()
+    expect(p.locator('.status')).to_contain_text('Verifiche in corso'); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('during the checks'); slow[0]='down'; (R/'more.txt').write_text('x\n'); look(); check('a reading fails', comes(lambda: down)); p.wait_for_timeout(300); slow[0]=False; check('a reading that fails leaves what was written', 'during the checks' in page.inner_text() if page.count() else False); close(); p.wait_for_timeout(700)
     check('a tab that cannot be saved stays open', tab.count()==1 and 'during the checks' in page.inner_text(), tab.count()); check('and Banco says why', p.locator('.notice').filter(has_text='prices.txt resta aperto: non è ancora salvato.').count()==1); check('and the state says when it is saved', 'Si salva alla fine delle verifiche' in state.inner_text() and 'Salvo' not in state.inner_text(), state.inner_text()); p.screenshot(path=OUT/'editor-unsaved.png')
     whole('checks')
     # The agent at work holds it too: the words are of the turn, here and in the Commit window.
