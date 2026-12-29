@@ -21,7 +21,7 @@ with sync_playwright() as pw:
     p.keyboard.press('ControlOrMeta+7'); expect(board).to_have_count(0); p.reload(); p.locator('.menubar').wait_for()
     p.click('.menubar >> text=Vista'); p.locator('.menubar .menu [role^=menuitem]',has_text='Backlog').click(); expect(card('Esportare')).to_be_visible()
     heads=[' '.join(h.split()) for h in board.locator('.lane h3').all_inner_texts()]; check('six columns, in the order of the work', heads==['Backlog 2','Da fare 2','In corso 0','Bloccate 1','Da rivedere 1','Fatte 1'], heads)
-    check('an epic nobody started is one card', titles('Backlog')==['Esportare le vendite in CSV','Validare un biglietto senza rete'] and 'Epica' in card('senza rete').inner_text() and '0 di 2' in card('senza rete').inner_text(), titles('Backlog'))
+    check('an epic nobody started is one card', titles('Backlog')==['Esportare le vendite in CSV','Validare un biglietto senza rete'] and 'Epica' in card('senza rete').inner_text() and '0 di 2' in card('senza rete').inner_text() and 'Copia' not in board.inner_text(), titles('Backlog'))
     check('the others show their items', [titles(n)[-1][:12] for n in ('Da fare','Bloccate','Da rivedere','Fatte')]==['Refuse the r','Add POST /re','Remove the o','Write the mi'])
     check('an item says its epic, its number and what it waits for', all(w in card('Add POST').inner_text() for w in ('Rimborsi dei biglietti','T003','Aspetta T002')), card('Add POST').inner_text())
     check('what is not on the board stays in its epic', card('Warn when').count()==0)
@@ -41,9 +41,9 @@ with sync_playwright() as pw:
     p.unroute(address); held=[]; p.route(address,held.append); p.reload(); expect(board.get_by_role('status')).to_have_text('Leggo il backlog…'); check('while it reads, it says so', True); [r.continue_() for r in held]; p.unroute(address); expect(card('Esportare')).to_be_visible()
     # Search and filter.
     search=board.get_by_label('Cerca nel backlog'); search.fill('t003'); expect(board.locator('.card')).to_have_count(1); check('it looks in the numbers', card('Add POST').count()==1)
-    search.fill('FATTURE'); expect(board.locator('.card')).to_have_count(1); check('and in the descriptions', card('Esportare').count()==1)
+    search.fill(' FATTURE DEL MESE '); expect(board.locator('.card')).to_have_count(1); check('and in the descriptions', card('Esportare').count()==1)
     search.fill('niente di simile'); expect(board).to_contain_text('Nessuna voce con «niente di simile»'); board.get_by_role('button',name='Togli la ricerca').click(); expect(search).to_have_value(''); expect(search).to_be_focused(); check('nothing found says so, and the search goes away', True)
-    only=board.get_by_label('Epica'); only.select_option(label='Rimborsi dei biglietti'); expect(card('Esportare')).to_have_count(0); check('one epic at a time', board.locator('.card').count()==4, board.locator('.card').count()); only.select_option(label='Tutte le epiche')
+    only=board.get_by_label('Epica'); only.select_option(label='Rimborsi dei biglietti'); expect(card('Esportare')).to_have_count(0); check('one epic at a time', board.locator('.card').count()==4, board.locator('.card').count()); only.select_option(label='Validare un biglietto senza rete'); expect(card('Esportare')).to_have_count(0); aside=SAMPLE.parent/'aside'; (SAMPLE/'specs/002-offline').rename(aside); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(card('Esportare')).to_have_count(1); check('an epic that goes away does not leave the board empty', only.input_value()=='' and board.locator('.card').count()>1); aside.rename(SAMPLE/'specs/002-offline'); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(card('senza rete')).to_have_count(1); only.select_option(label='Tutte le epiche')
     # The same epic in two copies.
     copy=call('tasks/','POST',{'project':pk,'provider':model,'prompt':''})['id']; call(f'tasks/{copy}/','PATCH',{'title':'Rimborsi in cassa'}); tree=Path(call(f'tasks/{copy}/')['worktree']) if 'worktree' in call(f'tasks/{copy}/') else None
     if tree:
@@ -78,8 +78,7 @@ with sync_playwright() as pw:
     for language in ('en','fr','es','de'):
         p.context.add_cookies([{'name':'banco_language','value':language,'url':URL}])
         for width in (320,1280):
-            p.set_viewport_size({'width':width,'height':800}); p.reload(); p.locator('.ide .bar').wait_for(); p.wait_for_timeout(600)
-            if not board.count(): p.keyboard.press('ControlOrMeta+7')
+            p.set_viewport_size({'width':width,'height':800}); p.reload(); p.locator('.ide .bar').wait_for(); expect(board).to_have_count(1)
             expect(card('Esportare')).to_have_count(1); sound(p,f'{width} {language}'); p.screenshot(path=OUT/f'backlog-{width}-{language}.png')
     p.context.add_cookies([{'name':'banco_language','value':'it','url':URL}]); p.evaluate("localStorage.removeItem('banco-task')"); p.set_viewport_size({'width':375,'height':800}); p.goto('about:blank'); p.goto(URL); p.locator('.welcome >> text=Backlog').click(); expect(card('Esportare')).to_have_count(1)
     sound(p,'the first page, narrow'); p.screenshot(path=OUT/'backlog-first-375.png'); p.set_viewport_size({'width':1280,'height':800}); p.wait_for_timeout(300); p.screenshot(path=OUT/'backlog-first-1280.png')
