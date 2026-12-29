@@ -3,14 +3,15 @@
 import json
 import threading
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.conftest import reply, wait_for
+from tests.conftest import reply, serving, wait_for
 from tests.test_sessions import settled
-from workbench.models import AgentRun, Approval, Provider, Task
+from workbench.models import AgentRun, Approval, Evidence, Provider, Task
 from workbench.services.engines.openai import OMITTED, fit, repair, strip_reasoning
 from workbench.services.sessions import manager
 
@@ -191,6 +192,37 @@ def test_a_null_or_an_infinity_does_not_end_the_turn(
     settled(task)
     assert said in endpoint.requests[1]["messages"][-1]["content"]
     assert not Approval.objects.filter(task=task).exists()
+
+
+class HalfAnEmoji(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"mood": "so \\ud83d"}')
+
+    def log_message(self, *_: object) -> None:
+        """Quiet."""
+
+
+@pytest.mark.parametrize("title", [{}, {"title": "The mood"}], ids=["look", "evidence"])
+def test_a_page_that_answers_half_an_emoji_does_not_end_the_turn(
+    make_task, local, endpoint, title
+) -> None:
+    """It is valid JSON, and neither the evidence nor the conversation can hold it."""
+    with serving(HalfAnEmoji) as port:
+        ask = call("http_request", method="GET", url=f"http://127.0.0.1:{port}/", **title)
+        endpoint.script = sequence(reply("", ask), reply("ok"), reply("Bye"))
+        task = make_task(provider=local)
+        manager.send(task, "go")
+        settled(task)
+    assert '"mood": "so ?"' in endpoint.requests[1]["messages"][-1]["content"]
+    assert ['"so ?"' in row.text for row in Evidence.objects.filter(task=task)] == [True] * len(
+        title
+    )
+    manager.send(task, "Thanks")
+    settled(task)
+    assert endpoint.requests[2]["messages"][-1]["content"] == "Thanks"
 
 
 def test_plan_mode_changes_nothing(make_task, local, endpoint) -> None:

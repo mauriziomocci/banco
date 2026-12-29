@@ -356,12 +356,10 @@ def edited(content: bytes, old: str, new: str) -> bytes:
 def like(text: str, other: str) -> str:
     """The text with the line ends of the other one, if those are all alike.
 
-    Beside other ends a lone \\r is not one more kind: a file converted twice has them.
+    A lone \\r ends a line only where nothing else does. In the new text it always stays.
     """
-    ends = set(LINE_END.findall(other))
-    if len(ends) > 1:
-        ends.discard("\r")
-    return LINE_END.sub(ends.pop(), text) if len(ends) == 1 else text
+    ends = set(re.findall("\r?\n", other) or re.findall("\r", other))
+    return re.sub("\r?\n", ends.pop(), text) if len(ends) == 1 else text
 
 
 def clip(text: str) -> str:

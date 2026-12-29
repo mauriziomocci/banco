@@ -147,19 +147,19 @@ def test_a_defect_of_banco_is_not_told_as_a_mistake_of_the_agent(task, monkeypat
     async def broken(*_: object) -> None:
         raise defect("ours")
 
-    monkeypatch.setattr(agent_tools, "debug_outcome", broken)
     monkeypatch.setattr(agent_tools, "stopped", lambda _: SimpleNamespace(step=broken))
     with pytest.raises(defect, match="ours"):
         call(task, "debug_step", action="next")
 
 
-@pytest.mark.parametrize("name", ["http_request", "browser_open"])
-def test_an_address_that_cannot_be_read_is_refused(task, name) -> None:
-    with pytest.raises(WorkbenchError, match="localhost"):
-        call(task, name, url="http://[localhost", **({"method": "GET"} if name[0] == "h" else {}))
+def test_an_address_that_cannot_be_read_is_refused(task) -> None:
+    with pytest.raises(WorkbenchError, match="Only requests to localhost"):
+        call(task, "http_request", method="GET", url="http://[localhost")
 
 
-@pytest.mark.parametrize("url", ["file://localhost/etc/hosts", "http://localhost.example"])
+@pytest.mark.parametrize(
+    "url", ["file://localhost/etc/hosts", "http://localhost.example", "http://[localhost"]
+)
 def test_only_a_web_page_of_this_machine_is_opened(url) -> None:
     with pytest.raises(WorkbenchError, match="Only pages on localhost"):
         browser.local_url(url)

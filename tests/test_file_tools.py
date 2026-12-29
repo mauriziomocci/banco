@@ -127,6 +127,7 @@ def test_the_models_are_offered_no_edit_of_many_places() -> None:
         # What a file converted twice looks like: the lone \r is not a second kind of line end.
         (b"a\r\r\ntwo\r\nc\r\n", "two", "2\n2", b"a\r\r\n2\r\n2\r\nc\r\n"),
         (b"one\rtwo\r\n", "one\ntwo", "1\n2", b"1\r2\r\n"),
+        (b"10%\r20%\rdone\nnext\n", "next", "a\rb", b"10%\r20%\rdone\na\rb\n"),
         (b"\xef\xbb\xbfone\ntwo", "two", "2", b"\xef\xbb\xbfone\n2"),
     ],
 )
@@ -151,6 +152,21 @@ def test_a_replaced_file_keeps_its_line_ends(task, file, before, after) -> None:
     file.write_bytes(before)
     use(task, Person(), "write_file", path="notes.txt", content="all\nnew\n")
     assert file.read_bytes() == after
+
+
+@pytest.mark.parametrize(
+    ("before", "content"),
+    [
+        (b"10%\r20%\rdone\nnext\n", "10%\r20%\r30%\rdone\nnext\n"),
+        (b"a\r\r\ntwo\r\n", "a\r\r\n2\r\n"),
+        (b"one\ntwo\n", "one\rtwo"),
+    ],
+)
+def test_a_lone_return_of_the_new_text_stays(task, file, before, content) -> None:
+    """The card showed it: it is a character of the text, not one of its line ends."""
+    file.write_bytes(before)
+    use(task, Person(), "write_file", path="notes.txt", content=content)
+    assert file.read_bytes() == content.encode()
 
 
 def test_a_replaced_file_does_not_take_the_ends_of_windows(task, file) -> None:

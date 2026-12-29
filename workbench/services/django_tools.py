@@ -81,6 +81,8 @@ def send_request(method: str, url: str, headers: dict[str, str], body: str) -> d
     if "json" in response.headers.get("content-type", ""):
         with contextlib.suppress(ValueError):
             text = json.dumps(response.json(), indent=2, ensure_ascii=False)[:500_000]
+            # Half an emoji is valid JSON, but nothing can save it or send it.
+            text = text.encode(errors="replace").decode()
     return {
         "status": response.status_code,
         "reason": response.reason_phrase,
