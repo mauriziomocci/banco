@@ -120,54 +120,74 @@ def published(task: Task, host: str, port: int) -> tuple[str, int]:
     )
 
 
+ENGINES = {
+    "postgresql": "postgres",
+    "postgis": "postgres",
+    "sqlite3": "sqlite",
+    "spatialite": "sqlite",
+}
+
+
+def _django_targets(task: Task) -> list[Target]:
+    found = []
+    for name, value in django_settings(task).items():
+        engine = ENGINES.get(value["ENGINE"].rsplit(".", 1)[-1])
+        if engine is None:
+            continue
+        database = value["NAME"]
+        if engine == "sqlite":
+            database = Interpreter(task).local_path(database)
+        found.append(
+            Target(
+                f"django:{name}",
+                f"Django, {name}",
+                engine,
+                database,
+                value["HOST"],
+                int(value["PORT"] or 5432) if engine == "postgres" else 0,
+                value["USER"],
+                value["PASSWORD"],
+                origin="django",
+            )
+        )
+    return found
+
+
+def _saved_target(item: Database) -> Target:
+    return Target(
+        str(item.pk),
+        item.name,
+        item.engine,
+        item.database,
+        item.host,
+        item.port or 5432,
+        item.user,
+        vault.get(f"database:{item.pk}"),
+    )
+
+
 def targets(task: Task) -> tuple[list[Target], str]:
     found, problem = [], ""
     try:
-        for name, value in django_settings(task).items():
-            engine = value["ENGINE"].rsplit(".", 1)[-1]
-            kind = {"postgresql": "postgres", "postgis": "postgres", "sqlite3": "sqlite"}.get(
-                engine
-            )
-            kind = "sqlite" if engine == "spatialite" else kind
-            if kind is None:
-                continue
-            database = value["NAME"]
-            if kind == "sqlite":
-                database = Interpreter(task).local_path(database)
-            key = f"django:{name}"
-            found.append(
-                Target(
-                    key,
-                    f"Django, {name}",
-                    kind,
-                    database,
-                    value["HOST"],
-                    int(value["PORT"] or 5432) if kind == "postgres" else 0,
-                    value["USER"],
-                    value["PASSWORD"],
-                    origin="django",
-                )
-            )
+        found = _django_targets(task)
     except WorkbenchError as error:
         problem = str(error)
-    for item in task.project.databases.all():
-        found.append(
-            Target(
-                str(item.pk),
-                item.name,
-                item.engine,
-                item.database,
-                item.host,
-                item.port or 5432,
-                item.user,
-                vault.get(f"database:{item.pk}"),
-            )
-        )
+    found += [_saved_target(item) for item in task.project.databases.all()]
     for item in found:
-        item.writable = _writable.get((task.pk, item.key)) == item.place
-        if not item.writable:  # For good: coming back to that place does not give it again.
-            _writable.pop((task.pk, item.key), None)
+        item.writable = _writes_or_forgets(task, item)
     return found, problem
+
+
+def _writes_or_forgets(task: Task, item: Target) -> bool:
+    """Whether the task may write there. If the connection leads elsewhere the permission ends.
+
+    It ends for good: when the connection comes back, it has to be asked again.
+    """
+    known = task.pk, item.key
+    if _writable.get(known) == item.place:
+        return True
+    _writable.pop(known, None)
+    return False
 
 
 def target(task: Task, key: str) -> Target:
