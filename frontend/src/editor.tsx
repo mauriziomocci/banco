@@ -22,7 +22,7 @@ import { DRAFT, type Home, external, homeOf, homeOn, moveHomes, remember } from 
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
 import { type Operation, conflictBoxes, toConflict } from "./boxes";
-import { changesBetween, inAnyStyle } from "./compare";
+import { BY_LINES, changesBetween, inAnyStyle } from "./compare";
 import { readConflicts } from "./conflicts";
 import { codeColours } from "./highlight";
 import { MAC } from "./keys";
@@ -147,7 +147,7 @@ function foldsOver(state: EditorState, place: number): number[] {
 }
 
 const diffView = (original: string) => unifiedMergeView({
-  original, gutter: true, highlightChanges: true, collapseUnchanged: { margin: 4, minSize: 8 },
+  original, gutter: true, highlightChanges: true, collapseUnchanged: { margin: 4, minSize: 8 }, diffConfig: BY_LINES,
   mergeControls: (type, action) => {
     const button = document.createElement("button");
     button.textContent = t("Restore");
@@ -267,6 +267,10 @@ export function Editor(props: Props) {
       }
       return match[2];
     };
+    const tellPlace = (state: EditorState) => {
+      const { head } = state.selection.main, line = state.doc.lineAt(head);
+      latest.current.onCursor(line.number, head - line.from + 1);
+    };
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -339,16 +343,14 @@ export function Editor(props: Props) {
               if (home) setDraft((old) => old && { ...old, line: home.line, line_text: home.line_text });
               if (homes.current.size) redraw({});
             }
-            if (update.selectionSet || update.docChanged) {
-              const line = update.state.doc.lineAt(update.state.selection.main.head);
-              latest.current.onCursor(line.number, update.state.selection.main.head - line.from + 1);
-            }
+            if (update.selectionSet || update.docChanged) tellPlace(update.state);
           }),
           EditorView.contentAttributes.of({ "aria-label": t("Code of {0}", path), tabindex: "0" }),
         ],
       }),
     });
     view.current = editor;
+    tellPlace(editor.state);
     latest.current.handle({
       focus: () => editor.focus(),
       selection: () => {

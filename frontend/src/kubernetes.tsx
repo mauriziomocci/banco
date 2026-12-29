@@ -2,7 +2,7 @@ import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { type Task, api, useResource } from "./api";
 import { Icon } from "./icons";
-import { Dialog, Field, useAction } from "./ui";
+import { Dialog, Field, store, stored, useAction } from "./ui";
 
 type Contexts = { available: boolean; contexts: string[]; current: string; manifests: string[] };
 type Item = { kind: string; name: string; status: string; healthy: boolean; restarts: number; images: string[] };
@@ -15,7 +15,7 @@ const isProduction = (context: string) => /prod/i.test(context);
 export function Kubernetes({ task, onOpen }: { task: Task; onOpen: (path: string) => void }) {
   const { busy, run } = useAction();
   const { data, error } = useResource<Contexts>(`tasks/${task.id}/kubernetes/`, () => false);
-  const [context, setContext] = useState(() => localStorage.getItem("banco-k8s") ?? "");
+  const [context, setContext] = useState(() => stored("banco-k8s"));
   const [namespace, setNamespace] = useState("");
   const [listing, setListing] = useState<Listing | null>(null);
   const [output, setOutput] = useState<{ title: string; text: string; tail?: boolean } | null>(null);
@@ -31,7 +31,7 @@ export function Kubernetes({ task, onOpen }: { task: Task; onOpen: (path: string
   if (!data) return <p className="empty">{t("Looking for kubectl…")}</p>;
   if (!data.available) return <p className="empty">{t("kubectl is not installed on the Banco machine.")}</p>;
   if (!data.contexts.length) return <p className="empty">{t("No context in kubeconfig.")}</p>;
-  const pick = (value: string) => { setContext(value); localStorage.setItem("banco-k8s", value); };
+  const pick = (value: string) => { setContext(value); store("banco-k8s", value); };
   const show = (action: string, item: Item, label: string) => run(async () => setOutput({ tail: action === "logs", title: `${label} ${item.kind}/${item.name}`, text: (await post<{ text: string }>({ action, kind: item.kind, name: item.name })).text }));
   const prepare = (path: string) => run(async () => { setTyped(""); setChange({ title: t("Apply {0}?", path), body: { action: "apply", path }, diff: (await post<{ text: string }>({ action: "diff", path })).text || t("No differences from the cluster.") }); });
   const confirm = () => run(async () => {

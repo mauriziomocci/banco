@@ -98,7 +98,7 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   return (
     <section className="request">
       <h3>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
-      {!plan && <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>}
+      <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>
       {plan ? <Rich text={plan} /> : <pre>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">
@@ -108,7 +108,7 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
         {!plan && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{command ? t("Allow this command for the whole turn") : file ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn")}</button>}
         <button disabled={busy} onClick={deny}>{t("Deny")}</button>
       </div>
-      <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If you deny: what to do instead (optional)")}
+      <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If not: what to do instead")}
         value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && reason.trim()) void deny(); }} />
     </section>
   );
@@ -194,7 +194,7 @@ function useFollow(task: Task) {
     if (!box) return;
     box.scrollTop = box.scrollHeight;
     // What is asked is read from its start: the buttons alone do not say what they allow.
-    const asked = [...box.querySelectorAll(".request > pre")].at(-1);
+    const asked = [...box.querySelectorAll(".request")].at(-1);
     if (asked) box.scrollTop += Math.min(0, asked.getBoundingClientRect().top - box.getBoundingClientRect().top - 4);
     setFresh(false);
   };

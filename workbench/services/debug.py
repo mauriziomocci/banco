@@ -5,7 +5,6 @@ import contextlib
 import importlib.util
 import json
 import os
-import shlex
 import shutil
 import socket
 from collections import deque
@@ -18,7 +17,7 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services import toolbox
-from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options
+from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
 from workbench.services.shell import capture, kill_group, project_env, start, stream
 
@@ -532,12 +531,8 @@ NODE_COMMANDS = {"node", "npm", "npx", "yarn", "pnpm", "tsx", "ts-node", "vite",
 JAVA_COMMANDS = {"java", "mvn", "mvnw", "gradle", "gradlew"}
 
 
-def language(command: str) -> str:
+def language(words: list[str]) -> str:
     """Which debugger a run configuration of type command can use, if any."""
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return ""
     if any(set(word) <= set("&|;<>") for word in words if word):
         return ""
     name = Path(words[0]).name if words else ""
@@ -584,10 +579,10 @@ class DebugManager:
                     "machine in the configuration, or start the command with host:"
                 )
             )
-        command = command.removeprefix(HOST_PREFIX).strip()
         self.stop(task.pk)
+        words = split_words(command.removeprefix(HOST_PREFIX).strip())
         kinds = {"node": NodeSession, "java": JavaSession}
-        kind = kinds.get(language(command))
+        kind = kinds.get(language(words))
         if kind is None:
             raise WorkbenchError(
                 _(
@@ -598,7 +593,7 @@ class DebugManager:
         session = self._sessions[task.pk] = kind(task.pk, task.worktree)
         env = project_env(task.project.path)
         try:
-            runtime.run(session.start(shlex.split(command), env, task.breakpoints), 90)
+            runtime.run(session.start(words, env, task.breakpoints), 90)
         except (WorkbenchError, TimeoutError, OSError) as error:
             session.error = str(error) or _("The debugger is not responding.")
             runtime.run(session.close())
@@ -618,7 +613,7 @@ class DebugManager:
                     raise WorkbenchError(_("Invalid debugger address: use host:port."))
                 runtime.run(session.attach(host, int(port), task.breakpoints), 40)
                 return
-            program = shlex.split(command.strip().removeprefix("python3 ").removeprefix("python "))
+            program = split_words(command.strip().removeprefix("python3 ").removeprefix("python "))
             if not program:
                 raise WorkbenchError(_("The configuration has no Python command."))
             port_number = free_port()

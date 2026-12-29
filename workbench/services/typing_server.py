@@ -292,7 +292,14 @@ class TypeServer:
             await asyncio.wait_for(self._checked.wait(), RECHECK)
 
     async def _sync(self, path: str, text: str) -> dict[str, str]:
-        """Tell the server what the editor holds, saved or not."""
+        """Tell the server what the editor holds, saved or not.
+
+        The problems and the hover pass from here: each file is read under its own configuration.
+        """
+        if await in_thread(self._configure)(path) != self._configuration:
+            await self.close()
+            self._open = None
+            await self.start(path)
         place = {"uri": (self.root / path).as_uri()}
         uri, version, known = self._open or ("", 0, "")
         if uri != place["uri"]:
@@ -313,10 +320,6 @@ class TypeServer:
     async def problems(self, path: str, text: str) -> list[dict[str, Any]]:
         async with self._lock:
             await self._follow_disk()
-            if await in_thread(self._configure)(path) != self._configuration:
-                await self.close()
-                self._open = None
-                await self.start(path)
             document = await self._sync(path, text)
             result = await self._request("textDocument/diagnostic", textDocument=document)
         found = []

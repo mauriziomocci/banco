@@ -1,13 +1,14 @@
 """The tools Banco gives to agents: evidence, debugger, requests, browser, plan."""
 
 import os
+import socket
 from functools import partial
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
 
-from tests.conftest import serving
+from tests.conftest import serving, wait_for
 from tests.test_sessions import settled
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
@@ -86,6 +87,8 @@ def test_the_agent_uses_the_real_debugger(task) -> None:
         assert "ended" in call(task, "debug_step", action="continue").text
         with pytest.raises(WorkbenchError, match="No such file"):
             call(task, "debug_start", program="prog.py", breakpoints=[{"path": "../x", "line": 1}])
+        with pytest.raises(WorkbenchError, match="a quote that is not closed"):
+            call(task, "debug_start", program="node 'my app.js", breakpoints=[])
     finally:
         runtime.run(agent_tools.release(task.pk))
     task.refresh_from_db()
@@ -93,19 +96,27 @@ def test_the_agent_uses_the_real_debugger(task) -> None:
 
 
 def test_a_request_that_reaches_a_breakpoint(task) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as free:  # another suite may be running
+        port = free.getsockname()[1]
     Path(task.worktree, "server.py").write_text(
         "from http.server import *\nfrom socketserver import TCPServer\n"
         "class H(BaseHTTPRequestHandler):\n"
         "    def do_GET(self):\n"
         "        code = self.path.strip('/')\n"
         "        self.send_response(200); self.end_headers(); self.wfile.write(code.encode())\n"
-        "TCPServer(('127.0.0.1', 18473), H).serve_forever()\n"
+        f"TCPServer(('127.0.0.1', {port}), H).serve_forever()\n"
     )
     try:
         points = [{"path": "server.py", "line": 6}]
         started = call(task, "debug_start", program="server.py", breakpoints=points, wait=2)
         assert "running" in started.text
-        answer = call(task, "http_request", method="GET", url="http://localhost:18473/T1")
+        url = f"http://localhost:{port}/T1"
+
+        def answered():  # a busy machine takes its time to start the program
+            answer = call(task, "http_request", method="GET", url=url)
+            return None if "refused" in answer.text else answer
+
+        answer = wait_for(answered)
         assert "code = 'T1'" in answer.text and "still waiting" in answer.text
         answer = call(task, "debug_step", action="continue")
         assert "answered the request" in answer.text and "200 OK" in answer.text

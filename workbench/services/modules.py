@@ -3,6 +3,7 @@
 import ast
 import posixpath
 import re
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,13 @@ MAX_FILE_BYTES = 1_500_000
 SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
 SCRIPT_IMPORT = re.compile(
     r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bimport\s+)["']([^"'\n]+)["']"""
+)
+# The standard library alone: what is installed beside it is what Banco needs, not the project.
+BASE_PREFIX = Path(sys.base_prefix).resolve()
+STANDARD_PATHS = tuple(
+    entry
+    for entry in sys.path
+    if not entry.endswith("-packages") and Path(entry).resolve().is_relative_to(BASE_PREFIX)
 )
 JAVA_IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)\s*;", re.MULTILINE)
 
@@ -87,6 +95,9 @@ def write_file(root: str, relative: str, content: str, expected: str) -> None:
         raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
     try:
         path.write_bytes(content.encode())
+    except PermissionError as error:
+        text = _("You may not write this file: check its permissions, then try again.")
+        raise WorkbenchError(text) from error
     except OSError as error:
         text = _("Cannot write it: {error}").format(error=error.strerror)
         raise WorkbenchError(text) from error
@@ -122,14 +133,17 @@ def delete_file(root: str, relative: str) -> None:
     path.unlink()
 
 
-def search(root: str, text: str, limit: int = 300) -> list[dict[str, Any]]:
-    """Find a literal text in the project files, ignoring case."""
-    command = ["git", "grep", "-nIiFz", "--untracked", "--max-count=50", "-e", text]
+def search(root: str, text: str) -> list[dict[str, Any]]:
+    """Find a literal text in the project files, ignoring case.
+
+    50 lines of a file and 300 in all are shown: one more of each says that there are others.
+    """
+    command = ["git", "grep", "-nIiFz", "--untracked", "--max-count=51", "-e", text]
     result = capture(command, root)
     if result.returncode > 1:
         raise WorkbenchError(result.stderr.strip())
     found = []
-    for row in result.stdout.split("\n")[:limit]:
+    for row in result.stdout.split("\n")[:301]:
         path, _, rest = row.partition("\0")
         line, _, content = rest.partition("\0")
         if line.isdigit():
@@ -137,10 +151,23 @@ def search(root: str, text: str, limit: int = 300) -> list[dict[str, Any]]:
     return found
 
 
-def complete(root: str, path: str, source: str, line: int, column: int) -> list[dict[str, str]]:
+def site_packages(project_path: str) -> list[str]:
+    """The folders of the packages in the virtualenv of the project, if it has one."""
+    return [
+        str(folder)
+        for name in (".venv", "venv")
+        for folder in Path(project_path, name).glob("lib/python3*/site-packages")
+    ]
+
+
+def complete(
+    root: str, project_path: str, path: str, source: str, line: int, column: int
+) -> list[dict[str, str]]:
     """Python completions at the cursor, computed on the unsaved text."""
-    base = Path(root).resolve()
-    script = jedi.Script(source, path=safe_path(root, path), project=jedi.Project(base))
+    # Its folders are only read: no Python of the project runs, and any version of it will do.
+    packages = [*site_packages(project_path), *STANDARD_PATHS]
+    project = jedi.Project(Path(root).resolve(), sys_path=packages)
+    script = jedi.Script(source, path=safe_path(root, path), project=project)
     try:
         names = script.complete(line, column)
     except (ValueError, RecursionError):

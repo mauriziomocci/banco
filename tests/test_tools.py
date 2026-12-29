@@ -125,6 +125,28 @@ def test_search_original_and_completion(api, task) -> None:
     assert "used" in labels
 
 
+def completions(api, task, source: str) -> list[str]:
+    lines = source.split("\n")
+    body = {"path": "shop/x.py", "content": source, "line": len(lines), "column": len(lines[-1])}
+    found = api.post(f"/api/tasks/{task.pk}/complete/", body, format="json").json()
+    return [item["label"] for item in found]
+
+
+def test_completion_offers_the_packages_of_the_project_not_those_of_banco(api, task) -> None:
+    # An older Python than that of Banco: its folders are read, it is never run.
+    packages = Path(task.project.path, ".venv/lib/python3.9/site-packages")
+    packages.mkdir(parents=True)
+    (packages / "only_here.py").write_text("X = 1\n")
+    assert "only_here" in completions(api, task, "import only_")
+    assert "rest_framework" not in completions(api, task, "import rest_fra")
+
+
+def test_completion_without_a_virtualenv_has_the_standard_library_only(api, task) -> None:
+    assert "rest_framework" not in completions(api, task, "import rest_fra")
+    assert "json" in completions(api, task, "import js")
+    assert "math" in completions(api, task, "import mat")  # a compiled module
+
+
 def test_debugger_stops_steps_and_evaluates(api, task) -> None:
     url = f"/api/tasks/{task.pk}"
     api.put(f"{url}/breakpoints/", {"path": "shop/services.py", "lines": [5]}, format="json")
