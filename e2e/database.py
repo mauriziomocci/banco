@@ -55,16 +55,16 @@ with sync_playwright() as pw:
     add('Vuoto','empty.db'); p.select_option('#db-connection',label='Vuoto'); p.locator('.db-table',has_text='blank').wait_for(); check('another connection does not keep these rows',not p.locator('.grid').count()); p.select_option('#db-connection',label='Note'); p.locator('.db-table',has_text='note').wait_for()
     # A change that waits outlives the window.
     p.click('#db-write'); expect(p.locator('#db-write')).to_be_checked(); run("update note set body='kept' where id=2 returning *"); expect(pending).to_be_visible(); cell('kept').wait_for(); check('its rows have no CSV: it would have those of before',p.locator('.db-tools >> text=CSV').is_disabled()); hide(); show(); check('a change that waits is there again',there(pending))
-    if pending.count(): p.click('text=Salva nel database'); expect(pending).to_have_count(0)
+    if pending.count(): p.click('.pending .primary'); expect(pending).to_have_count(0)
     check('and can be saved',bodies()[2]=='kept',bodies()[2]); hide(); show(); p.wait_for_timeout(500); check('once saved it is not asked again',not pending.count())
     run("update note set body='lost' where id=2"); there(pending); p.reload(); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); check('it is there also after the page is read again',there(pending))
     if pending.count(): p.click('.pending button:has-text("Annulla")'); expect(pending).to_have_count(0)
     run("update note set body='later' where id=2"); check('once discarded another one can start',there(pending)); hide()
     # The server is slow to answer: the change is still there to be saved.
     p.route('**/databases/',lambda route: route.abort() if (route.request.post_data_json or {}).get('action')=='commit' else route.continue_()); show()
-    if there(pending): p.click('text=Salva nel database'); bad.wait_for()
+    if there(pending): p.click('.pending .primary'); bad.wait_for()
     check('a server that does not answer does not take the buttons away',there(pending,1)); p.unroute('**/databases/')
-    if pending.count(): p.click('text=Salva nel database'); expect(pending).to_have_count(0)
+    if pending.count(): p.click('.pending .primary'); expect(pending).to_have_count(0)
     check('and the change can still be saved',bodies()[2]=='later',bodies()[2])
     # The window is closed while the query runs, and another one is open when it ends.
     held=[]
@@ -81,21 +81,26 @@ with sync_playwright() as pw:
     hide(); show(); p.locator('.db-table').first.wait_for(); check('nothing waits before the answer',not pending.count()); route,answer=held_one(); route.fulfill(response=answer); check('a change that ends after the window was closed is there',there(pending)); p.unroute('**/databases/')
     q=c.new_page(); q.goto(p.url); q.locator('.menubar').wait_for(); q.wait_for_timeout(800)
     if not q.locator('.database').count(): q.click('.menubar >> text=Vista'); q.locator('.menu [role=menuitem]',has_text='Database').click()
-    check('another tab asks for it too',there(q.locator('.pending'))); p.click('text=Salva nel database'); expect(pending).to_have_count(0); check('until the first one has saved it',bodies()[2]=='slow' and not there(q.locator('.pending'),1)); q.close()
+    check('another tab asks for it too',there(q.locator('.pending'))); p.click('.pending .primary'); expect(pending).to_have_count(0); check('until the first one has saved it',bodies()[2]=='slow' and not there(q.locator('.pending'),1)); q.close()
     # Whoever saves without an answer is not told that it was undone.
     lost=lambda route: (route.fetch(),route.abort()) if (route.request.post_data_json or {}).get('action')=='commit' else route.continue_()
-    run("update note set body='saved' where id=2"); expect(pending).to_be_visible(); p.route('**/databases/',lost); p.click('text=Salva nel database'); p.wait_for_timeout(1000); p.unroute('**/databases/'); check('it is in the database',bodies()[2]=='saved'); p.click('text=Salva nel database')
+    run("update note set body='saved' where id=2"); expect(pending).to_be_visible(); p.route('**/databases/',lost); p.click('.pending .primary'); p.wait_for_timeout(1000); p.unroute('**/databases/'); check('it is in the database',bodies()[2]=='saved'); check('and the notice does not say that it is not',there(pending.filter(has_text='può essere già stata salvata'),1) and not pending.filter(has_text='si annullano da sole').count(),pending.all_inner_texts()); p.click('.pending .primary')
     check('a change that may be saved is said so',there(bad.filter(has_text='può essere stata salvata'))); check('and another one can start',not pending.count())
-    run("update note set body='gone' where id=2"); expect(pending).to_be_visible(); hold('action','commit'); p.click('text=Salva nel database'); held_one(); check('a change is saved while the page goes away',bodies()[2]=='gone')
-    p.reload(); p.unroute('**/databases/'); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); expect(pending).to_be_visible(); p.click('text=Salva nel database'); check('and the page that comes back says that it may be saved',there(bad.filter(has_text='può essere stata salvata')) and not pending.count())
+    run("update note set body='gone' where id=2"); expect(pending).to_be_visible(); hold('action','commit'); p.click('.pending .primary'); held_one(); check('a change is saved while the page goes away',bodies()[2]=='gone')
+    p.reload(); p.unroute('**/databases/'); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); expect(pending).to_be_visible(); p.click('.pending .primary'); check('and the page that comes back says that it may be saved',there(bad.filter(has_text='può essere stata salvata')) and not pending.count())
+    # The storage of the browser is full: the change waits all the same, also after the window is closed.
+    p.evaluate("() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; }"); run("update note set body='full' where id=2"); check('without room the change can be saved',there(pending) and 'full' in pending.inner_text()); hide(); show(); check('also after the window is closed',there(pending))
+    if pending.count(): p.click('.pending .primary'); expect(pending).to_have_count(0)
+    check('and it is',bodies()[2]=='full',bodies()[2]); run("update note set body='undone' where id=2"); there(pending) and p.click('.pending button:has-text("Annulla")'); expect(pending).to_have_count(0); check('or it is discarded',bodies()[2]=='full',bodies()[2])
+    p.reload(); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); p.locator('.db-table').first.wait_for(); run("update note set body='gone' where id=2 or "+' or '.join(['id=2']*400)); expect(pending).to_be_visible(); size=p.evaluate("() => Math.max(...Object.keys(localStorage).filter((key) => key.startsWith('banco-db-changes')).map((key) => localStorage.getItem(key).length))"); check('of the query only what is shown is kept',size<300,size); p.click('.pending .primary'); expect(pending).to_have_count(0)
     # Two changes at once, on two databases: each has its own buttons.
     hold('sql','first'); run("update note set body='first' where id=2"); held_one(); hide(); show(); p.select_option('#db-connection',label='Vuoto'); p.locator('.db-table',has_text='blank').wait_for(); p.click('#db-write'); expect(p.locator('#db-write')).to_be_checked()
-    run('insert into blank values (1)'); expect(pending).to_have_count(1); route,answer=held_one(); route.fulfill(response=answer); expect(pending).to_have_count(2); p.unroute('**/databases/'); check('two changes wait, each with its query',[ 'first' in pending.nth(0).inner_text(), 'blank' in pending.nth(1).inner_text()] in ([True,True],[False,False]),pending.all_inner_texts()); look('two')
+    run('insert into blank values (1)'); expect(pending).to_have_count(1); route,answer=held_one(); route.fulfill(response=answer); expect(pending).to_have_count(2); p.unroute('**/databases/'); check('two changes wait, each with its query','blank' in pending.nth(0).inner_text() and 'first' in pending.nth(1).inner_text(),pending.all_inner_texts()); look('two')
     pending.filter(has_text='blank').locator('.primary').click(); expect(pending).to_have_count(1); check('saving one leaves the other',(blanks(),bodies()[2])==(1,'gone') and 'first' in pending.inner_text(),(blanks(),bodies()[2]))
     pending.locator('button:not(.primary)').click(); expect(pending).to_have_count(0); check('which can be discarded',bodies()[2]=='gone'); p.select_option('#db-connection',label='Note'); p.locator('.db-table',has_text='note').wait_for()
     # Reading the tables has nothing to say: it does not take away what went wrong.
     run("update note set body='x' where id=2"); expect(pending).to_be_visible(); hold('action','schema'); p.click('[aria-label="Aggiorna lo schema"]'); held_one()
-    p.route('**/databases/',lambda route: route.fulfill(status=409,json={'detail':'Refused.'}) if (route.request.post_data_json or {}).get('action')=='commit' else route.fallback()); p.click('text=Salva nel database'); bad.filter(has_text='Refused.').wait_for(); route,answer=held_one(); route.fulfill(response=answer); expect(p.locator('#db-connection')).to_be_enabled(); p.wait_for_timeout(300); check('a failed save is still said when the tables are read',there(bad.filter(has_text='Refused.'),1)); p.unroute('**/databases/')
+    p.route('**/databases/',lambda route: route.fulfill(status=409,json={'detail':'Refused.'}) if (route.request.post_data_json or {}).get('action')=='commit' else route.fallback()); p.click('.pending .primary'); bad.filter(has_text='Refused.').wait_for(); route,answer=held_one(); route.fulfill(response=answer); expect(p.locator('#db-connection')).to_be_enabled(); p.wait_for_timeout(300); check('a failed save is still said when the tables are read',there(bad.filter(has_text='Refused.'),1)); p.unroute('**/databases/')
     run('select * from missing'); expect(bad.filter(has_text='missing')).to_be_visible(); run('select 1 as fine'); cell('1').wait_for(); expect(bad).to_have_count(0); check('a query that works takes away the failure of the one before',True)
     # What is written in the condition while the rows arrive stays.
     rows('many'); cell('199').wait_for(); where=p.locator('#db-where'); hold('where','id > 9'); where.fill('id > 9'); where.press('Enter'); held_one(); where.fill('id > 99'); route,answer=held_one(); route.fulfill(response=answer); expect(p.locator('.grid td').first).to_have_text('10'); check('the condition being written stays',where.input_value()=='id > 99',where.input_value()); p.unroute('**/databases/')
@@ -103,7 +108,7 @@ with sync_playwright() as pw:
     # What the server has already given up is not asked.
     stale=lambda left: p.evaluate("(left) => { const key = Object.keys(localStorage).find((name) => name.startsWith('banco-db-changes-')); localStorage.setItem(key, JSON.stringify([{ token: 'gone', query: 'select 1', until: Date.now() + left }])); }",left)
     stale(-1); hide(); show(); p.wait_for_timeout(500); check('a change that is over is not asked',not pending.count())
-    stale(60000); hide(); show(); expect(pending).to_be_visible(); p.click('text=Salva nel database'); check('one that the server does not know goes away with its reason',there(bad.filter(has_text='non è più aperta')) and not pending.count())
+    stale(60000); hide(); show(); expect(pending).to_be_visible(); p.click('.pending .primary'); check('one that the server does not know goes away with its reason',there(bad.filter(has_text='non è più aperta')) and not pending.count())
     # The connection is changed under its rows.
     run('select body from note where id=2'); cell('gone').wait_for(); p.click('.db-state >> text=Modifica'); p.fill('#db-database','empty.db'); p.click('dialog >> text=Salva'); p.locator('.db-table',has_text='blank').wait_for(); check('a connection that leads elsewhere does not keep its rows',not p.locator('.grid').count()); check('and reads only',not p.locator('#db-write').is_checked())
     b.close()

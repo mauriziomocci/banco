@@ -203,8 +203,9 @@ export function stored(key: string) {
   try { return localStorage.getItem(key) ?? ""; } catch { return ""; }
 }
 
+/** Whether it was kept: the storage may be full or off. */
 export function store(key: string, value: string) {
-  try { localStorage.setItem(key, value); } catch { /* it may be full or off */ }
+  try { localStorage.setItem(key, value); return true; } catch { return false; }
 }
 
 /** State that comes back at the next visit. */

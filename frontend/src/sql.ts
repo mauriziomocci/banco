@@ -16,21 +16,23 @@ const isText = (type: string) => /char|clob|text/i.test(type) && !/int/i.test(ty
 const isBare = (type: string) => !type || /blob/i.test(type) && !/int|char|clob|text/i.test(type);
 
 /**
+ * Whether what is on screen may be one value or another. Any column of SQLite may hold bytes, or a
+ * text that looks like them. One of text turns numbers into text, one of numbers turns text into
+ * numbers, though not "inf"; the others keep both as they are.
+ */
+const isUnclear = (value: string, type: string) => /^\\x([0-9a-f]{2})*$/.test(value)
+  || !isText(type) && /^-?inf$/.test(value)
+  || isBare(type) && /^-?\d[\d.]*(e[+-]?\d+)?$/.test(value);
+
+/**
  * A cell as it is written in a query. Null when what is on screen does not say which value it is.
  *
- * Bytes arrive as "\x6162". PostgreSQL reads that text back as bytes, SQLite would store the text: it
- * has its own way to write them. SQLite does not convert, so where it could be either one, a text
- * that looks like bytes or like a number in a column that takes anything, nothing is written.
+ * Bytes arrive as "\x6162": PostgreSQL reads that text back as bytes, SQLite would store the text.
  */
 function literal(value: Cell, type: string, engine: Engine): string | null {
   if (value === null) return "NULL";
   if (typeof value !== "string") return String(value);
-  if (isCut(value)) return null;
-  if (engine === "sqlite") {
-    const bytes = /^\\x((?:[0-9a-f]{2})*)$/.exec(value);
-    if (bytes) return isText(type) ? null : `X'${bytes[1]}'`;
-    if (isBare(type) && /^-?(\d[\d.]*(e[+-]?\d+)?|inf)$/.test(value)) return null;
-  }
+  if (isCut(value) || engine === "sqlite" && isUnclear(value, type)) return null;
   return `'${value.replaceAll("'", "''")}'`;
 }
 

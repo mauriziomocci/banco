@@ -143,9 +143,9 @@ def test_a_value_shown_in_part_does_not_go_into_a_query(value, engine) -> None:
 )
 def test_a_value_shown_whole_does(value, engine) -> None:
     shown = databases.show(value)
-    written = f"X'{value.hex()}'" if engine == "sqlite" and value[0] == 97 else f"'{shown}'"
-    query = f"UPDATE note\nSET body = {written}\nWHERE id = 1;"
-    assert query_of([1, shown, "x"], 1, engine) == query
+    query = f"UPDATE note\nSET body = '{shown}'\nWHERE id = 1;"
+    unclear = engine == "sqlite" and isinstance(value, bytes)
+    assert query_of([1, shown, "x"], 1, engine) == (None if unclear else query)
 
 
 def queries_of_first_row(do, key: str, engine: str, schema: str) -> dict[str, str | None]:
@@ -160,15 +160,20 @@ def queries_of_first_row(do, key: str, engine: str, schema: str) -> dict[str, st
 def test_a_prepared_query_keeps_the_value_and_its_kind_in_sqlite(do, sqlite, task) -> None:
     """Run as it is, it changes nothing: SQLite keeps bytes, text and numbers apart."""
     values = {
-        "id blob primary key": b"\x01\x02",
-        "raw blob": b"ab",
-        "none_at_all blob": b"",
-        "bare": b"cd",
+        "id integer primary key": 1,
         "word": "it's",
         "body text": "plain",
         "price real": 0.1,
         "large integer": 2**60,
         # The page sees the same text for these and for something else: it writes no query.
+        "raw blob": b"ab",
+        "none_at_all blob": b"",
+        "bare": b"cd",
+        "text_in_blob blob": "\\x6162",
+        "text_in_bare": "\\x6162",
+        "text_in_number integer": "\\x6162",
+        "endless real": float("-inf"),
+        "word_in_real real": "inf",
         "untyped": 0.1,
         "digits blob": "12",
         "bytes_in_text varchar(9)": b"ef",
@@ -183,7 +188,7 @@ def test_a_prepared_query_keeps_the_value_and_its_kind_in_sqlite(do, sqlite, tas
         connection.commit()
         before = connection.execute(f"select {everything} from odd").fetchall()
         queries = queries_of_first_row(do, sqlite, "sqlite", "main")
-        assert [name for name, query in queries.items() if query is None] == names[-4:]
+        assert [name for name, query in queries.items() if query is None] == names[5:]
         for query in filter(None, queries.values()):
             assert connection.execute(query).rowcount == 1, query
         assert connection.execute(f"select {everything} from odd").fetchall() == before

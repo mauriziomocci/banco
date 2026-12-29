@@ -67,10 +67,13 @@ const BLANK = { connection: "", name: "", engine: "postgres", host: "localhost",
 /** A change that waits to be saved. `sent` says that saving was asked: without an answer nobody knows if it happened. */
 type Change = { token: string; query: string; until: number; sent?: boolean };
 
+/** The lists that the storage did not take: they last as long as the page. */
+const unstored = new Map<string, Change[]>();
+
 /** The changes that wait. The server keeps each for 5 minutes, whatever happens to this window: every other one, open now or later, asks for them too. */
 function useChanges(taskId: number) {
   const place = `banco-db-changes-${taskId}`;
-  const read = () => (JSON.parse(stored(place) || "[]") as Change[]).filter((change) => change.until > Date.now());
+  const read = () => (unstored.get(place) ?? JSON.parse(stored(place) || "[]") as Change[]).filter((change) => change.until > Date.now());
   const [changes, setChanges] = useState(read);
   useEffect(() => {
     const reread = (event: Event) => { if (!(event instanceof StorageEvent) || event.key === place) setChanges(read()); };
@@ -78,10 +81,14 @@ function useChanges(taskId: number) {
     return () => { window.removeEventListener(place, reread); window.removeEventListener("storage", reread); };
   }, [place]);
   // Always from what is stored: another window may have changed it.
-  const write = (next: (changes: Change[]) => Change[]) => { store(place, JSON.stringify(next(read()))); window.dispatchEvent(new Event(place)); };
+  const write = (next: (changes: Change[]) => Change[]) => {
+    const all = next(read());
+    if (store(place, JSON.stringify(all))) unstored.delete(place); else unstored.set(place, all);
+    window.dispatchEvent(new Event(place));
+  };
   return {
     changes,
-    add: (token: string, query: string) => write((all) => [...all, { token, query, until: Date.now() + PENDING_MS }]),
+    add: (token: string, query: string) => write((all) => [...all, { token, query: query.trim().replace(/\s+/g, " ").slice(0, 80), until: Date.now() + PENDING_MS }]),
     send: (token: string) => write((all) => all.map((change) => change.token === token ? { ...change, sent: true } : change)),
     drop: (token: string) => write((all) => all.filter((change) => change.token !== token)),
   };
@@ -102,7 +109,7 @@ function Waiting({ change, url, onSend, onDrop }: { change: Change; url: string;
     }
     onDrop();
   }, action === "commit" ? t("Changes saved to the database.") : t("Changes discarded."));
-  return <div className="notice pending"><span className="grow">{t("The changes are not saved yet. They are rolled back automatically in 5 minutes.")} <code title={change.query}>{change.query.trim().replace(/\s+/g, " ").slice(0, 80)}</code></span>
+  return <div className="notice pending"><span className="grow">{change.sent && !busy ? t("This change may have been saved already: no answer came. Press “Save to database” again to know.") : t("The changes are not saved yet. They are rolled back automatically in 5 minutes.")} <code>{change.query}</code></span>
     <button disabled={busy} onClick={() => void settle("rollback")}>{t("Discard")}</button><button className="primary" disabled={busy} onClick={() => void settle("commit")}>{t("Save to database")}</button></div>;
 }
 
