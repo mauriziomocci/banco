@@ -120,5 +120,7 @@ with sync_playwright() as pw:
     for _ in range(3): t.keyboard.press('Escape')
     t.route('**/api/projects/**',lambda route: route.fulfill(status=409,json={'detail':'Prima elimina i task.'}) if route.request.method=='DELETE' else route.continue_()); t.click('.gear summary'); t.click('text=Impostazioni del progetto'); t.get_by_role('button',name='Togli da Banco').click(); t.locator('dialog[open]').last.get_by_role('button',name='Togli',exact=True).click(); t.wait_for_timeout(600); check('a project that is not removed says why', said.count()==1 and 'elimina i task' in said.inner_text(), said.count())
     hand.close()
+    def two(route): real=route.fetch(); route.fulfill(response=real,json={**real.json(),'features':['specs/001-a','specs/002-b'],'feature':''})
+    p.route('**/api/tasks/*/spec/',two); p.reload(); p.locator('.menubar').wait_for(); p.click('.menubar >> text=Vista'); p.click('.menubar .menu >> text=Spec Kit'); p.locator('#spec-feature').wait_for(); marked=p.locator('.step .next').count(); check('with a specification to choose no step is the next one', marked==0, marked)
     b.close()
 print('failed:', failed); raise SystemExit(bool(failed))
