@@ -1,5 +1,6 @@
 """Project checks: detection, execution, and whether a result still matches the code."""
 
+import contextlib
 import json
 import re
 import time
@@ -19,6 +20,10 @@ from workbench.services.runtime import hub, in_thread, runtime
 from workbench.services.shell import project_env, stream
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+class Busy(WorkbenchError):
+    """The task is taken, by its agent or by checks that are already running."""
 
 
 def detect(root: str) -> list[str]:
@@ -103,7 +108,7 @@ def start(task: Task) -> None:
     with transaction.atomic():
         locked = Task.objects.select_for_update().get(pk=task.pk)
         if locked.is_busy or locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
-            raise WorkbenchError(_("The task is already running."))
+            raise Busy(_("The task is already running."))
         locked.check_runs.all().delete()
         runs = [
             CheckRun.objects.create(task=locked, position=position, command=command)
@@ -122,7 +127,9 @@ async def run_after_turn(task_id: int) -> None:
         if not (task.project.auto_checks and task.project.checks) or tree == git.head(task)[1]:
             return
         if summary(task, tree)["state"] != "passed":
-            start(task)
+            # A new message or a click may have come first: a new turn runs them at its end.
+            with contextlib.suppress(Busy):
+                start(task)
 
     companions = in_thread(lambda: list(Task.objects.filter(lead=task_id).values_list("pk")))
     for pk in [task_id, *(row[0] for row in await companions())]:

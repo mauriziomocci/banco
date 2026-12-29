@@ -93,6 +93,10 @@ msgid "At most five attempts at once."
 msgstr "Höchstens fünf Versuche gleichzeitig."
 
 #: workbench/services/sessions.py
+msgid "Banco could not start the checks: {error}"
+msgstr "Banco konnte die Prüfungen nicht starten: {error}"
+
+#: workbench/services/sessions.py
 msgid "Banco could not save its copy of this conversation's memory: {error}"
 msgstr "Banco konnte seine Kopie des Gedächtnisses dieser Unterhaltung nicht speichern: {error}"
 
