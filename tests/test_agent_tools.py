@@ -2,14 +2,13 @@
 
 import os
 import socket
-import time
 from functools import partial
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
 
-from tests.conftest import serving
+from tests.conftest import serving, wait_for
 from tests.test_sessions import settled
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
@@ -110,12 +109,12 @@ def test_a_request_that_reaches_a_breakpoint(task) -> None:
         started = call(task, "debug_start", program="server.py", breakpoints=points, wait=2)
         assert "running" in started.text
         url = f"http://localhost:{port}/T1"
-        answer = call(task, "http_request", method="GET", url=url)
-        for _ in range(60):  # a busy machine takes its time to start the program
-            if "refused" not in answer.text:
-                break
-            time.sleep(0.5)
+
+        def answered():  # a busy machine takes its time to start the program
             answer = call(task, "http_request", method="GET", url=url)
+            return None if "refused" in answer.text else answer
+
+        answer = wait_for(answered)
         assert "code = 'T1'" in answer.text and "still waiting" in answer.text
         answer = call(task, "debug_step", action="continue")
         assert "answered the request" in answer.text and "200 OK" in answer.text
