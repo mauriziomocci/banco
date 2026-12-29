@@ -86,6 +86,7 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   const [reason, setReason] = useState("");
   const { payload, tool } = approval;
   const decide = (body: object) => run(() => api(`approvals/${approval.id}/`, "POST", body));
+  const deny = () => decide({ allow: false, message: reason });
   if (Array.isArray(payload.questions)) {
     return <section className="request"><h3>{t("A question for you")}</h3><Questions approval={approval} decide={decide} /></section>;
   }
@@ -99,15 +100,15 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
       {!plan && <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>}
       {plan ? <Rich text={plan} /> : <pre>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
-      <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If you deny: what to do instead (optional)")}
-        value={reason} onChange={(e) => setReason(e.target.value)} />
       <div className="row">
         <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>
           {plan ? t("Approve and proceed") : t("Allow")}
         </button>
         {!plan && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{command ? t("Allow this command for the whole turn") : file ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn")}</button>}
-        <button disabled={busy} onClick={() => decide({ allow: false, message: reason })}>{t("Deny")}</button>
+        <button disabled={busy} onClick={deny}>{t("Deny")}</button>
       </div>
+      <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If you deny: what to do instead (optional)")}
+        value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && reason.trim()) void deny(); }} />
     </section>
   );
 }
@@ -187,7 +188,15 @@ function useFollow(task: Task) {
   const atEnd = useRef(true);
   const seen = useRef(0);
   const [fresh, setFresh] = useState(false);
-  const goDown = () => { const box = talk.current?.parentElement; if (!box) return; box.scrollTop = box.scrollHeight; setFresh(false); };
+  const goDown = () => {
+    const box = talk.current?.parentElement;
+    if (!box) return;
+    box.scrollTop = box.scrollHeight;
+    // What is asked is read from its start: the buttons alone do not say what they allow.
+    const asked = [...box.querySelectorAll(".request > pre")].at(-1);
+    if (asked) box.scrollTop += Math.min(0, asked.getBoundingClientRect().top - box.getBoundingClientRect().top - 4);
+    setFresh(false);
+  };
   useEffect(() => {
     const box = talk.current!.parentElement!;
     const look = () => { atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40; if (atEnd.current) setFresh(false); };
@@ -384,7 +393,7 @@ const named = (files: DiffFile[], phrase: (names: string) => string) => {
 };
 
 export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
-  task: Task; files: DiffFile[]; providers: Provider[]; unsaved: boolean; onOpen: (path: string) => void; onChecks: () => void;
+  task: Task; files: DiffFile[]; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void;
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
@@ -442,7 +451,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
         <ul className="gates">
           <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{working ? t("The agent is working") : checkText(gate.checks)}</button></li>
           <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? t("1 open comment") : t("{0} open comments", gate.open_comments) : t("No open comments")}</li>
-          {unsaved && <li className="warn">{t("Saving")}</li>}
+          {unsaved && <li className="warn">{unsaved}</li>}
         </ul>
         <button className={next === "commit" ? "primary" : ""} title={t("Commit ({0})", keys("⌘↩"))} disabled={!committable} onClick={() => void commit(false)}>{t("Commit")}</button>
         {task.in_place && <div className="row"><button disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>

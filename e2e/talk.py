@@ -60,8 +60,8 @@ with sync_playwright() as pw:
     for width, height, touch in ((1440,900,False),(1280,900,False),(1024,900,False),(768,1024,False),(720,450,False),(375,812,True),(320,640,True)):
         q=b.new_context(viewport={'width':width,'height':height},has_touch=touch,is_mobile=touch,storage_state=c.storage_state()).new_page(); q.set_default_timeout(15000)
         q.route('**/api/tasks/*/',task); q.route('**/api/tasks/*/evidence/',evidence); q.route('**/api/tasks/*/evidence/*/',lambda r: r.fulfill(body=PICTURE,content_type='image/svg+xml')); q.goto('http://localhost:8799/')
-        q.wait_for_timeout(1200)
-        if not q.locator('.talk').is_visible(): q.locator('[aria-label^="Conversazione"], [aria-label^="Agente"]').first.click()
+        button=q.locator('[aria-label^="Conversazione"], [aria-label^="Agente"]').first
+        if button.get_attribute('aria-pressed')!='true': button.click()
         expect(q.locator('.talk')).to_contain_text('Prego.'); q.locator('.talk .tools summary').first.click(); q.wait_for_timeout(200)
         wide=lambda s: round(q.locator(s).first.bounding_box()['width']); check(f'{width}: the box of the operations is as wide as the code', abs(wide('.talk .sheet')-wide('.talk .code pre'))<=1, (wide('.talk .sheet'),wide('.talk .code pre')))
         check(f'{width}: nothing to scroll sideways', q.evaluate("[document.documentElement, ...document.querySelectorAll('.talk, .talk *')].every(e => e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).display === 'inline' || e.closest('.said, svg, summary'))"))

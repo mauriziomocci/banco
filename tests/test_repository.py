@@ -406,6 +406,24 @@ def test_a_local_branch_is_the_one_that_counts(call, folder, repo, remote) -> No
     assert [version.path for version in folder.project.versions.all()] == [".env"]
 
 
+def test_putting_aside_brings_back_the_files_of_the_last_commit(call, folder, repo) -> None:
+    """Git starts again from there, also for a file that was about to leave the repository."""
+    (repo / ".env").write_text("KEY=committed\n")
+    sh(repo, "add", "-f", ".env")
+    sh(repo, "commit", "-qm", "chore: add the settings")
+    sh(repo, "rm", "-q", "--cached", ".env")
+    (repo / ".env").write_text("KEY=mine\n")
+    call("stash")
+    assert (repo / ".env").read_text() == "KEY=committed\n"  # git has not asked
+    [kept] = folder.project.versions.filter(path=".env")
+    assert history.content(folder, ".env", f"v{kept.pk}") == "KEY=mine\n"
+
+
+@pytest.mark.parametrize("mode", [[], {}, None, 1])
+def test_any_body_for_a_pull_is_answered(call, repo, remote, mode) -> None:
+    call("pull", mode=mode)
+
+
 def test_every_git_operation_says_what_it_brings() -> None:
     """A new one cannot write over the ignored files without anybody having thought of it."""
     source = inspect.getsource(repository._perform)

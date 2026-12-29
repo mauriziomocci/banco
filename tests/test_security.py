@@ -153,6 +153,7 @@ def test_project_commands_do_not_see_the_secrets_of_banco(tmp_path, monkeypatch)
     assert "private" not in project_env(str(tmp_path)).values()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes everywhere")
 def test_a_file_that_cannot_be_written_says_why(api, task) -> None:
     file = Path(task.worktree) / "locked.txt"
     file.write_text("one\n")

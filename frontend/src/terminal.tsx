@@ -15,32 +15,29 @@ const bytes = (data: string) => Uint8Array.from(data, (char) => char.charCodeAt(
 export function Terminals({ task, command, onSent }: { task: Task; command: ShellCommand | null; onSent: () => void }) {
   const [names, setNames] = useState<string[] | null>(null);
   const [active, setActive] = useState("");
-  // Asked for here, and not in the news of the server yet: news that left before must not take them away, nor the choice with them.
-  const asked = useRef(new Set<string>());
+  // Opened here and not yet in a list of the server: one already on its way must not close them.
+  const opened = useRef(new Set<string>());
   const list = () => emit({ type: "terminal.list", task: task.id });
-  useEffect(() => { asked.current.clear(); list(); }, [task.id]);
+  useEffect(list, [task.id]);
   useLive((event) => {
     if (event.type === "reconnected") list();
-    if (event.type === "terminals" && event.task === task.id) { event.names!.forEach((name) => asked.current.delete(name)); setNames([...event.names!, ...asked.current]); }
+    if (event.type === "terminals" && event.task === task.id) {
+      event.names!.forEach((name) => opened.current.delete(name));
+      setNames([...event.names!, ...opened.current]);
+    }
   });
-  const show = (name: string) => {
-    if (!names?.includes(name)) { asked.current.add(name); setNames((old) => [...(old ?? []), name]); }
-    setActive(name);
-  };
   const add = () => {
     let number = 1;
     while (names?.includes(t("Terminal {0}", number))) number++;
-    show(t("Terminal {0}", number));
-  };
-  /** One that the server never opened has nobody to say that it is closed. */
-  const close = (name: string) => {
-    if (asked.current.delete(name)) setNames((old) => old!.filter((item) => item !== name));
-    emit({ type: "terminal.close", task: task.id, name });
+    const name = t("Terminal {0}", number);
+    opened.current.add(name);
+    setNames((old) => [...(old ?? []), name]);
+    setActive(name);
   };
   const first = useRef(true);
   useEffect(() => {
     if (!names) return;
-    if (command) show(command.name);
+    if (command) { if (!names.includes(command.name)) { opened.current.add(command.name); setNames([...names, command.name]); } setActive(command.name); }
     else if (!names.length && first.current) add();
     else if (!names.includes(active)) setActive(names.at(-1) ?? "");
     first.current = false;
@@ -49,7 +46,7 @@ export function Terminals({ task, command, onSent }: { task: Task; command: Shel
   return (
     <div className="fill terminals">
       <div className="shells">
-        <Tabs label={t("Open terminals")} className="shell-tabs" items={names} active={active} closing={t("Close, and stop what is running")} onPick={setActive} onClose={close}>{(name) => name}</Tabs>
+        <Tabs label={t("Open terminals")} className="shell-tabs" items={names} active={active} closing={t("Close, and stop what is running")} onPick={setActive} onClose={(name) => { opened.current.delete(name); emit({ type: "terminal.close", task: task.id, name }); }}>{(name) => name}</Tabs>
         <button className="icon" title={t("New terminal")} aria-label={t("New terminal")} onClick={add}><Icon name="plus" /></button>
       </div>
       {names.includes(active) ? <Shell key={active} task={task} name={active} command={command?.name === active ? command.text : ""} onSent={onSent} /> : <p className="empty">{t("No open terminals")}</p>}

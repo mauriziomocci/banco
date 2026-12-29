@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Icon } from "./icons";
-import { type Commands, Ide } from "./ide";
+import { type Commands, forgetBuffers, Ide } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
 import { TaskTree } from "./tree";
 import { submitKey } from "./review";
@@ -236,7 +236,8 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
             : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><p><button onClick={() => startTask()}>{t("New task")}</button></p>{tree}</>}</main></div>}
       {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
       {dialog === "task" && target && providers.data && <NewTask project={target} origin={origin} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
-      {dialog === "settings" && project && <ProjectSettings project={project} onClose={close} onChange={() => void projects.reload()} />}
+      {dialog === "settings" && project && <ProjectSettings project={project} onClose={close} onChange={() => void projects.reload()}
+        onRemoved={() => { tasks.data?.forEach((item) => { if (item.project === project.id) forgetBuffers(item.id); }); void projects.reload(); }} />}
       {dialog === "providers" && providers.data && <Providers providers={providers.data} system={system.data} onClose={close} onChange={() => void providers.reload()} />}
     </Notice.Provider>
   );

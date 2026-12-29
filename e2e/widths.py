@@ -1,5 +1,5 @@
 """Every window and the most used dialogs at every width, and at 200%: no text cut in the middle, no command out of the screen, and what is chosen stands out."""
-import os, pathlib, re, shutil, subprocess, sys
+import os, pathlib, re, shutil, sqlite3, subprocess, sys
 from playwright.sync_api import sync_playwright, expect
 from measure import CUT, FAINT, TIGHT, UNDO
 SAMPLE=pathlib.Path('/tmp/banco-e2e/ticketing-api-with-a-long-name'); shutil.copytree('/tmp/banco-e2e/ticketing-api',SAMPLE,symlinks=True); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); failed=[]
@@ -9,6 +9,8 @@ def check(name, ok, seen=''):
     if not ok: failed.append(name)
 subprocess.run(['git','switch','-qc','feature/a-branch-with-quite-a-long-name-to-read'],cwd=SAMPLE,check=True); (SAMPLE/'manage.py').write_text((SAMPLE/'manage.py').read_text()+'# changed\n')
 deep='validations/a_module_with_quite_a_long_name_that_somebody_chose_for_good_reasons.py'; long='reject_a_ticket_that_somebody_has_already_validated_somewhere_else'; (SAMPLE/deep).write_text(f'def {long}():\n    return {long}\n')
+# A list with something in it: an empty one hides what the narrow sizes cut.
+with sqlite3.connect(SAMPLE/'db.sqlite3') as tables: [tables.execute(f'create table ticketing_{name} (id integer primary key, a_column_with_quite_a_long_name text)') for name in ('customer','device','journey','order','order_line','payment','product','refund','stop','ticket','validation','vendor')]
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.on('pageerror',lambda e: check('no error in the page',False,str(e))); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','widths'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
@@ -34,11 +36,19 @@ with sync_playwright() as pw:
     marks=p.evaluate("[...document.querySelectorAll('.hits .kind')].map((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; })"); check('search: the mark of a file stays on one line', marks and max(marks)==1, marks); p.screenshot(path=OUT/'widths-search.png'); p.click('.stripe [aria-label^=Cerca]')
     for name in ('Commit','Task','Endpoint','Conversazione','Terminale','Git','Debug','Verifiche','Prove','Database','Docker','Kubernetes'):
         show(name)
+        if name=='Database': expect(p.locator('.db-table')).to_have_count(12)
         if name=='Git': p.locator('.log-rows [data-row]').first.click(); p.locator('.log-detail h3').wait_for()
         if name=='Kubernetes': p.select_option('#k8s-context','prod-eks'); p.locator('.rows .of-row').first.wait_for()
         measure(name)
         if name=='Kubernetes': sides=p.locator('.rows .link').evaluate_all('all => all.map(e => getComputedStyle(e).textAlign)'); check('a name on two lines starts on the left', sides and set(sides)=={'left'}, sides)
         if name=='Database' and p.locator('.sql').count(): tall=p.locator('.sql').bounding_box()['height']; check('the query leaves room to the results', tall<=110, tall)
+        if name=='Database':
+            for width,height in ((720,450),(844,390),(320,800)):
+                p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(200); listed=p.locator('.db-tables').bounding_box()['height']; check(f'{width}x{height}: the tables can be read', listed>=96, listed); shown=p.locator('.db-table > .link').first.evaluate('e => getComputedStyle(e).opacity'); check(f'{width}x{height}: what opens a table is there without a mouse over it', shown=='1', shown)
+            p.set_viewport_size({'width':1440,'height':900})
+        if name=='Database':  # who zooms in while a form is open keeps the form, whatever else is open
+            menu('Vista','Conversazione'); p.click('[aria-label="Aggiungi connessione"]'); p.fill('#db-name','Prova'); p.set_viewport_size({'width':720,'height':450}); p.wait_for_timeout(300)
+            kept=p.locator('#db-name').input_value() if p.locator('#db-name').count() else None; check('a form survives a narrower page', kept=='Prova', kept); p.keyboard.press('Escape'); p.set_viewport_size({'width':1440,'height':900})
         if name=='Debug': p.set_viewport_size({'width':320,'height':800}); p.wait_for_timeout(200); box=p.locator('.debug .window-tools .muted').bounding_box(); check('320: the command of the debugger ends inside', box['x']+box['width']<=320, box); p.set_viewport_size({'width':1440,'height':900})
     p.keyboard.press('ControlOrMeta+Shift+F12')
     for title,item in (('Naviga','Vai al file…'),('Git','Branch…'),('Esegui','Modifica configurazioni…'),('Aiuto','Scorciatoie da tastiera'),('File','Aggiungi progetto…'),('File','Nuovo task…'),('File','Impostazioni del progetto…')):
