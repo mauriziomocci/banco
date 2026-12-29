@@ -188,6 +188,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     if (gone && !mine) { meet(buffer, source); return refresh(); }  // it went away before the answer
     if (gone) await api(`tasks/${task.id}/files/`, "POST", { action: "create", path })
       .catch((error: Error) => { throw blocked.current ? error : new Error(`${error.message} ${t("Rename or move the file on the disk, then keep your version.")}`); });
+    settle(path);  // the choice is newer than any reading still on its way
     buffer.conflict = "";
     buffer.disk = gone ? "" : source.content;
     if (mine) await flush(path);
