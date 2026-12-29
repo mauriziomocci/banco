@@ -115,29 +115,96 @@ def in_page(name: str, *values: object) -> Any:
     return in_node(f"import {{ {name} }} from {source}; console.log(JSON.stringify({call}));")
 
 
-def query_of(row: list, index: int) -> str | None:
+def query_of(row: list, index: int, engine: str = "postgres") -> str | None:
     """The query that the page prepares for a cell of the table `note`."""
-    columns = [{"name": name, "pk": name == "id"} for name in ("id", "body", "other")]
-    table = {"schema": "public", "name": "note", "columns": columns}
-    return in_page("changeOf", table, row, index)
+    columns = [{"name": name, "type": "", "pk": name == "id"} for name in ("id", "body", "other")]
+    schema = "main" if engine == "sqlite" else "public"
+    table = {"schema": schema, "name": "note", "columns": columns}
+    return in_page("changeOf", table, row, index, engine)
 
 
 @needs_page
+@pytest.mark.parametrize("engine", ["postgres", "sqlite"])
 @pytest.mark.parametrize("value", ["a" * 5001, "\U0001f68b" * 5001, b"a" * 201, ["a" * 5000]])
-def test_a_value_shown_in_part_does_not_go_into_a_query(value) -> None:
+def test_a_value_shown_in_part_does_not_go_into_a_query(value, engine) -> None:
     cut = databases.show(value)
-    assert query_of([1, cut, "x"], 1) is None
-    assert query_of([cut, "x", "x"], 1) is None
-    assert query_of([1, cut, "it's"], 2) == "UPDATE note\nSET other = 'it''s'\nWHERE id = 1;"
+    assert query_of([1, cut, "x"], 1, engine) is None
+    assert query_of([cut, "x", "x"], 1, engine) is None
+    assert (
+        query_of([1, cut, "it's"], 2, engine) == "UPDATE note\nSET other = 'it''s'\nWHERE id = 1;"
+    )
 
 
 @needs_page
+@pytest.mark.parametrize("engine", ["postgres", "sqlite"])
 @pytest.mark.parametrize(
     "value", ["a" * 5000, "\U0001f68b" * 5000, "a" * 4999 + "\u2026", b"a" * 200]
 )
-def test_a_value_shown_whole_does(value) -> None:
+def test_a_value_shown_whole_does(value, engine) -> None:
     shown = databases.show(value)
-    assert query_of([1, shown, "x"], 1) == f"UPDATE note\nSET body = '{shown}'\nWHERE id = 1;"
+    written = f"X'{value.hex()}'" if engine == "sqlite" and value[0] == 97 else f"'{shown}'"
+    query = f"UPDATE note\nSET body = {written}\nWHERE id = 1;"
+    assert query_of([1, shown, "x"], 1, engine) == query
+
+
+def queries_of_first_row(do, key: str, engine: str, schema: str) -> dict[str, str | None]:
+    """For each column of the table `odd`, the query that the page prepares."""
+    table = next(t for t in do("schema", connection=key) if t["name"] == "odd")
+    row = do("table", connection=key, schema=schema, table="odd")["results"][0]["rows"][0]
+    names = [column["name"] for column in table["columns"]]
+    return {name: in_page("changeOf", table, row, at, engine) for at, name in enumerate(names)}
+
+
+@needs_page
+def test_a_prepared_query_keeps_the_value_and_its_kind_in_sqlite(do, sqlite, task) -> None:
+    """Run as it is, it changes nothing: SQLite keeps bytes, text and numbers apart."""
+    values = {
+        "id blob primary key": b"\x01\x02",
+        "raw blob": b"ab",
+        "none_at_all blob": b"",
+        "bare": b"cd",
+        "word": "it's",
+        "body text": "plain",
+        "price real": 0.1,
+        "large integer": 2**60,
+        # The page sees the same text for these and for something else: it writes no query.
+        "untyped": 0.1,
+        "digits blob": "12",
+        "bytes_in_text varchar(9)": b"ef",
+        "looks_like_bytes text": "\\x6162",
+    }
+    names = [column.split()[0] for column in values]
+    everything = ", ".join(f"{name}, typeof({name})" for name in names)
+    with sqlite3.connect(f"{task.worktree}/app.db") as connection:
+        connection.execute(f"create table odd ({', '.join(values)})")
+        marks = ", ".join("?" * len(values))
+        connection.execute(f"insert into odd values ({marks})", list(values.values()))
+        connection.commit()
+        before = connection.execute(f"select {everything} from odd").fetchall()
+        queries = queries_of_first_row(do, sqlite, "sqlite", "main")
+        assert [name for name, query in queries.items() if query is None] == names[-4:]
+        for query in filter(None, queries.values()):
+            assert connection.execute(query).rowcount == 1, query
+        assert connection.execute(f"select {everything} from odd").fetchall() == before
+
+
+@needs_page
+@needs_postgres
+def test_a_prepared_query_keeps_the_value_and_its_kind_in_postgres(do, postgres) -> None:
+    do("write", connection=postgres, writable=True)
+    make = """create table shop.odd (id bytea primary key, raw bytea, body text, price float8);
+        insert into shop.odd values ('\\x0102', '\\x6162', '\\x6162', 0.1)"""
+    do("commit", token=do("run", connection=postgres, sql=make)["pending"])
+
+    def stored() -> list:
+        return do("run", connection=postgres, sql="select * from shop.odd")["results"][0]["rows"]
+
+    before = stored()
+    for query in queries_of_first_row(do, postgres, "postgres", "shop").values():
+        changed = do("run", connection=postgres, sql=query)
+        assert changed["results"][0]["count"] == 1
+        do("commit", token=changed["pending"])
+    assert stored() == before
 
 
 @needs_page

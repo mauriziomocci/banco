@@ -808,7 +808,7 @@ const it = {
   "They are added to the project's CLAUDE.md.": "Si aggiungono al CLAUDE.md del progetto.",
   "They run in the task's worktree, with the project's virtualenv if there is one. With a containerized interpreter they run inside it, except docker, kubectl and git commands and those starting with host:": "Girano nel worktree del task, con il virtualenv del progetto se c'è. Con un interprete in container girano lì dentro, tranne i comandi docker, kubectl e git e quelli che iniziano con host:",
   "This change was already closed, and it may have been saved: look at the data before you make it again.": "Questa modifica era già chiusa, e può essere stata salvata: guarda i dati prima di rifarla.",
-  "This value, or the key of its row, is longer than the part shown here: a query made from it would lose the rest. Write the change by hand.": "Questo valore, o la chiave della sua riga, è più lungo della parte mostrata qui: una query fatta con questa parte perderebbe il resto. Scrivi la modifica a mano.",
+  "This value, or the key of its row, is not shown here exactly as it is: it is too long, or it may be binary. A query made from it would ruin it. Write the change by hand.": "Questo valore, o la chiave della sua riga, non è mostrato qui esattamente com'è: è troppo lungo, oppure può essere binario. Una query fatta da qui lo rovinerebbe. Scrivi la modifica a mano.",
   "This is the first start: choose what to sign in with.": "È il primo avvio: scegli con cosa entrare.",
   "This machine": "Questa macchina",
   "This task": "Questo task",

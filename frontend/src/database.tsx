@@ -135,9 +135,9 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   // A changed cell becomes a query to look at, not a silent write.
   const edit = (row: Cell[], index: number) => {
     if (!table?.columns.some((column) => column.pk)) return;
-    const query = changeOf(table, row, index);
+    const query = changeOf(table, row, index, active!.engine);
     if (query) setText({ text: query });
-    else notify(t("This value, or the key of its row, is longer than the part shown here: a query made from it would lose the rest. Write the change by hand."), true);
+    else notify(t("This value, or the key of its row, is not shown here exactly as it is: it is too long, or it may be binary. A query made from it would ruin it. Write the change by hand."), true);
   };
   const exportCsv = () => run(async () => {
     const { csv } = await send<{ csv: string }>("csv", { sql: rowsOf(answer!, !!view) });

@@ -29,7 +29,7 @@ with sync_playwright() as pw:
     show(); add('Note','app.db'); p.locator('.db-table').first.wait_for()
     # A cell longer than what is shown.
     rows('note'); cell('short').dblclick(); expect(p.locator('.sql')).to_contain_text("SET body = 'short'"); check('a short text becomes a query',True)
-    cell('aaaa').dblclick(); p.wait_for_timeout(400); check('a text shown in part does not','aaaa' not in query(),query()); check('and the reason is said',there(bad.filter(has_text='più lungo'),1)); p.screenshot(path=OUT/'database-long.png')
+    cell('aaaa').dblclick(); p.wait_for_timeout(400); check('a text shown in part does not','aaaa' not in query(),query()); check('and the reason is said',there(bad.filter(has_text='troppo lungo'),1)); p.screenshot(path=OUT/'database-long.png')
     cell('one').dblclick(); p.wait_for_timeout(200); check('the other cells of its row do',"SET other = 'one'" in query(),query())
     # The rows on screen, and not what is being written now.
     def csv():

@@ -809,7 +809,7 @@ const es: Record<Phrase, string> = {
   "They are added to the project's CLAUDE.md.": "Se añaden al CLAUDE.md del proyecto.",
   "They run in the task's worktree, with the project's virtualenv if there is one. With a containerized interpreter they run inside it, except docker, kubectl and git commands and those starting with host:": "Se ejecutan en el worktree de la tarea, con el virtualenv del proyecto si lo hay. Con un intérprete en contenedor se ejecutan dentro de él, salvo los comandos docker, kubectl y git y los que empiezan por host:",
   "This change was already closed, and it may have been saved: look at the data before you make it again.": "Este cambio ya estaba cerrado y puede que se haya guardado: mira los datos antes de repetirlo.",
-  "This value, or the key of its row, is longer than the part shown here: a query made from it would lose the rest. Write the change by hand.": "Este valor, o la clave de su fila, es más largo que la parte que se muestra aquí: una consulta hecha con esta parte perdería el resto. Escribe el cambio a mano.",
+  "This value, or the key of its row, is not shown here exactly as it is: it is too long, or it may be binary. A query made from it would ruin it. Write the change by hand.": "Este valor, o la clave de su fila, no se muestra aquí exactamente como es: es demasiado largo o puede ser binario. Una consulta hecha desde aquí lo estropearía. Escribe el cambio a mano.",
   "This is the first start: choose what to sign in with.": "Es el primer arranque: elige con qué iniciar sesión.",
   "This machine": "Esta máquina",
   "This task": "Esta tarea",
