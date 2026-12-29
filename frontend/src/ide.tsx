@@ -4,7 +4,7 @@ import { LOCAL, RunConfigs, RunControls, debuggable } from "./run";
 import { type Bottom, type Left, type Right, Strip, TITLES } from "./strip";
 import { Talk } from "./talk";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, ApiError, api, useResource } from "./api";
+import { type AgentSpec, type BlameLine, type Comment, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, ApiError, api, useResource } from "./api";
 import { type EditAction, Editor, type EditorHandle, placeComment } from "./editor";
 import { beside, closed, Halves, moved, renamed, shown, useOpenFiles, useRoom } from "./halves";
 import { Splitter } from "./splitter";
@@ -547,7 +547,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (!buffer) return null;
     const version = (text: boolean) => conflictIn(path) && <OneVersion doing={conflictIn(path)!} path={path} text={text} onAct={git} onDelete={() => fileAction("delete", path)} />;
     if (buffer.error) return <>{version(false)}<p className="empty">{buffer.error}</p></>;
-    const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.text.split("\n"))) : [];
+    const lines = buffer.diff ? buffer.text.split("\n") : [], placeOf = handles.current.get(path)?.placeOf ?? ((c: Comment) => placeComment(c, lines));
+    const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeOf(c, buffer.loaded, lines)) : [];
     return <>{crumbsOf(path, buffer)}
       {buffer.conflict && <div className="notice bad" role="alert"><span className="grow">{buffer.conflict === "unread" ? `${buffer.why} ${t("What you wrote is still here.")}` : t("The file changed on disk while you were editing it.")}</span><button onClick={() => buffer.conflict === "unread" ? setDiscarding(path) : void run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Delete my text…") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
       {buffer.refused && unsavedIn(buffer) && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad" role="alert"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused)}</span><button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}

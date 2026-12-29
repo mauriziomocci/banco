@@ -1,4 +1,5 @@
 """A comment goes to the line it was written on, whatever happens to the file in the meantime."""
+import itertools
 import os
 import pathlib
 import re
@@ -12,7 +13,7 @@ def g(*a): return subprocess.run(['git',*a],cwd=R,text=True,capture_output=True,
 F=R/'orders.py'; rows=[f'step_{n} = {n}' for n in range(1,61)]
 def put(lines): F.write_text('\n'.join(lines)+'\n')
 g('init','-q','-b','main'); g('config','user.name','Dev'); g('config','user.email','dev@example.com'); put(rows); g('add','-A'); g('commit','-qm','chore: start'); rows[9]='step_10 = 100'; put(rows)
-failed=[]
+failed=[]; turn=itertools.count(1001)
 def check(name, ok, seen=''):
     print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
     if not ok: failed.append(name)
@@ -55,25 +56,36 @@ with sync_playwright() as pw:
         if held: break
         p.wait_for_timeout(100)
     [r.continue_() for r in held]; p.unroute(task); p.wait_for_timeout(3000); seen=[x for x in p.locator('.cm-line').all_inner_texts() if x.startswith('step_12')]; check('a file put back just after a save is read again',seen==['step_12 = 12'],seen)
+    def back(lines, end='\n'):  # the file is written by another hand, with a first line never seen before, and the page has read it
+        first=f'step_1 = {next(turn)}'; F.write_text('\n'.join([first,*lines[1:]])+end); p.evaluate("window.dispatchEvent(new Event('focus'))"); p.evaluate("document.querySelector('.cm-scroller').scrollTop = 0"); line(first).wait_for(); return F.read_text()
     # Typing beside a comment changes what is typed and nothing else: no line is joined to the next one.
     def beside(name, text, add, keys, want, end='\n'):
-        F.write_text('\n'.join([*rows[:-1],'step_60 = 6'])+end); p.evaluate("window.dispatchEvent(new Event('focus'))"); p.wait_for_timeout(800); plus(text); box.fill('Why?')
+        text_before=back([*rows[:-1],'step_60 = 6'],end); plus(text); box.fill('Why?')
         if add: p.get_by_role('button',name='Aggiungi commento').click(); expect(box).to_have_count(0); p.locator('.cm-content .note').wait_for()
         for key in keys: line(key[1:]).click() if key[0]=='@' else p.keyboard.press(key) if key in ('Enter','Home','End','Delete') else p.keyboard.type(key)
-        hoped='\n'.join([*rows[:-1],'step_60 = 6']).replace(*want)+end; now=saved(lambda text: text==hoped); check(f"beside {'a comment' if add else 'half a comment'}: {name}", now==hoped, [x for x in now.split('\n') if x not in rows]); p.locator('.note').get_by_role('button',name='Elimina' if add else 'Annulla',exact=True).first.click(); expect(p.locator('.note')).to_have_count(0)
+        under=p.evaluate("document.querySelector('.cm-content .note')?.closest('.note-host').previousElementSibling?.textContent"); hoped=text_before.replace(*want); now=saved(lambda text: text==hoped); check(f"beside {'a comment' if add else 'half a comment'}: {name}", now==hoped, [x for x in now.split('\n') if x not in rows])
+        if name=='a new line after it': check(f"and {'a comment' if add else 'half a comment'} stays under its own line", under==text, under)
+        p.locator('.note').get_by_role('button',name='Elimina' if add else 'Annulla',exact=True).first.click(); expect(p.locator('.note')).to_have_count(0)
     for add in (True,False):
         beside('at the end of its line','step_12 = 12',add,['@step_12 = 12','End','0','0'],('step_12 = 12','step_12 = 1200'))
         beside('a new line after it','step_12 = 12',add,['@step_12 = 12','End','Enter','x'],('step_12 = 12','step_12 = 12\nx'))
         beside('at the start of the next line','step_12 = 12',add,['@step_13 = 13','Home','x'],('step_13','xstep_13'))
         beside('the next line is joined on purpose','step_12 = 12',add,['@step_12 = 12','End','Delete'],('12\nstep_13','12step_13'))
         beside('at the end of the file','step_60 = 6',add,['@step_60 = 6','End','0'],('step_60 = 6','step_60 = 60'),'')
-    put(rows); p.evaluate("window.dispatchEvent(new Event('focus'))"); p.wait_for_timeout(1000)
+    back(rows)
     after('step_10 = 100',['Enter','fresh = 1']); plus('fresh = 1'); box.fill('Why?'); goes('a line that was just written','fresh = 1')
     after('step_8 = 8',['Enter','one = 1','Enter','two = 2']); plus('step_12 = 12'); box.fill('Why?'); goes('a line below others that were just written','step_12 = 12')
     plus('step_12 = 12'); box.fill('Why?'); after('step_9 = 9',['Enter','three = 3']); goes('others are written above while the comment is open','step_12 = 12')
     plus('step_12 = 12'); box.fill('Why?'); after('step_12 = 12',['0']); goes('the line itself is changed while the comment is open','step_12 = 120')
     plus('step_12 = 120'); box.fill('Why?'); after('step_12 = 120',['Enter','four = 4']); goes('a line is written right below','step_12 = 120')
     plus('step_12 = 120'); box.fill('Why?'); after('step_9 = 9',['Enter','five = 5']); after('step_12 = 120',['0']); p.wait_for_timeout(1500); put(['above = 0',*F.read_text().rstrip('\n').split('\n')]); p.evaluate("window.dispatchEvent(new Event('focus'))"); line('above = 0').wait_for(); goes('and then another hand writes in the file','step_12 = 1200')
+    # A comment that was added follows its line too, and does not go with the ones that lost it.
+    plus('step_14 = 14'); box.fill('Why?'); p.get_by_role('button',name='Aggiungi commento').click(); expect(box).to_have_count(0); added=p.locator('.cm-content .note'); added.wait_for(); after('step_14 = 14',['0']); after('step_9 = 9',['Enter','six = 6']); line('step_14 = 140').wait_for(); p.wait_for_timeout(1500)
+    under=p.evaluate("document.querySelector('.cm-content .note')?.closest('.note-host').previousElementSibling?.textContent"); check('a comment that was added follows its line', under=='step_14 = 140' and not p.locator('.orphans').count(), [under, p.locator('.orphans').count()])
+    put([x for x in F.read_text().rstrip('\n').split('\n') if not x.startswith('step_14')]); p.evaluate("window.dispatchEvent(new Event('focus'))"); p.locator('.orphans .note').wait_for(); check('without its line on the disk it is said', p.locator('.cm-content .note').count()==0); p.locator('.orphans .note').get_by_role('button',name='Elimina').click(); expect(p.locator('.note')).to_have_count(0)
+    # Its line goes away with others, as when they are formatted, and comes back: the comment knows it again.
+    plus('step_16 = 16'); box.fill('Why?'); line('step_15 = 15').click(); p.keyboard.press('Home'); p.keyboard.press('Shift+ArrowDown'); p.keyboard.press('Shift+ArrowDown'); p.keyboard.press('Shift+End'); p.keyboard.type('gone = 0'); line('step_16 = 16').wait_for(state='detached'); check('without its line the comment stays in sight', box.is_visible()); p.wait_for_timeout(1200); page.press('ControlOrMeta+z'); line('step_16 = 16').wait_for(); goes('its line is replaced with others, and comes back','step_16 = 16')
+    plus('step_16 = 16'); box.fill('Why?'); line('step_15 = 15').click(); p.keyboard.press('Home'); p.keyboard.press('Shift+ArrowDown'); p.keyboard.press('Shift+ArrowDown'); p.keyboard.press('Shift+End'); p.evaluate("(text) => document.execCommand('insertText', false, text)",'two = 2\nthree = 3\nstep_16 = 16\nstep_17 = 17'); line('three = 3').first.wait_for(); goes('its line is written again among others','step_16 = 16')
     # The button beside a line takes the keyboard to the comment, also when it has words already.
     plus('step_11 = 11'); check('the keyboard goes to a new comment', box.evaluate('e => e === document.activeElement')); box.fill('Half'); plus('step_13 = 13'); expect(box).to_have_value('Half'); check('and to one that moves', box.evaluate('e => e === document.activeElement') and above()=='step_13 = 13', above()); p.keyboard.press('End'); p.keyboard.type(' done'); check('what is typed goes there', box.input_value()=='Half done', box.input_value())
     # Back among the lines that did not change, which the differences fold away.
@@ -82,5 +94,7 @@ with sync_playwright() as pw:
     p.evaluate("""() => { const key = Object.keys(localStorage).find((k) => k.startsWith('banco-note-')); localStorage.setItem(key, JSON.stringify({side: 'new', line: 40, line_text: 'step_33 = 33', body: 'Far away'})); }"""); p.reload(); p.locator('.crumbs').wait_for()
     if not p.locator('.cm-changedLine').count(): row.wait_for(); row.dblclick(); look.click()
     p.locator('.cm-changedLine').first.wait_for(); p.wait_for_timeout(500); check('a comment that comes back is not folded away, and the rest is', box.count()==1 and box.is_visible() and above()=='step_33 = 33' and p.locator('.cm-collapsedLines').count()==1, [box.count(), p.locator('.cm-collapsedLines').count()]); box.scroll_into_view_if_needed(); p.screenshot(path=OUT/'notes-back.png')
+    # A finger needs 44 pixels.
+    hand=b.new_context(viewport={'width':1280,'height':800},has_touch=True,is_mobile=True,storage_state=p.context.storage_state()).new_page(); hand.set_default_timeout(12000); hand.goto('http://localhost:8799/'); hand.locator('.crumbs button',has_text='Differenze').click(); hand.locator('.note textarea').wait_for(); small=hand.evaluate("[...document.querySelectorAll('.note button')].map((e) => [e.textContent, e.getBoundingClientRect()]).filter(([, r]) => r.width < 44 || r.height < 44).map(([name, r]) => [name, r.width, r.height])"); check('a finger finds the buttons of a comment', hand.locator('.note button').count()>1 and not small, small)
     b.close()
 print('failed:', failed); raise SystemExit(bool(failed))

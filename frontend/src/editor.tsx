@@ -14,7 +14,7 @@ import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } fr
 import { unifiedMergeView, uncollapseUnchanged } from "@codemirror/merge";
 import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror/lint";
 import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, type Line, MapMode, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, type ViewUpdate, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
 import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -116,29 +116,32 @@ class Note extends WidgetType {
   ignoreEvent() { return true; }
 }
 const setNotes = StateEffect.define<Slot[]>();
+/** Before the next line, not after its own: there CodeMirror 6.44 loses the end of the line when somebody types. */
+const under = (doc: Text, { to }: Line, widget: WidgetType) => {
+  const last = to === doc.length;
+  return Decoration.widget({ widget, block: true, side: last ? 1 : -1 }).range(last ? to : to + 1);
+};
 const notes = StateField.define<DecorationSet>({
   create: () => Decoration.none,
-  update(value, transaction) {
-    value = value.map(transaction.changes);
-    for (const effect of transaction.effects) if (effect.is(setNotes)) {
-      const { doc } = transaction.state;
-      // Over the next line, not under its own: there CodeMirror 6.44 loses the end of the line when somebody types.
-      const ranges: Range<Decoration>[] = effect.value.map((slot) => {
-        const { to } = doc.line(Math.min(slot.line, doc.lines)), last = to === doc.length;
-        return Decoration.widget({ widget: new Note(slot), block: true, side: last ? 1 : -1 }).range(last ? to : to + 1);
-      });
-      value = Decoration.set(ranges, true);
+  update(value, { state: { doc }, changes, effects }) {
+    if (!changes.empty) {
+      const moved: Range<Decoration>[] = [];
+      value.between(0, changes.length, (from, _, { spec }) => { moved.push(under(doc, doc.lineAt(changes.mapPos(spec.side < 0 ? from - 1 : from, -1)), spec.widget)); });
+      value = Decoration.set(moved, true);
     }
+    for (const effect of effects) if (effect.is(setNotes)) value = Decoration.set(effect.value.map((slot) => under(doc, doc.line(Math.min(slot.line, doc.lines)), new Note(slot))), true);
     return value;
   },
   provide: (field) => EditorView.decorations.from(field),
 });
 
 /** A comment being written: kept until it is added or cancelled. */
-export type HalfComment = Pick<Comment, "side" | "line" | "line_text" | "body">;
+export type HalfComment = Home & Pick<Comment, "body">;
+/** The line a comment is about. */
+type Home = Pick<Comment, "side" | "line" | "line_text">;
 
 /** The line a comment talks about: same number, or the nearest line with the same text. */
-export function placeComment(comment: Pick<Comment, "side" | "line" | "line_text">, lines: string[]): number | null {
+export function placeComment(comment: Home, lines: string[]): number | null {
   if (comment.side === "old") return null;
   if (lines[comment.line - 1] === comment.line_text) return comment.line;
   let best: number | null = null;
@@ -148,17 +151,18 @@ export function placeComment(comment: Pick<Comment, "side" | "line" | "line_text
   return best;
 }
 
-/** Half a comment on the line it is about now. Without its line, it stays at the same height. */
-function anchor(draft: HalfComment, lines: string[]): HalfComment {
-  const line = placeComment(draft, lines) ?? Math.min(draft.line, lines.length);
-  return { ...draft, line, line_text: lines[line - 1] };
+/** A comment on the line it is about now. Without its line, it stays at the same height. */
+function anchor<T extends Home>(home: T, lines: string[]): T {
+  const line = placeComment(home, lines) ?? Math.min(home.line, lines.length);
+  return { ...home, line, line_text: lines[line - 1] };
 }
 
-/** It follows its line while somebody types, above it or in it. */
-function follow(draft: HalfComment, { startState, state, changes }: ViewUpdate): HalfComment {
-  const { line } = anchor(draft, startState.doc.toString().split("\n"));
-  const now = state.doc.lineAt(changes.mapPos(startState.doc.line(line).to, -1));
-  return { ...draft, line: now.number, line_text: now.text };
+/** It follows its line while somebody types, above it or in it. A line that goes away with others may come back: its text is kept. */
+function follow<T extends Home>(home: T, { startState, state, changes }: ViewUpdate, before: string[]): T {
+  const { line, line_text } = anchor(home, before), { to } = startState.doc.line(line);
+  if (changes.mapPos(to, -1, MapMode.TrackDel) === null) return { ...home, line };
+  const now = state.doc.lineAt(changes.mapPos(to, -1));
+  return { ...home, line: now.number, line_text: line_text === home.line_text ? now.text : home.line_text };
 }
 
 /** Where the differences fold away what did not change, over this place. */
@@ -216,7 +220,7 @@ const WORDS = {
   "$ unchanged lines": t("{0} unchanged lines", "$"), "Revert this chunk": t("Restore these lines"), "Selection deleted": t("Selection deleted"), "folded code": t("folded code"), unfold: t("Unfold"), to: t("to|lines"), "Control character": t("Control character"), Diagnostics: t("Problems"), "No diagnostics": t("No problems"), Completions: t("Suggestions"),
 };
 const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic, conflict: (view: EditorView) => toConflict(view) };
-export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
+export type EditorHandle = { /** The line of a comment that was added, on the text as it was read and then changed here. */ placeOf: (comment: Comment, loaded: Props["loaded"], lines: string[]) => number | null; reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
 export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
 type Props = {
   taskId: number; path: string; /** What git is doing, when this file is in conflict. */ conflict: Operation | null; loaded: { text: string }; /** The text as it is now, with what is still to save. */ now: () => string; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; /** The one that has the keyboard. */ working: boolean; version: string;
@@ -237,6 +241,13 @@ export function Editor(props: Props) {
   const [draft, setDraft] = useStored<HalfComment | null>(`banco-note-${props.taskId}-${props.path}`, null);
   const drafting = useRef(draft);
   drafting.current = draft;
+  const homes = useRef({ of: props.loaded, lines: new Map<number, Home>() });
+  const placeOf: EditorHandle["placeOf"] = ({ id, side, line, line_text }, loaded, lines) => {
+    if (homes.current.of !== loaded) homes.current = { of: loaded, lines: new Map() };
+    const home = homes.current.lines.get(id), place = home ? anchor(home, lines).line : placeComment({ side, line, line_text }, lines);
+    if (!home && place) homes.current.lines.set(id, { side, line: place, line_text });
+    return place;
+  };
   const asked = useRef(false);  // the button beside a line, which takes the keyboard to the comment
   const theme = (dark: boolean) => EditorView.theme({}, { dark });
   const diff = (original: string | null) => original === null ? [] : [
@@ -344,7 +355,12 @@ export function Editor(props: Props) {
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((item) => item.annotation(external))) {
               latest.current.onChange(update.state.doc.toString());
-              if (drafting.current) setDraft((old) => old && follow(old, update));
+              const { lines } = homes.current;
+              if (drafting.current || lines.size) {
+                const before = update.startState.doc.toString().split("\n");
+                lines.forEach((home, id) => lines.set(id, follow(home, update, before)));
+                if (drafting.current) setDraft((old) => old && follow(old, update, before));
+              }
             }
             if (update.selectionSet || update.docChanged) {
               const line = update.state.doc.lineAt(update.state.selection.main.head);
@@ -369,6 +385,7 @@ export function Editor(props: Props) {
         const word = state.wordAt(head);
         return { line: first.number, column: from - first.from, end_line: last.number, end_column: to - last.from, word: word ? state.sliceDoc(word.from, word.to) : "" };
       },
+      placeOf,
       reformat: async () => {
         const before = editor.state.doc;
         const { content } = await api<{ content: string }>(`tasks/${latest.current.taskId}/format/`, "POST", { path: latest.current.path, content: before.toString() });
@@ -413,7 +430,7 @@ export function Editor(props: Props) {
   }, [props.loaded]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.locked.reconfigure(EditorState.readOnly.of(props.readOnly)) }); }, [props.readOnly]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.theme.reconfigure(theme(props.dark)) }); }, [props.dark]);
-  useEffect(() => { view.current!.dispatch({ effects: parts.current.diff.reconfigure(diff(props.original)) }); if (props.original === null) setDraft((old) => old?.body.trim() ? old : null); }, [props.original]);
+  useEffect(() => { view.current!.dispatch({ effects: parts.current.diff.reconfigure(diff(props.original)) }); if (props.original === null && draft && !draft.body.trim()) setDraft(null); }, [props.original]);
   useEffect(() => {
     const { blame } = props;
     view.current!.dispatch({ effects: parts.current.blame.reconfigure(!blame ? [] : gutter({
@@ -466,12 +483,12 @@ export function Editor(props: Props) {
   if (props.original !== null) {
     const lines = props.now().split("\n");
     for (const comment of props.comments) {
-      const line = placeComment(comment, lines);
+      const line = placeOf(comment, props.loaded, lines);
       if (line) placed.push({ key: `c${comment.id}`, line, content: props.renderComment(comment) });
     }
     if (draft) {
       const here = anchor(draft, lines);
-      placed.push({ key: "draft", line: here.line, content: props.renderDraft(here, (body) => setDraft({ ...here, body }), () => { setDraft(null); view.current?.focus(); }) });
+      placed.push({ key: "draft", line: here.line, content: props.renderDraft(here, (body) => setDraft({ ...draft, body }), () => { setDraft(null); view.current?.focus(); }) });
     }
   }
   const hostFor = (key: string) => {
