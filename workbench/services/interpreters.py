@@ -16,6 +16,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
+from workbench.services import ownership
 from workbench.services.shell import capture, container_flags, project_env
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
@@ -66,6 +67,10 @@ class Options:
 NO_OPTIONS = Options()
 
 
+class NotOurServices(WorkbenchError):
+    """The services of the project may be of another Banco: a command there would reach its data."""
+
+
 class Interpreter:
     def __init__(self, task: Task, choice: str = "") -> None:
         self.task = task
@@ -100,6 +105,9 @@ class Interpreter:
         """The command line that runs this command where the project lives."""
         if not self.is_container:
             return command
+        env = project_env(self.task.project.path)
+        if self.kind == "compose" and (stranger := ownership.stranger(self.task, env)):
+            raise NotOurServices(stranger)
         root = self.remote_root
         flags = ["--rm", "-w", root, "-v", f"{self.task.worktree}:{root}"]
         flags += container_flags()
@@ -159,7 +167,10 @@ class Interpreter:
         """Tell the agents how to run the project's code."""
         if not self.is_container:
             return ""
-        prefix = shlex.join(self.wrap([self.python()]))
+        try:
+            prefix = shlex.join(self.wrap([self.python()]))
+        except NotOurServices as error:
+            return f"This project's Python lives in a container that cannot be used: {error}"
         return (
             "This project's Python and its dependencies live in a container, not on this machine. "
             f"To run Python there, with this worktree mounted, use:\n{prefix} <arguments>"
@@ -173,9 +184,13 @@ def run_line(task: Task, config: dict[str, str]) -> str:
     command = config.get("command", "").strip()
     if not command:
         raise WorkbenchError(_("The configuration has no command."))
-    if config.get("type") == "shell":
-        if not interpreter.is_container:
-            return command.removeprefix(HOST_PREFIX).strip()
-        return shlex.join(interpreter.shell(command, options))
+    by_hand = config.get("type") == "shell"
+    if by_hand and not interpreter.is_container:
+        return command.removeprefix(HOST_PREFIX).strip()
     python = interpreter.python() if interpreter.is_container else "python"
-    return shlex.join(interpreter.wrap([python, *shlex.split(command)], options))
+    try:
+        if by_hand:
+            return shlex.join(interpreter.shell(command, options))
+        return shlex.join(interpreter.wrap([python, *shlex.split(command)], options))
+    except NotOurServices as error:
+        return shlex.join(["echo", str(error)])

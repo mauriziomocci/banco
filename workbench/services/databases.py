@@ -165,9 +165,11 @@ def targets(task: Task) -> tuple[list[Target], str]:
 
 
 def target(task: Task, key: str) -> Target:
-    found = next((item for item in targets(task)[0] if item.key == key), None)
+    items, problem = targets(task)
+    found = next((item for item in items if item.key == key), None)
     if not found:
-        raise WorkbenchError(_("Connection not found."))
+        reason = problem if key.startswith("django:") else ""
+        raise WorkbenchError(reason or _("Connection not found."))
     return found
 
 

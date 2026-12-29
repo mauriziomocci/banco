@@ -1,6 +1,8 @@
 """The name of a task in Docker: another Banco on this machine numbers its tasks from one too."""
 
 import re
+import shlex
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -12,10 +14,13 @@ from django.db.migrations.executor import MigrationExecutor
 from tests.conftest import wait_for
 from tests.test_containers import stand_in
 from workbench.errors import WorkbenchError
-from workbench.models import Task
+from workbench.models import CheckRun, Project, Task
+from workbench.services import agent_tools
 from workbench.services.containers import containers
 from workbench.services.databases import published
 from workbench.services.debug import debugger
+from workbench.services.interpreters import Interpreter, run_line
+from workbench.services.runtime import runtime
 from workbench.services.shell import installation
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -145,6 +150,7 @@ def asked(old, tmp_path, monkeypatch) -> Callable[..., Path]:
             images*) echo i1;;
             *inspect*) echo '{INSPECTED}';;
             *" config --services") echo web;;
+            *" config --format json") echo '{{"services": {{}}}}';;
             *"-p {old.docker_name} "*" port "*) echo 0.0.0.0:7;;
         esac"""
         return stand_in(tmp_path, monkeypatch, script)
@@ -261,6 +267,100 @@ def test_a_button_waits_for_the_end_of_the_one_before(old, tmp_path, monkeypatch
     containers.act(old, action)
     assert len(did(log, "ps")) > number_of_questions and "together" not in log.read_text()
     containers.act(old, "cancel")
+
+
+# Compose starts the services that the one of the interpreter needs, or makes them again.
+@pytest.fixture
+def inside(old) -> Task:
+    """The project runs in a Compose service."""
+    Project.objects.update(interpreter="compose:web", checks=["pytest"])
+    Path(old.worktree, "manage.py").write_text("")
+    Path(old.worktree, "celery.py").write_text('app = Celery("shop")\n')
+    return Task.objects.get(pk=old.pk)
+
+
+@pytest.mark.parametrize(
+    ("route", "body"),
+    [
+        ("django", None),
+        ("migrations", None),
+        ("celery", None),
+        ("debug", {"action": "launch", "command": "manage.py"}),
+        ("databases", {"action": "schema", "connection": "django:default"}),
+    ],
+)
+def test_nothing_runs_among_the_services_of_another_banco(api, inside, asked, route, body) -> None:
+    log, url = asked(folder=ELSEWHERE), f"/api/tasks/{inside.pk}/{route}/"
+    answer = api.post(url, body, format="json") if body else api.get(url)
+    assert answer.status_code == 409 and ELSEWHERE in answer.json()["detail"]
+    assert not did(log, "compose", "run")
+
+
+def test_a_connection_that_is_gone_is_only_not_found(api, inside, asked) -> None:
+    """The services have nothing to do with a connection that the user saved, then removed."""
+    asked(folder=ELSEWHERE)
+    body = {"action": "schema", "connection": "99"}
+    answer = api.post(f"/api/tasks/{inside.pk}/databases/", body, format="json")
+    assert answer.json()["detail"] == "Connection not found."
+
+
+def test_the_databases_say_why_with_the_answer_of_always(api, inside, asked) -> None:
+    log = asked(folder=ELSEWHERE)
+    answer = api.get(f"/api/tasks/{inside.pk}/databases/")
+    assert answer.status_code == 200 and ELSEWHERE in answer.json()["problem"]
+    assert not did(log, "compose", "run")
+
+
+def test_a_check_says_why_it_did_not_run(api, inside, asked) -> None:
+    log = asked(folder=ELSEWHERE)
+    assert api.post(f"/api/tasks/{inside.pk}/checks/run/").status_code < 300
+    done = wait_for(lambda: inside.check_runs.exclude(status=CheckRun.Status.RUNNING).first())
+    assert done.status == CheckRun.Status.FAILED and ELSEWHERE in done.output
+    assert not did(log, "compose", "run")
+
+
+def test_an_agent_is_told_why(inside, asked) -> None:
+    log = asked(folder=ELSEWHERE)
+    place, arguments = Interpreter(inside), {"command": "ls", "title": "Files"}
+    assert ELSEWHERE in place.advice() and "compose" not in place.advice()
+    with pytest.raises(WorkbenchError, match=ELSEWHERE):
+        runtime.run(agent_tools.call(inside.pk, "acceptEdits", "record_command", arguments))
+    assert not did(log, "compose", "run")
+
+
+def test_the_terminal_says_why_instead_of_the_line(api, inside, asked) -> None:
+    """The terminal runs what it gets: the reason must be only words for it."""
+    folder = f"{ELSEWHERE}; echo $(echo made)"
+    asked(folder=folder)
+    config = {"type": "python", "command": "manage.py check"}
+    answer = api.post(f"/api/tasks/{inside.pk}/run-line/", config, format="json")
+    assert answer.status_code == 200
+    said = subprocess.check_output(["/bin/sh", "-c", answer.json()["text"]], text=True)
+    assert folder in said
+
+
+def test_an_image_asks_nothing(inside, asked) -> None:
+    """Its container has no name that another Banco may have."""
+    log = asked(folder=ELSEWHERE)
+    assert Interpreter(inside, "image:shop").wrap(["python"])[:2] == ["docker", "run"]
+    assert not log.exists()
+
+
+def test_a_docker_switched_off_is_not_another_banco(inside, tmp_path, monkeypatch) -> None:
+    stand_in(tmp_path, monkeypatch, "echo cannot connect >&2; exit 1")
+    with pytest.raises(WorkbenchError, match="^cannot connect$"):
+        Interpreter(inside).wrap(["python"])
+
+
+@pytest.mark.parametrize("mine", ["name", "folder"])
+def test_what_is_ours_runs_among_its_services(inside, asked, mine) -> None:
+    asked(folder=ELSEWHERE if mine == "name" else inside.worktree)
+    if mine == "name":
+        inside.docker_mark = "0a1b2c3d"
+    line = Interpreter(inside).wrap(["python"])
+    assert line[:4] == ["docker", "compose", "-p", inside.docker_name] and "run" in line
+    assert shlex.join(line) in Interpreter(inside).advice()
+    assert shlex.join(line[:4]) in run_line(inside, {"type": "python", "command": "x.py"})
 
 
 def test_a_deleted_task_leaves_what_belongs_to_another_banco(api, old, asked, caplog) -> None:
