@@ -272,30 +272,48 @@ class SessionManager:
 
         Long instructions that the user did not write are shown as a short line.
         """
-        language.remember()
+        with transaction.atomic():
+            start = self._enqueue(Task.objects.select_for_update().get(pk=task.pk), text, shown)
+        self._leave(task.pk, start)
+
+    def send_comments(self, task: Task) -> None:
+        """Send the comments still to send, once: who sends them too waits here for its turn."""
         with transaction.atomic():
             locked = Task.objects.select_for_update().get(pk=task.pk)
-            if locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
-                raise WorkbenchError(_("Wait for the running checks to finish."))
-            if locked.lead_id:
-                raise WorkbenchError(
-                    _("The agent of “{task}” works here: write to that one.").format(
-                        task=locked.lead
-                    )
-                )
-            saved = "" if locked.is_busy else git.checkpoint(locked)
-            Message.objects.create(
-                task=locked, role=Message.Role.USER, text=shown or text, checkpoint=saved
+            drafts = locked.comments.filter(state=Comment.State.DRAFT)
+            leaving = list(drafts)
+            if not leaving:
+                raise WorkbenchError(_("There are no comments to send."))
+            start = self._enqueue(locked, comments_prompt(leaving))
+            drafts.filter(pk__in=[one.pk for one in leaving]).update(state=Comment.State.SENT)
+        self._leave(task.pk, start)
+
+    def _enqueue(self, locked: Task, text: str, shown: str = "") -> bool:
+        """Write the message on a locked task, and say if a turn starts with it."""
+        language.remember()
+        if locked.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
+            raise WorkbenchError(_("Wait for the running checks to finish."))
+        if locked.lead_id:
+            raise WorkbenchError(
+                _("The agent of “{task}” works here: write to that one.").format(task=locked.lead)
             )
-            locked.queue = [*locked.queue, text]
-            start = not locked.is_busy
-            if start:
-                locked.status, locked.error = Task.Status.QUEUED, ""
-            locked.archived = False
-            locked.save(update_fields=["queue", "status", "error", "archived", "updated_at"])
+        start = not locked.is_busy
+        saved = git.checkpoint(locked) if start else ""
+        Message.objects.create(
+            task=locked, role=Message.Role.USER, text=shown or text, checkpoint=saved
+        )
+        locked.queue = [*locked.queue, text]
         if start:
-            runtime.run(self._launch(task.pk))
-        hub.task_changed(task.pk)
+            locked.status, locked.error = Task.Status.QUEUED, ""
+        locked.archived = False
+        locked.save(update_fields=["queue", "status", "error", "archived", "updated_at"])
+        return start
+
+    def _leave(self, task_id: int, start: bool) -> None:
+        """After the commit: the turn reads the queue from the database."""
+        if start:
+            runtime.run(self._launch(task_id))
+        hub.task_changed(task_id)
 
     def stop(self, task_id: int) -> None:
         runtime.run(self._cancel(task_id))
