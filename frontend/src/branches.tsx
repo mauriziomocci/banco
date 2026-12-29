@@ -48,15 +48,15 @@ export function arrows(event: KeyboardEvent<HTMLElement>, choose = true) {
 type Told = { label?: string; done: (found: Task) => string; leave?: boolean };
 
 /** Where the keyboard was when git started. Its button is off meanwhile, and the browser forgets the place: it is given back,
- * or the list has it when the button has nothing left to do. */
-function useFocusBack(busy: string) {
+ * or `next` has it when the button has nothing left to do. */
+function useFocusBack(busy: string, next: string) {
   const from = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const back = from.current;
     if (busy || !back) return;
     from.current = null;
     if (document.activeElement !== document.body && document.activeElement !== back) return;
-    (back.isConnected && !back.matches(":disabled") ? back : document.querySelector<HTMLElement>('.branch-column [data-row][tabindex="0"]'))?.focus();
+    (back.isConnected && !back.matches(":disabled") ? back : document.querySelector<HTMLElement>(next))?.focus();
   }, [busy]);
   return () => { from.current ??= document.activeElement as HTMLElement; };
 }
@@ -64,7 +64,7 @@ function useFocusBack(busy: string) {
 /** How the last command ended. It is told as long as git stays where the command left it: another window or the terminal may move it. */
 function useEnded(task: Task) {
   const [last, setLast] = useState({ words: "", at: "" });
-  const now = useTurn(), place = ({ branch, base_commit }: Task, turn: number) => `${turn} ${base_commit} ${branch}`;
+  const now = useTurn(), place = ({ branch, base_commit }: Task, count: number) => `${count} ${base_commit} ${branch}`;
   return { ended: last.at === place(task, now) ? last.words : "", setEnded: (words: string, found = task) => setLast({ words, at: place(found, turn) }) };
 }
 type Go = (action: string, values: object, told: Told) => Promise<boolean>;
@@ -77,7 +77,7 @@ const readNow = async (id: number): Promise<Fresh> => {
 };
 
 /** A commit was checked out by itself: what is committed here is on no branch. */
-const onNoBranch = ({ branch }: Pick<Task, "branch">) => branch.startsWith("HEAD ");
+export const onNoBranch = ({ branch }: Pick<Task, "branch">) => branch.startsWith("HEAD ");
 const Nowhere = ({ task }: { task: Task }) => onNoBranch(task) ? <p className="nowhere">{t("You are on no branch. A new one starts from here.")}</p> : null;
 
 /** The ways to another branch, new or not, and the question before leaving commits that no branch has. */
@@ -135,13 +135,13 @@ function useQuestions(task: Task, go: Go) {
 
 /** The branches of the repository and what can be done with them: the dialog and the window of git show them in two ways.
  * Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
-function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The window of git stays, and tells how it ended in its own line. */ onDone: (() => void) | null, onCreate: (from: string) => void, merging = false) {
+function useBranches({ task, onAct, onPush }: Work, /** Who has the keyboard after a command that takes its button away: a selector. */ next: string, /** Closes the dialog. The window of git stays, and tells how it ended in its own line. */ onDone: (() => void) | null, onCreate: (from: string) => void, merging = false) {
   const { data, error, reload } = useResource<Repository>(task.in_place ? `tasks/${task.id}/git/` : null, never);
   const [busy, setBusy] = useState("");
   const { ended, setEnded } = useEnded(task);
   const [problem, setProblem] = useState("");
   const notify = useContext(Notice);
-  const hold = useFocusBack(busy);
+  const hold = useFocusBack(busy, next);
   const go: Go = async (action, values, { label = t("One moment…"), done, leave }) => {
     hold();
     setBusy(label); setEnded(""); setProblem("");
@@ -168,10 +168,9 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
     const create = { label: t("New branch from here"), run: () => onCreate(name) };
     if (kind === "local" && name === task.branch) return [create];
     // The reason the window was opened for comes first, and is the filled button and the double click.
-    const merge = { label: t("Merge into {0}", task.branch), primary: merging, run: () => void go("merge", { name }, { label: t("Merge…"), done: () => t("Merge finished: {0} is in {1}.", name, task.branch), leave: true }) };
+    const nowhere = onNoBranch(task), merge = nowhere ? [] : [{ label: t("Merge into {0}", task.branch), primary: merging, run: () => void go("merge", { name }, { label: t("Merge…"), done: () => t("Merge finished: {0} is in {1}.", name, task.branch), leave: true }) }];
     const leave = { label: t("Switch to {0}", name), primary: !merging, run: () => void switchTo(name) };
-    const nowhere = onNoBranch(task);
-    return [...merging ? [merge, leave, create] : [leave, create, ...nowhere ? [] : [merge]],
+    return [...merging ? [...merge, leave, create] : [leave, create, ...merge],
       ...nowhere ? [] : [{ label: t("Rebase {0} onto this", task.branch), run: () => setOnto(name) }],
       ...kind === "local" ? [{ label: t("Delete"), apart: true, run: () => void go("delete", { name }, { done: () => t("Branch {0} deleted.", name) }) }] : []];
   };
@@ -181,8 +180,8 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
 export type Found = ReturnType<typeof useBranches>;
 
 /** The branches next to the history, read again when the folder moves. One that is gone gives its place to the current one. */
-export function useShown({ picked, onPick, onNew, ...work }: Work & { picked: string; onPick: (ref: string) => void; onNew: (from: string) => void }) {
-  const branches = useBranches(work, null, onNew);
+export function useShown({ picked, next, onPick, onNew, ...work }: Work & { picked: string; next: string; onPick: (ref: string) => void; onNew: (from: string) => void }) {
+  const branches = useBranches(work, next, null, onNew);
   const { data, local, remote, reload } = branches;
   const turn = useTurn();
   useEffect(() => { void reload(); }, [work.task.branch, work.task.base_commit, turn]);
@@ -246,7 +245,7 @@ function Stashes({ task, branches: { data, busy, go, setForce } }: { task: Task;
 }
 
 export function StashDialog({ onClose, ...work }: Work & { onClose: () => void }) {
-  const branches = useBranches(work, onClose, () => undefined);
+  const branches = useBranches(work, "#stash-note", onClose, () => undefined);
   return (
     <Dialog title={t("Stash: changes put aside")} onClose={onClose}>
       <Progress branches={branches} />{branches.error && <Refusal text={branches.error} />}
@@ -260,7 +259,7 @@ export function StashDialog({ onClose, ...work }: Work & { onClose: () => void }
 export function NewBranch({ from, onStash, onClose, ...work }: Work & { from: string; onStash: () => void; onClose: () => void }) {
   const [base, setBase] = useState(from);
   const [name, setName] = useState("");
-  const branches = useBranches(work, onClose, setBase);
+  const branches = useBranches(work, "#new-branch", onClose, setBase);
   const { create, busy, error, asks } = branches;
   return (
     <Dialog title={t("New branch")} onClose={onClose}>
@@ -277,7 +276,7 @@ export function Branches({ about, onNew, onStash, onClose, ...work }: Work & { a
   const { task } = work;
   const [picked, setPicked] = useState("");
   const merging = about === "merge";
-  const branches = useBranches(work, onClose, onNew, merging);
+  const branches = useBranches(work, "#branch-filter", onClose, onNew, merging);
   const { data, error, busy, actionsOf, asks } = branches;
   const { local, remote, field } = useFilter(branches, "branch-filter");
   const row = (item: Branch, kind: Kind) => {

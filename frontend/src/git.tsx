@@ -129,7 +129,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   // The branches have a column where there is room for one, and a menu elsewhere.
   const narrow = useNarrow(), columns = !narrow && tall && task.in_place;
   const view = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setRow(null); setRef(name); } };
-  const branches = useShown({ ...view, onAct: onBranch, onPush, onNew });
+  const branches = useShown({ ...view, next: columns ? '.branch-column [data-row][tabindex="0"]' : "#log-ref", onAct: onBranch, onPush, onNew });
   const { actionsOf, question } = useCommit(task, branches, onNew, onAct);
   // It opens when the branches are read, and then it stays as it is: a command that comes later would move the others under the mouse.
   const [menu, setMenu] = useState<{ x: number; y: number; row: LogRow } | null>(null), read = !task.in_place || !!branches.data || !!branches.error;
