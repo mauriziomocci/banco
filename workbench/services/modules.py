@@ -89,7 +89,10 @@ def write_file(root: str, relative: str, content: str, expected: str) -> None:
     try:
         written, shown = content.encode(), expected.encode()
     except UnicodeEncodeError as error:
-        text = _("The text has a character that cannot be saved: remove it, then try again.")
+        text = _(
+            "The text has a damaged character, which you may not see. It came in after "
+            "the last save: undo or rewrite what you added since then, then try again."
+        )
         raise WorkbenchError(text) from error
     if not replace(safe_path(root, relative), written, shown):
         raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
