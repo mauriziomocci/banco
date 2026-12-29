@@ -123,6 +123,7 @@ def test_the_models_are_offered_no_edit_of_many_places() -> None:
         (b"one\rtwo\rthree\r", "one\ntwo", "1\n2", b"1\r2\rthree\r"),
         (b"one\r\ntwo\nthree\n", "two\r\nthree", "2\r\n3", b"one\r\n2\n3\n"),
         (b"one\r\ntwo\rthree\n", "two", "2\n2", b"one\r\n2\n2\rthree\n"),
+        (b"one\r\ntwo\rthree\n", "two", "2\r\n2", b"one\r\n2\r\n2\rthree\n"),
         (b"\xef\xbb\xbfone\ntwo", "two", "2", b"\xef\xbb\xbfone\n2"),
     ],
 )
