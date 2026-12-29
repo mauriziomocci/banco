@@ -3,6 +3,8 @@
 The memory of a Claude conversation is a file instead: see `services/transcripts.py`.
 """
 
+from uuid import uuid4
+
 from django.db import models
 
 
@@ -142,6 +144,10 @@ class Integration(models.Model):
         return self.name or self.kind
 
 
+def new_mark() -> str:
+    return uuid4().hex[:8]
+
+
 class Task(TimeStampedModel):
     class Status(models.TextChoices):
         IDLE = "idle", "Idle"
@@ -208,6 +214,9 @@ class Task(TimeStampedModel):
         "self", models.SET_NULL, null=True, blank=True, related_name="children"
     )
     archived = models.BooleanField(default=False)
+    # What tells its containers and volumes from those of another Banco, which numbers its tasks
+    # from one too. Empty in the tasks from before: a new name would leave their volumes behind.
+    docker_mark = models.CharField(max_length=8, blank=True, default=new_mark, editable=False)
 
     class Meta:
         ordering = ["-in_place", "-created_at"]
@@ -221,6 +230,11 @@ class Task(TimeStampedModel):
 
     def __str__(self) -> str:
         return self.title
+
+    @property
+    def docker_name(self) -> str:
+        """The Compose project, or the image and the container of the Dockerfile."""
+        return f"banco-{self.pk}-{self.docker_mark}" if self.docker_mark else f"banco-{self.pk}"
 
     @property
     def is_busy(self) -> bool:

@@ -48,7 +48,7 @@ def test_what_may_be_left_is_in_the_log(task, tmp_path, monkeypatch, caplog) -> 
     stand_in(tmp_path, monkeypatch, "exec sleep 30")
     monkeypatch.setattr("workbench.services.containers.PATIENCE", 0.5)
     containers.forget(task)
-    assert f"banco-{task.pk}" in caplog.text
+    assert task.docker_name in caplog.text
 
 
 @pytest.fixture
@@ -56,7 +56,7 @@ def built(docker_task):
     """A task with its image."""
     task = docker_task
     Path(task.worktree, "Dockerfile").write_text('FROM scratch\nCMD ["/none"]\n')
-    name = f"banco-{task.pk}"
+    name = task.docker_name
     containers.act(task, "run")
     wait_for(lambda: not containers.view(task)["running"], timeout=60)
     assert docker("images", "-q", name)

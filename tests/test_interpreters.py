@@ -94,7 +94,7 @@ def test_debugger_stops_inside_the_container(api, task, kind) -> None:
     api.post(url, {"action": "continue"}, format="json")
     ended = wait_for(lambda: (v := api.get(url).json())["state"] == "ended" and v, 60)
     assert "value 42 /app" in ended["output"]
-    listing = ["docker", "ps", "-aq", "--filter", f"name=banco-{task.pk}-debug"]
+    listing = ["docker", "ps", "-aq", "--filter", f"name=^{task.docker_name}-"]
     wait_for(lambda: not subprocess.check_output(listing, text=True).strip())
 
 

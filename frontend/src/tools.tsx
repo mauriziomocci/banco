@@ -311,13 +311,13 @@ export function Docker({ task, onShell }: { task: Task; onShell: (name: string, 
             <span className={`state ${service.state === "running" ? "passed" : ""}`}>{SERVICE_STATE[service.state] ?? service.state}{service.health && `, ${service.health}`}</span>
             <span className="ports grow">{service.ports.map(link)}</span>
             <button disabled={busy} onClick={() => act("logs", service.name)}>Log</button>
-            {service.state === "running" && <><button onClick={() => onShell(t("{0} (container)", service.name), `docker compose -p banco-${task.id} -f ${view.compose} exec ${service.name} sh`)}>{t("Terminal")}</button><button disabled={busy} onClick={() => act("restart", service.name)}>{t("Restart")}</button></>}
+            {service.state === "running" && <><button onClick={() => onShell(t("{0} (container)", service.name), `docker compose -p "$BANCO_DOCKER" -f ${view.compose} exec ${service.name} sh`)}>{t("Terminal")}</button><button disabled={busy} onClick={() => act("restart", service.name)}>{t("Restart")}</button></>}
             <button disabled={busy} onClick={() => act(service.state === "running" ? "stop" : "start", service.name)}>{service.state === "running" ? t("Stop") : t("Start")}</button>
           </li>))}</ul>
       </>}
       {view.dockerfile && <div className="row"><h3 className="grow">{t("Dockerfile")}</h3>
         {view.container && <><span className="state">{SERVICE_STATE[view.container.state] ?? view.container.state}</span><span className="ports">{view.container.ports.map(link)}</span>
-          {view.container.state === "running" && <button onClick={() => onShell("container", `docker exec -it banco-${task.id} sh`)}>{t("Terminal")}</button>}
+          {view.container.state === "running" && <button onClick={() => onShell("container", `docker exec -it ${view.container!.name} sh`)}>{t("Terminal")}</button>}
           <button disabled={busy} onClick={() => act("container_logs")}>Log</button>
           <button disabled={busy} onClick={() => act("stop_container")}>{t("Remove")}</button></>}
         <button className={view.compose ? "" : "primary"} disabled={busy} onClick={() => act("run")}>{view.container ? t("Rebuild") : t("Build and start")}</button></div>}

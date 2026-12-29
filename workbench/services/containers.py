@@ -32,10 +32,6 @@ class Containers:
         self._labels: dict[int, str] = {}
 
     @staticmethod
-    def _name(task: Task) -> str:
-        return f"banco-{task.pk}"
-
-    @staticmethod
     def modes(task: Task) -> dict[str, Any]:
         root = Path(task.worktree)
         return {
@@ -63,7 +59,7 @@ class Containers:
         if view["compose"]:
             view["services"], view["error"] = self._services(task, env)
         if view["dockerfile"]:
-            found = self._inspect(self._name(task), task, env)
+            found = self._inspect(task.docker_name, task, env)
             view["container"] = found
         return view
 
@@ -107,7 +103,7 @@ class Containers:
         return {"name": name, "state": data["State"]["Status"], "ports": sorted(ports)}
 
     def act(self, task: Task, action: str, service: str = "") -> None:
-        name = self._name(task)
+        name = task.docker_name
         if service and service.startswith("-"):
             raise WorkbenchError(_("Invalid service."))
         target = [service] if service else []
@@ -183,11 +179,11 @@ class Containers:
             self._remove(task)
         except WorkbenchError as error:
             logger.warning(
-                "Docker may still hold what %s built or ran: %s", self._name(task), error
+                "Docker may still hold what %s built or ran: %s", task.docker_name, error
             )
 
     def _remove(self, task: Task) -> None:
-        env, name = project_env(task.project.path), self._name(task)
+        env, name = project_env(task.project.path), task.docker_name
 
         def docker(*args: str) -> str:
             line = ["docker", *args]

@@ -100,7 +100,7 @@ def published(task: Task, host: str, port: int) -> tuple[str, int]:
         return host, port
     env = project_env(task.project.path)
     base = ["docker", "compose", "-f", name]
-    for project in ([], ["-p", f"banco-{task.pk}"]):
+    for project in ([], ["-p", task.docker_name]):
         command = [*base[:2], *project, *base[2:], "port", host, str(port)]
         with suppress(WorkbenchError):
             output = capture(command, task.worktree, env=env).stdout.strip()

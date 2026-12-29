@@ -31,7 +31,7 @@ def compose_file(root: str) -> str:
 def compose_command(task: Task) -> list[str]:
     if not (name := compose_file(task.worktree)):
         raise WorkbenchError(_("There is no Docker Compose file in the worktree."))
-    return ["docker", "compose", "-p", f"banco-{task.pk}", "-f", name]
+    return ["docker", "compose", "-p", task.docker_name, "-f", name]
 
 
 def available(project: Project) -> list[dict[str, str]]:
