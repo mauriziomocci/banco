@@ -43,7 +43,7 @@ When the work is done, answer without calling tools."""
 
 
 def tool(name: str, description: str, required: list[str], **properties: str) -> dict[str, Any]:
-    kinds = {"start": "integer", "limit": "integer", "replace_all": "boolean"}
+    kinds = {"start": "integer", "limit": "integer"}
     schema = {
         key: {"type": kinds.get(key, "string"), "description": text}
         for key, text in properties.items()
@@ -86,12 +86,11 @@ TOOLS = [
     ),
     tool(
         "edit_file",
-        "Replace an exact text in a file. It must be unique unless replace_all.",
+        "Replace an exact text in a file. It must appear only once.",
         ["path", "old_text", "new_text"],
         path="File path",
         old_text="Exact current text",
         new_text="New text",
-        replace_all="Replace every occurrence",
     ),
     tool(
         "run_command",
@@ -252,9 +251,7 @@ class Toolbox:
         replace(target, content.encode(), before)
         return "Written."
 
-    async def edit_file(
-        self, path: str, old_text: str, new_text: str, replace_all: bool = False
-    ) -> str:
+    async def edit_file(self, path: str, old_text: str, new_text: str) -> str:
         target = self.path(path)
 
         def content() -> str:
@@ -262,8 +259,8 @@ class Toolbox:
             found = text.count(old_text) if old_text else 0
             if found == 0:
                 raise ToolError("old_text not found. Read the file and copy the exact text.")
-            if found > 1 and not replace_all:
-                raise ToolError(f"old_text appears {found} times: add context or use replace_all.")
+            if found > 1:
+                raise ToolError(f"old_text appears {found} times: add context.")
             return text
 
         content()  # nothing to ask about an edit that cannot be made
