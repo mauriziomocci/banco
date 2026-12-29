@@ -14,9 +14,12 @@ export type Outcome = { failure: string; found?: Task };
 export const OPERATIONS: Record<string, string> = { merge: t("Merge"), rebase: t("Rebase"), "cherry-pick": t("Cherry-pick"), revert: t("Revert") };
 export const toResolve = (files: number) => files === 1 ? t("1 file to resolve") : t("{0} files to resolve", files);
 /** Git may do well and stop halfway, on a conflict: what to say then in place of the good news, or nothing when it did not stop.
+ * What was waiting before is not how this command ended. Only Continue is asked to end it, and may stop on the same thing again.
  * The band above the code shows it, but who does not see it would take silence for success. */
-export function halted(found?: Task) {
+export function halted(action: string, before: Task, found?: Task) {
   const { operation = "", conflicts = [] } = found?.repository ?? {}, name = operation && OPERATIONS[operation];
+  const old = action === "continue" ? null : before.repository;
+  if (operation === (old?.operation ?? "") && conflicts.every((path) => old?.conflicts.includes(path))) return "";
   if (!conflicts.length) return name && `${t("{0} in progress", name)}.`;
   return name ? t("{0} stopped: {1}.", name, toResolve(conflicts.length)) : `${t("Files in conflict")}: ${toResolve(conflicts.length)}.`;
 }
@@ -144,7 +147,7 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
     const { failure, found } = action === "push" ? await onPush() : await onAct(action, values);
     if (failure) { setBusy(""); setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return false; }
     turned();
-    const words = halted(found) || done(found!);
+    const words = halted(action, task, found) || done(found!);
     if (leave && onDone) { onDone(); notify(words); return true; }
     // It ends when the list has been read again: before that, the keyboard would go back to a row that is about to leave.
     await reload();

@@ -337,8 +337,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const git: GitAction = async (action, values = {}, done) => {
     let found: Task | undefined;
     const well = await run(async () => { const end = await gitAction("git", { action, ...values }); if (end.failure) throw new Error(end.failure); found = end.found; });
-    // A version chosen is chosen, with other conflicts still open. A commit is not made until the last one.
-    const words = well && (action !== "rollback" && halted(found) || done);
+    const words = well && (halted(action, task, found) || done);
     if (words) notify(words);
     return well;
   };
