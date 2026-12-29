@@ -101,6 +101,10 @@ msgid "At most five attempts at once."
 msgstr "Höchstens fünf Versuche gleichzeitig."
 
 #: workbench/services/sessions.py
+msgid "Banco could not start the checks: {error}"
+msgstr "Banco konnte die Prüfungen nicht starten: {error}"
+
+#: workbench/services/sessions.py
 msgid "Banco could not save its copy of this conversation's memory: {error}"
 msgstr "Banco konnte seine Kopie des Gedächtnisses dieser Unterhaltung nicht speichern: {error}"
 
@@ -741,6 +745,10 @@ msgstr "Der Commit wurde bereits zum Remote gepusht: Mache ihn mit einem Revert 
 #: workbench/services/debug.py
 msgid "The configuration has no Python command."
 msgstr "Die Konfiguration hat keinen Python-Befehl."
+
+#: workbench/services/interpreters.py
+msgid "The command has a quote that is not closed, or a backslash at the end."
+msgstr "Der Befehl enthält ein nicht geschlossenes Anführungszeichen oder endet mit einem Backslash."
 
 #: workbench/services/interpreters.py
 msgid "The configuration has no command."
@@ -1424,5 +1432,8 @@ msgid "a git operation"
 msgstr "ein Git-Vorgang"
 
 #: workbench/services/modules.py
+msgid "You may not write this file: check its permissions, then try again."
+msgstr "Du darfst diese Datei nicht schreiben: Prüfe ihre Berechtigungen und versuche es erneut."
+
 msgid "Cannot write it: {error}"
 msgstr "Kann nicht geschrieben werden: {error}"

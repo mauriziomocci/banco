@@ -31,6 +31,18 @@ with sync_playwright() as pw:
     # Who reads is not moved.
     p.click('#new-task'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\n'+'\n'.join(f'Punto {n}: rispondi 409.' for n in range(30))); p.select_option('#provider',label='Claude Code locale'); p.click("text=Avvia l'agente"); expect(p.locator('.request')).to_contain_text('make deploy-staging')
     p.set_viewport_size({'width':1440,'height':520}); body=p.locator('.right .window-body'); place=lambda: body.evaluate('e => [Math.round(e.scrollTop), Math.round(e.scrollHeight - e.scrollTop - e.clientHeight)]')
+    # A plan and a question are read from their start too, as a command is.
+    detail=re.compile(r'/api/tasks/\d+/$'); long='\n\n'.join(f'{n}. Un passo del piano.' for n in range(40)); asks={'questions':[{'question':'Quale stato usare?','header':'Stato','multiSelect':False,'options':[{'label':f'Stato {n}','description':'Una scelta.'} for n in range(20)]}]}
+    for name,payload,first in (('a plan',{'plan':long},'Il piano è pronto'),('a question',asks,'Una domanda per te')):
+        def other(route): answer=route.fetch(); body_=answer.json(); body_['approvals']=[{**body_['approvals'][0],'id':900+len(name),'payload':payload}]; route.fulfill(response=answer,json=body_)
+        p.route(detail,other); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(p.locator('.request h3')).to_have_text(first); p.wait_for_timeout(400)
+        top=p.locator('.request h3').bounding_box()['y']-body.bounding_box()['y']; check(f'{name} is read from its start', 0<=top<60, round(top)); p.screenshot(path=OUT/f'chat-{name.split()[1]}.png'); p.unroute(detail,other)
+    p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(p.locator('.request pre')).to_contain_text('make deploy-staging')
+    # What to write when denying is read whole on a phone, in every language.
+    whole="""e => { const c = document.createElement('canvas').getContext('2d'), s = getComputedStyle(e); c.font = s.font; return Math.round(e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - c.measureText(e.placeholder).width); }"""
+    for language in ('en','fr','es','de','it'):
+        p.context.add_cookies([{'name':'banco_language','value':language,'url':'http://localhost:8799'}]); p.set_viewport_size({'width':320,'height':800}); p.reload(); hint=p.locator('.request [id^=reason-]'); hint.wait_for(); spare=hint.evaluate(whole); check(f'{language}: the hint next to «deny» is whole at 320', spare>=0, spare)
+    p.set_viewport_size({'width':1440,'height':520}); p.reload(); p.locator('.request').wait_for(); p.wait_for_timeout(300)
     body.evaluate('e => { e.scrollTop = 0; }'); p.wait_for_timeout(200); check('a request says that the agent waits', "L'agente aspetta la tua risposta." in p.locator('.request').inner_text(), p.locator('.request').inner_text()); p.locator('.request button',has_text='Nega').evaluate('e => e.click()'); expect(p.locator('.talk')).to_contain_text('TicketAlreadyValidated',timeout=60000); p.wait_for_timeout(300)
     check('who reads above stays there', place()[0]==0, place()); fresh=p.locator('.composer button',has_text='Nuovi messaggi'); there=fresh.count()==1 and fresh.is_visible(); check('and sees that something came', there)
     if there: p.screenshot(path=OUT/'chat-fresh.png'); fresh.click(); p.wait_for_timeout(500); check('one click goes down', place()[1]<4, place()); check('and the button goes away', fresh.count()==0)

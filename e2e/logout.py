@@ -2,12 +2,14 @@
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 SAMPLE=Path('/tmp/banco-e2e/ticketing-api'); URL='http://localhost:8799/'
+# A save that takes its time: leaving waits for it, or what was typed last is refused.
+SLOW='''const real=window.fetch; window.fetch=async(url,options)=>{ if(options?.method==='PUT'&&String(url).includes('/file/')) await new Promise((done)=>setTimeout(done,1500)); return real(url,options); }'''
 failed=[]
 def check(name, ok):
     print(('ok   ' if ok else 'FAIL ')+name)
     if not ok: failed.append(name)
 with sync_playwright() as pw:
-    b=pw.chromium.launch(); c=b.new_context(viewport={'width':1440,'height':900}); p=c.new_page(); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.goto(URL)
+    b=pw.chromium.launch(); c=b.new_context(viewport={'width':1440,'height':900}); p=c.new_page(); p.add_init_script(SLOW); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.goto(URL)
     p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('.primary'); p.locator('.welcome button').first.click(); p.click('dialog summary'); p.fill('#path',str(SAMPLE)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.talk .start').wait_for()
     q=c.new_page(); q.goto(p.url); q.locator('.menubar').wait_for()
     q.click('.menubar >> text=Vista'); q.click('.menubar .menu >> text=Terminale'); q.locator('.xterm-rows').wait_for(); q.wait_for_timeout(1500)

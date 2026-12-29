@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
 import { type Operation, conflictBoxes, toConflict } from "./boxes";
+import { BY_LINES } from "./compare";
 import { readConflicts } from "./conflicts";
 import { codeColours } from "./highlight";
 import { MAC } from "./keys";
@@ -143,7 +144,7 @@ export function placeComment(comment: Comment, lines: string[]): number | null {
 }
 
 const diffView = (original: string) => unifiedMergeView({
-  original, gutter: true, highlightChanges: true, collapseUnchanged: { margin: 4, minSize: 8 },
+  original, gutter: true, highlightChanges: true, collapseUnchanged: { margin: 4, minSize: 8 }, diffConfig: BY_LINES,
   mergeControls: (type, action) => {
     const button = document.createElement("button");
     button.textContent = t("Restore");
@@ -248,6 +249,10 @@ export function Editor(props: Props) {
       }
       return match[2];
     };
+    const tellPlace = (state: EditorState) => {
+      const { head } = state.selection.main, line = state.doc.lineAt(head);
+      latest.current.onCursor(line.number, head - line.from + 1);
+    };
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -314,16 +319,14 @@ export function Editor(props: Props) {
           }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((item) => item.annotation(external))) latest.current.onChange(update.state.doc.toString());
-            if (update.selectionSet || update.docChanged) {
-              const line = update.state.doc.lineAt(update.state.selection.main.head);
-              latest.current.onCursor(line.number, update.state.selection.main.head - line.from + 1);
-            }
+            if (update.selectionSet || update.docChanged) tellPlace(update.state);
           }),
           EditorView.contentAttributes.of({ "aria-label": t("Code of {0}", path), tabindex: "0" }),
         ],
       }),
     });
     view.current = editor;
+    tellPlace(editor.state);
     latest.current.handle({
       focus: () => editor.focus(),
       selection: () => {

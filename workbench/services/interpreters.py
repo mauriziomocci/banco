@@ -177,6 +177,16 @@ class Interpreter:
         )
 
 
+def split_words(command: str) -> list[str]:
+    """What the user typed, divided as a shell would."""
+    try:
+        return shlex.split(command)
+    except ValueError as error:
+        raise WorkbenchError(
+            _("The command has a quote that is not closed, or a backslash at the end.")
+        ) from error
+
+
 def run_line(task: Task, config: dict[str, str]) -> str:
     """The line that the terminal runs for a run configuration."""
     interpreter = Interpreter(task, config.get("interpreter", ""))
@@ -191,6 +201,6 @@ def run_line(task: Task, config: dict[str, str]) -> str:
     try:
         if by_hand:
             return shlex.join(interpreter.shell(command, options))
-        return shlex.join(interpreter.wrap([python, *shlex.split(command)], options))
+        return shlex.join(interpreter.wrap([python, *split_words(command)], options))
     except NotOurServices as error:
         return shlex.join(["echo", str(error)])

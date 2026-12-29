@@ -74,5 +74,32 @@ with sync_playwright() as pw:
         "() => [...document.querySelectorAll('.login input, .login button, .login select')].map((e) => Math.round(e.getBoundingClientRect().height))"
     )
     check("every control takes a finger", min(sizes) >= 44, sizes)
+    # Some browsers keep nothing, and say so with an error at every reading.
+    forgetful = b.new_context(viewport={"width": 1440, "height": 900}, locale="it-IT")
+    forgetful.add_cookies([{"name": "banco_language", "value": "it", "url": URL}])
+    forgetful.add_init_script(
+        "Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('off', 'SecurityError'); } })"
+    )
+    p, errors = forgetful.new_page(), []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.goto(URL)
+    p.wait_for_timeout(1500)
+    check("a browser that keeps nothing shows the entrance", p.locator("#username").count() == 1, errors[:1])
+    if not errors:
+        p.fill("#username", "dev")
+        p.fill("#password", "correct-horse-9")
+        p.click(".primary")
+        p.locator(".welcome button").first.click()
+        p.click("dialog summary")
+        p.fill("#path", "/tmp/banco-e2e/ticketing-api")
+        p.locator("dialog form button").click()
+        p.click("text=Mi fido, aggiungi")
+        p.locator(".menubar").wait_for()
+        p.locator(".tree [role=treeitem]", has_text="manage.py").first.dblclick()
+        p.locator(".cm-line").first.wait_for()
+        p.click(".menubar >> text=Vista")
+        p.click(".menubar .menu >> text=Database")
+        p.wait_for_timeout(500)
+        check("and works to the end", not errors and p.locator(".menubar").count() == 1, errors[:1])
     b.close()
 print("failed:", failed)

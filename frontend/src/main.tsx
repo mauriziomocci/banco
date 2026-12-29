@@ -5,18 +5,18 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Icon } from "./icons";
-import { type Commands, forgetBuffers, Ide } from "./ide";
+import { type Commands, forgetBuffers, Ide, saveAll } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
 import { TaskTree } from "./tree";
 import { submitKey } from "./review";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
-import { Confirm, Dialog, Field, LanguageField, Notice, useAction, useStored } from "./ui";
+import { Confirm, Dialog, Field, LanguageField, Notice, store, stored, useAction, useStored } from "./ui";
 
 const never = () => false;
 
 function useDark() {
-  const [choice, setChoice] = useState<string | null>(() => localStorage.getItem("banco-theme"));
+  const [choice, setChoice] = useState(() => stored("banco-theme"));
   const [system, setSystem] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
   useEffect(() => {
     const query = matchMedia("(prefers-color-scheme: dark)");
@@ -26,7 +26,7 @@ function useDark() {
   }, []);
   const dark = choice ? choice === "dark" : system;
   useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; }, [dark]);
-  const toggle = () => { const next = dark ? "light" : "dark"; localStorage.setItem("banco-theme", next); setChoice(next); };
+  const toggle = () => { const next = dark ? "light" : "dark"; store("banco-theme", next); setChoice(next); };
   return { dark, toggle };
 }
 
@@ -126,7 +126,7 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
   const chosen = providers.find((item) => item.id === provider);
   const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => {
     const { id } = await api<{ id: number }>("tasks/", "POST", { project: project.id, parent: origin?.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" });
-    if (withAgent) localStorage.removeItem(draft);
+    if (withAgent) setPrompt("");
     onDone(id);
   });
   return (
@@ -151,16 +151,16 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
 
 function Workbench({ onLogout }: { onLogout: () => void }) {
   const { dark, toggle } = useDark();
-  const [notice, setNotice] = useState<{ text: string; bad: boolean; over?: Element }>({ text: "", bad: false });
+  const [notice, setNotice] = useState<{ text: string; bad: boolean; stays?: boolean; over?: Element }>({ text: "", bad: false });
   // What goes wrong in a dialog is said in it: the page behind cannot be read nor reached.
-  const notify = useCallback((text: string, bad = false) => setNotice({ text, bad, over: bad ? [...document.querySelectorAll("dialog[open]")].pop() : undefined }), []);
+  const notify = useCallback((text: string, bad = false, stays = bad) => setNotice({ text, bad, stays, over: stays ? [...document.querySelectorAll("dialog[open]")].pop() : undefined }), []);
   const [online, setOnline] = useState(true);
   const projects = useResource<Project[]>("projects/", never);
   const providers = useResource<Provider[]>("providers/", never);
   const system = useResource<System>("system/", never);
   const tasks = useResource<TaskItem[]>("tasks/", (e) => e.type === "task" || e.type === "tasks");
-  const [projectId, setProjectId] = useState<number | null>(() => Number(localStorage.getItem("banco-project")) || null);
-  const [taskId, setTaskId] = useState<number | null>(() => Number(location.hash.match(/^#task-(\d+)$/)?.[1] ?? localStorage.getItem("banco-task")) || null);
+  const [projectId, setProjectId] = useState<number | null>(() => Number(stored("banco-project")) || null);
+  const [taskId, setTaskId] = useState<number | null>(() => Number(location.hash.match(/^#task-(\d+)$/)?.[1] ?? stored("banco-task")) || null);
   const [dialog, setDialog] = useState<"task" | "project" | "settings" | "providers" | null>(null);
   const [origin, setOrigin] = useState<TaskItem | null>(null);
 
@@ -168,7 +168,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   // Good news leaves by itself, but not while somebody is reading it or is about to close it.
   const shown = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!notice.text || notice.bad) return;
+    if (!notice.text || notice.stays) return;
     const timer = setInterval(() => { if (!shown.current?.matches(":hover, :focus-within")) setNotice({ text: "", bad: false }); }, 10000);
     return () => clearInterval(timer);
   }, [notice]);
@@ -196,7 +196,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       if (text) { const note = new Notification(titleOf(item), { body: text, tag: `task-${item.id}` }); note.onclick = () => { window.focus(); pick(item.id); }; }
     }
   }, [tasks.data]);
-  const pick = (id: number | null) => { setTaskId(id); localStorage.setItem("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
+  const pick = (id: number | null) => { setTaskId(id); store("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
   // Like any IDE: opening a project shows its folder, on the branch it is on.
   const openFolder = async (id: number) => {
     pick(null);
@@ -204,9 +204,9 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       const { id: task } = await api<{ id: number }>(`projects/${id}/open/`, "POST");
       await tasks.reload();
       pick(task);
-    } catch (reason) { setNotice({ text: (reason as Error).message, bad: true }); }
+    } catch (reason) { notify((reason as Error).message, true); }
   };
-  const choose = (id: number) => { setProjectId(id); localStorage.setItem("banco-project", String(id)); void openFolder(id); };
+  const choose = (id: number) => { setProjectId(id); store("banco-project", String(id)); void openFolder(id); };
   const close = () => setDialog(null);
   const startTask = (from?: TaskItem) => { setOrigin(from ?? null); setDialog("task"); };
   const held = useRef(false);
@@ -223,7 +223,8 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       <span onClick={(e) => e.stopPropagation()}><LanguageField /></span></div></details>);
   const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), models: () => setDialog("providers"), theme: toggle, logout: onLogout };
   const said = notice.text ? <div ref={shown} className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label={t("Close notice")} onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
-  const banner = !notice.over ? said : notice.over.isConnected && createPortal(said, notice.over); // A dialog takes its errors with it.
+  // A dialog takes its errors with it. What is not an error is about another command: the page says it too, for when the dialog is gone.
+  const banner = <>{(!notice.over || !notice.bad) && said}{notice.over?.isConnected && createPortal(said, notice.over)}</>;
 
   return (
     <Notice.Provider value={notify}>
@@ -257,7 +258,7 @@ function App() {
     return () => window.removeEventListener("banco:logout", leave);
   }, [check]);
   if (!session) return null;
-  return session.authenticated ? <Workbench onLogout={() => void api("auth/", "DELETE").then(check)} /> : <Login session={session} onDone={() => void check()} />;
+  return session.authenticated ? <Workbench onLogout={() => void saveAll().then(() => api("auth/", "DELETE")).then(check)} /> : <Login session={session} onDone={() => void check()} />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

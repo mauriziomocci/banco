@@ -18,7 +18,7 @@ from workbench.services import django_tools, evidence
 from workbench.services.browser import Page
 from workbench.services.debug import STEPS, DebugSession, debugger, language
 from workbench.services.integrations import LOCAL_HOSTS
-from workbench.services.interpreters import Interpreter
+from workbench.services.interpreters import Interpreter, split_words
 from workbench.services.runtime import hub, in_thread
 from workbench.services.shell import project_env, stream
 
@@ -203,7 +203,7 @@ async def debug_start(
         points.setdefault(str(path.relative_to(root)), []).append(int(item["line"]))
     # Only for this session: the breakpoints of the user stay as they are.
     task.breakpoints = points
-    if language(program):
+    if language(split_words(program)):
         await in_thread(debugger.start_other)(task, program)
     else:
         await in_thread(debugger.start)(task, False, program)
