@@ -1,4 +1,4 @@
-# Licences of the packages in the page of Banco
+# Licences of the packages the page of Banco depends on
 
 ## @codemirror/autocomplete - 6.20.4 (MIT)
 

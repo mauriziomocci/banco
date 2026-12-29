@@ -7,6 +7,15 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 # ## @scope/name - 1.2.3 (MIT). A licence may have titles of its own, without a version.
 TITLE = re.compile(r"^## (\S+) - (\S+) \(", re.M)
+# A line of each text in INSIDE of licences.mjs: without its own, one could leave unnoticed.
+INSIDE_PDF_JS = {
+    "JBIG2": "The PDFium Authors",
+    "OPENJPEG": "Universite catholique de Louvain",
+    "PDFJS_JBIG2": "Copyright 2026 Mozilla Foundation",
+    "PDFJS_OPENJPEG": "Copyright (c) 2024, Mozilla Foundation",
+    "PDFJS_QCMS": "---\n\nMIT License\n\nPermission is hereby granted",  # it names no holder
+    "QCMS": "Copyright (C) 1998-2007 Marti Maria",
+}
 
 
 def written() -> dict[tuple[str, str], str]:
@@ -28,7 +37,7 @@ def test_the_built_page_carries_the_licence_of_every_package_in_it() -> None:
         if path and not package.keys() & {"dev", "optional", "devOptional"}
     }
     assert needed == written().keys()
-    assert ("@fontsource-variable/jetbrains-mono", "6.0.0") in needed
+    assert "@fontsource-variable/jetbrains-mono" in {name for name, _ in written()}
 
 
 def test_every_licence_is_there_with_its_text() -> None:
@@ -36,13 +45,17 @@ def test_every_licence_is_there_with_its_text() -> None:
 
 
 def test_the_code_of_others_inside_a_package_is_named_too() -> None:
-    """Mermaid holds parts of d3 and venn.js, pdf.js holds OpenJPEG, in files of their own."""
+    """Mermaid holds parts of d3 and venn.js, in files of their own."""
     text = "".join(written().values())
     assert "Copyright 2015, Mike Bostock" in text
     assert "venn.js is used under the MIT License" in text
-    assert "Universite catholique de Louvain" in text
     # These fonts of pdf.js are not in the page: to name them would be false.
     assert "LIBERATION FONT SOFTWARE" not in text
+
+
+def test_every_program_inside_pdf_js_has_its_licence() -> None:
+    body = next(body for (name, _), body in written().items() if name == "pdfjs-dist")
+    assert [program for program, mark in INSIDE_PDF_JS.items() if mark not in body] == []
 
 
 def test_every_package_the_page_uses_is_in_the_list() -> None:

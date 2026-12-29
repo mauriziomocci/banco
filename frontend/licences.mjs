@@ -19,9 +19,11 @@ function legalTexts(name, folder) {
 
 const { packages } = JSON.parse(readFileSync(new URL("package-lock.json", HERE), "utf8"));
 const listed = new Map();
-for (const [path, { version, license, dev, optional }] of Object.entries(packages)) {
-  if (!path || dev || optional) continue;
+for (const [path, { version, license, dev, optional, devOptional }] of Object.entries(packages)) {
+  if (!path || dev || optional || devOptional) continue;
   const name = path.split("node_modules/").pop();
-  listed.set(`${name} - ${version}`, `## ${name} - ${version} (${license})\n\n${legalTexts(name, new URL(`${path}/`, HERE)).join("\n\n---\n\n")}\n`);
+  const title = `${name} - ${version}`;
+  const texts = legalTexts(name, new URL(`${path}/`, HERE)).join("\n\n---\n\n");
+  listed.set(title, `## ${title} (${license})\n\n${texts}\n`);
 }
-writeFileSync(PAGE, `# Licences of the packages in the page of Banco\n\n${[...listed.keys()].sort().map((key) => listed.get(key)).join("\n")}`);
+writeFileSync(PAGE, `# Licences of the packages the page of Banco depends on\n\n${[...listed.keys()].sort().map((key) => listed.get(key)).join("\n")}`);
