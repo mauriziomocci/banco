@@ -119,7 +119,7 @@ class TypeServer:
         """One that starts badly is closed: nobody else knows of its process."""
         try:
             await self._start(path)
-        except BaseException:  # Also when who asked has stopped waiting.
+        except Exception:
             await self.close()
             raise
 
