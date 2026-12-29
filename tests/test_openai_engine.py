@@ -112,6 +112,41 @@ def test_wrong_arguments_do_not_end_the_turn(make_task, local, endpoint) -> None
     assert not AgentRun.objects.filter(task=task).exists()
 
 
+DEEP = "[" * 1_500 + "]" * 1_500
+LINE = '{"path": "shop/services.py", "line": 5, "more": %s}'
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "said"),
+    [
+        ("read_file", '{"path": "x", "start": %s}' % ("7" * 5_000), "invalid JSON arguments"),
+        ("read_file", '{"path": %s}' % ("[" * 1_000_000), "nested too deep"),
+        ("read_file", '{"path": %s}' % ("[" * 100_000 + "]" * 100_000), "nested too deep"),
+        ("debug_start", '{"program": "x", "breakpoints": [%s]}' % (LINE % DEEP), "nested too deep"),
+        ("debug_start", '{"program": "x", "breakpoints": [], "wait": NaN}', "not finite"),
+        ("debug_start", '{"program": "x", "breakpoints": [], "wait": -Infinity}', "not finite"),
+        ("debug_start", '{"program": "x", "breakpoints": [], "wait": 1e999}', "not finite"),
+        ("debug_start", '{"program": "x", "breakpoints": [%s]}' % (LINE % "NaN"), "not finite"),
+        ("read_file", "[1]", "must be a JSON object"),
+        ("read_file", '{"path": ', "invalid JSON arguments"),
+    ],
+    ids=["digits", "depth", "shown", "saved", "nan", "inf", "1e999", "inside", "list", "cut"],
+)
+def test_arguments_that_cannot_be_read_do_not_end_the_turn(
+    make_task, local, endpoint, name, arguments, said
+) -> None:
+    """They are read, shown and saved with the card: each step has its own limit."""
+    wrong = call(name, "a")
+    wrong["function"]["arguments"] = arguments
+    endpoint.script = sequence(reply("", wrong), reply("ok"))
+    task = make_task(provider=local)
+    manager.send(task, "go")
+    settled(task)
+    answer = endpoint.requests[1]["messages"][-1]["content"]
+    assert answer.startswith("Error: ") and said in answer
+    assert not Approval.objects.filter(task=task).exists()
+
+
 def test_plan_mode_changes_nothing(make_task, local, endpoint) -> None:
     endpoint.script = sequence(
         reply("", call("write_file", path="new.py", content="x")), reply("Plan: ...")

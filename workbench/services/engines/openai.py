@@ -2,9 +2,10 @@
 
 import asyncio
 import json
+import math
 import os
 import re
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,8 @@ TOOL_OUTPUT_LIMIT = 16_000
 LINE_END = re.compile(r"(?>\r\n|\r|\n)")
 # A null cuts a command after the part that runs. Half a character cannot be saved.
 IMPOSSIBLE = re.compile("[\0\ud800-\udfff]")
+# No tool needs more than four levels, and the database cannot save a thousand.
+MAX_DEPTH = 20
 OMITTED = "[Old output removed to save context. Read it again if you need it.]"
 
 RULES = """\
@@ -278,6 +281,34 @@ class Toolbox:
         return f"Exit code {code}\n{output}"
 
 
+def read_arguments(text: str) -> dict[str, Any]:
+    """What the model wrote, if it can be shown and saved: JSON allows more than that."""
+    deep = "Arguments are nested too deep."
+    try:
+        arguments = json.loads(text or "{}")
+    except RecursionError as error:
+        raise ToolError(deep) from error
+    except ValueError as error:  # a number of too many digits is not a JSONDecodeError
+        raise ToolError(f"invalid JSON arguments ({error}).") from error
+    if not isinstance(arguments, dict):
+        raise ToolError("Arguments must be a JSON object.")
+    level: list[Any] = [arguments]
+    for _depth in range(MAX_DEPTH):
+        if any(isinstance(item, float) and not math.isfinite(item) for item in level):
+            raise ToolError("Arguments hold a number that is not finite.")
+        level = [child for item in level for child in inside(item)]
+    if level:
+        raise ToolError(deep)
+    return arguments
+
+
+def inside(value: Any) -> Iterable[Any]:
+    """What a value that was JSON holds, without the names."""
+    if isinstance(value, dict):
+        return value.values()
+    return value if isinstance(value, list) else ()
+
+
 def checked(arguments: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
     """The arguments of a call, before anybody is asked. A null stands for one left out."""
     given = {key: value for key, value in arguments.items() if value is not None}
@@ -302,10 +333,7 @@ def texts(value: Any) -> Iterator[str]:
         item = left.pop()
         if isinstance(item, str):
             yield item
-        elif isinstance(item, dict):
-            left += [*item, *item.values()]
-        elif isinstance(item, list):
-            left += item
+        left += [*(item if isinstance(item, dict) else ()), *inside(item)]
 
 
 def edited(content: bytes, old: str, new: str) -> bytes:
@@ -326,8 +354,13 @@ def edited(content: bytes, old: str, new: str) -> bytes:
 
 
 def like(text: str, other: str) -> str:
-    """The text with the line ends of the other one, if those are all alike."""
+    """The text with the line ends of the other one, if those are all alike.
+
+    Beside other ends a lone \\r is not one more kind: a file converted twice has them.
+    """
     ends = set(LINE_END.findall(other))
+    if len(ends) > 1:
+        ends.discard("\r")
     return LINE_END.sub(ends.pop(), text) if len(ends) == 1 else text
 
 
@@ -519,17 +552,13 @@ class OpenAIEngine(Engine):
         """What a call gives back to the model, its own mistakes included."""
         name = call["function"]["name"]
         try:
-            arguments = json.loads(call["function"].get("arguments") or "{}")
-            if not isinstance(arguments, dict):
-                raise ToolError("Arguments must be a JSON object.")
+            arguments = read_arguments(call["function"].get("arguments", ""))
             if name == "delegate" and not agent:
                 return await self._delegate(client, job, sink, call["id"], arguments)
             # The line comes before the check, and half a character cannot be saved here either.
             line = describe_tool(name, arguments).encode(errors="replace").decode()
             await sink.activity(line, agent, call_id)
             return clip(await toolbox.execute(name, arguments))
-        except json.JSONDecodeError as error:
-            return f"Error: invalid JSON arguments ({error})."
         except ToolError as error:
             return clip(f"Error: {error}")
 

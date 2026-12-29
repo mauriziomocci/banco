@@ -124,6 +124,9 @@ def test_the_models_are_offered_no_edit_of_many_places() -> None:
         (b"one\r\ntwo\nthree\n", "two\r\nthree", "2\r\n3", b"one\r\n2\n3\n"),
         (b"one\r\ntwo\rthree\n", "two", "2\n2", b"one\r\n2\n2\rthree\n"),
         (b"one\r\ntwo\rthree\n", "two", "2\r\n2", b"one\r\n2\r\n2\rthree\n"),
+        # What a file converted twice looks like: the lone \r is not a second kind of line end.
+        (b"a\r\r\ntwo\r\nc\r\n", "two", "2\n2", b"a\r\r\n2\r\n2\r\nc\r\n"),
+        (b"one\rtwo\r\n", "one\ntwo", "1\n2", b"1\r2\r\n"),
         (b"\xef\xbb\xbfone\ntwo", "two", "2", b"\xef\xbb\xbfone\n2"),
     ],
 )
@@ -140,6 +143,7 @@ def test_an_edit_keeps_the_line_ends_of_the_file(task, file, before, old, new, a
         (b"one\r\ntwo\r\n", b"all\r\nnew\r\n"),
         (b"one\r\ntwo\n", b"all\nnew\n"),  # mixed: what the model says is as good
         (b"one\rtwo\r", b"all\rnew\r"),
+        (b"a\r\r\ntwo\r\nc\r\n", b"all\r\nnew\r\n"),
         (b"one", b"all\nnew\n"),
     ],
 )
@@ -246,7 +250,8 @@ def test_an_impossible_name_does_not_come_back_as_it_is(task) -> None:
 
 
 def test_a_missing_argument_is_named(task) -> None:
-    assert "'path'" in refusal(task, "read_file", {})
+    said = refusal(task, "read_file", {})
+    assert said == "Wrong arguments: $: 'path' is a required property"
 
 
 def test_a_null_stands_for_an_argument_that_is_not_there(task, file) -> None:

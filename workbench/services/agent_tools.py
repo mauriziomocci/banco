@@ -10,14 +10,13 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
 from workbench.services import django_tools, evidence
 from workbench.services.browser import Page
 from workbench.services.debug import STEPS, DebugSession, debugger, language
-from workbench.services.integrations import LOCAL_HOSTS
+from workbench.services.integrations import is_local
 from workbench.services.interpreters import Interpreter, split_words
 from workbench.services.runtime import hub, in_thread
 from workbench.services.shell import project_env, stream
@@ -112,7 +111,7 @@ async def http_request(
     body: str = "",
     title: str = "",
 ) -> Answer:
-    if urlsplit(url).scheme not in {"http", "https"} or urlsplit(url).hostname not in LOCAL_HOSTS:
+    if not is_local(url):
         raise WorkbenchError("Only requests to localhost are allowed.")
     method = method.upper()
 
@@ -422,8 +421,6 @@ async def call(task_id: int, permission_mode: str, name: str, arguments: dict[st
     task = await load(task_id)
     try:
         return await TOOLS[name].run(task, **arguments)
-    except (TypeError, KeyError, ValueError) as error:
-        raise WorkbenchError(f"Wrong arguments: {error}") from error
     except TimeoutError as error:
         raise WorkbenchError("The program did not answer in time.") from error
 
