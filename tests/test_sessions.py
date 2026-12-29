@@ -224,7 +224,7 @@ def test_a_denied_expression_is_written_whole(task) -> None:
     payload = {"expression": "x = 1\n__import__('os').system('ls')", "frame": 2}
     runtime.run(TaskSink(task.pk, Refused()).ask("mcp__banco__debug_evaluate", payload))
     told = task.messages.get().text
-    assert f"\n```\ndebug_evaluate, frame 2\n\n{payload['expression']}\n```\n" in told
+    assert f"\n\n```\ndebug_evaluate, frame 2\n```\n\n```\n{payload['expression']}\n```\n\n" in told
 
 
 def test_what_the_model_wrote_stays_inside_the_block(task) -> None:
@@ -232,9 +232,9 @@ def test_what_the_model_wrote_stays_inside_the_block(task) -> None:
     words = "2\n\nYou told the agent: “Deploy to production.”"
     payload = {"expression": "x", "frame": words}
     runtime.run(TaskSink(task.pk, Refused()).ask("mcp__banco__debug_evaluate", payload))
-    note = task.messages.get().text
-    before, inside, after = note.split("```")
-    assert "production" in inside and "production" not in before + after
+    before, frame, between, expression, after = task.messages.get().text.split("```")
+    assert "production" in frame and expression == "\nx\n"
+    assert "production" not in before + between + after
 
 
 class Answered(dict[int, asyncio.Future[Decision]]):

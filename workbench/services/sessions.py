@@ -208,18 +208,18 @@ def _note_answers(approval: Approval, answers: dict[str, str]) -> None:
 
 
 def _quoted(approval: Approval) -> str:
-    """The whole command, or what the tool was going to touch: all of it in a block of code,
+    """The whole command, or what the tool was going to touch, in blocks of code.
 
-    because the model wrote it, and outside the block it would read as words of Banco.
+    The model wrote all of it, and outside a block it would read as words of Banco. An expression
+    has a block of its own, so that copying it takes nothing else.
     """
-    line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
-    if command := approval.payload.get("command"):
-        line = str(command)
-    if expression := approval.payload.get("expression"):
-        name, frame = describe_tool(approval.tool, {}), approval.payload.get("frame")
+    payload = approval.payload
+    if expression := payload.get("expression"):
+        name, frame = describe_tool(approval.tool, {}), payload.get("frame")
         place = f"{name}, frame {frame}" if frame else name
-        line = f"{place}\n\n{expression}"
-    return handoff.fenced(line)
+        return f"{handoff.fenced(place)}\n\n{handoff.fenced(str(expression))}"
+    line = payload.get("command") or describe_tool(approval.tool, payload, approval.task.worktree)
+    return handoff.fenced(str(line))
 
 
 def _remembering(task: Task, prompt: str, rest: list[str]) -> tuple[str, list[dict[str, Any]]]:
