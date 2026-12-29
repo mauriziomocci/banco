@@ -80,6 +80,8 @@ with sync_playwright() as pw:
             bar.locator(f'[data-menu="{index}"]').first.click(); box=bar.locator('.menu').bounding_box(); p.keyboard.press('Escape')
             if box['x']<0 or box['x']+box['width']>width: out[title]=(round(box['x']),round(box['x']+box['width']))
         check(f'{width}, spaced: every menu stays in the window', not out, out); p.screenshot(path=OUT/f'widths-spaced-{width}.png')
+    p.set_viewport_size({'width':1440,'height':900}); bar.locator('[data-menu]').last.click(); p.set_viewport_size({'width':701,'height':900}); p.wait_for_timeout(300); menus=bar.locator('.menu')
+    check('a window made narrower leaves no menu hanging out', menus.count()==0 or menus.bounding_box()['x']+menus.bounding_box()['width']<=693, menus.count() and menus.bounding_box()); p.keyboard.press('Escape')
     spaced.evaluate('e => e.remove()')
     p.set_viewport_size({'width':1440,'height':900}); p.click('.gear summary'); mine=p.locator('.gear .menu button').all_inner_texts(); others=[]
     p.keyboard.press('Escape'); p.mouse.click(700,880)

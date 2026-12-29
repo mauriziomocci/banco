@@ -49,10 +49,11 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
   const bar = useRef<HTMLElement>(null);
   useEffect(() => {
     if (open < 0) return;
-    const shut = (event: Event) => { if (event.type === "blur" || !bar.current?.contains(event.target as Node)) setOpen(-1); };
+    const shut = (event: Event) => { if (event.type !== "pointerdown" || !bar.current?.contains(event.target as Node)) setOpen(-1); };
     window.addEventListener("pointerdown", shut);
     window.addEventListener("blur", shut);
-    return () => { window.removeEventListener("pointerdown", shut); window.removeEventListener("blur", shut); };
+    window.addEventListener("resize", shut);  // a menu is placed for the window it was opened in
+    return () => { window.removeEventListener("pointerdown", shut); window.removeEventListener("blur", shut); window.removeEventListener("resize", shut); };
   }, [open]);
   // A menu that would hang past the side of the window comes back inside: with more room between the letters it grows.
   useLayoutEffect(() => {
