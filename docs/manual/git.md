@@ -43,7 +43,7 @@ If the two branches changed the same lines, git stops and a bar lists the files.
 
 Write some words of the message, or at least seven characters of the hash, in the field at the top and press Enter. For the history of one file, right-click it and choose **File history**.
 
-Each commit shows its branch and up to two tags. A number such as **+3** counts the other names: rest the mouse on it to read them.
+Each commit shows its branch and up to two tags. A number such as «+3» counts the other names: open the commit to read them all.
 
 ## Read the lines of the branches
 

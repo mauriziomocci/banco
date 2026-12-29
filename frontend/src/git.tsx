@@ -181,14 +181,16 @@ const Lines = memo(function Lines({ cell }: { cell: Cell }) {
   return <svg className="lines" aria-hidden="true"><svg y="50%" overflow="visible">{lines.map((line, at) => <path key={at} className={line.mine ? "mine" : ""} d={path(line)} />)}<circle className={cell.mine ? "mine" : ""} cx={x(cell.lane)} r="3.5" /></svg></svg>;
 });
 
-/** One branch for each row, and its tags: the title of the commit is what is read. The rest is counted, for a commit with a dozen of names. */
-function Refs({ names }: { names: string[] }) {
+/** One branch for each row, and its tags: the title of the commit is what is read. The rest is counted, for a commit with a dozen of names, and `all` of them are in the commit once it is open. */
+function Refs({ names, all }: { names: string[]; all?: boolean }) {
   // Where the remote points is not a branch.
   const real = names.filter((name) => !name.endsWith("/HEAD")), tags = real.filter((name) => name.startsWith("tag: ")).map((name) => name.slice(5));
   const [branch, ...others] = real.filter((name) => !name.startsWith("tag: ")), called = (name: string) => t("tag {0}", name);
+  const tag = (name: string) => <em key={name} className="tag"><Icon name="tag" /><span className="said">{called(name)}</span><span aria-hidden="true">{name}</span></em>;
+  if (all) return real.length > 0 && <p className="refs">{[branch, ...others].filter(Boolean).map((name) => <em key={name}>{name}</em>)}{tags.map(tag)}</p>;
   const left = [...others, ...tags.slice(2).map(called)];
   return real.length > 0 && <span className="refs" title={[branch, ...tags.map(called), ...others].filter(Boolean).join(", ")}>{branch && <em>{branch}</em>}
-    {tags.slice(0, 2).map((name) => <em key={name} className="tag"><Icon name="tag" /><span className="said">{called(name)}</span><span aria-hidden="true">{name}</span></em>)}
+    {tags.slice(0, 2).map(tag)}
     {left.length > 0 && <><em aria-hidden="true">+{left.length}</em><span className="said">{left.join(", ")}</span></>}</span>;
 }
 
@@ -212,7 +214,7 @@ function Commit({ task, row, path, busy, onActions, onBack, onOpen }: { task: Ta
       <button className="text back-to" onClick={onBack}>{t("Back to the history")}</button>
       <h3>{subject}</h3>{body.length > 0 && <p className="plain">{body.join("\n").trim()}</p>}
       <div className="row"><p className="muted"><code>{row.sha.slice(0, 10)}</code> {row.author}, {moment(row.date)}</p>
-        <button aria-haspopup="menu" disabled={busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); onActions(left, bottom); }}>{t("Actions")}</button></div>
+        <button aria-haspopup="menu" disabled={busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); onActions(left, bottom); }}>{t("Actions")}</button></div><Refs names={row.refs} all />
       {problem && <Failure text={problem} onRetry={() => void load()} />}
       {!detail && !problem && <p className="muted" role="status">{t("Reading the files…")}</p>}
       <ul className="folders" aria-label={t("Files")}>{detail?.files.map((item) => <li key={item.path}><button className="name" title={item.path} aria-current={item === file || undefined} onClick={() => setPicked(item.path)} onDoubleClick={() => onOpen(item.path)}><FileIcon path={item.path} /><span className={item.status}>{item.path}</span><Letter status={item.status} /><small className="count">+{item.added} −{item.removed}</small></button></li>)}</ul></div>

@@ -50,6 +50,11 @@ with sync_playwright() as pw:
     alone=p.evaluate("""() => { const dots = [...document.querySelectorAll('.log-rows .lines circle')], last = String(Math.max(...dots.map((dot) => +dot.getAttribute('cx'))));
       return { last, dots: dots.filter((dot) => dot.getAttribute('cx') === last).length, touched: [...document.querySelectorAll('.log-rows .lines path')].filter((path) => path.getAttribute('d').match(/-?[0-9.]+/g).includes(last)).length }; }""")
     check('where the places end there is a dot, and no line', alone['dots']>0 and not alone['touched'], alone); check('no line is dashed', p.locator('.lines path[stroke-dasharray]').count()==0)
+    # A date is as wide as another: what is before it is in a column.
+    whos={round(x,1) for x in p.locator('.log-rows .who').evaluate_all('all => all.map((e) => e.getBoundingClientRect().x)')}; check('the authors are in a column', len(whos)==1, sorted(whos)[:4])
+    # Of a commit with four tags the row says two: open, it says them all. A long file does not scroll in a box that scrolls already.
+    line(LONG).click(); about=p.locator('.log-detail'); about.locator('.one-file').wait_for(); check('the open commit says all its names', all(name in about.inner_text() for name in ('work/3','v1.0.1','stable','release-candidate')), about.inner_text()[:200])
+    inner=about.locator('.history-diff').evaluate('e => [e.scrollHeight, e.clientHeight]'); check('the text of a file has no bar of its own', inner[0]<=inner[1], inner); p.screenshot(path=OUT/'graph-names.png')
     # The line that left at the first commit goes on when the older ones come.
     p.get_by_role('button',name='Altri commit').click(); within(lambda: rows.count()>100); total=int(g('rev-list','--count','--all')); check('older commits go on with the same lines', rows.count()==total==lines.count() and not mine('feat: left behind') and mine('feat: basket') and column('feat: basket')==7, (rows.count(),total,column('feat: basket')))
     check('no line is left after the first commit', line('feat: basket').locator('path').evaluate_all("all => all.every((e) => !/V(26|99)$/.test(e.getAttribute('d')))"))
@@ -77,6 +82,8 @@ with sync_playwright() as pw:
     p.emulate_media(color_scheme='light'); again(1440,900); lines.first.wait_for()
     # Where some parents are missing a line would say what is not true.
     field=p.locator('#log-text'); field.fill('work'); field.press('Enter'); within(lambda: rows.count()==28); check('a search has no lines', rows.count()==28 and lines.count()==0, (rows.count(),lines.count())); field.fill(''); check('without it they are back', within(lambda: lines.count()>=100), lines.count())
+    # The branch one is on is the first of the column, also when it is the oldest.
+    g('switch','-q','left'); p.reload(); named=p.locator('.branch-column li .name'); expect(named.filter(has_text='attuale')).to_have_count(1); check('the branch one is on comes first', 'left' in named.nth(1).inner_text() and 'attuale' in named.nth(1).inner_text(), named.all_inner_texts()[:3])
     g('switch','-q','--detach','work/3'); p.reload(); lines.first.wait_for(); check('on no branch, it starts from the commit one is on', mine(LONG) and column(LONG)==7 and not mine('docs: notes')); g('switch','-q','main')
     p.reload(); lines.first.wait_for(); (R/'notes.md').write_text('changed\n'); p.reload(); own=p.locator('.log-rows li.mine'); own.wait_for(); lines.first.wait_for(); left=lambda place: place.locator('.subject').bounding_box()['x']; check('what is not committed yet is in line with the titles', abs(left(own)-left(rows.first))<=1, (left(own),left(rows.first))); p.screenshot(path=OUT/'graph-changes.png')
     p.locator('.branch-column li',has_text='work/3').locator('.name').click(); within(lambda: 'orders' in rows.first.inner_text()); full=p.locator('.lines circle.mine'); check('one branch alone: all that is shown is in it', full.count()==lines.count()==rows.count(), (full.count(),lines.count(),rows.count())); p.screenshot(path=OUT/'graph-one.png')
@@ -86,6 +93,8 @@ with sync_playwright() as pw:
     check('the line of the branch is drawn over the others', p.evaluate("[...document.querySelectorAll('.log-rows .lines')].every((e) => { const mine = [...e.querySelectorAll('path')].map((path) => path.classList.contains('mine')); return !mine.slice(mine.indexOf(true)).includes(false) || !mine.includes(true); })"))
     # Without a remote there is no push to warn about.
     p.locator('.branch-column li',has_text='work/3').locator('.icon').click(); menu.get_by_text('Rebase di main su questo').click(); asked=p.locator('dialog'); asked.wait_for(); check('without a remote, a rebase does not speak of it', 'hash' in asked.inner_text() and 'push' not in asked.inner_text(), asked.inner_text()); p.keyboard.press('Escape'); expect(asked).to_have_count(0)
+    # On a narrow page the description of a stash has a row of its own.
+    p.locator('.branch-column').get_by_role('button',name='Stash…').click(); note=p.locator('#stash-note'); note.wait_for(); p.set_viewport_size({'width':320,'height':800}); p.wait_for_timeout(300); field,button=note.bounding_box(),p.locator('dialog form button').bounding_box(); check('320: the description of a stash is read whole', field['width']>=200 and button['y']>=field['y']+field['height'], (field,button)); p.screenshot(path=OUT/'graph-stash-320.png')
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)

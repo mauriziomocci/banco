@@ -192,11 +192,13 @@ export function useShown({ picked, next, onPick, onNew, ...work }: Work & { pick
 type Shown = { task: Task; picked: string; branches: Found; onPick: (ref: string) => void };
 
 /** The branches with a text in their name, and the field where it is written. */
-function useFilter({ local, remote }: Found, id: string) {
+function useFilter({ local, remote }: Found, current: string, id: string) {
   const [filter, setFilter] = useState("");
   const match = (item: Branch) => item.name.toLowerCase().includes(filter.trim().toLowerCase());
   const field = <input id={id} aria-label={t("Filter branches")} placeholder={t("Filter branches")} value={filter} onChange={(e) => setFilter(e.target.value)} />;
-  return { local: local.filter(match), remote: remote.filter(match), field, filter };
+  // The one that one is on comes first: with forty branches it is not in sight elsewhere.
+  const first = [...local.filter((item) => item.name === current), ...local.filter((item) => item.name !== current)];
+  return { local: first.filter(match), remote: remote.filter(match), field, filter };
 }
 
 /** The command for the branch that is chosen: always in sight, because a double click is not. */
@@ -278,7 +280,7 @@ export function Branches({ about, onNew, onStash, onClose, ...work }: Work & { a
   const merging = about === "merge";
   const branches = useBranches(work, "#branch-filter", onClose, onNew, merging);
   const { data, error, busy, actionsOf, asks } = branches;
-  const { local, remote, field } = useFilter(branches, "branch-filter");
+  const { local, remote, field } = useFilter(branches, task.branch, "branch-filter");
   const row = (item: Branch, kind: Kind) => {
     const key = `${kind}:${item.name}`, open = picked === key, actions = actionsOf(item, kind);
     return (
@@ -310,7 +312,7 @@ export function BranchPick({ task, picked, branches, onPick }: Shown) {
 /** The branches next to the history: a click shows the commits of one, a double click moves there, the three dots say the rest. */
 export function BranchColumn({ task, picked, branches, onPick, onNew, onStash }: Shown & { onNew: (from: string) => void; onStash: () => void }) {
   const { data, busy, actionsOf } = branches;
-  const { local, remote, field, filter } = useFilter(branches, "column-filter");
+  const { local, remote, field, filter } = useFilter(branches, task.branch, "column-filter");
   // A dozen is read at a glance.
   const many = branches.local.length + branches.remote.length > 12;
   const [menu, setMenu] = useState<Menu | null>(null);
