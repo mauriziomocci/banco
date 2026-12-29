@@ -5,25 +5,18 @@ import { PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
 import { bracketMatching } from "@codemirror/language";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { codeColours } from "./highlight";
 import { Icon } from "./icons";
 import { keys } from "./keys";
 import { Diagram } from "./preview";
-import { Confirm, Dialog, Field, store, stored, useAction } from "./ui";
+import { type Cell, type Result, type Table, changeOf, full } from "./sql";
+import { Confirm, Dialog, Field, Notice, store, stored, useAction } from "./ui";
 
 type Connection = { key: string; name: string; engine: "postgres" | "sqlite"; database: string; host: string; port: number; user: string; writable: boolean; production: boolean; origin: "django" | "saved" };
-type Column = { name: string; type: string; null: boolean; pk: boolean; fk: string };
-type Table = { schema: string; name: string; kind: "table" | "view"; rows: number; columns: Column[]; indexes: { name: string; text: string }[] };
-type Cell = string | number | boolean | null;
-type Result = { statement: string; columns: string[]; rows: Cell[][]; more?: boolean; total?: number; count?: number; ms: number };
 type Answer = { results: Result[]; pending: string; sql?: string };
 type View = { schema: string; table: string; where: string; order: string; descending: boolean; offset: number };
-
-const quoted = (name: string) => /^[a-z_][a-z0-9_]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
-const literal = (value: Cell) => value === null ? "NULL" : typeof value === "string" ? `'${value.replaceAll("'", "''")}'` : String(value);
-const full = (table: Table) => table.schema === "main" || table.schema === "public" ? quoted(table.name) : `${quoted(table.schema)}.${quoted(table.name)}`;
 
 function Console({ value, dark, tables, engine, onRun, onChange }: { value: { text: string }; dark: boolean; tables: Table[]; engine: string; onRun: (text: string) => void; onChange: (text: string) => void }) {
   const host = useRef<HTMLDivElement>(null);
@@ -73,6 +66,7 @@ const BLANK = { connection: "", name: "", engine: "postgres", host: "localhost",
 
 export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: number; dark: boolean; onAsk: (text: string) => void; onMigrate: () => void }) {
   const { busy, run } = useAction();
+  const notify = useContext(Notice);
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [problem, setProblem] = useState("");
   const [key, setKey] = useState(() => stored(`banco-db-${taskId}`));
@@ -111,10 +105,10 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   const table = view && tables?.find((item) => item.schema === view.schema && item.name === view.table);
   // A changed cell becomes a query to look at, not a silent write.
   const edit = (row: Cell[], index: number) => {
-    const primary = table?.columns.filter((column) => column.pk) ?? [];
-    if (!table || !primary.length) return;
-    const where = primary.map((column) => `${quoted(column.name)} = ${literal(row[table.columns.findIndex((item) => item.name === column.name)])}`).join(" AND ");
-    setText({ text: `UPDATE ${full(table)}\nSET ${quoted(table.columns[index].name)} = ${literal(row[index])}\nWHERE ${where};` });
+    if (!table?.columns.some((column) => column.pk)) return;
+    const query = changeOf(table, row, index);
+    if (query) setText({ text: query });
+    else notify(t("This value is longer than the part shown here: a query made from it would lose the rest. Write the change by hand."), true);
   };
   const exportCsv = () => run(async () => {
     const { csv } = await send<{ csv: string }>("csv", { sql: view ? answer!.sql!.replace(/\nLIMIT \d+ OFFSET \d+$/, "") : answer!.results.at(-1)!.statement.length < 300 ? answer!.results.at(-1)!.statement : current.current });

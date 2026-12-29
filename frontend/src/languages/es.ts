@@ -808,6 +808,7 @@ const es: Record<Phrase, string> = {
   "There is nothing to change": "No hay nada que cambiar",
   "They are added to the project's CLAUDE.md.": "Se añaden al CLAUDE.md del proyecto.",
   "They run in the task's worktree, with the project's virtualenv if there is one. With a containerized interpreter they run inside it, except docker, kubectl and git commands and those starting with host:": "Se ejecutan en el worktree de la tarea, con el virtualenv del proyecto si lo hay. Con un intérprete en contenedor se ejecutan dentro de él, salvo los comandos docker, kubectl y git y los que empiezan por host:",
+  "This value is longer than the part shown here: a query made from it would lose the rest. Write the change by hand.": "Este valor es más largo que la parte que se muestra aquí: una consulta hecha con esta parte perdería el resto. Escribe el cambio a mano.",
   "This is the first start: choose what to sign in with.": "Es el primer arranque: elige con qué iniciar sesión.",
   "This machine": "Esta máquina",
   "This task": "Esta tarea",

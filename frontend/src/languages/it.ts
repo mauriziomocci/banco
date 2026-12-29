@@ -807,6 +807,7 @@ const it = {
   "There is nothing to change": "Non c'è niente da cambiare",
   "They are added to the project's CLAUDE.md.": "Si aggiungono al CLAUDE.md del progetto.",
   "They run in the task's worktree, with the project's virtualenv if there is one. With a containerized interpreter they run inside it, except docker, kubectl and git commands and those starting with host:": "Girano nel worktree del task, con il virtualenv del progetto se c'è. Con un interprete in container girano lì dentro, tranne i comandi docker, kubectl e git e quelli che iniziano con host:",
+  "This value is longer than the part shown here: a query made from it would lose the rest. Write the change by hand.": "Questo valore è più lungo della parte mostrata qui: una query fatta con questa parte perderebbe il resto. Scrivi la modifica a mano.",
   "This is the first start: choose what to sign in with.": "È il primo avvio: scegli con cosa entrare.",
   "This machine": "Questa macchina",
   "This task": "Questo task",

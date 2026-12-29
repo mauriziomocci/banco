@@ -1,5 +1,6 @@
 """Database client: read-only by default, writes confirmed, passwords never shown."""
 
+import json
 import os
 import sqlite3
 import threading
@@ -7,6 +8,8 @@ import time
 
 import pytest
 
+from tests.test_editor import FRONTEND, in_node
+from tests.test_editor import pytestmark as needs_page
 from workbench.models import Database
 from workbench.services import databases, vault
 
@@ -102,6 +105,35 @@ def test_table_view_and_export(do, sqlite) -> None:
     do("table", 409, connection=sqlite, schema="main", table='ticket"; drop table line; --')
     text = do("csv", connection=sqlite, sql="select 1 as a, '=1+1' as b")["csv"]
     assert text == "a,b\r\n1,'=1+1\r\n"
+
+
+def query_of(row: list, index: int) -> str | None:
+    """The query that the page prepares for a cell of the table `note`."""
+    columns = [{"name": name, "pk": name == "id"} for name in ("id", "body", "other")]
+    table = {"schema": "main", "name": "note", "columns": columns}
+    source = json.dumps((FRONTEND / "src/sql.ts").as_uri())
+    call = f"changeOf({json.dumps(table)}, {json.dumps(row)}, {index})"
+    return in_node(f"""
+import {{ changeOf }} from {source};
+console.log(JSON.stringify({call}));""")
+
+
+@needs_page
+@pytest.mark.parametrize("value", ["a" * 5001, "\U0001f68b" * 5001, b"a" * 201, ["a" * 5000]])
+def test_a_value_shown_in_part_does_not_go_into_a_query(value) -> None:
+    cut = databases.show(value)
+    assert query_of([1, cut, "x"], 1) is None
+    assert query_of([cut, "x", "x"], 1) is None
+    assert query_of([1, cut, "it's"], 2) == "UPDATE note\nSET other = 'it''s'\nWHERE id = 1;"
+
+
+@needs_page
+@pytest.mark.parametrize(
+    "value", ["a" * 5000, "\U0001f68b" * 5000, "a" * 4999 + "\u2026", b"a" * 200]
+)
+def test_a_value_shown_whole_does(value) -> None:
+    shown = databases.show(value)
+    assert query_of([1, shown, "x"], 1) == f"UPDATE note\nSET body = '{shown}'\nWHERE id = 1;"
 
 
 def test_production_needs_its_name(do, sqlite) -> None:
