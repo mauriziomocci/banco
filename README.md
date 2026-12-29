@@ -143,10 +143,10 @@ When renaming, the certain occurrences are already ticked. Those in strings, tem
 
 The **Database** window finds Django's connections by itself, and those to a Compose service go through its published port. You can add others.
 
-- Every connection is read-only until you turn on **Write**. If it looks like production you have to type its name. The permission is for that database: a connection changed to lead elsewhere is read-only again.
-- What you change stays pending until you press **Save to database**. After 5 minutes it is undone; if you close the window before, the question is there when you open it again. For this reason `BEGIN`, `COMMIT`, `COPY`, `ATTACH` and the like cannot be used here.
+- Every connection is read-only until you turn on **Write**. If it looks like production you have to type its name. The permission is for that database: a connection that you edit, or that leads elsewhere, is read-only again.
+- What you change stays pending until you press **Save to database**. After 5 minutes it is undone; if you close the window before, the question is there when you open it again. When more than one waits, each has its query and its own buttons. For this reason `BEGIN`, `COMMIT`, `COPY`, `ATTACH` and the like cannot be used here.
 - Read-only stops what writes in the database, not the functions that act outside of it, such as `dblink` or `lo_export`. For a production database use a user that can only read.
-- Double click a cell to prepare its update query. A value that is not shown exactly as it is, because it is too long or because SQLite does not say whether it is binary, does not go into one: write that change by hand. **Diagram** draws the tables and their links.
+- Double click a cell to prepare its update query. A value that is not shown exactly as it is, because it is too long or because SQLite does not say whether it is binary, does not go into one: write that change by hand. **CSV** runs the whole text again without writing, and saves the last result. **Diagram** draws the tables and their links.
 - **To agent** sends the agent only the structure, never the data.
 
 ![The Database window](docs/database.png)

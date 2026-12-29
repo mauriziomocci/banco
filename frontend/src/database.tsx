@@ -11,7 +11,7 @@ import { codeColours } from "./highlight";
 import { Icon } from "./icons";
 import { keys } from "./keys";
 import { Diagram } from "./preview";
-import { type Cell, type Result, type Table, changeOf, full, rowsOf } from "./sql";
+import { type Cell, PENDING_MS, type Result, type Table, changeOf, full, rowsOf } from "./sql";
 import { Confirm, Dialog, Field, Notice, store, stored, useAction } from "./ui";
 
 type Connection = { key: string; name: string; engine: "postgres" | "sqlite"; database: string; host: string; port: number; user: string; writable: boolean; production: boolean; origin: "django" | "saved" };
@@ -64,24 +64,50 @@ function Grid({ result, view, onOrder, onEdit }: { result: Result; view: View | 
 
 const BLANK = { connection: "", name: "", engine: "postgres", host: "localhost", port: 5432, user: "", password: "", database: "" };
 
-/** The change that waits to be saved. The server keeps it for 5 minutes, whatever happens to this window: every other one, open now or later, asks for it too. */
-function usePending(taskId: number) {
-  const place = `banco-db-pending-${taskId}`;
-  const read = () => { const [token, until] = stored(place).split(" "); return Number(until) > Date.now() ? token : ""; };
-  const [pending, setPending] = useState(read);
+/** A change that waits to be saved. `sent` says that saving was asked: without an answer nobody knows if it happened. */
+type Change = { token: string; query: string; until: number; sent?: boolean };
+
+/** The changes that wait. The server keeps each for 5 minutes, whatever happens to this window: every other one, open now or later, asks for them too. */
+function useChanges(taskId: number) {
+  const place = `banco-db-changes-${taskId}`;
+  const read = () => (JSON.parse(stored(place) || "[]") as Change[]).filter((change) => change.until > Date.now());
+  const [changes, setChanges] = useState(read);
   useEffect(() => {
-    const here = (event: Event) => setPending((event as CustomEvent<string>).detail);
-    const elsewhere = (event: StorageEvent) => { if (event.key === place) setPending(read()); };
-    window.addEventListener(place, here); window.addEventListener("storage", elsewhere);
-    return () => { window.removeEventListener(place, here); window.removeEventListener("storage", elsewhere); };
+    const reread = (event: Event) => { if (!(event instanceof StorageEvent) || event.key === place) setChanges(read()); };
+    window.addEventListener(place, reread); window.addEventListener("storage", reread);
+    return () => { window.removeEventListener(place, reread); window.removeEventListener("storage", reread); };
   }, [place]);
-  const wait = (token: string) => { store(place, token && `${token} ${Date.now() + 300_000}`); window.dispatchEvent(new CustomEvent(place, { detail: token })); };
-  return [pending, wait] as const;
+  // Always from what is stored: another window may have changed it.
+  const write = (next: (changes: Change[]) => Change[]) => { store(place, JSON.stringify(next(read()))); window.dispatchEvent(new Event(place)); };
+  return {
+    changes,
+    add: (token: string, query: string) => write((all) => [...all, { token, query, until: Date.now() + PENDING_MS }]),
+    send: (token: string) => write((all) => all.map((change) => change.token === token ? { ...change, sent: true } : change)),
+    drop: (token: string) => write((all) => all.filter((change) => change.token !== token)),
+  };
+}
+
+/** One change that waits, with the buttons that close that one and no other. */
+function Waiting({ change, url, onSend, onDrop }: { change: Change; url: string; onSend: () => void; onDrop: () => void }) {
+  const { busy, run } = useAction(); // Its locks do not wait for the reading of the tables.
+  const settle = (action: "commit" | "rollback") => run(async () => {
+    if (action === "commit") onSend(); // Before asking: the page may go away before the answer.
+    try {
+      await api(url, "POST", { action, token: change.token });
+    } catch (error) {
+      if ((error as ApiError).status !== 409) throw error; // It may be still open: it can be asked again.
+      onDrop();
+      // As it was before this click: a change that nobody had asked to save gives its own reason.
+      throw change.sent ? new Error(t("This change was already closed, and it may have been saved: look at the data before you make it again.")) : error;
+    }
+    onDrop();
+  }, action === "commit" ? t("Changes saved to the database.") : t("Changes discarded."));
+  return <div className="notice pending"><span className="grow">{t("The changes are not saved yet. They are rolled back automatically in 5 minutes.")} <code title={change.query}>{change.query.trim().replace(/\s+/g, " ").slice(0, 80)}</code></span>
+    <button disabled={busy} onClick={() => void settle("rollback")}>{t("Discard")}</button><button className="primary" disabled={busy} onClick={() => void settle("commit")}>{t("Save to database")}</button></div>;
 }
 
 export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: number; dark: boolean; onAsk: (text: string) => void; onMigrate: () => void }) {
   const { busy, run } = useAction();
-  const closing = useAction(); // Its locks do not wait for the reading of the tables.
   const notify = useContext(Notice);
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [problem, setProblem] = useState("");
@@ -91,8 +117,8 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   const [text, setText] = useState(() => ({ text: stored(`banco-sql-${taskId}`) }));
   const current = useRef(text.text);
   const [answer, setAnswer] = useState<Answer | null>(null);
-  const [pending, wait] = usePending(taskId);
-  const unsure = useRef(""); // The change that was sent to be saved or discarded, with no answer.
+  const waiting = useChanges(taskId);
+  const pending = !!waiting.changes.length;
   const [view, setView] = useState<View | null>(null);
   const [where, setWhere] = useState(""); // What is being written: the rows have that of the view.
   const [form, setForm] = useState<typeof BLANK | null>(null);
@@ -113,21 +139,11 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   const leave = () => { setTables(null); setView(null); setAnswer(null); };
   useEffect(() => { leave(); if (!key || !connections) return; store(`banco-db-${taskId}`, key); void loadSchema(); }, [key, connections === null]);
   const write = (value: string) => { current.current = value; store(`banco-sql-${taskId}`, value); };
-  const settle = (name: "commit" | "rollback") => closing.run(async () => {
-    try {
-      await api(url, "POST", { action: name, token: pending });
-    } catch (error) {
-      if ((error as ApiError).status !== 409) { unsure.current = pending; throw error; } // It may be still open: it can be asked again.
-      wait("");
-      throw unsure.current === pending ? new Error(t("This change was already closed, and it may have been saved: look at the data before you make it again.")) : error;
-    }
-    wait("");
-  }, name === "commit" ? t("Changes saved to the database.") : t("Changes discarded."));
   const execute = (query: string) => {
     if (pending) return;
     const id = crypto.randomUUID();
     setToken(id);
-    void run(async () => { const found = await send<Omit<Answer, "sql">>("run", { sql: query, token: id }); if (found.pending) wait(found.pending); setView(null); setAnswer({ ...found, sql: query }); }).finally(() => setToken(""));
+    void run(async () => { const found = await send<Omit<Answer, "sql">>("run", { sql: query, token: id }); if (found.pending) waiting.add(found.pending, query); setView(null); setAnswer({ ...found, sql: query }); }).finally(() => setToken(""));
   };
   const show = (next: View, opened = false) => { if (pending) return; void run(async () => { setAnswer(await send<Answer>("table", next)); setView(next); if (opened) setWhere(""); }); };
   const open = (item: Table) => show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 }, true);
@@ -178,14 +194,14 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
       </div>
       <div className="db-main">
         <Console value={text} dark={dark} tables={tables ?? []} engine={active?.engine ?? "postgres"} onRun={execute} onChange={write} />
-        <div className="row db-tools"><button className="primary" disabled={busy || !key || !!pending} onClick={() => execute(current.current)} title={t("{0}. With a selection, runs only the selection", keys("⌘↩"))}>{t("Run")}</button>
-          <button disabled={busy || !key || !!pending} onClick={() => execute(`EXPLAIN ${active?.engine === "sqlite" ? "QUERY PLAN " : "(ANALYZE, BUFFERS) "}${current.current}`)}>{t("Explain")}</button>
+        <div className="row db-tools"><button className="primary" disabled={busy || !key || pending} onClick={() => execute(current.current)} title={t("{0}. With a selection, runs only the selection", keys("⌘↩"))}>{t("Run")}</button>
+          <button disabled={busy || !key || pending} onClick={() => execute(`EXPLAIN ${active?.engine === "sqlite" ? "QUERY PLAN " : "(ANALYZE, BUFFERS) "}${current.current}`)}>{t("Explain")}</button>
           {token && <button onClick={() => void api(url, "POST", { action: "cancel", token })}>{t("Interrupt")}</button>}
           {view && <form className="row grow" onSubmit={(e) => { e.preventDefault(); show({ ...view, where, offset: 0 }); }}><code>{view.table}</code><input id="db-where" className="mono grow" aria-label={t("Condition")} placeholder={t("WHERE, for example id > 100")} value={where} onChange={(e) => setWhere(e.target.value)} />
             <button type="button" disabled={busy || !view.offset} onClick={() => show({ ...view, offset: Math.max(view.offset - 200, 0) })}>{t("Previous")}</button><button type="button" disabled={busy || (answer?.results[0]?.rows.length ?? 0) < 200} onClick={() => show({ ...view, offset: view.offset + 200 })}>{t("Next")}</button></form>}
-          {answer && !!answer.results.at(-1)?.columns.length && <button disabled={busy || !!pending} onClick={() => void exportCsv()}>{t("CSV")}</button>}</div>
-        {pending && <div className="notice pending"><span className="grow">{t("The changes are not saved yet. They are rolled back automatically in 5 minutes.")}</span><button disabled={closing.busy} onClick={() => void settle("rollback")}>{t("Discard")}</button><button className="primary" disabled={closing.busy} onClick={() => void settle("commit")}>{t("Save to database")}</button></div>}
-        <div className="db-results">{answer?.results.map((result, index) => <section key={index}>{(answer.results.length > 1 || !view) && <p className="muted"><code>{result.statement.split("\n")[0].slice(0, 120)}</code> {result.columns.length > 0 && counted(result)}</p>}
+          {answer && !!answer.results.at(-1)?.columns.length && <button disabled={busy || pending} onClick={() => void exportCsv()}>{t("CSV")}</button>}</div>
+        {waiting.changes.map((change) => <Waiting key={change.token} change={change} url={url} onSend={() => waiting.send(change.token)} onDrop={() => waiting.drop(change.token)} />)}
+        <div className="db-results" role="region" aria-label={t("Data")} tabIndex={0}>{answer?.results.map((result, index) => <section key={index}>{(answer.results.length > 1 || !view) && <p className="muted"><code>{result.statement.split("\n")[0].slice(0, 120)}</code> {result.columns.length > 0 && counted(result)}</p>}
           <Grid result={result} view={view} onOrder={(column) => view && show({ ...view, order: column, descending: view.order === column && !view.descending, offset: 0 })} onEdit={view ? edit : undefined} /></section>)}</div>
       </div>
       {form && <Dialog title={form.connection ? t("Edit connection") : t("New connection")} onClose={() => setForm(null)}><form onSubmit={(e) => { e.preventDefault(); void save(); }}>

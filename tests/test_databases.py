@@ -259,6 +259,13 @@ def test_production_needs_its_name(do, sqlite) -> None:
     assert data["connections"][0]["writable"]
 
 
+@needs_page
+def test_the_page_forgets_a_change_when_the_server_does() -> None:
+    source = json.dumps((FRONTEND / "src/sql.ts").as_uri())
+    kept = in_node(f"import {{ PENDING_MS }} from {source}; console.log(PENDING_MS);")
+    assert kept == databases.PENDING_SECONDS * 1000
+
+
 def may_write(task, key: str) -> bool:
     return databases.target(task, key).writable
 

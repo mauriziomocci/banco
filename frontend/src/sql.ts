@@ -1,6 +1,9 @@
 /** The queries that the Database window writes by itself. */
 export type Column = { name: string; type: string; null: boolean; pk: boolean; fk: string };
 export type Table = { schema: string; name: string; kind: "table" | "view"; rows: number; columns: Column[]; indexes: { name: string; text: string }[] };
+/** How long the server keeps a change that waits: PENDING_SECONDS in databases.py. */
+export const PENDING_MS = 300_000;
+
 export type Engine = "postgres" | "sqlite";
 export type Cell = string | number | boolean | null;
 export type Result = { statement: string; columns: string[]; rows: Cell[][]; more?: boolean; total?: number; count?: number; ms: number };
