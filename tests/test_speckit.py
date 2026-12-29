@@ -88,6 +88,28 @@ def test_a_new_copy_sees_the_only_specification_there_is(api, task: Task, sent) 
     assert "001-group" in checked
 
 
+def test_a_specification_that_leads_outside_is_ignored(api, task: Task, tmp_path) -> None:
+    specification(tmp_path / "elsewhere", "private")
+    (tmp_path / "elsewhere/specs/private/tasks.md").write_text("- [x] T001 Private")
+    root = Path(task.worktree)
+    (root / "specs").mkdir()
+    (root / "specs/001-group").symlink_to(tmp_path / "elsewhere/specs/private")
+    url = f"/api/tasks/{task.pk}/spec/"
+    view = api.get(url).json()
+    assert (view["feature"], view["documents"], view["total"]) == ("", [], 0)
+    assert api.post(url, {"step": "plan"}, format="json").status_code == 409
+
+
+def test_a_step_leaves_a_good_record_as_it_is(task: Task) -> None:
+    root = Path(task.worktree)
+    specification(root, "001-group")
+    record = root / ".specify/feature.json"
+    speckit.install(root)
+    record.write_text('{"feature_directory": "specs/001-group", "mine": true}')
+    speckit.prompt(task, "plan", "")
+    assert "mine" in record.read_text()
+
+
 def test_with_more_than_one_specification_the_user_chooses(api, task: Task) -> None:
     root = Path(task.worktree)
     specification(root, "001-group")

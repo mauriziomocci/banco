@@ -39,15 +39,22 @@ def feature_folder(root: Path) -> Path | None:
 
     The record stays out of git: a new copy of the project starts without it.
     """
+    found = features(root)
+    return _recorded(root) or (_inside(root, found[0]) if len(found) == 1 else None)
+
+
+def _recorded(root: Path) -> Path | None:
     try:
         name = json.loads((root / ".specify/feature.json").read_text())["feature_directory"]
-        folder = (root / str(name)).resolve()
-        if folder.is_dir() and folder.is_relative_to(root):
-            return folder
+        return _inside(root, str(name))
     except (OSError, ValueError, KeyError, TypeError):
-        pass
-    found = features(root)
-    return root / found[0] if len(found) == 1 else None
+        return None
+
+
+def _inside(root: Path, name: str) -> Path | None:
+    """The folder, unless a link or a name leads out of the project."""
+    folder = (root / name).resolve()
+    return folder if folder.is_dir() and folder.is_relative_to(root) else None
 
 
 def view(task: Task) -> dict[str, Any]:
@@ -89,7 +96,8 @@ def _name(root: Path) -> str:
 
 
 def features(root: Path) -> list[str]:
-    return sorted(str(path.parent.relative_to(root)) for path in root.glob("specs/*/spec.md"))
+    names = (str(path.parent.relative_to(root)) for path in root.glob("specs/*/spec.md"))
+    return sorted(name for name in names if _inside(root, name))
 
 
 def choose(task: Task, name: str) -> None:
@@ -147,7 +155,7 @@ def prompt(task: Task, step: str, text: str) -> tuple[str, str]:
     folder = feature_folder(root)
     if needs and not (folder and (folder / needs).is_file()):
         raise WorkbenchError(_("{file} is needed first: run the previous step.").format(file=needs))
-    if needs:
+    if needs and not _recorded(root):
         _record(root, _name(root))  # the scripts of the kit read it there
     if step == "constitution" and not (root / CONSTITUTION).is_file():
         (root / CONSTITUTION).parent.mkdir(exist_ok=True)

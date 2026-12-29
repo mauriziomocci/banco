@@ -8,12 +8,14 @@ export const Notice = createContext<(text: string, bad?: boolean) => void>(() =>
 export function useAction() {
   const notify = useContext(Notice);
   const [busy, setBusy] = useState(false);
+  const refused = useRef(false);
   const run = async (action: () => Promise<unknown>, done?: string) => {
-    if (busy) { notify(t("Not done: the action before is not over yet. Try again in a moment."), true); return false; }
+    if (busy) { refused.current = true; notify(t("Not done: the action before is not over yet. Try again in a moment."), true); return false; }
     setBusy(true);
+    refused.current = false;
     try {
       await action();
-      notify(done ?? "");
+      if (!refused.current) notify(done ?? ""); // what was refused meanwhile stays in sight
       return true;
     } catch (error) {
       notify((error as Error).message, true);
