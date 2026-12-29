@@ -194,6 +194,10 @@ class Toolbox:
             raise ToolError(f"{type(error).__name__}: {error.strerror}") from error
         except WorkbenchError as error:
             raise ToolError(str(error)) from error
+        except UnicodeDecodeError as error:
+            raise ToolError("The file is not UTF-8 text.") from error
+        except UnicodeEncodeError as error:
+            raise ToolError("The arguments are not valid Unicode text.") from error
 
     async def banco_tool(self, name: str, arguments: dict[str, Any]) -> str:
         if agent_tools.needs_approval(name, arguments):
@@ -246,28 +250,19 @@ class Toolbox:
     async def write_file(self, path: str, content: str) -> str:
         target = self.path(path)
         before = held(target)
+        written = like(content, (before or b"").decode(errors="replace")).encode()
         await self.allow("write_file", {"path": path, "content": content}, edits=True)
         target.parent.mkdir(parents=True, exist_ok=True)
-        replace(target, content.encode(), before)
+        replace(target, written, before)
         return "Written."
 
     async def edit_file(self, path: str, old_text: str, new_text: str) -> str:
         target = self.path(path)
-
-        def content() -> str:
-            text = target.read_text()
-            found = text.count(old_text) if old_text else 0
-            if found == 0:
-                raise ToolError("old_text not found. Read the file and copy the exact text.")
-            if found > 1:
-                raise ToolError(f"old_text appears {found} times: add context.")
-            return text
-
-        content()  # nothing to ask about an edit that cannot be made
+        edited(target.read_bytes(), old_text, new_text)  # nothing to ask, when it cannot be made
         payload = {"path": path, "old_text": old_text, "new_text": new_text}
         await self.allow("edit_file", payload, edits=True)
-        # The answer may come after hours: the edit goes in the file as it is now.
-        target.write_text(content().replace(old_text, new_text))
+        now = target.read_bytes()  # the answer may come after hours
+        replace(target, edited(now, old_text, new_text), now)
         return "Edited."
 
     async def run_command(self, command: str) -> str:
@@ -275,6 +270,30 @@ class Toolbox:
         env = project_env(self.job.project_path)
         code, output = await stream(command, self.root, env, timeout=600)
         return f"Exit code {code}\n{output}"
+
+
+def edited(content: bytes, old: str, new: str) -> bytes:
+    """What a file becomes when `old`, which must be there once, gives its place to `new`.
+
+    The model is shown lines, not how they end: a line end of `old` stands for any.
+    """
+    text = content.decode()
+    lines = old.replace("\r\n", "\n").split("\n")
+    places = list(re.finditer("\r?\n".join(map(re.escape, lines)), text)) if old else []
+    if not places:
+        raise ToolError("old_text not found. Read the file and copy the exact text.")
+    if len(places) > 1:
+        raise ToolError(f"old_text appears {len(places)} times: add context.")
+    place = places[0]
+    ends = place[0] if "\n" in place[0] else text
+    return f"{text[: place.start()]}{like(new, ends)}{text[place.end() :]}".encode()
+
+
+def like(text: str, other: str) -> str:
+    """The text with the line ends of Windows, if the other one has only those."""
+    if not 0 < other.count("\n") == other.count("\r\n"):
+        return text
+    return text.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
 def clip(text: str) -> str:
@@ -444,7 +463,7 @@ class OpenAIEngine(Engine):
                 return clip(await toolbox.execute(name, arguments))
             except json.JSONDecodeError as error:
                 return f"Error: invalid JSON arguments ({error})."
-            except (ToolError, UnicodeDecodeError) as error:
+            except ToolError as error:
                 return f"Error: {error}"
 
         delegated = {

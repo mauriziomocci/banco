@@ -96,3 +96,57 @@ def test_no_edit_changes_more_places_than_the_card_shows(task, file) -> None:
 
 def test_the_models_are_offered_no_edit_of_many_places() -> None:
     assert "replace_all" not in str(TOOLS)
+
+
+# --- the bytes that nobody asked to change stay --------------------------------------------------
+@pytest.mark.parametrize(
+    ("before", "old", "new", "after"),
+    [
+        (b"one\r\ntwo\r\nthree\r\n", "two", "2", b"one\r\n2\r\nthree\r\n"),
+        (b"one\r\ntwo\r\nthree\r\n", "one\ntwo\n", "1\n2\n", b"1\r\n2\r\nthree\r\n"),
+        (b"one\r\ntwo\r\nthree\r\n", "two", "2\n2", b"one\r\n2\r\n2\r\nthree\r\n"),
+        (b"one\r\ntwo\nthree\r\n", "two\nthree", "2\n3", b"one\r\n2\n3\r\n"),
+        (b"one\r\ntwo\nthree\r\n", "one\n", "1\n", b"1\r\ntwo\nthree\r\n"),
+        (b"\xef\xbb\xbfone\ntwo", "two", "2", b"\xef\xbb\xbfone\n2"),
+    ],
+)
+def test_an_edit_keeps_the_line_ends_of_the_file(task, file, before, old, new, after) -> None:
+    """The model never sees them: `read_file` gives it lines."""
+    file.write_bytes(before)
+    use(task, Person(), "edit_file", path="notes.txt", old_text=old, new_text=new)
+    assert file.read_bytes() == after
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (b"one\r\ntwo\r\n", b"all\r\nnew\r\n"),
+        (b"one\r\ntwo\n", b"all\nnew\n"),  # mixed: what the model says is as good
+        (b"one", b"all\nnew\n"),
+    ],
+)
+def test_a_replaced_file_keeps_its_line_ends(task, file, before, after) -> None:
+    file.write_bytes(before)
+    use(task, Person(), "write_file", path="notes.txt", content="all\nnew\n")
+    assert file.read_bytes() == after
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("write_file", {"content": "all \ud800"}),
+        ("edit_file", {"old_text": "two", "new_text": "\ud800"}),
+    ],
+)
+def test_a_text_that_cannot_be_written_leaves_the_file(task, file, name, arguments) -> None:
+    person = Person()
+    with pytest.raises(ToolError, match="Unicode"):
+        use(task, person, name, path="notes.txt", **arguments)
+    assert file.read_text() == BEFORE and not person.asked
+
+
+def test_a_file_that_is_not_text_is_not_edited(task, file) -> None:
+    file.write_bytes(b"two \xff")
+    with pytest.raises(ToolError, match="not UTF-8"):
+        use(task, Person(), "edit_file", path="notes.txt", old_text="two", new_text="2")
+    assert file.read_bytes() == b"two \xff"
