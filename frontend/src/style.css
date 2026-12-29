@@ -39,7 +39,7 @@ input:not([type="checkbox"]), select, textarea { width: 100%; min-height: 28px; 
 
 .ide { height: 100%; display: flex; flex-direction: column; background: var(--panel); }
 .top { flex: none; display: flex; flex-wrap: wrap; align-items: center; min-height: 40px; border-bottom: 1px solid var(--edge); } .top .menubar { height: auto; padding: 0 0 0 4px; } .top .bar { flex: 1 1 520px; } .ide > .bar { border-bottom: 1px solid var(--edge); }
-.bar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 14px; flex: none; } .brand { font-size: 15px; margin-right: 8px; } .bar select { width: auto; max-width: 220px; border-color: transparent; background-color: transparent; } #project { font-weight: 600; } .bar select:hover { background-color: var(--hover); } .bar .grow-little { max-width: 340px; } .bar option { background: var(--bg); }
+.bar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 14px; flex: none; } .brand { font-size: 15px; margin-right: 8px; } .bar select { width: auto; max-width: 220px; border-color: transparent; background-color: transparent; } #project { font-weight: 600; } .bar select:hover { background-color: var(--hover); } .bar > button { min-height: 28px; } #new-task { display: flex; align-items: center; justify-content: center; gap: 6px; flex: none; white-space: nowrap; font-weight: 600; } .bar .grow-little { max-width: 340px; } .bar option { background: var(--bg); }
 .menubar { display: flex; flex: none; height: 28px; padding: 3px 8px 0; } .menubar > div { position: relative; } .menubar > div > button { min-height: 24px; padding: 0 9px; border: 0; border-radius: var(--radius); } .menubar > div > button[aria-expanded="true"] { background: var(--sel); } .menubar .menu { position: absolute; left: 0; top: 26px; min-width: 270px; max-height: calc(100vh - 60px); overflow: auto; } .menu i { display: inline-block; width: 18px; font-style: normal; }
 .keys { columns: 2 240px; column-gap: 32px; } .keys kbd { flex: none; } .keys li { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; break-inside: avoid; }
 .go { color: var(--green); } .halt { color: var(--red); }
@@ -132,10 +132,12 @@ form { display: flex; flex-direction: column; gap: 12px; } form.row { flex-direc
   .bar { flex-wrap: wrap; height: auto; min-height: 40px; padding-block: 6px; } .configs { grid-template-columns: 1fr; } .configs .list { border-right: 0; padding-right: 0; } .brand, .wide { display: none; } .bar > * { flex: none; } .bar .grow { flex: 1; } .bar #project { width: auto; max-width: min(46vw, 260px); } .gear .menu { position: fixed; right: 8px; top: 40px; }
   .side, .under { position: absolute; inset: 0 0 0 44px; width: auto !important; height: auto !important; z-index: 5; } .splitter { display: none; } button { min-height: 34px; } .tree > div { height: 34px; } .split, .cols { grid-template-columns: 1fr; } .columns { flex-direction: column; } .columns > * { flex: none !important; } .status { column-gap: 8px; } .status > * { flex: none; }
 }
-/* One button for the menus, next to the project. Where one row is not enough, what runs goes in the second. */
+/* One button for the menus, next to the project. Where one row is not enough, what runs goes in the second: the empty space between them becomes the end of the first. */
+@media (max-width: 600px) { .bar { row-gap: 4px; } .top .bar .grow { display: block; flex: 1 0 100%; } .bar :is(#project, #run-config) { flex: 1 1 0; min-width: 0; max-width: none; } .bar .pulse { flex: 0 1 auto; white-space: normal; } }
 /* The undo of a change has its own row, and the authors only their name: the rest is code. A page is read under its text, not next to it. */
 @media (max-width: 700px) { .panes { flex-direction: column; } .panes > .editor + .preview { border-left: 0; border-top: 1px solid var(--edge); } .crumbs { flex-wrap: wrap; } .crumbs > button { flex: none; } .db-tools form { flex-basis: 100%; } .editor .cm-deletedChunk .cm-chunkButtons { position: static; padding: 2px 0; } .author time { display: none; } .top { flex-wrap: nowrap; align-items: flex-start; } .top .menubar { padding-top: 6px; } .menubar > div > button { min-height: 34px; } .top .bar { flex: 1 1 0; } }
-@media (max-width: 520px) { .bar .grow { display: none; } .bar :is(#project, #run-config) { flex: 1 1 calc(100% - 96px); max-width: none; } .crumbs > .grow { display: none; } .bar > :is(#run-config, #run-config ~ .icon:is(.go, .halt)) { order: 1; } }
+@media (max-width: 520px) { .crumbs > .grow { display: none; } }
+@media (max-width: 400px) { #new-task { padding: 0 6px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 .editor .cm-deletedChunk .cm-chunkButtons .revert, .editor .cm-chunkButtons .revert { min-height: 24px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); }
@@ -192,7 +194,7 @@ form { display: flex; flex-direction: column; gap: 12px; } form.row { flex-direc
   input:not([type="checkbox"]), select, textarea { font-size: 16px; }
   :is(.bar, .menubar, .stripe, .file-tabs, .window, .crumbs, dialog) :is(button, summary, select, input:not([type="checkbox"])) { min-width: 44px; min-height: 44px; }
   .bar, .menubar { flex-wrap: wrap; height: auto; overflow: visible; }
-  .bar { gap: 0 4px; padding: 0 4px; } .bar .grow { display: none; }
+  .bar { gap: 0 8px; padding: 0 4px; } .bar .grow { display: none; }
   .bar { position: relative; } .gear { position: static; margin: 0 0 0 auto; padding: 0; } .gear .menu { position: absolute; right: 8px; top: 100%; }
   .stripe { width: 48px; } .side, .under { inset: 0 0 0 48px; }
   .window-tools { flex-wrap: wrap; } .window-tools, .shells, .shell-tabs { overflow: visible; flex-wrap: wrap; }

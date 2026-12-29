@@ -74,7 +74,7 @@ with sync_playwright() as pw:
     p.keyboard.press('Alt+F12'); p.locator('.shell-tabs .tab').wait_for(); inside=p.evaluate("[...document.querySelectorAll('[role=tablist] > :not([role=tab]), [role=tab] button')].length"); check('no tab holds another control', inside==0, inside)
     p.set_viewport_size({'width':375,'height':800}); p.wait_for_timeout(400); check('on a phone there is nothing to widen', not grow.is_visible())
     # A new task starts wide, and the room of the phone is one window at a time.
-    p.set_viewport_size({'width':1440,'height':900}); p.keyboard.press('Escape'); p.click('.right [aria-label="Nuovo task"]');
+    p.set_viewport_size({'width':1440,'height':900}); p.keyboard.press('Escape'); p.click('#new-task');
     p.click('dialog >> text=Apri senza agente'); p.locator('dialog').wait_for(state='detached',timeout=30000); message.wait_for(); p.wait_for_timeout(500); check('a new task starts from the conversation', not editors.is_visible())
     p.click('.menubar >> text=Vista'); check('without files there is nothing to widen', p.locator('.menubar .menu button',has_text='Allarga').is_disabled()); p.keyboard.press('Escape')
     p.set_viewport_size({'width':375,'height':800}); p.wait_for_timeout(400); check('on a phone the work is still there', message.is_visible(), 'the field' if message.is_visible() else 'nothing'); p.screenshot(path=f'{OUT}/looks-phone.png')

@@ -7,7 +7,7 @@ with sync_playwright() as pw:
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.talk .start').wait_for()
     p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); p.fill('#provider-name','CLI'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1299'); p.fill('#provider-model','m'); p.locator('form .primary').click(); expect(p.locator('dialog >> text=CLI').first).to_be_visible(); p.locator('dialog header button').click()
     def new(text,plan):
-        p.click('[aria-label="Nuovo task"]'); p.fill('#prompt',text); p.select_option('#provider',label='CLI')
+        p.click('#new-task'); p.fill('#prompt',text); p.select_option('#provider',label='CLI')
         if plan: p.check('#planning')
         p.locator('dialog .primary').click()
     new('Aggiungi i rimborsi',True)
