@@ -40,7 +40,10 @@ def inside_git(path: Path) -> bool:
 
 def safe_path(root: str, relative: str) -> Path:
     base = Path(root).resolve()
-    target = (base / relative).resolve()
+    try:
+        target = (base / relative).resolve()
+    except ValueError as error:  # a null, or half a character: no file has such a name
+        raise WorkbenchError(_("Path outside the worktree.")) from error
     if not target.is_relative_to(base) or inside_git(target.relative_to(base)):
         raise WorkbenchError(_("Path outside the worktree."))
     return target
@@ -89,18 +92,39 @@ def media(root: str, relative: str) -> tuple[Path, str]:
 
 
 def write_file(root: str, relative: str, content: str, expected: str) -> None:
-    """Save only if nobody, agent included, changed the file since it was opened."""
-    path = safe_path(root, relative)
-    if read_file(root, relative) != expected:
-        raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
+    """Save what the editor holds."""
+    read_file(root, relative)  # refuses what the editor cannot open
     try:
-        path.write_bytes(content.encode())
+        written, shown = content.encode(), expected.encode()
+    except UnicodeEncodeError as error:
+        text = _(
+            "The text has a damaged character, which you may not see. It came in after "
+            "the last save: undo or rewrite what you added since then, then try again."
+        )
+        raise WorkbenchError(text) from error
+    if not replace(safe_path(root, relative), written, shown):
+        raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
+
+
+def held(path: Path) -> bytes | None:
+    """What is in a file, None when there is no file."""
+    return path.read_bytes() if path.exists() else None
+
+
+def replace(path: Path, content: bytes, expected: bytes | None) -> bool:
+    """Write, unless somebody, agent included, changed the file since `expected` was read."""
+    if held(path) != expected:
+        return False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
     except PermissionError as error:
         text = _("You may not write this file: check its permissions, then try again.")
         raise WorkbenchError(text) from error
     except OSError as error:
         text = _("Cannot write it: {error}").format(error=error.strerror)
         raise WorkbenchError(text) from error
+    return True
 
 
 def create_file(root: str, relative: str) -> None:

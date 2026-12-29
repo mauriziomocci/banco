@@ -10,6 +10,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
+from workbench.services.evidence import storable
 from workbench.services.interpreters import Interpreter
 from workbench.services.shell import capture, project_env
 
@@ -80,7 +81,7 @@ def send_request(method: str, url: str, headers: dict[str, str], body: str) -> d
     text = response.text[:500_000]
     if "json" in response.headers.get("content-type", ""):
         with contextlib.suppress(ValueError):
-            text = json.dumps(response.json(), indent=2, ensure_ascii=False)[:500_000]
+            text = storable(json.dumps(response.json(), indent=2, ensure_ascii=False))[:500_000]
     return {
         "status": response.status_code,
         "reason": response.reason_phrase,

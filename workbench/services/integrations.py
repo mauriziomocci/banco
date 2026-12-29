@@ -42,6 +42,15 @@ def clean_url(value: str) -> str:
     return url
 
 
+def is_local(url: str) -> bool:
+    """A page or a service of this machine."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # an address that is not closed: http://[::1
+        return False
+    return parts.scheme in {"http", "https"} and parts.hostname in LOCAL_HOSTS
+
+
 def save(project: Project, data: dict[str, Any]) -> Integration:
     kind = str(data.get("kind", ""))
     if kind not in Integration.Kind.values:
