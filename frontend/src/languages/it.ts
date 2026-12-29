@@ -829,8 +829,6 @@ const it = {
   "The two passwords don't match.": "Le due password sono diverse.",
   "the version of {0}": "la versione di {0}",
   "The worktree has neither a Compose file nor a Dockerfile.": "Nel worktree non ci sono né un file Compose né un Dockerfile.",
-  "There is already a branch {0}, which does not follow {1}. Nothing has changed.": "C'è già un branch {0}, che non segue {1}. Non è cambiato niente.",
-  "There is already a branch {0}, which follows {1} and not {2}. Nothing has changed.": "C'è già un branch {0}, che segue {1} e non {2}. Non è cambiato niente.",
   "There is no manage.py here.": "Qui non c'è manage.py.",
   "There is nothing to change": "Non c'è niente da cambiare",
   "They are added to the project's CLAUDE.md.": "Si aggiungono al CLAUDE.md del progetto.",

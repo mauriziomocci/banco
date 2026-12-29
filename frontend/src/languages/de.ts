@@ -830,8 +830,6 @@ const de: Record<Phrase, string> = {
   "The two passwords don't match.": "Die beiden Passwörter stimmen nicht überein.",
   "the version of {0}": "die Version von {0}",
   "The worktree has neither a Compose file nor a Dockerfile.": "Im Worktree gibt es weder eine Compose-Datei noch ein Dockerfile.",
-  "There is already a branch {0}, which does not follow {1}. Nothing has changed.": "Es gibt schon einen Branch {0}, der {1} nicht folgt. Es hat sich nichts geändert.",
-  "There is already a branch {0}, which follows {1} and not {2}. Nothing has changed.": "Es gibt schon einen Branch {0}, der {1} folgt und nicht {2}. Es hat sich nichts geändert.",
   "There is no manage.py here.": "Hier gibt es keine manage.py.",
   "There is nothing to change": "Es gibt nichts zu ändern",
   "They are added to the project's CLAUDE.md.": "Sie ergänzen die CLAUDE.md des Projekts.",

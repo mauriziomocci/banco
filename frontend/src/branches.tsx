@@ -81,7 +81,7 @@ export const onNoBranch = ({ branch }: Pick<Task, "branch">) => branch.startsWit
 const Nowhere = ({ task }: { task: Task }) => onNoBranch(task) ? <p className="nowhere">{t("You are on no branch. A new one starts from here.")}</p> : null;
 
 /** The ways to another branch, new or not, and the question before leaving commits that no branch has. */
-function useMove(read: () => Promise<Fresh | null>, go: Go, refuse: (why: string) => void, onCreate: (from: string) => void) {
+function useMove(read: () => Promise<Fresh | null>, go: Go, onCreate: (from: string) => void) {
   const [leaving, setLeaving] = useState<{ only: number; start: () => void } | null>(null);
   /** To another branch. What was not committed comes along or git refuses: the first is told here, the second by the refusal. */
   const arrived = (to: string, follows = "") => (found: Task) => [
@@ -98,11 +98,9 @@ function useMove(read: () => Promise<Fresh | null>, go: Go, refuse: (why: string
     const { found, data } = fresh;
     const move = (to: string, follows?: string) => asked(found, () => void go("switch", { name }, { label: t("Switching branch…"), done: arrived(to, follows), leave: true }));
     if (data.local.some((item) => item.name === name)) return move(name);
-    // A remote branch: its local copy is made now. Another branch with that name is not its copy.
-    const copy = name.slice(name.indexOf("/") + 1), other = data.local.find((item) => item.name === copy);
-    if (!other) return move(copy, name);
-    if (other.upstream === name) return move(copy);
-    refuse(other.upstream ? t("There is already a branch {0}, which follows {1} and not {2}. Nothing has changed.", copy, other.upstream, name) : t("There is already a branch {0}, which does not follow {1}. Nothing has changed.", copy, name));
+    // Of a remote branch one goes to the local copy, made now if there is none. git knows whether a branch with that name is the copy.
+    const copy = name.slice(name.indexOf("/") + 1);
+    move(copy, data.local.some((item) => item.name === copy) ? "" : name);
   };
   const create = async (name: string, base: string) => {
     const start = () => void go("create", { name, base }, { label: t("Creating the branch…"), done: arrived(name), leave: true });
@@ -163,7 +161,7 @@ function useBranches({ task, onAct, onPush }: Work, /** Who has the keyboard aft
     } finally { setBusy(""); }
   };
   const { setForce, setOnto, question } = useQuestions(task, go);
-  const { switchTo, create, leaving } = useMove(read, go, setProblem, onCreate);
+  const { switchTo, create, leaving } = useMove(read, go, onCreate);
   const actionsOf = ({ name }: Branch, kind: Kind): Action[] => {
     const create = { label: t("New branch from here"), run: () => onCreate(name) };
     if (kind === "local" && name === task.branch) return [create];

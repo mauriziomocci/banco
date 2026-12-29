@@ -396,7 +396,7 @@ def test_a_local_branch_is_the_one_that_counts(call, folder, repo, remote) -> No
     """The name of the remote leads to the local branch, that may have files of its own."""
     sh(repo, "push", "-q", "origin", "main:theirs")
     sh(repo, "fetch", "-q")
-    sh(repo, "switch", "-qc", "theirs")
+    sh(repo, "switch", "-qc", "theirs", "--track", "origin/theirs")
     (repo / ".env").write_text("KEY=theirs\n")
     sh(repo, "add", "-f", ".env")
     sh(repo, "commit", "-qm", "chore: add the settings")
@@ -1173,6 +1173,22 @@ def test_a_hook_that_refuses_leaves_out_no_commit(repo, folder, call, detail, ac
     call("continue", 409)
     assert detail()["repository"]["operation"] == action
     assert (repo / "a.txt").read_text() == "both\n"
+
+
+@pytest.mark.parametrize("follows", ["", "origin/other"])
+def test_a_namesake_is_not_the_copy_of_a_remote_branch(repo, remote, folder, call, follows) -> None:
+    """The page may not know it yet: a branch made in the terminal is not in its list."""
+    run(repo, "git", "push", "-q", "origin", "HEAD:release", "HEAD:other")
+    run(repo, "git", "branch", "release")
+    if follows:
+        run(repo, "git", "branch", "-q", "-u", follows, "release")
+    before = sh(repo, "branch", "--show-current")
+    said = call("switch", 409, name="origin/release")["detail"]
+    assert "release" in said and (follows or "origin/release") in said
+    assert sh(repo, "branch", "--show-current") == before
+    # The one that follows it is its copy, whoever made it.
+    run(repo, "git", "branch", "-q", "-u", "origin/release", "release")
+    assert call("switch", name="origin/release")["branch"] == "release"
 
 
 def test_a_new_branch_keeps_the_commits_made_on_none(repo, folder, call, detail) -> None:
