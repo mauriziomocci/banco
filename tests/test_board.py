@@ -233,6 +233,7 @@ def test_an_item_that_makes_no_sense_is_not_written(api, project, board, values)
 def test_items_are_written_only_in_a_project_that_exists(api, project) -> None:
     url = f"/api/projects/{project.pk + 1}/backlog/"
     assert api.post(url, {"title": "Export"}, format="json").status_code == 404
+    assert not WorkItem.objects.exists()
 
 
 def test_changing_an_item_touches_only_what_was_sent(api, project, board, told) -> None:
