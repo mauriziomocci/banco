@@ -16,7 +16,7 @@ from workbench.models import Task
 from workbench.services.containers import containers
 from workbench.services.databases import published
 from workbench.services.debug import debugger
-from workbench.services.shell import image_label
+from workbench.services.shell import installation
 
 pytestmark = pytest.mark.django_db(transaction=True)
 ROOT = Path(__file__).parent.parent
@@ -73,7 +73,7 @@ def test_every_command_uses_the_name_of_the_task(task, tmp_path, monkeypatch) ->
     containers.forget(task)
     lines = log.read_text().splitlines()
     named = [line for line in lines if "banco-" in line]
-    assert {"up", "run", "logs", "rm", "down"} <= {word for line in named for word in line.split()}
+    assert {"up", "run", "logs", "ps", "down"} <= {word for line in named for word in line.split()}
     assert not [line for line in named if task.docker_name not in line]
 
 
@@ -114,6 +114,7 @@ def test_only_the_model_makes_the_name() -> None:
 
 # --- the tasks from before, whose name another Banco may have too --------------------------------
 ELSEWHERE = "/other/worktrees/shop"
+INSPECTED = '[{"NetworkSettings": {}, "State": {"Status": "running"}}]'
 
 
 @pytest.fixture
@@ -140,7 +141,7 @@ def asked(old, tmp_path, monkeypatch) -> Callable[..., Path]:
         script = f"""case "$*" in
             '{services}') echo 'c1 {folder}';;
             '{container}') echo 'c2 {banco}';;
-            *inspect*) exit 1;;
+            *inspect*) echo '{INSPECTED}';;
             *" config --services") echo web;;
             *"-p {old.docker_name} "*" port "*) echo 0.0.0.0:7;;
         esac"""
@@ -151,10 +152,6 @@ def asked(old, tmp_path, monkeypatch) -> Callable[..., Path]:
 
 def did(log: Path, *words: str) -> list[str]:
     return [line for line in log.read_text().splitlines() if set(words) <= set(line.split())]
-
-
-def ours() -> str:
-    return image_label().partition("=")[2]
 
 
 def press(api, task: Task, action: str) -> dict:
@@ -185,7 +182,7 @@ def test_the_container_of_another_banco_is_refused(api, old, asked, action) -> N
 
 @pytest.mark.parametrize("action", [*ON_SERVICES, *ON_CONTAINER])
 def test_what_is_ours_goes_on(api, old, asked, action) -> None:
-    log = asked(folder=old.worktree, banco=ours())
+    log = asked(folder=old.worktree, banco=installation())
     press(api, old, action)
     assert did(log, {"start": "up", "stop_container": "rm"}.get(action, action))
 
@@ -213,11 +210,46 @@ def test_the_windows_show_only_the_services_of_the_task(old, asked, mine) -> Non
             published(old, "db", 5432)
 
 
+@pytest.mark.parametrize("mine", [True, False])
+def test_the_window_shows_only_the_container_of_the_task(old, asked, mine) -> None:
+    """It has a shell for it too."""
+    asked(banco=installation() if mine else "0123456789ab")
+    view = containers.view(old)
+    shown = {"name": old.docker_name, "state": "running", "ports": []}
+    assert view["container"] == (shown if mine else None)
+    assert (old.docker_name in view["error"]) is not mine
+
+
+@pytest.mark.parametrize("action", ON_CONTAINER)
+def test_the_buttons_remove_the_container_they_asked_about(api, old, asked, action) -> None:
+    """Another Banco may take the name while the image is being built."""
+    log = asked(banco=installation())
+    press(api, old, action)
+    assert did(log, "rm", "c2") and not did(log, "rm", old.docker_name)
+
+
+@pytest.mark.parametrize("action", ON_CONTAINER)
+def test_a_button_waits_for_the_end_of_the_one_before(old, tmp_path, monkeypatch, action) -> None:
+    """That one may be creating the container that this one has to remove."""
+    number = tmp_path / "number"
+    script = f"""case "$1" in
+        build) echo $$ > {number}; exec sleep 30;;
+        ps) kill -0 "$(cat {number})" 2>/dev/null && echo together >> {tmp_path / "docker.log"};;
+    esac; exit 0"""
+    log = stand_in(tmp_path, monkeypatch, script)
+    containers.act(old, "run")
+    wait_for(lambda: number.exists() and number.read_text().strip())
+    number_of_questions = len(did(log, "ps"))
+    containers.act(old, action)
+    assert len(did(log, "ps")) > number_of_questions and "together" not in log.read_text()
+    containers.act(old, "cancel")
+
+
 def test_a_deleted_task_leaves_what_belongs_to_another_banco(api, old, asked, caplog) -> None:
     log = asked(folder=ELSEWHERE, banco="0123456789ab")
     assert api.delete(f"/api/tasks/{old.pk}/").status_code == 204
-    assert not did(log, "down") and not did(log, "rm")
-    assert ELSEWHERE in caplog.text
+    assert not did(log, "down") and not did(log, "rm") and not did(log, "rmi")
+    assert ELSEWHERE in caplog.text and f"container {old.docker_name} belongs" in caplog.text
 
 
 @pytest.mark.parametrize("answer", ["exit 1", "exec sleep 30"])
@@ -244,7 +276,7 @@ def test_the_services_of_the_task_itself_are_stopped(old, asked, tmp_path, link)
 @pytest.mark.parametrize("label", [True, False])
 def test_the_container_of_the_task_itself_goes(old, asked, label) -> None:
     """One without our label is from before."""
-    log = asked(banco=ours() if label else "")
+    log = asked(banco=installation() if label else "")
     containers.forget(old)
     assert did(log, "rm", "c2")
 

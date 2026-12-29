@@ -100,7 +100,7 @@ def named(docker_task):
     """A task and its name in Docker, where nothing with that name stays."""
     name = docker_task.docker_name
     yield docker_task, name
-    docker("rm", "-f", name, f"{name}-other")
+    docker("rm", "-f", name, f"{name}-other", f"other-{name}")
     docker("rmi", "-f", name, f"{name}-mine")
 
 
@@ -152,11 +152,13 @@ def test_a_container_from_before_the_label_goes(named) -> None:
 
 
 @needs_docker
-def test_a_container_with_a_longer_name_stays(built) -> None:
+@pytest.mark.parametrize("longer", ["{}-other", "other-{}"])
+def test_a_container_with_a_longer_name_stays(built, longer) -> None:
     task, name = built
-    assert docker("create", "--name", f"{name}-other", name)
+    docker("rm", "-f", name)
+    assert docker("create", "--name", longer.format(name), name)
     containers.forget(task)
-    assert docker("container", "inspect", f"{name}-other")
+    assert docker("container", "inspect", longer.format(name))
 
 
 @needs_docker

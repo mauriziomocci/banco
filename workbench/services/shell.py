@@ -112,10 +112,13 @@ def container_flags() -> list[str]:
     return ["--label", f"banco.server={installation()}"]
 
 
+# On the images built by Banco. Their containers inherit it: with the label of `container_flags`
+# they would all be removed when Banco ends.
+IMAGE_LABEL = "banco.image"
+
+
 def image_label() -> str:
-    """What an image built by Banco carries. Its containers inherit it: with the label of
-    `container_flags` they would all be removed when Banco ends."""
-    return f"banco.image={installation()}"
+    return f"{IMAGE_LABEL}={installation()}"
 
 
 def _remove_containers(label: str) -> None:

@@ -16,7 +16,14 @@ from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.interpreters import compose_command, compose_file
 from workbench.services.runtime import hub, runtime
-from workbench.services.shell import capture, image_label, project_env, stream
+from workbench.services.shell import (
+    IMAGE_LABEL,
+    capture,
+    image_label,
+    installation,
+    project_env,
+    stream,
+)
 
 logger = logging.getLogger(__name__)
 SERVICE_ACTIONS = {"start", "stop", "restart"}
@@ -62,13 +69,14 @@ class Containers:
         if view["compose"]:
             view["services"], view["error"] = self._services(task, env)
         if view["dockerfile"]:
-            found = self._inspect(task.docker_name, task, env)
-            view["container"] = found
+            identifier, refusal = self._usable_container(task, env)
+            view["container"] = self._inspect(identifier, task, env) if identifier else None
+            view["error"] = view["error"] or refusal
         return view
 
     def _services(self, task: Task, env: dict[str, str]) -> tuple[list[dict[str, Any]], str]:
-        if refusal := self._refusal(task, env, "up"):  # its window has a shell for each
-            return [], refusal
+        if stranger := self.stranger(task, env):  # the window has a shell for each
+            return [], stranger
         base = compose_command(task)
         names = capture([*base, "config", "--services"], task.worktree, env=env)
         if names.returncode:
@@ -98,14 +106,14 @@ class Containers:
         return services, ""
 
     @staticmethod
-    def _inspect(name: str, task: Task, env: dict[str, str]) -> dict[str, Any] | None:
-        result = capture(["docker", "container", "inspect", name], task.worktree, env=env)
+    def _inspect(identifier: str, task: Task, env: dict[str, str]) -> dict[str, Any] | None:
+        result = capture(["docker", "container", "inspect", identifier], task.worktree, env=env)
         if result.returncode:
             return None
         data = json.loads(result.stdout)[0]
         bindings = (data["NetworkSettings"].get("Ports") or {}).values()
         ports = {int(item["HostPort"]) for group in bindings for item in group or []}
-        return {"name": name, "state": data["State"]["Status"], "ports": sorted(ports)}
+        return {"name": task.docker_name, "state": data["State"]["Status"], "ports": sorted(ports)}
 
     @staticmethod
     def _ask(task: Task, env: dict[str, str], *args: str) -> list[str]:
@@ -124,25 +132,39 @@ class Containers:
         rows = self._ask(task, env, "ps", "-a", "--filter", which, "--format", shown)
         return [(row.partition(" ")[0], row.partition(" ")[2]) for row in rows]
 
-    def _container(self, task: Task, env: dict[str, str]) -> tuple[str, bool]:
-        """The container with the name of the task, if there is one, and whether it is ours.
+    def _container(self, task: Task, env: dict[str, str]) -> tuple[str, str]:
+        """The container of the Dockerfile, if there is one, or why it is not of the task.
 
-        A container has the label of its image: none, when the image is older than the label.
+        It has the label of its image: none, when the image is older than the label.
         """
-        key, _sign, home = image_label().partition("=")
-        found = self._labelled(task, env, f"name=^{task.docker_name}$", key)
-        identifier, owner = found[0] if found else ("", "")
-        return identifier, owner in ("", home)
+        name = task.docker_name
+        for identifier, owner in self._labelled(task, env, f"name=^{name}$", IMAGE_LABEL):
+            if owner in ("", installation()):
+                return identifier, ""
+            taken = _("The container {name} belongs to another Banco on this machine.")
+            return "", taken.format(name=name)
+        return "", ""
+
+    def _usable_container(self, task: Task, env: dict[str, str]) -> tuple[str, str]:
+        """The same for a button or a window: there a Docker that fails is a reason too."""
+        try:
+            return self._container(task, env)
+        except WorkbenchError as error:
+            return "", str(error)
 
     def stranger(self, task: Task, env: dict[str, str]) -> str:
-        """Why the services with the name of the task are not its own, or nothing.
+        """Why the services with the name of the task may not be its own, or nothing.
 
         Only a name from before can be of two: the task with the same number in another Banco.
         """
         if task.docker_mark:
             return ""
         name, mine = task.docker_name, os.path.realpath(task.worktree)
-        found = self._labelled(task, env, f"label=com.docker.compose.project={name}", FOLDER_LABEL)
+        project = f"label=com.docker.compose.project={name}"
+        try:
+            found = self._labelled(task, env, project, FOLDER_LABEL)
+        except WorkbenchError as error:
+            return str(error)
         others = {folder for _id, folder in found if folder and os.path.realpath(folder) != mine}
         if not others:
             return ""
@@ -151,60 +173,61 @@ class Containers:
             "Stop them from there, or work in a new task: it has a name of its own."
         ).format(name=name, folder=min(others))
 
-    def _refusal(self, task: Task, env: dict[str, str], action: str) -> str:
-        """Why an action would touch what is not ours, or nothing. Reading a log harms nobody."""
-        try:
-            if action in {"run", "stop_container"} and not self._container(task, env)[1]:
-                taken = _("The container {name} belongs to another Banco on this machine.")
-                return taken.format(name=task.docker_name)
-            if action in {"up", "down"} | SERVICE_ACTIONS:
-                return self.stranger(task, env)
-        except WorkbenchError as error:
-            return str(error)
-        return ""
-
     def act(self, task: Task, action: str, service: str = "") -> None:
-        name = task.docker_name
-        if service and service.startswith("-"):
+        """Start what a button asks for. What is not ours is left alone, and the log says why."""
+        if service.startswith("-"):
             raise WorkbenchError(_("Invalid service."))
-        target = [service] if service else []
-        if action in {"up", "down", "logs"} | SERVICE_ACTIONS:
-            base = compose_command(task)
-            commands = {
-                "up": [*base, "up", "-d", "--build", *target],
-                "down": [*base, "down", "--remove-orphans"],
-                "logs": [*base, "logs", "-f", "--tail", "200", "--no-log-prefix", *target],
-                "start": [*base, "up", "-d", *target],
-            }
-            steps = [commands.get(action, [*base, action, *target])]
-        elif action == "run":
-            build = ["docker", "build", "--progress", "plain", "--label", image_label()]
-            steps = [
-                [*build, "-t", name, "."],
-                ["docker", "rm", "-f", name],
-                ["docker", "run", "-d", "-P", "--name", name, name],
-            ]
-        elif action == "stop_container":
-            steps = [["docker", "rm", "-f", name]]
-        elif action == "container_logs":
-            steps = [["docker", "logs", "-f", "--tail", "200", name]]
-        elif action == "cancel":
-            steps = []
-        else:
-            raise WorkbenchError(_("Unknown Docker action."))
         env = project_env(task.project.path, {"BUILDKIT_PROGRESS": "plain", "NO_COLOR": "1"})
-        refusal = self._refusal(task, env, action)
-        job = self._start(task.pk, task.worktree, action, [] if refusal else steps, env)
-        runtime.run(job)
-        if refusal:  # in the log, as for a command that fails
+        steps: list[list[str]] = []
+        refusal = ""
+        if action in {"up", "down", "logs"} | SERVICE_ACTIONS:
+            steps = [self._on_services(task, action, service)]
+            refusal = "" if action == "logs" else self.stranger(task, env)
+        elif action in {"run", "stop_container"}:
+            steps, refusal = self._on_container(task, action, env)
+        elif action == "container_logs":
+            steps = [["docker", "logs", "-f", "--tail", "200", task.docker_name]]
+        elif action != "cancel":
+            raise WorkbenchError(_("Unknown Docker action."))
+        runtime.run(self._start(task.pk, task.worktree, action, [] if refusal else steps, env))
+        if refusal:
             self._logs[task.pk].append(refusal)
+
+    @staticmethod
+    def _on_services(task: Task, action: str, service: str) -> list[str]:
+        base, target = compose_command(task), [service] if service else []
+        commands = {
+            "up": [*base, "up", "-d", "--build", *target],
+            "down": [*base, "down", "--remove-orphans"],
+            "logs": [*base, "logs", "-f", "--tail", "200", "--no-log-prefix", *target],
+            "start": [*base, "up", "-d", *target],
+        }
+        return commands.get(action, [*base, action, *target])
+
+    def _on_container(
+        self, task: Task, action: str, env: dict[str, str]
+    ) -> tuple[list[list[str]], str]:
+        """The commands, or why not. They remove the container by its identifier: while the image
+        is being built, somebody else may take the name."""
+        runtime.run(self._halt(task.pk))  # it may be creating the container
+        identifier, refusal = self._usable_container(task, env)
+        name = task.docker_name
+        remove = [["docker", "rm", "-f", identifier]] if identifier else []
+        if action == "stop_container":
+            return remove, refusal
+        build = ["docker", "build", "--progress", "plain", "--label", image_label()]
+        run = ["docker", "run", "-d", "-P", "--name", name, name]
+        return [[*build, "-t", name, "."], *remove, run], refusal
+
+    async def _halt(self, task_id: int) -> None:
+        if job := self._jobs.get(task_id):
+            job.cancel()
+            await asyncio.wait([job])
 
     async def _start(
         self, task_id: int, cwd: str, action: str, steps: list[list[str]], env: dict[str, str]
     ) -> None:
-        if job := self._jobs.get(task_id):
-            job.cancel()
-            await asyncio.wait([job])
+        await self._halt(task_id)
         self._logs[task_id] = deque(maxlen=3000)
         if steps:
             self._labels[task_id] = action
@@ -236,6 +259,8 @@ class Containers:
         """Remove the containers and built images of a deleted task, keeping its volumes.
 
         The task goes also when Docker does not answer: only the log says what may be left.
+        A container without our label goes, because those of an older Banco have none. An image
+        without it stays: it may be of the user, and it costs only space.
         """
         if not shutil.which("docker"):
             return
@@ -243,9 +268,9 @@ class Containers:
         try:
             self._remove(task)
         except WorkbenchError as error:
-            self._left(task, str(error))
+            self._warn_left(task, str(error))
 
-    def _left(self, task: Task, reason: str) -> None:
+    def _warn_left(self, task: Task, reason: str) -> None:
         name = task.docker_name
         logger.warning("Docker may still hold what %s built or ran: %s", name, reason)
 
@@ -254,7 +279,7 @@ class Containers:
         for line in self._leftovers(task, env):
             done = capture(line, task.worktree, env=env, timeout=2 * PATIENCE)
             if done.returncode:
-                self._left(task, done.stderr.strip())
+                self._warn_left(task, done.stderr.strip())
 
     def _leftovers(self, task: Task, env: dict[str, str]) -> Iterator[list[str]]:
         """The commands that remove what the task has in Docker, each to run before the next.
@@ -262,15 +287,17 @@ class Containers:
         The name is not enough: another Banco on this machine counts its tasks from one too.
         """
         name = task.docker_name
-        identifier, ours = self._container(task, env)
-        if identifier and ours:
+        identifier, refusal = self._container(task, env)
+        if refusal:
+            self._warn_left(task, refusal)
+        if identifier:
             yield ["docker", "rm", "-f", identifier]
         built = ("--filter", f"label={image_label()}", "--filter", f"reference={name}:latest")
         if self._ask(task, env, "images", "-q", *built):
             yield ["docker", "rmi", name]  # without -f an image in use stays
         if self.modes(task)["compose"]:
             if stranger := self.stranger(task, env):
-                self._left(task, stranger)
+                self._warn_left(task, stranger)
             else:
                 yield [*compose_command(task), "down", "--remove-orphans", "--rmi", "local"]
 
