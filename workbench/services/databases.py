@@ -165,6 +165,8 @@ def targets(task: Task) -> tuple[list[Target], str]:
         )
     for item in found:
         item.writable = _writable.get((task.pk, item.key)) == item.place
+        if not item.writable:  # For good: coming back to that place does not give it again.
+            _writable.pop((task.pk, item.key), None)
     return found, problem
 
 
@@ -186,6 +188,12 @@ def set_writable(task: Task, key: str, writable: bool, confirm: str) -> None:
         _writable[task.pk, key] = item.place
     else:
         _writable.pop((task.pk, key), None)
+
+
+def _read_only_again(item: Database) -> None:
+    """In every task that could write with this connection, not only in the one that changes it."""
+    for known in [known for known in list(_writable) if known[1] == str(item.pk)]:
+        _writable.pop(known, None)
 
 
 def save(task: Task, data: dict[str, Any]) -> None:
@@ -214,6 +222,7 @@ def save(task: Task, data: dict[str, Any]) -> None:
         for name, value in values.items():
             setattr(item, name, value)
         item.save()
+        _read_only_again(item)
         if password or moved:
             vault.put(f"database:{item.pk}", password)
     else:
@@ -224,6 +233,7 @@ def save(task: Task, data: dict[str, Any]) -> None:
 def remove(task: Task, key: str) -> None:
     item = task.project.databases.get(pk=int(key))
     vault.put(f"database:{item.pk}", "")
+    _read_only_again(item)
     item.delete()
 
 

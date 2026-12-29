@@ -118,7 +118,7 @@ def in_page(name: str, *values: object) -> Any:
 def query_of(row: list, index: int) -> str | None:
     """The query that the page prepares for a cell of the table `note`."""
     columns = [{"name": name, "pk": name == "id"} for name in ("id", "body", "other")]
-    table = {"schema": "main", "name": "note", "columns": columns}
+    table = {"schema": "public", "name": "note", "columns": columns}
     return in_page("changeOf", table, row, index)
 
 
@@ -175,12 +175,23 @@ def test_writing_does_not_follow_a_connection_to_another_database(do, sqlite, ta
     """Production needs its name typed also when a connection that may write is moved there."""
     second = make_task(title="Second")
     do("write", connection=sqlite, writable=True)
+    assert not may_write(second, sqlite)
     databases.set_writable(second, sqlite, True, "")
     body = {"name": "Locale", "engine": "sqlite", "database": "app.db", "connection": sqlite}
     data = do("save", **(body | {"database": "production.db"}))
     assert [item["writable"] for item in data["connections"]] == [False]
     assert not may_write(second, sqlite)
     do("write", 409, connection=sqlite, writable=True)
+    # Nobody turned it on again.
+    do("save", **body)
+    assert not may_write(task, sqlite) and not may_write(second, sqlite)
+
+
+def test_writing_can_be_turned_off(do, sqlite) -> None:
+    do("write", connection=sqlite, writable=True)
+    data = do("write", connection=sqlite, writable=False)
+    assert [item["writable"] for item in data["connections"]] == [False]
+    do("run", 409, connection=sqlite, sql="delete from ticket")
 
 
 @pytest.mark.parametrize(
@@ -198,7 +209,6 @@ def test_writing_was_allowed_there_and_nowhere_else(do, task, change) -> None:
     body = {"name": "A", "engine": "postgres", "database": "d", "host": "h", "user": "u"}
     key = do("save", **body)["connections"][0]["key"]
     do("write", connection=key, writable=True)
-    do("save", **(body | {"password": "new", "connection": key}))
     assert may_write(task, key)
     do("save", **(body | change | {"connection": key}))
     assert not may_write(task, key)
@@ -225,6 +235,8 @@ def test_writing_does_not_follow_the_settings_of_django(do, task, monkeypatch) -
     do("write", connection="django:default", writable=True)
     assert may_write(task, "django:default")
     value["HOST"] = "prod.example.com"
+    assert not may_write(task, "django:default")
+    value["HOST"] = "localhost"
     assert not may_write(task, "django:default")
 
 
