@@ -113,17 +113,16 @@ export function Files({ title, onHide, name, files, status, active, locked, reve
 // --- search in files ------------------------------------------------------------------------
 /** The last text looked for lives outside: it is still there when the window opens again. */
 export function Search({ taskId, wanted, onWanted, onOpen }: { taskId: number; wanted: string; onWanted: (text: string) => void; onOpen: (path: string, line: number) => void }) {
-  const { busy, run } = useAction();
   const [text, setText] = useState(wanted);
-  const [hits, setHits] = useState<Hit[] | null>(null);
-  const go = () => run(async () => setHits(await api<Hit[]>(`tasks/${taskId}/search/?text=${encodeURIComponent(wanted)}`)));
-  useEffect(() => { setText(wanted); if (wanted) void go(); }, [wanted]);
+  // The last text wins: one asked while another is looked for is looked for next.
+  const { data: hits, error, reload } = useResource<Hit[]>(wanted ? `tasks/${taskId}/search/?text=${encodeURIComponent(wanted)}` : null, () => false);
+  useEffect(() => { setText(wanted); }, [wanted]);
   const groups = new Map<string, Hit[]>();
   hits?.forEach((hit) => groups.set(hit.path, [...(groups.get(hit.path) ?? []), hit]));
   return (
     <div className="window-body">
-      <form onSubmit={(e) => { e.preventDefault(); if (text === wanted) void go(); else onWanted(text); }}><input id="search" type="search" autoFocus aria-label={t("Find in files")} placeholder={t("Search in files, then Enter")} value={text} onChange={(e) => setText(e.target.value)} /></form>
-      {busy && <p className="empty">{t("Searching…")}</p>}
+      <form onSubmit={(e) => { e.preventDefault(); if (text === wanted) void reload(); else onWanted(text); }}><input id="search" type="search" autoFocus aria-label={t("Find in files")} placeholder={t("Search in files, then Enter")} value={text} onChange={(e) => setText(e.target.value)} /></form>
+      {error ? <pre className="bad" role="alert">{error}</pre> : wanted && !hits && <p className="empty">{t("Searching…")}</p>}
       {hits && <p className="muted">{hits.length === 300 ? t("First 300 results") : hits.length === 1 ? t("1 result") : t("{0} results", hits.length)}</p>}
       {[...groups].map(([path, found]) => (
         <details key={path} open className="hits"><summary><span className="file"><FileIcon path={path} /><span>{path}</span></span></summary>
@@ -134,23 +133,27 @@ export function Search({ taskId, wanted, onWanted, onOpen }: { taskId: number; w
 }
 
 /** Double Shift: open a file by typing parts of its name. */
-export function QuickOpen({ files, onOpen, onSearch, onClose }: { files: string[]; onOpen: (path: string) => void; onSearch: (text: string) => void; onClose: () => void }) {
+export function QuickOpen({ files, problem, onOpen, onSearch, onClose }: { /** None until the list arrives. */ files: string[] | null; problem: string; onOpen: (path: string) => void; onSearch: (text: string) => void; onClose: () => void }) {
   const [text, setText] = useState("");
   const [index, setIndex] = useState(0);
   const parts = text.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = files.filter((path) => parts.every((part) => path.toLowerCase().includes(part)))
+  const found = (files ?? []).filter((path) => parts.every((part) => path.toLowerCase().includes(part)))
     .sort((a, b) => { const name = (path: string) => Number(!path.split("/").pop()!.toLowerCase().startsWith(parts[0] ?? "")); return name(a) - name(b) || a.length - b.length; }).slice(0, 40);
   const pick = (path?: string) => { if (path) { onOpen(path); onClose(); } };
+  // Enter may come before the list: it is kept until there is one, and writing on takes it back.
+  const [entered, setEntered] = useState(false);
+  useEffect(() => { if (files && entered) { setEntered(false); pick(found[index]); } }, [files, entered]);
   return (
     <Dialog title={t("Go to file")} onClose={onClose}>
-      <input id="quick" autoFocus aria-label={t("File name")} placeholder={t("File name")} value={text} onChange={(e) => { setText(e.target.value); setIndex(0); }}
+      <input id="quick" autoFocus aria-label={t("File name")} placeholder={t("File name")} value={text} onChange={(e) => { setText(e.target.value); setIndex(0); setEntered(false); }}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown") { e.preventDefault(); setIndex(Math.min(index + 1, found.length - 1)); }
+          if (e.key === "ArrowDown") { e.preventDefault(); setIndex(Math.max(0, Math.min(index + 1, found.length - 1))); }
           if (e.key === "ArrowUp") { e.preventDefault(); setIndex(Math.max(index - 1, 0)); }
-          if (e.key === "Enter") { e.preventDefault(); pick(found[index]); }
+          if (e.key === "Enter") { e.preventDefault(); setEntered(true); }
         }} />
       <ul className="quick">{found.map((path, n) => <li key={path}><button aria-current={n === index || undefined} onClick={() => pick(path)}><FileIcon path={path} />{path.split("/").pop()}<span className="where">{path.split("/").slice(0, -1).join("/")}</span></button></li>)}</ul>
-      {!found.length && <p className="empty">{t("No file with this name.")} <button className="link" onClick={() => { onClose(); onSearch(text); }}>{t("Search files for “{0}”", text)}</button></p>}
+      {!files && (problem ? <pre className="bad" role="alert">{problem}</pre> : <p className="empty" role="status">{t("Reading the files…")}</p>)}
+      {files && !found.length && <p className="empty">{t("No file with this name.")} <button className="link" onClick={() => { onClose(); onSearch(text); }}>{t("Search files for “{0}”", text)}</button></p>}
     </Dialog>
   );
 }

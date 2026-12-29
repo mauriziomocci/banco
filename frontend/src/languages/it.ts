@@ -600,6 +600,7 @@ const it = {
   "Reading": "Lettura",
   "Reading Docker status…": "Leggo lo stato di Docker…",
   "Reading the folders…": "Leggo le cartelle…",
+  "Reading the files…": "Leggo i file…",
   "Reading the models…": "Leggo i modelli…",
   "Reading the project's endpoints…": "Leggo gli endpoint del progetto…",
   "Reading the versions…": "Lettura delle versioni…",

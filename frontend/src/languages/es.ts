@@ -601,6 +601,7 @@ const es: Record<Phrase, string> = {
   "Reading": "Lectura",
   "Reading Docker status…": "Leyendo el estado de Docker…",
   "Reading the folders…": "Leyendo las carpetas…",
+  "Reading the files…": "Leyendo los archivos…",
   "Reading the models…": "Leyendo los modelos…",
   "Reading the project's endpoints…": "Leyendo los endpoints del proyecto…",
   "Reading the versions…": "Leyendo las versiones…",
