@@ -54,6 +54,13 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
     window.addEventListener("blur", shut);
     return () => { window.removeEventListener("pointerdown", shut); window.removeEventListener("blur", shut); };
   }, [open]);
+  // A menu that would hang past the side of the window comes back inside: with more room between the letters it grows.
+  useLayoutEffect(() => {
+    const menu = bar.current!.querySelector<HTMLElement>(".menu");
+    if (!menu) return;
+    menu.style.left = "";
+    menu.style.left = `${Math.min(0, innerWidth - 8 - menu.getBoundingClientRect().right)}px`;
+  }, [open]);
   // At once: the next key may come before a timer, and would start from the old place.
   const move = (index: number, selector: string) => { flushSync(() => setOpen(index)); bar.current?.querySelector<HTMLElement>(selector)?.focus(); };
   const itemsOf = () => { const menu = bar.current!.querySelector(".menu"); return menu ? inside(menu) : []; };
