@@ -199,9 +199,12 @@ def _note_denied(approval: Approval, reason: str) -> None:
 
 
 def _note_answers(approval: Approval, answers: dict[str, str]) -> None:
-    """A decision of the user: without this only the engine would know it."""
-    pairs = [part for question, answer in answers.items() for part in (f"**{question}**", answer)]
-    _note(approval.task_id, [_("You answered:"), *pairs])
+    """A decision of the user: without this only the engine would know it.
+
+    The model wrote the question and the choices: outside a block they read as words of Banco.
+    """
+    blocks = [handoff.fenced(part) for pair in answers.items() for part in pair]
+    _note(approval.task_id, [_("You answered:"), *blocks])
 
 
 def _quoted(approval: Approval) -> str:
