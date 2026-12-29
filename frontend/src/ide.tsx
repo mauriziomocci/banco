@@ -15,6 +15,7 @@ import { MAC, keys } from "./keys";
 import { Checks, Commit, Draft, Note, checkText } from "./review";
 import { type DebugAction, Debugger, Docker, EMPTY_REQUEST, Endpoints, type FileAction, Files, HttpClient, ManageDialog, QuickOpen, Search } from "./tools";
 import { type ShellCommand, Terminals } from "./terminal";
+import { testCommand } from "./testline";
 import { type Place, RefactorDialog, type Refactoring, SHORTCUTS, type Usages, UsageList, refactorTitle, refactorings } from "./refactor";
 import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
@@ -377,7 +378,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     marking.current = api(`tasks/${task.id}/breakpoints/`, "PUT", { path, lines: lines.includes(line) ? lines.filter((n) => n !== line) : [...lines, line] }).then(() => onRefresh(), () => onRefresh());
   };
   const runTest = (path: string, name: string, withDebug: boolean) => {
-    const test = python(t("Single test"), `-m pytest ${path}::${name}`);
+    const test = python(t("Single test"), testCommand(path, name));
     if (withDebug) act("launch", test); else start(test);
   };
   const ask = (path: string) => {

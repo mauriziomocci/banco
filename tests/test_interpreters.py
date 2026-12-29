@@ -1,9 +1,11 @@
 """Local and container interpreters, run configurations and debugging inside a container."""
 
+import json
 import os
 import shlex
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -34,6 +36,21 @@ def test_local_commands_are_left_alone(task) -> None:
     assert place.advice() == ""
     config = {"type": "python", "command": "manage.py check --tag 'a b'"}
     assert run_line(task, config) == "python manage.py check --tag 'a b'"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is not installed")
+@pytest.mark.parametrize("folder", ["tests", "my tests", "l'altro", 'the "old"', "$HOME", "a\\b"])
+def test_a_single_test_runs_from_a_folder_with_any_name(task, folder) -> None:
+    """The page writes the command. The terminal and the debugger both divide it into words."""
+    source = Path(__file__).parent.parent / "frontend/src/testline.ts"
+    code = f"""import {{ testCommand }} from {json.dumps(source.as_uri())};
+console.log(testCommand({json.dumps(folder)} + "/test_a.py", "TestCart::test_total"));"""
+    node = ["node", "--no-warnings", "--input-type=module", "-e", code]
+    command = subprocess.run(node, capture_output=True, text=True, timeout=30, check=True).stdout
+    words = ["-m", "pytest", f"{folder}/test_a.py::TestCart::test_total"]
+    assert shlex.split(command) == words
+    line = run_line(task, {"type": "python", "command": command})
+    assert shlex.split(line) == ["python", *words]
 
 
 def test_image_interpreter_mounts_the_worktree(task) -> None:
