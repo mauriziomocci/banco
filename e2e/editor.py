@@ -5,13 +5,23 @@ from measure import COVERED
 R=pathlib.Path('/tmp/editordemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); shutil.rmtree(R,ignore_errors=True); R.mkdir()
 def g(*a): return subprocess.run(['git',*a],cwd=R,text=True,capture_output=True,check=True).stdout.strip()
 F=R/'prices.txt'; g('init','-q','-b','main'); g('config','user.name','Dev'); g('config','user.email','dev@example.com'); F.write_text('start\n'); g('add','-A'); g('commit','-qm','chore: start'); g('switch','-qc','bare'); g('rm','-q','prices.txt'); g('commit','-qm','chore: no prices'); g('switch','-q','main')
-# What of the bar at the bottom is cut, or ends out of it. A text may not lean on its ellipsis: nowhere else is it said.
-# What of the bar cannot be read: cut, out of the bar, or under another text.
+# What of the bar at the bottom cannot be read: cut, out of the bar, or under another text. A text may not lean on its ellipsis: nowhere else is it said.
 BAR="""() => {
   const bar = document.querySelector('footer.status'), edge = bar.getBoundingClientRect();
   const texts = [...bar.querySelectorAll('*')].filter((e) => e.checkVisibility() && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).map((e) => { const text = document.createRange(); text.selectNodeContents(e); return [e, text.getBoundingClientRect()]; });
   const covers = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
   return texts.filter(([e, box]) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' || box.right > edge.right + 1 || box.bottom > edge.bottom + 1 || texts.some(([other, its]) => !e.contains(other) && !other.contains(e) && covers(box, its))).map(([e]) => e.textContent);
+}"""
+# What touches in that bar: two buttons, on one row or on two, and the counts of the commits.
+TOUCH="""() => {
+  const bar = document.querySelector('footer.status'), box = (e) => { const text = document.createRange(); text.selectNodeContents(e); return (e.matches('button') ? e : text).getBoundingClientRect(); }, apart = (a, b) => Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
+  const near = (what, room) => { const all = [...bar.querySelectorAll(what)].filter((e) => e.checkVisibility()); return all.flatMap((a, i) => all.slice(i + 1).filter((b) => apart(box(a), box(b)) < room - .5).map((b) => `${a.textContent} | ${b.textContent}`)); };
+  return [...near('button', 8), ...near('small', 1)];
+}"""
+# How much of the ring of the focus the bar cuts away.
+RING="""() => {
+  const e = document.activeElement, s = getComputedStyle(e), out = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth), box = e.getBoundingClientRect(), bar = e.closest('footer.status')?.getBoundingClientRect();
+  return !bar || s.outlineStyle === 'none' ? 'no ring' : Math.max(0, bar.top + 1 - (box.top - out), box.bottom + out - bar.bottom);
 }"""
 # WCAG 1.4.12: whoever needs more space between the letters loses nothing.
 SPACED="* { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; }"
@@ -77,7 +87,15 @@ with sync_playwright() as pw:
     p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Commit').first.click(); check('and so does the Commit window', comes(lambda: 'Si salva alla fine del turno' in p.locator('.gates .warn').all_inner_texts()), p.locator('.gates .warn').all_inner_texts()); p.keyboard.press('ControlOrMeta+1')
     said=p.locator('.notice',has_text='prices.txt resta aperto'); check('the notice does not say when: it would grow old', all('alla fine' not in text for text in said.all_inner_texts()), said.all_inner_texts())
     for language in ('en','it','fr','es','de'): alone(language)
-    p.unroute(detail,turning); look(); check('it is saved when the checks end', comes(lambda: 'during the checks' in F.read_text()), F.read_text())
+    # A task with a long name, with commits to take and to send: the bar needs two rows on a phone.
+    def named(route): answer=route.fetch(); body=answer.json(); body.update(branch='task/conta-gli-ordini-spediti-e-quelli-resi-del-mese'); body['repository']={**(body['repository'] or {}),'behind':12,'ahead':7}; route.fulfill(response=answer,json=body)
+    p.unroute(detail,turning); p.route(detail,named); look(); expect(p.locator('.status .branch')).to_contain_text('conta-gli-ordini'); near={}; rings={}
+    def each(width):
+        if width<481: shown=p.evaluate(TOUCH); near.setdefault(width,[]).extend(shown); p.screenshot(path=OUT/f'editor-named-{width}.png')
+        p.locator('.status .branch').focus(); p.keyboard.press('Tab'); ring=p.evaluate(RING); rings.update({width:ring} if ring else {})
+    narrow(each); spaced=p.add_style_tag(content=SPACED); narrow(each); spaced.evaluate('e => e.remove()')
+    check('nothing touches in the bar', not any(near.values()), near); check('the ring of the focus is whole in the bar', not rings, rings)
+    p.unroute(detail,named); look(); check('it is saved when the checks end', comes(lambda: 'during the checks' in F.read_text()), F.read_text())
     if not tab.count(): row.dblclick()
     begin('nine'); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('my line'); F.write_text('another hand\n'); band=p.locator('text=Il file è cambiato su disco'); band.wait_for(); close(); p.wait_for_timeout(700)
     check('a tab with two versions waits for a choice', tab.count()==1 and band.count()==1 and 'my line' in page.inner_text(), tab.count())
@@ -128,7 +146,9 @@ with sync_playwright() as pw:
     broken=lambda route: route.fulfill(status=500,json={'detail':'Guasto.'}); every=re.compile(r'/file/'); p.route(every,broken); write('more'); check('a save that breaks the server says why, and offers no deletion', comes(lambda: why.count()==1 and 'Guasto' in why.inner_text()) and p.get_by_role('button',name='Elimina il mio testo').count()==0, p.locator('.notice.bad').all_inner_texts())
     p.unroute(every,broken); (why.get_by_role('button',name='Riprova').click() if why.count() else None); check('and is tried again', comes(lambda: 'more' in F.read_text() and why.count()==0), F.read_text())
     # The file goes away, or the server breaks, between the notice and the choice.
-    write('mine again'); F.write_text('by others\n'); look(); again=p.get_by_role('button',name='Ricarica dal disco'); comes(lambda: again.count()==1); F.unlink(); again.click(); check('a file that has gone is not a reason to close', comes(lambda: gone.count()==1) and 'mine again' in page.inner_text(), tab.count())
+    write('mine again'); F.write_text('by others\n'); look(); again=p.get_by_role('button',name='Ricarica dal disco'); comes(lambda: again.count()==1); p.wait_for_timeout(1500)
+    def vanish(route): F.unlink(missing_ok=True); route.continue_()  # not before: the notice would change under the click
+    p.route(reading,vanish); again.click(); check('a file that has gone is not a reason to close', comes(lambda: gone.count()==1) and 'mine again' in page.inner_text(), tab.count()); p.unroute(reading,vanish)
     p.route(reading,broken); look(); p.wait_for_timeout(500); p.get_by_role('button',name='Tieni la mia versione').click(); check('a server that breaks is not a file that has gone', comes(lambda: p.locator('.notice.bad',has_text='Guasto').count()==1) and not F.exists() and 'mine again' in page.inner_text(), p.locator('.notice.bad').all_inner_texts()); p.unroute(reading,broken)
     # A database that did not answer is not an empty one.
     one={'key':'django:default','name':'shop','engine':'postgresql','origin':'django','production':False,'writable':False}
