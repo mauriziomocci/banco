@@ -151,9 +151,9 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
 
 function Workbench({ onLogout }: { onLogout: () => void }) {
   const { dark, toggle } = useDark();
-  const [notice, setNotice] = useState<{ text: string; bad: boolean; over?: Element }>({ text: "", bad: false });
+  const [notice, setNotice] = useState<{ text: string; bad: boolean; stays?: boolean; over?: Element }>({ text: "", bad: false });
   // What goes wrong in a dialog is said in it: the page behind cannot be read nor reached.
-  const notify = useCallback((text: string, bad = false) => setNotice({ text, bad, over: bad ? [...document.querySelectorAll("dialog[open]")].pop() : undefined }), []);
+  const notify = useCallback((text: string, bad = false, stays = bad) => setNotice({ text, bad, stays, over: stays ? [...document.querySelectorAll("dialog[open]")].pop() : undefined }), []);
   const [online, setOnline] = useState(true);
   const projects = useResource<Project[]>("projects/", never);
   const providers = useResource<Provider[]>("providers/", never);
@@ -168,7 +168,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   // Good news leaves by itself, but not while somebody is reading it or is about to close it.
   const shown = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!notice.text || notice.bad) return;
+    if (!notice.text || notice.stays) return;
     const timer = setInterval(() => { if (!shown.current?.matches(":hover, :focus-within")) setNotice({ text: "", bad: false }); }, 10000);
     return () => clearInterval(timer);
   }, [notice]);
@@ -204,7 +204,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       const { id: task } = await api<{ id: number }>(`projects/${id}/open/`, "POST");
       await tasks.reload();
       pick(task);
-    } catch (reason) { setNotice({ text: (reason as Error).message, bad: true }); }
+    } catch (reason) { notify((reason as Error).message, true); }
   };
   const choose = (id: number) => { setProjectId(id); store("banco-project", String(id)); void openFolder(id); };
   const close = () => setDialog(null);
