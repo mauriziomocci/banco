@@ -33,7 +33,10 @@ def stand_in(tmp_path: Path, monkeypatch, script: str) -> Path:
     return log
 
 
-@pytest.mark.parametrize("script", ["echo cannot connect >&2; exit 1", "exec sleep 30"])
+SWITCHED_OFF, SILENT = "echo cannot connect >&2; exit 1", "exec sleep 30"
+
+
+@pytest.mark.parametrize("script", [SWITCHED_OFF, SILENT])
 def test_a_docker_that_does_not_answer_keeps_no_task(
     api, task, tmp_path, monkeypatch, script
 ) -> None:
@@ -44,25 +47,72 @@ def test_a_docker_that_does_not_answer_keeps_no_task(
     assert not Task.objects.filter(pk=task.pk).exists()
 
 
-def test_what_may_be_left_is_in_the_log(task, tmp_path, monkeypatch, caplog) -> None:
-    stand_in(tmp_path, monkeypatch, "exec sleep 30")
+@pytest.mark.parametrize(("script", "reason"), [(SWITCHED_OFF, "cannot connect"), (SILENT, "0.5")])
+def test_what_may_be_left_is_in_the_log(
+    task, tmp_path, monkeypatch, caplog, script, reason
+) -> None:
+    stand_in(tmp_path, monkeypatch, script)
     monkeypatch.setattr("workbench.services.containers.PATIENCE", 0.5)
     containers.forget(task)
-    assert f"banco-{task.pk}" in caplog.text
+    assert f"banco-{task.pk}" in caplog.text and reason in caplog.text
+
+
+HOLDS = 'case "$1" in ps) echo c1;; images) echo i1;; *) echo "refused <$1>" >&2; exit 1;; esac'
+
+
+def test_what_docker_refuses_to_remove_does_not_keep_the_rest(
+    task, tmp_path, monkeypatch, caplog
+) -> None:
+    Path(task.worktree, "compose.yaml").write_text("services: {}\n")
+    log = stand_in(tmp_path, monkeypatch, HOLDS)
+    containers.forget(task)
+    asked = log.read_text()
+    assert "rm -f c1\n" in asked and f"rmi banco-{task.pk}\n" in asked and " down " in asked
+    assert all(f"refused <{command}>" in caplog.text for command in ("rm", "rmi", "compose"))
+
+
+@pytest.mark.parametrize(
+    ("script", "reason"),
+    [
+        (HOLDS.replace("echo i1", "echo busy >&2; exit 1"), "busy"),
+        (HOLDS.replace("*)", "rm) exec sleep 30;; *)"), "1.0"),
+    ],
+)
+def test_the_container_is_the_first_to_go(
+    task, tmp_path, monkeypatch, caplog, script, reason
+) -> None:
+    """Whatever Docker does afterwards."""
+    log = stand_in(tmp_path, monkeypatch, script)
+    monkeypatch.setattr("workbench.services.containers.PATIENCE", 0.5)
+    containers.forget(task)
+    assert "rm -f c1\n" in log.read_text()
+    assert f"banco-{task.pk}" in caplog.text and reason in caplog.text
+
+
+def build(name: str, *lines: str) -> None:
+    """An image that Banco did not build."""
+    recipe = "\n".join(["FROM scratch", 'CMD ["/none"]', *lines])
+    subprocess.run(["docker", "build", "-q", "-t", name, "-"], input=recipe, text=True, check=True)
 
 
 @pytest.fixture
-def built(docker_task):
+def named(docker_task):
+    """A task and its name in Docker, where nothing with that name stays."""
+    name = f"banco-{docker_task.pk}"
+    yield docker_task, name
+    docker("rm", "-f", name, f"{name}-other")
+    docker("rmi", "-f", name, f"{name}-mine")
+
+
+@pytest.fixture
+def built(named):
     """A task with its image."""
-    task = docker_task
+    task, name = named
     Path(task.worktree, "Dockerfile").write_text('FROM scratch\nCMD ["/none"]\n')
-    name = f"banco-{task.pk}"
     containers.act(task, "run")
     wait_for(lambda: not containers.view(task)["running"], timeout=60)
     assert docker("images", "-q", name)
-    yield task, name
-    docker("rm", "-f", name, f"{name}-other")
-    docker("rmi", "-f", name, f"{name}-mine")
+    return named
 
 
 @needs_docker
@@ -78,19 +128,44 @@ def test_an_image_somebody_else_gave_the_same_name_stays(built) -> None:
     task, name = built
     docker("rm", "-f", name)
     docker("tag", name, f"{name}-mine")  # one of ours is still there, with another name
-    subprocess.run(
-        ["docker", "build", "-q", "-t", name, "-"], input="FROM scratch\nLABEL a=b\n", text=True
-    )
+    build(name)
     containers.forget(task)
     assert docker("images", "-q", name)
 
 
 @needs_docker
-def test_an_image_in_use_stays(built) -> None:
+def test_the_container_of_another_banco_stays(named) -> None:
+    task, name = named
+    build(name, "LABEL banco.image=another")
+    assert docker("create", "--name", name, name)
+    containers.forget(task)
+    assert docker("container", "inspect", name)
+
+
+@needs_docker
+def test_a_container_from_before_the_label_goes(named) -> None:
+    task, name = named
+    build(name)
+    assert docker("create", "--name", name, name)
+    containers.forget(task)
+    assert not docker("container", "inspect", name)
+
+
+@needs_docker
+def test_a_container_with_a_longer_name_stays(built) -> None:
+    task, name = built
+    assert docker("create", "--name", f"{name}-other", name)
+    containers.forget(task)
+    assert docker("container", "inspect", f"{name}-other")
+
+
+@needs_docker
+def test_an_image_in_use_stays(built, caplog) -> None:
     task, name = built
     assert docker("create", "--name", f"{name}-other", name)
     containers.forget(task)
     assert docker("images", "-q", name)
+    assert name in caplog.text
 
 
 @needs_docker

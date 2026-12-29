@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 from collections import deque
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ from workbench.services.shell import capture, image_label, project_env, stream
 
 logger = logging.getLogger(__name__)
 SERVICE_ACTIONS = {"start", "stop", "restart"}
-# Seconds a Docker that does not answer may hold up the deletion of a task.
+# Seconds to wait for Docker to say what a deleted task has there. Removing it may take twice.
 PATIENCE = 60
 
 
@@ -182,29 +183,44 @@ class Containers:
         try:
             self._remove(task)
         except WorkbenchError as error:
-            logger.warning(
-                "Docker may still hold what %s built or ran: %s", self._name(task), error
-            )
+            self._left(task, str(error))
+
+    def _left(self, task: Task, reason: str) -> None:
+        name = self._name(task)
+        logger.warning("Docker may still hold what %s built or ran: %s", name, reason)
 
     def _remove(self, task: Task) -> None:
-        env, name = project_env(task.project.path), self._name(task)
+        env = project_env(task.project.path)
+        for line in self._leftovers(task, env):
+            done = capture(line, task.worktree, env=env, timeout=2 * PATIENCE)
+            if done.returncode:
+                self._left(task, done.stderr.strip())
 
-        def docker(*args: str) -> str:
-            line = ["docker", *args]
-            return capture(line, task.worktree, env=env, timeout=PATIENCE).stdout.strip()
+    def _leftovers(self, task: Task, env: dict[str, str]) -> Iterator[list[str]]:
+        """The commands that remove what the task has in Docker, each to run before the next.
 
-        docker("rm", "-f", name)
-        # The name is not enough: another Banco or the user may have given it to an image of theirs.
-        ours = ("--filter", f"label={image_label()}", "--filter", f"reference={name}:latest")
-        if docker("images", "-q", *ours):
-            docker("rmi", name)  # without -f Docker keeps an image that a container uses
+        The name is not enough: another Banco on this machine counts its tasks from one too.
+        """
+        name, label = self._name(task), image_label()
+        key, _sign, home = label.partition("=")
+
+        def ask(*args: str) -> list[str]:
+            answer = capture(["docker", *args], task.worktree, env=env, timeout=PATIENCE)
+            if answer.returncode:
+                raise WorkbenchError(answer.stderr.strip())
+            return answer.stdout.splitlines()
+
+        # A container has the label of its image: none, when the image is older than the label.
+        shown = "{{.ID}} {{.Label " + f'"{key}"' + "}}"
+        named = ask("ps", "-a", "--filter", f"name=^{name}$", "--format", shown)
+        for identifier, _space, owner in (line.partition(" ") for line in named):
+            if owner in ("", home):
+                yield ["docker", "rm", "-f", identifier]
+        ours = ("--filter", f"label={label}", "--filter", f"reference={name}:latest")
+        if ask("images", "-q", *ours):
+            yield ["docker", "rmi", name]  # without -f an image in use stays
         if self.modes(task)["compose"]:
-            capture(
-                [*compose_command(task), "down", "--remove-orphans", "--rmi", "local"],
-                task.worktree,
-                env=env,
-                timeout=120,
-            )
+            yield [*compose_command(task), "down", "--remove-orphans", "--rmi", "local"]
 
 
 containers = Containers()
