@@ -33,8 +33,8 @@ with sync_playwright() as pw:
     p.set_viewport_size({'width':1440,'height':520}); body=p.locator('.right .window-body'); place=lambda: body.evaluate('e => [Math.round(e.scrollTop), Math.round(e.scrollHeight - e.scrollTop - e.clientHeight)]')
     # A plan and a question are read from their start too, as a command is.
     detail=re.compile(r'/api/tasks/\d+/$'); long='\n\n'.join(f'{n}. Un passo del piano.' for n in range(40)); asks={'questions':[{'question':'Quale stato usare?','header':'Stato','multiSelect':False,'options':[{'label':f'Stato {n}','description':'Una scelta.'} for n in range(20)]}]}
-    for name,payload,first in (('a plan',{'plan':long},'Il piano è pronto'),('a question',asks,'Una domanda per te')):
-        def other(route): answer=route.fetch(); body_=answer.json(); body_['approvals']=[{**body_['approvals'][0],'id':900+len(name),'payload':payload}]; route.fulfill(response=answer,json=body_)
+    for name,tool,payload,first in (('a plan','ExitPlanMode',{'plan':long},'Il piano è pronto'),('a question','AskUserQuestion',asks,'Una domanda per te')):
+        def other(route): answer=route.fetch(); body_=answer.json(); body_['approvals']=[{**body_['approvals'][0],'id':900+len(name),'tool':tool,'payload':payload}]; route.fulfill(response=answer,json=body_)
         p.route(detail,other); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(p.locator('.request h3')).to_have_text(first); p.wait_for_timeout(400)
         top=p.locator('.request h3').bounding_box()['y']-body.bounding_box()['y']; check(f'{name} is read from its start', 0<=top<60, round(top)); p.screenshot(path=OUT/f'chat-{name.split()[1]}.png'); p.unroute(detail,other)
     p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(p.locator('.request pre')).to_contain_text('make deploy-staging')
