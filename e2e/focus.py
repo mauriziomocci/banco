@@ -61,6 +61,36 @@ with sync_playwright() as pw:
     p.click('#new-task'); check('an unsent task too', p.input_value('#prompt')=='anche questo')
     # A search typed by hand is still there after a look at the files.
     p.locator('dialog header button').first.click(); p.keyboard.press('ControlOrMeta+Shift+f'); p.fill('#search','sell'); p.keyboard.press('Enter'); p.locator('.hits').first.wait_for(); p.keyboard.press('ControlOrMeta+1'); p.locator('.tree').wait_for(); p.keyboard.press('ControlOrMeta+Shift+f'); check('the search window keeps the last search', p.input_value('#search')=='sell'); p.keyboard.press('ControlOrMeta+1')
+    # Enter comes before the list on a slow computer: it opens the file when the list is there.
+    held=[]; hold=lambda route: held.append(route) if route.request.method=='GET' else route.continue_()
+    def let_go(pattern):
+        p.route(pattern,lambda route: route.continue_()); [route.continue_() for route in held]; held.clear(); p.unroute(pattern)  # one that comes now is not held
+    def comes(name, locator, **wanted):
+        try: expect(locator).to_have_count(1,timeout=8000,**wanted); check(name, True)
+        except AssertionError: check(name, False)
+    on=p.locator('.file-tabs .tab.on'); FILES='**/api/tasks/*/files/'
+    p.route(FILES,hold); p.reload(); p.locator('#message').click(); quick(); p.keyboard.type('settings.py')
+    comes('a list still to come is not an empty one', p.locator('dialog [role=status]',has_text='Leggo i file')); check('and no file is said to be missing', p.locator('dialog',has_text='Nessun file').count()==0)
+    p.keyboard.press('ArrowDown'); p.keyboard.press('Enter'); let_go(FILES); comes('Enter before the list opens the file', on.filter(has_text='settings.py')); check('and closes the window', p.locator('dialog').count()==0)
+    if p.locator('dialog').count(): p.keyboard.press('Escape')
+    # Whoever goes on writing has changed idea: only the last Enter counts.
+    p.route(FILES,hold); p.reload(); p.locator('#message').click(); quick(); p.keyboard.type('views'); p.keyboard.press('Enter'); p.keyboard.type('.py'); let_go(FILES); comes('a letter after Enter takes it back', p.locator('.quick button',has_text='views.py'))
+    if p.locator('dialog').count(): p.keyboard.press('Escape')
+    # The same for a search: the second one waits for the first, and its results are the ones to read.
+    SEARCH='**/api/tasks/*/search/*'; found=p.locator('.hits summary'); p.keyboard.press('ControlOrMeta+Shift+f'); p.route(SEARCH,hold); p.fill('#search','INSTALLED_APPS'); p.keyboard.press('Enter')
+    for _ in range(50): held or p.wait_for_timeout(100)
+    p.fill('#search','FROM python'); p.keyboard.press('Enter'); p.wait_for_timeout(300); let_go(SEARCH)
+    comes('a search asked during another one is made', found.filter(has_text='Dockerfile')); check('and the results of the first are gone', found.filter(has_text='settings.py').count()==0); p.keyboard.press('ControlOrMeta+1')
+    # A list that cannot be read says why.
+    no=lambda route: route.fulfill(status=400,json={'detail':'Il disco non risponde.'}) if route.request.method=='GET' else route.continue_()
+    p.route(FILES,no); p.route(SEARCH,no); p.reload(); p.locator('#message').click(); quick(); comes('files that cannot be read are said', p.locator('dialog [role=alert]',has_text='Il disco non risponde.')); check('and none is said to be missing', p.locator('dialog',has_text='Nessun file').count()==0); p.keyboard.press('Escape')
+    # An Enter kept for a list that fails is forgotten: no file opens under who reads why.
+    p.unroute(FILES); p.route(FILES,hold); p.reload(); p.locator('#message').click(); quick(); p.keyboard.type('late.py'); p.keyboard.press('Enter'); p.route(FILES,no); [no(route) for route in held]; held.clear(); p.locator('dialog [role=alert]',has_text='Il disco non risponde.').wait_for()
+    p.unroute(FILES); Path(SAMPLE,'late.py').write_text('late = True\n'); back(); comes('an Enter kept for a list that fails is forgotten', p.locator('.quick button',has_text='late.py')); check('and no file opens by itself', on.filter(has_text='late.py').count()==0); p.keyboard.press('Escape')
+    p.keyboard.press('ControlOrMeta+Shift+f'); p.fill('#search','sell'); p.keyboard.press('Enter'); comes('a search that fails says why', p.locator('.window-body [role=alert]',has_text='Il disco non risponde.')); p.unroute(SEARCH)
+    # The same text asked again: the window says that it looks, and what it had found stays.
+    looks=p.locator('.window-body [role=status]',has_text='Cerco…'); p.route(SEARCH,hold); p.keyboard.press('Enter'); comes('a search tried again says that it looks', looks); check('and not why it failed before', p.locator('.window-body [role=alert]').count()==0); let_go(SEARCH); comes('and Enter tries again', found.filter(has_text='desk.py'))
+    p.route(SEARCH,hold); p.keyboard.press('Enter'); comes('the same text looked for again says it too', looks); check('and what it had found stays', found.filter(has_text='desk.py').count()==1); let_go(SEARCH); expect(looks).to_have_count(0); p.keyboard.press('ControlOrMeta+1'); p.reload(); p.locator('.cm-content:visible').wait_for()
     # Running something leaves the keyboard to who is writing.
     p.locator('.cm-content:visible').click(); p.locator('button.go').first.click(); p.locator('.xterm').first.wait_for(); p.wait_for_timeout(1500); check('running does not take the keyboard', not p.evaluate("() => !!document.activeElement.closest('.xterm')"))
     p.click('#new-task')
