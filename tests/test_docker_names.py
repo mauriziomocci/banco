@@ -144,7 +144,7 @@ def did(log: Path, *words: str) -> list[str]:
 
 @pytest.mark.parametrize("action", ["up", "start", "stop", "restart", "down"])
 def test_the_services_of_another_banco_are_refused(api, old, tmp_path, monkeypatch, action) -> None:
-    log = asked(monkeypatch, tmp_path, "echo /other/worktrees/shop")
+    log = asked(monkeypatch, tmp_path, "echo c1 /other/worktrees/shop")
     answer = api.post(f"/api/tasks/{old.pk}/docker/", {"action": action}, format="json")
     assert answer.status_code == 409 and "/other/worktrees/shop" in answer.json()["detail"]
     assert not did(log, "compose", "-p")
@@ -152,7 +152,7 @@ def test_the_services_of_another_banco_are_refused(api, old, tmp_path, monkeypat
 
 @pytest.mark.parametrize("action", ["run", "stop_container"])
 def test_the_container_of_another_banco_is_refused(api, old, tmp_path, monkeypatch, action) -> None:
-    log = asked(monkeypatch, tmp_path, "echo 0123456789ab")
+    log = asked(monkeypatch, tmp_path, "echo c1 0123456789ab")
     answer = api.post(f"/api/tasks/{old.pk}/docker/", {"action": action}, format="json")
     assert answer.status_code == 409
     assert not did(log, "rm") and not did(log, "build")
@@ -161,7 +161,7 @@ def test_the_container_of_another_banco_is_refused(api, old, tmp_path, monkeypat
 def test_a_deleted_task_leaves_what_belongs_to_another_banco(
     api, old, tmp_path, monkeypatch, caplog
 ) -> None:
-    log = asked(monkeypatch, tmp_path, "echo /other/worktrees/shop")
+    log = asked(monkeypatch, tmp_path, "echo c1 /other/worktrees/shop")
     assert api.delete(f"/api/tasks/{old.pk}/").status_code == 204
     assert not did(log, "down") and not did(log, "rm")
     assert "/other/worktrees/shop" in caplog.text
@@ -183,19 +183,21 @@ def test_the_services_of_the_task_itself_are_stopped(old, tmp_path, monkeypatch,
     if link:
         (tmp_path / "link").symlink_to(folder)
         folder = tmp_path / "link"
-    log = asked(monkeypatch, tmp_path, f'case "$*" in *working_dir*) echo "{folder}";; esac')
+    log = asked(
+        monkeypatch, tmp_path, f'case "$*" in *working_dir*) echo "c1 {folder}";; *) echo c1;; esac'
+    )
     containers.forget(old)
     assert did(log, "down") and did(log, "rm")
 
 
 def test_a_container_without_our_label_is_from_before(old, tmp_path, monkeypatch) -> None:
-    log = asked(monkeypatch, tmp_path, "echo")
+    log = asked(monkeypatch, tmp_path, "echo c1")
     containers.forget(old)
     assert did(log, "rm") and did(log, "down")
 
 
-def test_a_task_with_its_own_name_asks_nothing(task, tmp_path, monkeypatch) -> None:
+def test_nobody_else_has_the_services_of_a_name_of_its_own(task, tmp_path, monkeypatch) -> None:
     Path(task.worktree, "compose.yaml").write_text(COMPOSE)
-    log = asked(monkeypatch, tmp_path, "echo /other/worktrees/shop")
+    log = asked(monkeypatch, tmp_path, "echo c1 /other/worktrees/shop")
     containers.forget(task)
-    assert did(log, "down") and not did(log, "ps", "-a")
+    assert did(log, "down") and "working_dir" not in log.read_text()

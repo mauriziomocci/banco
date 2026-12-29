@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 from collections import deque
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ from workbench.services.shell import capture, image_label, project_env, stream
 
 logger = logging.getLogger(__name__)
 SERVICE_ACTIONS = {"start", "stop", "restart"}
-# Seconds a Docker that does not answer may hold up the deletion of a task.
+# Seconds to wait for Docker to say what a deleted task has there. Removing it may take twice.
 PATIENCE = 60
 # Compose writes on every container the folder it was started from.
 FOLDER_LABEL = "com.docker.compose.project.working_dir"
@@ -105,40 +106,55 @@ class Containers:
         return {"name": name, "state": data["State"]["Status"], "ports": sorted(ports)}
 
     @staticmethod
-    def _said_on(task: Task, env: dict[str, str], which: str, label: str) -> set[str]:
-        """What a label says on the containers that have the name of the task.
+    def _ask(task: Task, env: dict[str, str], *args: str) -> list[str]:
+        """Fails when Docker does not answer: silence does not make anything ours."""
+        answer = capture(["docker", *args], task.worktree, env=env, timeout=PATIENCE)
+        if answer.returncode:
+            raise WorkbenchError(answer.stderr.strip()[-1500:])
+        return answer.stdout.splitlines()
 
-        Only for a name from before: the task with the same number in another Banco may have it
-        too. Fails when Docker does not answer, because silence does not make them ours.
+    def _labelled(
+        self, task: Task, env: dict[str, str], which: str, label: str
+    ) -> list[tuple[str, str]]:
+        """The containers that a filter finds, and what a label says on each."""
+        shown = "{{.ID}} {{.Label " + f'"{label}"' + "}}"
+        rows = self._ask(task, env, "ps", "-a", "--filter", which, "--format", shown)
+        return [(row.partition(" ")[0], row.partition(" ")[2]) for row in rows]
+
+    def _container(self, task: Task, env: dict[str, str]) -> tuple[str, bool]:
+        """The container with the name of the task, if there is one, and whether it is ours.
+
+        A container has the label of its image: none, when the image is older than the label.
+        """
+        key, _sign, home = image_label().partition("=")
+        found = self._labelled(task, env, f"name=^{task.docker_name}$", key)
+        identifier, owner = found[0] if found else ("", "")
+        return identifier, owner in ("", home)
+
+    def _stranger(self, task: Task, env: dict[str, str]) -> str:
+        """Why the services with the name of the task are not its own, or nothing.
+
+        Only a name from before can be of two: the task with the same number in another Banco.
         """
         if task.docker_mark:
-            return set()
-        line = ["docker", "ps", "-a", "--filter", which, "--format", f'{{{{.Label "{label}"}}}}']
-        listed = capture(line, task.worktree, env=env, timeout=PATIENCE)
-        if listed.returncode:
-            reason = listed.stderr.strip()[-1500:]
-            raise WorkbenchError(reason or _("Docker is installed but not running."))
-        return set(listed.stdout.splitlines()) - {""}
-
-    def _strange_container(self, task: Task, env: dict[str, str]) -> str:
-        """Why the container of the Dockerfile is not of this task, or nothing."""
-        name, (label, own) = task.docker_name, image_label().split("=")
-        if not self._said_on(task, env, f"name=^{name}$", label) - {own}:
             return ""
-        taken = _("The container {name} belongs to another Banco on this machine.")
-        return taken.format(name=name)
-
-    def _strange_services(self, task: Task, env: dict[str, str]) -> str:
-        """Why the services of Compose are not of this task, or nothing."""
         name, mine = task.docker_name, os.path.realpath(task.worktree)
-        folders = self._said_on(task, env, f"label=com.docker.compose.project={name}", FOLDER_LABEL)
-        others = sorted(folder for folder in folders if os.path.realpath(folder) != mine)
+        found = self._labelled(task, env, f"label=com.docker.compose.project={name}", FOLDER_LABEL)
+        others = {folder for _id, folder in found if folder and os.path.realpath(folder) != mine}
         if not others:
             return ""
         return _(
             "The services with the name {name} were started from {folder}, not from this task. "
             "Stop them from there, or work in a new task: it has a name of its own."
-        ).format(name=name, folder=others[0])
+        ).format(name=name, folder=min(others))
+
+    def _check_owner(self, task: Task, env: dict[str, str], action: str) -> None:
+        """Refuse to touch what belongs to another Banco. Reading its log harms nobody."""
+        if action in {"run", "stop_container"} and not self._container(task, env)[1]:
+            taken = _("The container {name} belongs to another Banco on this machine.")
+            raise WorkbenchError(taken.format(name=task.docker_name))
+        if action in {"up", "down"} | SERVICE_ACTIONS and (why := self._stranger(task, env)):
+            raise WorkbenchError(why)
 
     def act(self, task: Task, action: str, service: str = "") -> None:
         name = task.docker_name
@@ -170,14 +186,7 @@ class Containers:
         else:
             raise WorkbenchError(_("Unknown Docker action."))
         env = project_env(task.project.path, {"BUILDKIT_PROGRESS": "plain", "NO_COLOR": "1"})
-        if action in {"run", "stop_container"}:
-            problem = self._strange_container(task, env)
-        elif action in {"up", "down"} | SERVICE_ACTIONS:
-            problem = self._strange_services(task, env)
-        else:
-            problem = ""  # reading a log, or stopping to read it, harms nobody
-        if problem:
-            raise WorkbenchError(problem)
+        self._check_owner(task, env, action)
         runtime.run(self._start(task.pk, task.worktree, action, steps, env))
 
     async def _start(
@@ -224,35 +233,36 @@ class Containers:
         try:
             self._remove(task)
         except WorkbenchError as error:
-            logger.warning(
-                "Docker may still hold what %s built or ran: %s", task.docker_name, error
-            )
+            self._left(task, str(error))
+
+    def _left(self, task: Task, reason: str) -> None:
+        name = task.docker_name
+        logger.warning("Docker may still hold what %s built or ran: %s", name, reason)
 
     def _remove(self, task: Task) -> None:
-        env, name = project_env(task.project.path), task.docker_name
+        env = project_env(task.project.path)
+        for line in self._leftovers(task, env):
+            done = capture(line, task.worktree, env=env, timeout=2 * PATIENCE)
+            if done.returncode:
+                self._left(task, done.stderr.strip())
 
-        def docker(*args: str) -> str:
-            line = ["docker", *args]
-            return capture(line, task.worktree, env=env, timeout=PATIENCE).stdout.strip()
+    def _leftovers(self, task: Task, env: dict[str, str]) -> Iterator[list[str]]:
+        """The commands that remove what the task has in Docker, each to run before the next.
 
-        def keeps(problem: str) -> str:
-            if problem:
-                logger.warning("Docker keeps what it has with the name %s: %s", name, problem)
-            return problem
-
-        if not keeps(self._strange_container(task, env)):
-            docker("rm", "-f", name)
-        # The name is not enough: another Banco or the user may have given it to an image of theirs.
-        ours = ("--filter", f"label={image_label()}", "--filter", f"reference={name}:latest")
-        if docker("images", "-q", *ours):
-            docker("rmi", name)  # without -f Docker keeps an image that a container uses
-        if self.modes(task)["compose"] and not keeps(self._strange_services(task, env)):
-            capture(
-                [*compose_command(task), "down", "--remove-orphans", "--rmi", "local"],
-                task.worktree,
-                env=env,
-                timeout=120,
-            )
+        The name is not enough: another Banco on this machine counts its tasks from one too.
+        """
+        name = task.docker_name
+        identifier, ours = self._container(task, env)
+        if identifier and ours:
+            yield ["docker", "rm", "-f", identifier]
+        built = ("--filter", f"label={image_label()}", "--filter", f"reference={name}:latest")
+        if self._ask(task, env, "images", "-q", *built):
+            yield ["docker", "rmi", name]  # without -f an image in use stays
+        if self.modes(task)["compose"]:
+            if stranger := self._stranger(task, env):
+                self._left(task, stranger)
+            else:
+                yield [*compose_command(task), "down", "--remove-orphans", "--rmi", "local"]
 
 
 containers = Containers()

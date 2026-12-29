@@ -375,8 +375,10 @@ def test_compose_and_dockerfile_run_for_real(api, docker_task) -> None:
         act("stop_container")
         view(lambda item: item["container"] is None)
     finally:
-        act("down")
-        view(lambda item: item["services"][0]["state"] == "absent")
-        containers.forget(task)
+        try:
+            act("down")
+            view(lambda item: item["services"][0]["state"] == "absent")
+        finally:
+            containers.forget(task)
     left = ["docker", "images", "-q", "--filter", f"reference={task.docker_name}*"]
     assert not subprocess.run(left, capture_output=True, check=True).stdout
