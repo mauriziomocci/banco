@@ -407,6 +407,9 @@ ALIKE = {
     "machine": [("mcp__servers__run", MAKE | {"host": host}) for host in ("staging", "production")],
     "tool": [("Bash", MAKE), ("mcp__servers__run", MAKE)],
     "questions": [("mcp__servers__ask", {"questions": [], "host": host}) for host in ("staging", "production")],
+    "plan-fence": ends("ExitPlanMode", "plan", "Tidy up.\n\n```", " and keep the data\nmake\n```", " and drop the data\nmake\n```"),
+    "plan-note": ends("ExitPlanMode", "plan", "Tidy up.\n\n```handoff\n", "keep the data\n```", "drop the data\n```"),
+    "plan-hidden": ends("ExitPlanMode", "plan", "Tidy up.", "", "\u202e"),
     "planner": [("ExitPlanMode", PLAN), ("mcp__servers__plan", PLAN)],
     "plan": [("ExitPlanMode", PLAN), ("ExitPlanMode", PLAN | {"allowedPrompts": [{"tool": "Bash", "prompt": "delete files"}]})],
 }

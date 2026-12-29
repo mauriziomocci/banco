@@ -88,6 +88,21 @@ function question(tool: string, payload: Approval["payload"]) {
   return <>{before}<code>{what.split("\n")[0]}</code>{after}</>;
 }
 
+const filled = (value: unknown): value is string => typeof value === "string" && value !== "";
+/** What a card says in words, and the fields that say it. The name of the tool decides, and not its fields:
+ * the one of somebody else may have a command too, that runs elsewhere. */
+function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode; told: string[]; text?: string; why?: string; yes?: string; always?: string } {
+  if (tool === "ExitPlanMode" && filled(payload.plan)) {
+    // As it was written: a page would leave out what follows the start of a block of code.
+    return { title: t("The plan is ready"), told: ["plan"], text: payload.plan.split("\n").map(commandText).join("\n"), yes: t("Approve and proceed") };
+  }
+  if (COMMAND.test(tool.replace(/^mcp__banco__/, "")) && filled(payload.command)) {
+    const command = { title: t("May I run this command?"), text: commandText(payload.command), always: t("Allow this command for the whole turn") };
+    return filled(payload.description) ? { ...command, told: ["command", "description"], why: payload.description } : { ...command, told: ["command"] };
+  }
+  return { title: question(tool, payload), told: [], always: CHANGE.test(tool) ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn") };
+}
+
 export function Request({ approval, task }: { approval: Approval; task: Task }) {
   const { busy, run } = useAction();
   const [reason, setReason] = useState("");
@@ -97,26 +112,19 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   if (tool === "AskUserQuestion" && Array.isArray(payload.questions)) {
     return <section className="request"><h3>{t("A question for you")}</h3><Questions approval={approval} decide={decide} /></section>;
   }
-  // The name decides, not the fields: a tool of somebody else may have a command too, that runs elsewhere.
-  const plan = tool === "ExitPlanMode" && typeof payload.plan === "string" ? payload.plan : "";
-  const command = COMMAND.test(tool.replace(/^mcp__banco__/, "")) && typeof payload.command === "string" ? payload.command : "";
-  const file = CHANGE.test(tool);
-  const why = command && typeof payload.description === "string" ? payload.description : "";
+  const { title, told, text, why, yes = t("Allow"), always } = wordsOf(tool, payload);
   // A yes allows all that the tool receives, also what the card does not say in words.
-  const told = plan ? ["plan"] : command ? ["command", why && "description"] : [];
   const rest = Object.entries(payload).filter(([key]) => !told.includes(key)).map(entry).join("\n");
   return (
     <section className="request" aria-labelledby={`request-${approval.id}`}>
-      <h3 id={`request-${approval.id}`}>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
+      <h3 id={`request-${approval.id}`}>{title}</h3>
       <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>
-      {plan ? <Rich text={plan} /> : command && <pre>{commandText(command)}</pre>}
+      {text && <pre>{text}</pre>}
       {rest && <pre>{rest}</pre>}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">
-        <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>
-          {plan ? t("Approve and proceed") : t("Allow")}
-        </button>
-        {!plan && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{command ? t("Allow this command for the whole turn") : file ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn")}</button>}
+        <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>{yes}</button>
+        {always && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{always}</button>}
         <button disabled={busy} onClick={deny}>{t("Deny")}</button>
       </div>
       <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If not: what to do instead")}

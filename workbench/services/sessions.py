@@ -158,7 +158,7 @@ class TaskSink:
         # Written before the agent goes on, so that its answer comes after.
         if decision.answers:
             await self._write(_note_answers, approval, decision.answers)
-        elif not decision.allowed and "questions" not in payload:
+        elif not decision.allowed and tool != QUESTIONS:
             await self._write(_note_denied, approval, decision.message)
         return decision
 
@@ -172,6 +172,8 @@ WRITERS = {
     "edit_file": "path",
 }
 COMMANDS = {"Bash", "run_command"}
+# The name says what a request is, and not its fields: a tool of somebody else may have the same.
+PLAN, QUESTIONS = "ExitPlanMode", "AskUserQuestion"
 
 
 def _what(tool: str, payload: dict[str, Any]) -> str:
@@ -191,7 +193,7 @@ def _what(tool: str, payload: dict[str, Any]) -> str:
 def _note_denied(approval: Approval, reason: str) -> None:
     """Among the operations of the turn, a command that was refused looks like one that ran."""
     parts = [_("Plan not approved.")]
-    if "plan" not in approval.payload:
+    if approval.tool != PLAN:
         parts = [_("Not run, because you denied it:"), _quoted(approval)]
     if reason.strip():
         parts.append(_("You told the agent: “{reason}”").format(reason=reason.strip()))
@@ -213,13 +215,16 @@ def _quoted(approval: Approval) -> str:
     The model wrote all of it, and outside a block it would read as words of Banco. An expression
     has a block of its own, so that copying it takes nothing else.
     """
-    payload = approval.payload
-    if expression := payload.get("expression"):
-        name, frame = describe_tool(approval.tool, {}), payload.get("frame")
-        place = f"{name}, frame {frame}" if frame else name
-        return f"{handoff.fenced(place)}\n\n{handoff.fenced(str(expression))}"
-    line = payload.get("command") or describe_tool(approval.tool, payload, approval.task.worktree)
-    return handoff.fenced(str(line))
+    payload, name = approval.payload, approval.tool.removeprefix(agent_tools.PREFIX)
+    if name == "debug_evaluate":
+        frame = payload.get("frame")
+        texts = [f"{name}, frame {frame}" if frame else name, str(payload.get("expression"))]
+    elif name.startswith("mcp__"):
+        texts = [name, json.dumps(payload)]
+    else:
+        line = payload.get("command") or describe_tool(name, payload, approval.task.worktree)
+        texts = [str(line)]
+    return "\n\n".join(handoff.fenced(text) for text in texts)
 
 
 def _remembering(task: Task, prompt: str, rest: list[str]) -> tuple[str, list[dict[str, Any]]]:
@@ -270,7 +275,7 @@ def _expire(approvals: QuerySet[Approval]) -> None:
     """A stop, an error or a restart: nobody can answer these questions any more."""
     waiting = approvals.filter(status=Approval.Status.PENDING)
     for approval in waiting.select_related("task"):
-        if not approval.payload.keys() & {"plan", "questions"}:
+        if approval.tool not in {PLAN, QUESTIONS}:
             why = _("Not run, because the agent stopped before your answer:")
             _note(approval.task_id, [why, _quoted(approval)])
     waiting.update(status=Approval.Status.EXPIRED)

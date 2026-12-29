@@ -7,6 +7,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -225,6 +226,31 @@ def test_a_denied_expression_is_written_whole(task) -> None:
     runtime.run(TaskSink(task.pk, Refused()).ask("mcp__banco__debug_evaluate", payload))
     told = task.messages.get().text
     assert f"\n\n```\ndebug_evaluate, frame 2\n```\n\n```\n{payload['expression']}\n```\n\n" in told
+
+
+@pytest.fixture(params=["command", "expression", "plan", "questions"])
+def foreign(request) -> dict[str, Any]:
+    """What a tool of somebody else receives: a field may have a name that Banco knows."""
+    return {request.param: "restart", "host": "production"}
+
+
+def named(payload: dict[str, Any]) -> str:
+    return f"```\nmcp__servers__run\n```\n\n```\n{json.dumps(payload)}\n```"
+
+
+def test_a_denied_tool_of_somebody_else_is_written_whole(task, foreign) -> None:
+    runtime.run(TaskSink(task.pk, Refused()).ask("mcp__servers__run", foreign))
+    told = task.messages.get().text
+    assert told == (
+        f"Not run, because you denied it:\n\n{named(foreign)}\n\nYou told the agent: “Too long.”"
+    )
+
+
+def test_a_tool_of_somebody_else_nobody_answered_is_written_whole(task, foreign) -> None:
+    Approval.objects.create(task=task, tool="mcp__servers__run", payload=foreign)
+    manager.recover()
+    told = wait_for(lambda: task.messages.first()).text
+    assert told == f"Not run, because the agent stopped before your answer:\n\n{named(foreign)}"
 
 
 def test_what_the_model_wrote_stays_inside_the_block(task) -> None:
