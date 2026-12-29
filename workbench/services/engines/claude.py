@@ -222,8 +222,8 @@ class ClaudeEngine(Engine):
         ) -> PermissionResultAllow | PermissionResultDeny:
             own = tool.removeprefix(agent_tools.PREFIX)
             # During a plan Banco refuses them by itself: a yes would be asked for nothing.
-            planning = job.permission_mode == "plan"
-            if own != tool and (planning or not agent_tools.needs_approval(own, payload)):
+            refused = job.permission_mode == "plan"
+            if own != tool and (refused or not agent_tools.needs_approval(own, payload)):
                 return PermissionResultAllow(updated_input=payload)
             if tool == "ExitPlanMode" and job.planning:
                 # The plan is read and edited in Banco, not in a permission prompt.

@@ -3,12 +3,14 @@
 import asyncio
 import threading
 from collections import deque
+from pathlib import Path
 
 import pytest
 from django.db import DatabaseError
 
 from workbench.models import Approval, Task
 from workbench.services import agent_tools
+from workbench.services.engines import claude
 from workbench.services.engines.base import Decision
 from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.engines.openai import Toolbox
@@ -121,8 +123,19 @@ def test_no_tool_of_banco_is_asked_for_during_a_plan(task, name) -> None:
     Task.objects.filter(pk=task.pk).update(permission_mode="plan", queue=["x"])
     sink = TaskSink(task.pk, Answers(always=False))
     options = ClaudeEngine()._options(manager._next_job(task.pk), sink, "", deque())
-    runtime.run(options.can_use_tool(agent_tools.PREFIX + name, {}, None))
-    assert not Approval.objects.exists()
+    answer = runtime.run(options.can_use_tool(agent_tools.PREFIX + name, {}, None))
+    assert answer.behavior == "allow" and not Approval.objects.exists()
+
+
+def test_the_tools_given_to_claude_refuse_during_a_plan(task, monkeypatch) -> None:
+    """Nobody is asked: this answer is the only thing between a plan and a command."""
+    Task.objects.filter(pk=task.pk).update(permission_mode="plan", queue=["x"])
+    monkeypatch.setattr(claude, "create_sdk_mcp_server", lambda name, tools: tools)
+    served = {item.name: item.handler for item in claude.banco_server(manager._next_job(task.pk))}
+    run = {"title": "Made", "command": "touch made"}
+    answer = runtime.run(served["record_command"](run))
+    assert answer["is_error"] and "Plan mode" in answer["content"][0]["text"]
+    assert not Path(task.worktree, "made").exists()
 
 
 def test_a_request_can_be_answered_as_soon_as_it_is_seen(api, task, monkeypatch) -> None:

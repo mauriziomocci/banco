@@ -205,14 +205,17 @@ def _note_answers(approval: Approval, answers: dict[str, str]) -> None:
 
 
 def _quoted(approval: Approval) -> str:
-    """The whole command, or what the tool was going to touch, as a block of code."""
+    """The whole command, or what the tool was going to touch: all of it in a block of code,
+
+    because the model wrote it, and outside the block it would read as words of Banco.
+    """
     line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
     if command := approval.payload.get("command"):
         line = str(command)
     if expression := approval.payload.get("expression"):
-        name, frame = line.partition(":")[0], approval.payload.get("frame")
+        name, frame = describe_tool(approval.tool, {}), approval.payload.get("frame")
         place = f"{name}, frame {frame}" if frame else name
-        return f"{place}\n\n{handoff.fenced(str(expression))}"
+        line = f"{place}\n\n{expression}"
     return handoff.fenced(line)
 
 
