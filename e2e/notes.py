@@ -21,7 +21,8 @@ with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.on('pageerror',lambda e: check('no error in the page',False,str(e))); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','notes'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.talk .start').wait_for()
-    row=p.locator('.tree [role=treeitem]',has_text='orders.py'); row.wait_for(); row.dblclick()
+    p.evaluate("""async () => { const { csrf } = await (await fetch('/api/auth/')).json(), post = async (path, method, body) => (await fetch('/api/' + path, { method, headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify(body) })).json(); const [project] = await (await fetch('/api/projects/')).json(), provider = await post('providers/', 'POST', { name: 'Script', kind: 'anthropic_compatible', base_url: 'http://localhost:1298', model: 'script' }); const { id } = await post('tasks/', 'POST', { project: project.id, provider: provider.id, prompt: '' }); await post(`tasks/${id}/`, 'PATCH', { title: 'Un altro task' }); }"""); p.reload(); p.locator('.talk .start').wait_for()
+    row=p.locator('.tree [role=treeitem]',has_text='orders.py'); row.wait_for(); row.dblclick(); p.locator('.cm-line').first.wait_for(); p.wait_for_timeout(300); check('a file without comments leaves none in the browser', not p.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('banco-note-'))"), p.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('banco-note-'))"))
     page=p.locator('.cm-content:visible'); box=p.locator('.note textarea'); look=p.locator('.crumbs button',has_text='Differenze'); look.click(); p.locator('.cm-changedLine').first.wait_for()
     line=lambda text: p.locator('.cm-line').get_by_text(text,exact=True)
     def plus(text):
@@ -40,6 +41,9 @@ with sync_playwright() as pw:
         expect(box).to_have_count(0); told=asked.value.post_data_json; written=p.locator('.note').filter(has_text='Da inviare'); written.first.wait_for(); p.wait_for_timeout(500); times=written.count(); written.first.get_by_role('button',name='Elimina').click(); expect(written).to_have_count(0); return [told['line'],told['line_text'],times]
     def goes(name, text):
         if not box.is_visible(): check(name,False,'the comment is not in sight'); return
+        for _ in range(20):  # the page draws the comment again after the text
+            if above()==text: break
+            p.wait_for_timeout(100)
         shown=above(); told=sent(); now=saved(lambda now: text in now.split('\n')).split('\n'); check(name, shown==text and text in now and told==[now.index(text)+1,text,1], [shown,told])
     # The differences are asked for while the file is being read again: they stay.
     held=[]; slow=lambda url: '/file/?path=' in url
@@ -84,8 +88,28 @@ with sync_playwright() as pw:
     under=p.evaluate("document.querySelector('.cm-content .note')?.closest('.note-host').previousElementSibling?.textContent"); check('a comment that was added follows its line', under=='step_14 = 140' and not p.locator('.orphans').count(), [under, p.locator('.orphans').count()])
     put([x for x in F.read_text().rstrip('\n').split('\n') if not x.startswith('step_14')]); p.evaluate("window.dispatchEvent(new Event('focus'))"); p.locator('.orphans .note').wait_for(); check('without its line on the disk it is said', p.locator('.cm-content .note').count()==0); p.locator('.orphans .note').get_by_role('button',name='Elimina').click(); expect(p.locator('.note')).to_have_count(0)
     # Its line goes away with others, as when they are formatted, and comes back: the comment knows it again.
-    plus('step_16 = 16'); box.fill('Why?'); line('step_15 = 15').click(); p.keyboard.press('Home'); p.keyboard.press('Shift+ArrowDown'); p.keyboard.press('Shift+ArrowDown'); p.keyboard.press('Shift+End'); p.keyboard.type('gone = 0'); line('step_16 = 16').wait_for(state='detached'); check('without its line the comment stays in sight', box.is_visible()); p.wait_for_timeout(1200); page.press('ControlOrMeta+z'); line('step_16 = 16').wait_for(); goes('its line is replaced with others, and comes back','step_16 = 16')
+    def three(): line('step_15 = 15').click(); p.keyboard.press('Home'); p.keyboard.press('Shift+ArrowDown'); p.keyboard.press('Shift+ArrowDown'); p.keyboard.press('Shift+End')
+    for name,text in (('first','step_15 = 15'),('second','step_16 = 16'),('last','step_17 = 17')):
+        plus(text); box.fill('Why?'); three(); p.keyboard.type('gone = 0'); line(text).wait_for(state='detached'); check(f'without its line the comment stays above the code, the {name} of three', box.is_visible() and above() is None and p.locator('.cm-content .note').count()==0, above()); box.fill('Why not?'); p.wait_for_timeout(1200); page.press('ControlOrMeta+z'); line(text).wait_for(); goes(f'its line is replaced with others, and comes back, the {name} of three',text)
     plus('step_16 = 16'); box.fill('Why?'); line('step_15 = 15').click(); p.keyboard.press('Home'); p.keyboard.press('Shift+ArrowDown'); p.keyboard.press('Shift+ArrowDown'); p.keyboard.press('Shift+End'); p.evaluate("(text) => document.execCommand('insertText', false, text)",'two = 2\nthree = 3\nstep_16 = 16\nstep_17 = 17'); line('three = 3').first.wait_for(); goes('its line is written again among others','step_16 = 16')
+    # Another hand changes the line while the comment is being written: it goes with the line it was written for, and the keyboard stays in it.
+    plus('step_20 = 20'); box.fill('Why'); put([x.replace('step_20 = 20','step_20 = 21') for x in F.read_text().rstrip('\n').split('\n')]); p.evaluate("window.dispatchEvent(new Event('focus'))"); line('step_20 = 21').wait_for(); p.wait_for_timeout(300); p.keyboard.type('?'); check('the keyboard stays in the comment', box.input_value()=='Why?', box.input_value())
+    for theme in ('light','dark'): p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'notes-lost-{theme}.png')
+    p.emulate_media(color_scheme='light'); shown=above(); told=sent(); check('a comment without its line goes with the line it was written for', shown is None and told[1:]==['step_20 = 20',1], [shown,told])
+    # The same for one that was added: it is said that its line is gone, and it goes back under it.
+    plus('step_18 = 18'); box.fill('Why?'); p.get_by_role('button',name='Aggiungi commento').click(); expect(box).to_have_count(0); added.wait_for(); under=lambda: p.evaluate("document.querySelector('.cm-content .note')?.closest('.note-host').previousElementSibling?.textContent"); where=lambda: [under(), p.locator('.orphans .note').count()]
+    def settles(want):
+        for _ in range(40):
+            if where()==want: break
+            p.wait_for_timeout(100)
+        return where()==want
+    line('step_18 = 18').click(); p.keyboard.press('ControlOrMeta+y'); check('the line of a comment that was added is cut away: it is said', settles([None,1]), where()); page.press('ControlOrMeta+z'); check('and its line comes back', settles(['step_18 = 18',0]), where())
+    with p.expect_response(lambda r: r.request.method=='PUT' and '/file/' in r.url): after('step_18 = 18',['0'])
+    check('it follows its line', settles(['step_18 = 180',0]), where()); p.wait_for_timeout(300)  # a text still to save would wait here, differences and all
+    tasks=p.locator('.tasks [role=treeitem]'); p.keyboard.press('ControlOrMeta+2'); tasks.filter(has_text='Un altro task').click(); expect(p.locator('.note')).to_have_count(0); tasks.filter(has_text='Cartella del progetto').click(); expect(look).to_have_attribute('aria-pressed','false'); look.click(); check('after another task the file is read again: its line has other words now, and it is said', settles([None,1]), where()); p.keyboard.press('ControlOrMeta+1'); row.wait_for(); p.locator('.orphans .note').get_by_role('button',name='Elimina').click(); expect(p.locator('.note')).to_have_count(0)
+    # Reformatted, the lines between two that change keep their comments, and the ones that change too.
+    plus('step_18 = 180'); box.fill('Why?'); p.get_by_role('button',name='Aggiungi commento').click(); expect(box).to_have_count(0); added.wait_for()
+    after('step_18 = 180',['Enter','a=1','Enter','step_19b=19','Enter','b=2']); settles(['step_18 = 180',0]); line('step_18 = 180').click(); p.keyboard.press('Home'); p.keyboard.press('ArrowRight'); [p.keyboard.press('ArrowRight') for _ in range(6)]; p.keyboard.type(' '); settles(['step_18  = 180',0]); page.press('ControlOrMeta+Alt+l'); line('b = 2').wait_for(); check('a comment follows its line when the file is reformatted', settles(['step_18 = 180',0]), where()); added.get_by_role('button',name='Elimina').click(); expect(p.locator('.note')).to_have_count(0)
     # The button beside a line takes the keyboard to the comment, also when it has words already.
     plus('step_11 = 11'); check('the keyboard goes to a new comment', box.evaluate('e => e === document.activeElement')); box.fill('Half'); plus('step_13 = 13'); expect(box).to_have_value('Half'); check('and to one that moves', box.evaluate('e => e === document.activeElement') and above()=='step_13 = 13', above()); p.keyboard.press('End'); p.keyboard.type(' done'); check('what is typed goes there', box.input_value()=='Half done', box.input_value())
     # Back among the lines that did not change, which the differences fold away.

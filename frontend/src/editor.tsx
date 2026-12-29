@@ -11,7 +11,7 @@ import { python } from "@codemirror/lang-python";
 import { sql } from "@codemirror/lang-sql";
 import { yaml } from "@codemirror/lang-yaml";
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
-import { unifiedMergeView, uncollapseUnchanged } from "@codemirror/merge";
+import { diff, unifiedMergeView, uncollapseUnchanged } from "@codemirror/merge";
 import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror/lint";
 import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, type Line, MapMode, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
@@ -140,8 +140,8 @@ export type HalfComment = Home & Pick<Comment, "body">;
 /** The line a comment is about. */
 type Home = Pick<Comment, "side" | "line" | "line_text">;
 
-/** The line a comment talks about: same number, or the nearest line with the same text. */
-export function placeComment(comment: Home, lines: string[]): number | null {
+/** The line a comment talks about: same number, or the nearest line with the same text. Never another one: without its line there is none. */
+function placeComment(comment: Home, lines: string[]): number | null {
   if (comment.side === "old") return null;
   if (lines[comment.line - 1] === comment.line_text) return comment.line;
   let best: number | null = null;
@@ -151,18 +151,28 @@ export function placeComment(comment: Home, lines: string[]): number | null {
   return best;
 }
 
-/** A comment on the line it is about now. Without its line, it stays at the same height. */
-function anchor<T extends Home>(home: T, lines: string[]): T {
-  const line = placeComment(home, lines) ?? Math.min(home.line, lines.length);
-  return { ...home, line, line_text: lines[line - 1] };
+/** It follows its line while somebody types, above it or in it. A line cut away, whole or at one of its ends, may come back: its text is kept, at the same height. */
+function follow<T extends Home>(home: T, { startState, state, changes }: ViewUpdate, before: string[]): T {
+  const line = placeComment(home, before) ?? Math.min(home.line, before.length), { from, to } = startState.doc.line(line);
+  const at = (place: number, side: number) => state.doc.lineAt(changes.mapPos(place, side));
+  const cut = changes.mapPos(from, 1, MapMode.TrackDel) === null || changes.mapPos(to, -1, MapMode.TrackDel) === null;
+  if (cut) return { ...home, line: Math.max(at(from, -1).number, Math.min(line, at(to, 1).number)) };
+  const now = at(to, -1);
+  return { ...home, line: now.number, line_text: before[line - 1] === home.line_text ? now.text : home.line_text };
 }
 
-/** It follows its line while somebody types, above it or in it. A line that goes away with others may come back: its text is kept. */
-function follow<T extends Home>(home: T, { startState, state, changes }: ViewUpdate, before: string[]): T {
-  const { line, line_text } = anchor(home, before), { to } = startState.doc.line(line);
-  if (changes.mapPos(to, -1, MapMode.TrackDel) === null) return { ...home, line };
-  const now = state.doc.lineAt(changes.mapPos(to, -1));
-  return { ...home, line: now.number, line_text: line_text === home.line_text ? now.text : home.line_text };
+/** Where the comments already added are, for each text as it was read from the disk: they follow their lines until it is read again. */
+const homes = new WeakMap<Props["loaded"], Map<number, Home>>();
+function homesOf(loaded: Props["loaded"]) {
+  if (!homes.has(loaded)) homes.set(loaded, new Map());
+  return homes.get(loaded)!;
+}
+
+/** The line of a comment that was added, on the text as it was read and then changed here: none when the line is gone. */
+export function placeOf({ id, side, line, line_text }: Comment, loaded: Props["loaded"], lines: string[]): number | null {
+  const known = homesOf(loaded), home = known.get(id) ?? { side, line, line_text }, place = placeComment(home, lines);
+  if (place && !known.has(id)) known.set(id, { ...home, line: place });
+  return place;
 }
 
 /** Where the differences fold away what did not change, over this place. */
@@ -220,7 +230,7 @@ const WORDS = {
   "$ unchanged lines": t("{0} unchanged lines", "$"), "Revert this chunk": t("Restore these lines"), "Selection deleted": t("Selection deleted"), "folded code": t("folded code"), unfold: t("Unfold"), to: t("to|lines"), "Control character": t("Control character"), Diagnostics: t("Problems"), "No diagnostics": t("No problems"), Completions: t("Suggestions"),
 };
 const COMMANDS = { undo, redo, selectAll, find: openSearchPanel, line: gotoLine, comment: toggleComment, problem: nextDiagnostic, conflict: (view: EditorView) => toConflict(view) };
-export type EditorHandle = { /** The line of a comment that was added, on the text as it was read and then changed here. */ placeOf: (comment: Comment, loaded: Props["loaded"], lines: string[]) => number | null; reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
+export type EditorHandle = { reformat: () => Promise<void>;  focus: () => void; selection: () => { text: string; from: number; to: number }; place: () => Omit<Place, "path">; edit: (action: EditAction) => Promise<void> };
 export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
 type Props = {
   taskId: number; path: string; /** What git is doing, when this file is in conflict. */ conflict: Operation | null; loaded: { text: string }; /** The text as it is now, with what is still to save. */ now: () => string; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; /** The one that has the keyboard. */ working: boolean; version: string;
@@ -241,16 +251,9 @@ export function Editor(props: Props) {
   const [draft, setDraft] = useStored<HalfComment | null>(`banco-note-${props.taskId}-${props.path}`, null);
   const drafting = useRef(draft);
   drafting.current = draft;
-  const homes = useRef({ of: props.loaded, lines: new Map<number, Home>() });
-  const placeOf: EditorHandle["placeOf"] = ({ id, side, line, line_text }, loaded, lines) => {
-    if (homes.current.of !== loaded) homes.current = { of: loaded, lines: new Map() };
-    const home = homes.current.lines.get(id), place = home ? anchor(home, lines).line : placeComment({ side, line, line_text }, lines);
-    if (!home && place) homes.current.lines.set(id, { side, line: place, line_text });
-    return place;
-  };
   const asked = useRef(false);  // the button beside a line, which takes the keyboard to the comment
   const theme = (dark: boolean) => EditorView.theme({}, { dark });
-  const diff = (original: string | null) => original === null ? [] : [
+  const differences = (original: string | null) => original === null ? [] : [
     diffView(original),
     gutter({
       class: "note-gutter", lineMarker: () => plus, initialSpacer: () => plus,
@@ -315,7 +318,7 @@ export function Editor(props: Props) {
           codeColours, parts.current.theme.of(theme(props.dark)),
           language ? language[1]() : [],
           parts.current.locked.of(EditorState.readOnly.of(props.readOnly)),
-          parts.current.diff.of(diff(props.original)),
+          parts.current.diff.of(differences(props.original)),
           Prec.high(keymap.of([
             { key: "Mod-s", preventDefault: true, run: () => { latest.current.onBlur(); return true; } },
             { key: "Mod-b", run: (v) => jump(v, v.state.selection.main.head) }, { key: "F12", run: (v) => jump(v, v.state.selection.main.head) },
@@ -355,10 +358,10 @@ export function Editor(props: Props) {
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((item) => item.annotation(external))) {
               latest.current.onChange(update.state.doc.toString());
-              const { lines } = homes.current;
-              if (drafting.current || lines.size) {
+              const added = homesOf(latest.current.loaded);
+              if (drafting.current || added.size) {
                 const before = update.startState.doc.toString().split("\n");
-                lines.forEach((home, id) => lines.set(id, follow(home, update, before)));
+                added.forEach((home, id) => added.set(id, follow(home, update, before)));
                 if (drafting.current) setDraft((old) => old && follow(old, update, before));
               }
             }
@@ -385,21 +388,13 @@ export function Editor(props: Props) {
         const word = state.wordAt(head);
         return { line: first.number, column: from - first.from, end_line: last.number, end_column: to - last.from, word: word ? state.sliceDoc(word.from, word.to) : "" };
       },
-      placeOf,
       reformat: async () => {
         const before = editor.state.doc;
         const { content } = await api<{ content: string }>(`tasks/${latest.current.taskId}/format/`, "POST", { path: latest.current.path, content: before.toString() });
         const old = before.toString();
         if (editor.state.doc !== before || content === old) return;
-        // Only the lines that change, so the cursor and the breakpoints stay where they are.
-        const a = old.split("\n"), b = content.split("\n");
-        let start = 0, end = 0;
-        while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++;
-        while (end < Math.min(a.length, b.length) - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-        const from = start < a.length ? before.line(start + 1).from : before.length;
-        const to = end ? before.line(a.length - end + 1).from : before.length;
-        const middle = b.slice(start, b.length - end).join("\n");
-        editor.dispatch({ changes: { from, to, insert: end && start < b.length - end ? `${middle}\n` : middle } });
+        // Only what changes, so the cursor, the breakpoints and the comments stay where they are.
+        editor.dispatch({ changes: diff(old, content).map(({ fromA, toA, fromB, toB }) => ({ from: fromA, to: toA, insert: content.slice(fromB, toB) })) });
       },
       edit: async (action) => {
         editor.focus();
@@ -430,7 +425,7 @@ export function Editor(props: Props) {
   }, [props.loaded]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.locked.reconfigure(EditorState.readOnly.of(props.readOnly)) }); }, [props.readOnly]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.theme.reconfigure(theme(props.dark)) }); }, [props.dark]);
-  useEffect(() => { view.current!.dispatch({ effects: parts.current.diff.reconfigure(diff(props.original)) }); if (props.original === null && draft && !draft.body.trim()) setDraft(null); }, [props.original]);
+  useEffect(() => { view.current!.dispatch({ effects: parts.current.diff.reconfigure(differences(props.original)) }); if (props.original === null && draft && !draft.body.trim()) setDraft(null); }, [props.original]);
   useEffect(() => {
     const { blame } = props;
     view.current!.dispatch({ effects: parts.current.blame.reconfigure(!blame ? [] : gutter({
@@ -478,8 +473,8 @@ export function Editor(props: Props) {
   // A hidden editor must not keep the keyboard: keys would go to the wrong file.
   useEffect(() => { if (!props.visible) view.current!.contentDOM.blur(); else if (props.working) view.current!.focus(); }, [props.visible, props.working]);
 
-  // Comments show in the diff, anchored to their line.
-  const placed: { key: string; line: number; content: ReactNode }[] = [];
+  // Comments show in the diff, anchored to their line. One being written that lost it stays above the code, and goes with the line it was written for.
+  const placed: { key: string; line: number | null; content: ReactNode }[] = [];
   if (props.original !== null) {
     const lines = props.now().split("\n");
     for (const comment of props.comments) {
@@ -487,8 +482,8 @@ export function Editor(props: Props) {
       if (line) placed.push({ key: `c${comment.id}`, line, content: props.renderComment(comment) });
     }
     if (draft) {
-      const here = anchor(draft, lines);
-      placed.push({ key: "draft", line: here.line, content: props.renderDraft(here, (body) => setDraft({ ...draft, body }), () => { setDraft(null); view.current?.focus(); }) });
+      const line = placeComment(draft, lines);
+      placed.push({ key: "draft", line, content: props.renderDraft({ ...draft, line: line ?? draft.line }, (body) => setDraft({ ...draft, body }), () => { setDraft(null); view.current?.focus(); }) });
     }
   }
   const hostFor = (key: string) => {
@@ -504,10 +499,13 @@ export function Editor(props: Props) {
   const layout = placed.map((item) => `${item.key}:${item.line}`).join();
   useEffect(() => {
     const editor = view.current!;
-    const written = placed.find(({ key }) => key === "draft");
-    const folds = written ? foldsOver(editor.state, editor.state.doc.line(Math.min(written.line, editor.state.doc.lines)).to) : [];
-    editor.dispatch({ effects: [setNotes.of(placed.map(({ key, line }) => ({ key, line, host: hostFor(key) }))), ...folds.map((from) => uncollapseUnchanged.of(from))] });
-    if (written && asked.current) hostFor("draft").querySelector("textarea")?.focus();
+    const written = placed.find(({ key }) => key === "draft"), box = slots.current.get("draft");
+    const writing = asked.current || !!box?.contains(document.activeElement);
+    const folds = written?.line ? foldsOver(editor.state, editor.state.doc.line(Math.min(written.line, editor.state.doc.lines)).to) : [];
+    editor.dispatch({ effects: [setNotes.of(placed.flatMap(({ key, line }) => line ? [{ key, line, host: hostFor(key) }] : [])), ...folds.map((from) => uncollapseUnchanged.of(from))] });
+    if (box && written && !written.line) host.current!.prepend(box);
+    else if (box?.parentElement === host.current) box!.remove();
+    if (written && writing) box?.querySelector("textarea")?.focus();
     asked.current = false;
     const observer = new ResizeObserver(() => editor.requestMeasure());
     placed.forEach(({ key }) => observer.observe(hostFor(key)));
