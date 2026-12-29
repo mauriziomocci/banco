@@ -16,7 +16,7 @@ from django.utils.translation import gettext_noop as noop
 from workbench.errors import WorkbenchError
 from workbench.models import FileVersion, Message, Task
 from workbench.services.modules import MAX_FILE_BYTES, read_file, safe_path
-from workbench.services.shell import capture
+from workbench.services.shell import capture, capture_bytes
 
 KEEP_DAYS, KEEP_VERSIONS = 60, 150
 # Autosave writes every second: one version per minute of typing is enough.
@@ -91,15 +91,22 @@ def deleted(task: Task) -> list[dict[str, Any]]:
 
 
 def content(task: Task, path: str, version: str) -> str:
+    """To be read by a person: only `raw` can go back to the disk."""
+    return raw(task, path, version).decode(errors="replace")
+
+
+def raw(task: Task, path: str, version: str) -> bytes:
     safe_path(task.worktree, path)
     if version[:1] in {"m", "v"} and version[1:].isdigit():
         item = FileVersion.objects.filter(
             pk=int(version[1:]), project=task.project, root=task.worktree, path=path
         ).first()
         if item:
-            return zlib.decompress(bytes(item.content)).decode(errors="replace")
+            return zlib.decompress(bytes(item.content))
     elif Message.objects.filter(task=task, checkpoint=version[1:]).exclude(checkpoint="").exists():
-        result = capture(["git", "show", f"{version[1:]}:{path}"], task.worktree)
+        # With the filters of Git, as when it writes the file: line ends are those of the folder.
+        command = ["git", "cat-file", "--filters", f"{version[1:]}:{path}"]
+        result = capture_bytes(command, task.worktree)
         if not result.returncode:
             return result.stdout
     raise WorkbenchError(_("This version is gone."))
@@ -119,8 +126,8 @@ def compare(task: Task, path: str, version: str) -> list[dict[str, Any]]:
 
 
 def restore(task: Task, path: str, version: str) -> None:
-    text = content(task, path, version)
+    before = raw(task, path, version)
     remember(task, path, noop("restoring a version"))
     target = safe_path(task.worktree, path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(text.encode())
+    target.write_bytes(before)

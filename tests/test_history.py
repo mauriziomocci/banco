@@ -1,9 +1,12 @@
 """Local history, problems while typing, formatting."""
 
+from pathlib import Path
+
 import pytest
 
 from tests.test_tools import write
-from workbench.models import FileVersion
+from workbench.models import FileVersion, Message
+from workbench.services import git
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -43,6 +46,52 @@ def test_a_deleted_file_comes_back(api, task, base) -> None:
     with open(f"{task.worktree}/b/c.txt") as file:
         assert file.read() == "precious"
     assert api.get(f"{base}/history/").json() == []
+
+
+BYTES = pytest.mark.parametrize(
+    "before",
+    ["perch\u00e9\n".encode("latin-1"), b"\x89PNG\r\n\x1a\n\x00\xff", "s\u00ec\r\nno\n".encode()],
+    ids=["latin-1", "picture", "windows-lines"],
+)
+
+
+@BYTES
+def test_a_copy_comes_back_byte_by_byte(api, task, base, before) -> None:
+    file = Path(task.worktree, "odd.dat")
+    file.write_bytes(before)
+    api.post(f"{base}/files/", {"action": "delete", "path": "odd.dat"}, format="json")
+    [version] = api.get(f"{base}/history/", {"path": "odd.dat"}).json()
+    body = {"path": "odd.dat", "version": version["id"]}
+    assert api.post(f"{base}/history/", body, format="json").status_code == 200
+    assert file.read_bytes() == before
+
+
+def at_a_turn(task, path: str) -> dict[str, str]:
+    """The files as they are now become the ones before a turn."""
+    saved = git.checkpoint(task)
+    Message.objects.create(task=task, role="user", text="Change it", checkpoint=saved)
+    return {"path": path, "version": f"c{saved}"}
+
+
+@BYTES
+def test_a_file_comes_back_byte_by_byte_from_before_a_turn(api, task, base, before) -> None:
+    file = Path(task.worktree, "odd.dat")
+    file.write_bytes(before)
+    body = at_a_turn(task, "odd.dat")
+    file.write_text("changed by the agent")
+    assert api.post(f"{base}/history/", body, format="json").status_code == 200
+    assert file.read_bytes() == before
+
+
+def test_line_ends_that_git_converts_come_back_too(api, task, base) -> None:
+    """Git keeps them as \\n and gives back \\r\\n: so must the history."""
+    write(task.worktree, {".gitattributes": "*.bat text eol=crlf\n"})
+    file = Path(task.worktree, "run.bat")
+    file.write_bytes(b"echo one\r\necho two\r\n")
+    body = at_a_turn(task, "run.bat")
+    file.write_text("changed by the agent")
+    assert api.post(f"{base}/history/", body, format="json").status_code == 200
+    assert file.read_bytes() == b"echo one\r\necho two\r\n"
 
 
 def test_versions_belong_to_their_file(api, task, base) -> None:

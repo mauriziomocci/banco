@@ -59,18 +59,21 @@ def capture(
     timeout: float = 60,
     stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    given = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
+    return _finished(args, cwd, timeout, env=env, text=True, errors="replace", **given)
+
+
+def capture_bytes(args: Sequence[str], cwd: str | Path) -> subprocess.CompletedProcess[bytes]:
+    """For the content of a file: as text it would lose what is not UTF-8, and its line ends."""
+    return _finished(args, cwd, 60, stdin=subprocess.DEVNULL)
+
+
+def _finished(
+    args: Sequence[str], cwd: str | Path, timeout: float, **options: Any
+) -> subprocess.CompletedProcess[Any]:
     try:
         return subprocess.run(
-            args,
-            cwd=cwd,
-            env=env,
-            timeout=timeout,
-            input=stdin,
-            stdin=subprocess.DEVNULL if stdin is None else None,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
+            args, cwd=cwd, timeout=timeout, capture_output=True, check=False, **options
         )
     except FileNotFoundError as error:
         raise WorkbenchError(
