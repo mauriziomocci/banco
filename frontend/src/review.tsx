@@ -351,7 +351,7 @@ export function Draft({ task, path, line, text, onClose }: { task: Task; path: s
   return (
     <div className="note">
       <textarea autoFocus rows={2} aria-label={t("Comment on the line")} placeholder={t("What needs to change here?")} value={body} onChange={(e) => setBody(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Escape") onClose(); submitKey(save)(e); }} />
+        onKeyDown={(e) => { if (e.key === "Escape" && !body.trim()) onClose(); submitKey(save)(e); }} />
       <div className="row"><button className="primary" disabled={busy || !body.trim()} onClick={save}>{t("Add comment")}</button><button onClick={onClose}>{t("Cancel")}</button></div>
     </div>
   );

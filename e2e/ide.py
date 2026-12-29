@@ -40,7 +40,7 @@ with sync_playwright() as pw:
         d=p.locator('.cm-line',has_text='raise TicketAlreadyValidated'); d.click(); p.keyboard.press('End'); p.keyboard.type('  # x'); p.wait_for_timeout(1500); assert 'validated.code)' not in '' and '# x' in open(f).read(); assert p.locator('.note').count()==0
         for _ in range(5): p.keyboard.press('Backspace')
         p.wait_for_timeout(1500); step('diff editable, no box')
-        bx=d.bounding_box(); g=p.locator('.note-gutter').bounding_box(); p.mouse.click(g['x']+8,bx['y']+8); p.fill('.note textarea','Aggiungi il codice'); p.click('text=Aggiungi commento'); expect(p.locator('.note')).to_contain_text('Da inviare'); p.click('.note >> text=Elimina'); expect(p.locator('.note')).to_have_count(0); step('comment only from +')
+        bx=d.bounding_box(); g=p.locator('.note-gutter').bounding_box(); plus=lambda: p.mouse.click(g['x']+8,bx['y']+8); plus(); p.locator('.note textarea').press('Escape'); expect(p.locator('.note')).to_have_count(0); plus(); p.fill('.note textarea','Aggiungi il codice'); p.locator('.note textarea').press('Escape'); expect(p.locator('.note textarea')).to_have_value('Aggiungi il codice'); step('Esc keeps a comment that is written'); p.click('text=Aggiungi commento'); expect(p.locator('.note')).to_contain_text('Da inviare'); p.click('.note >> text=Elimina'); expect(p.locator('.note')).to_have_count(0); step('comment only from +')
         p.select_option('#reviewer',label='Claude Code locale'); p.click('text=Fai rivedere'); expect(p.locator('.note')).to_contain_text('atomici',timeout=40000); shot('02-diff'); p.click('.note >> text=Elimina'); step('review')
         # checks then single test from gutter
         p.click('.stripe [aria-label^=Verifiche]'); 
