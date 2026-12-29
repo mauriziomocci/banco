@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+import zlib
 from pathlib import Path
 
 import pytest
@@ -146,6 +147,55 @@ def test_a_link_and_a_folder_are_not_versions_of_a_file(api, task, base) -> None
         assert api.get(f"{base}/history/", {"path": body["path"]}).json() == []
         assert api.post(f"{base}/history/", body, format="json").status_code == 409
         assert Path(task.worktree, name).read_text() == text
+
+
+@pytest.mark.parametrize("kind", ["copy", "turn"])
+@pytest.mark.parametrize("away", [False, True], ids=["link-inside", "link-outside"])
+def test_a_file_that_became_a_link_comes_back_as_a_file(
+    api, task, base, tmp_path, kind, away
+) -> None:
+    """Written through the link, its old text ended up in the file the link leads to."""
+    write(task.worktree, {"a.txt": "one"})
+    other = tmp_path / "outside.txt" if away else Path(task.worktree, "real.txt")
+    other.write_text("precious")
+    body = at_a_turn(task, "a.txt")
+    if kind == "copy":
+        save(api, base, "a.txt", "one", "two")
+        body["version"] = f"v{FileVersion.objects.get().pk}"
+    file = Path(task.worktree, "a.txt")
+    file.unlink()
+    file.symlink_to(other)
+    ids = [version["id"] for version in api.get(f"{base}/history/", {"path": "a.txt"}).json()]
+    assert body["version"] in ids
+    shown = api.get(f"{base}/history/", body).json()[0]["lines"]
+    assert [line["text"] for line in shown if line["kind"] == "del"] == ["one"]
+    assert "precious" not in str(shown)
+    assert api.post(f"{base}/history/", body, format="json").status_code == 200
+    assert other.read_text() == "precious"
+    assert not file.is_symlink() and file.read_text() == "one"
+
+
+def test_what_is_written_through_a_link_belongs_to_the_file_it_changes(api, task, base) -> None:
+    write(task.worktree, {"real.txt": "one"})
+    link = Path(task.worktree, "link.txt")
+    link.symlink_to("real.txt")
+    save(api, base, "link.txt", "one", "two")
+    assert api.get(f"{base}/history/", {"path": "link.txt"}).json() == []
+    version = api.get(f"{base}/history/", {"path": "real.txt"}).json()[0]["id"]
+    body = {"path": "real.txt", "version": version}
+    assert api.post(f"{base}/history/", body, format="json").status_code == 200
+    assert link.is_symlink() and link.read_text() == "one"
+
+
+@pytest.mark.parametrize("path", ["../out.txt", "..", ".git", ".git/config", "away/out.txt"])
+def test_a_version_stays_in_the_folder_of_the_work(api, task, base, tmp_path, path) -> None:
+    Path(task.worktree, "away").symlink_to(tmp_path)
+    kept = FileVersion.objects.create(
+        project=task.project, root=task.worktree, path=path, content=zlib.compress(b"x")
+    )
+    body = {"path": path, "version": f"v{kept.pk}"}
+    assert api.post(f"{base}/history/", body, format="json").status_code == 409
+    assert not (tmp_path / "out.txt").exists()
 
 
 def test_versions_belong_to_their_file(api, task, base) -> None:

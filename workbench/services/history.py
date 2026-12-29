@@ -16,7 +16,7 @@ from django.utils.translation import gettext_noop as noop
 
 from workbench.errors import WorkbenchError
 from workbench.models import FileVersion, Message, Task
-from workbench.services.modules import MAX_FILE_BYTES, read_file, safe_path
+from workbench.services.modules import MAX_FILE_BYTES, own_path, read_file, safe_path
 from workbench.services.shell import capture, capture_bytes
 
 KEEP_DAYS, KEEP_VERSIONS = 60, 150
@@ -30,9 +30,12 @@ CONFLICT = noop("resolving the conflicts")
 def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
     """Keep the file as it is now, before something changes it.
 
-    The label is kept in English, and translated for who reads the history.
+    The label is kept in English, and translated for who reads the history. What is written
+    through a link changes the file it leads to: the version belongs to that file.
     """
     target = safe_path(task.worktree, path)
+    if own_path(task.worktree, path).is_symlink():
+        path = str(target.relative_to(Path(task.worktree).resolve()))
     if not target.is_file() or target.stat().st_size > MAX_FILE_BYTES:
         return
     versions = FileVersion.objects.filter(project=task.project, root=task.worktree, path=path)
@@ -52,7 +55,7 @@ def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
 
 
 def versions(task: Task, path: str) -> list[dict[str, Any]]:
-    safe_path(task.worktree, path)
+    own_path(task.worktree, path)
     rows = [
         {
             "id": f"{'m' if item.label == CONFLICT else 'v'}{item.pk}",
@@ -103,7 +106,7 @@ def content(task: Task, path: str, version: str) -> str:
 
 
 def raw(task: Task, path: str, version: str) -> bytes:
-    safe_path(task.worktree, path)
+    own_path(task.worktree, path)
     if version[:1] in {"m", "v"} and version[1:].isdigit():
         item = FileVersion.objects.filter(
             pk=int(version[1:]), project=task.project, root=task.worktree, path=path
@@ -129,15 +132,20 @@ def compare(task: Task, path: str, version: str) -> list[dict[str, Any]]:
     from workbench.services.git import parse_diff
 
     old = content(task, path, version).replace("\r\n", "\n")
-    exists = safe_path(task.worktree, path).is_file()
+    place = own_path(task.worktree, path)
+    exists = place.is_file() and not place.is_symlink()
     new = read_file(task.worktree, path).replace("\r\n", "\n") if exists else ""
     lines = difflib.unified_diff(old.split("\n"), new.split("\n"), "a", "b", lineterm="")
     return parse_diff("\n".join([f"diff --git a/{path} b/{path}", *list(lines)[2:]]))
 
 
 def restore(task: Task, path: str, version: str) -> None:
+    """Put back the file itself: a link that took its place goes away, what it leads to stays."""
     before = raw(task, path, version)
-    remember(task, path, noop("restoring a version"))
-    target = safe_path(task.worktree, path)
+    target = own_path(task.worktree, path)
+    if target.is_symlink():
+        target.unlink()
+    else:
+        remember(task, path, noop("restoring a version"))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(before)

@@ -32,7 +32,18 @@ def inside_git(path: Path) -> bool:
 
 def safe_path(root: str, relative: str) -> Path:
     base = Path(root).resolve()
-    target = (base / relative).resolve()
+    return _inside(base, (base / relative).resolve())
+
+
+def own_path(root: str, relative: str) -> Path:
+    """As safe_path, but a link at the end is itself, and not the file it leads to."""
+    base, name = Path(root).resolve(), Path(relative).name
+    if name in {"", ".."}:
+        raise WorkbenchError(_("Path outside the worktree."))
+    return _inside(base, (base / relative).parent.resolve() / name)
+
+
+def _inside(base: Path, target: Path) -> Path:
     if not target.is_relative_to(base) or inside_git(target.relative_to(base)):
         raise WorkbenchError(_("Path outside the worktree."))
     return target
