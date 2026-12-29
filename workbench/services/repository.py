@@ -14,7 +14,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import Project, Provider, Task
 from workbench.services import git as core
 from workbench.services import history
-from workbench.services.modules import inside_git, safe_path
+from workbench.services.modules import inside_git, own_path, safe_path
 from workbench.services.shell import capture
 
 FIELD, RECORD = "\x1f", "\x1e"
@@ -325,7 +325,7 @@ def _interruptible(task: Task, *args: str) -> None:
             raise
         # The two versions can be read again after somebody has resolved the conflict.
         for path in still:
-            history.remember(task, path, history.CONFLICT)
+            history.remember_itself(task, path, history.CONFLICT)
 
 
 def _resume(task: Task) -> None:
@@ -437,15 +437,15 @@ def _mergeable(task: Task, path: str, ours: str, theirs: str) -> bool:
 
 def rollback(task: Task, path: str) -> None:
     """Throw away the uncommitted changes of one file."""
-    target = safe_path(task.worktree, path)
-    history.remember(task, path, noop("undone changes"))
+    target = own_path(task.worktree, path)
+    history.remember_itself(task, path, noop("undone changes"))
     known = capture(["git", "cat-file", "-e", f"HEAD:{path}"], task.worktree)
     literal = ("--literal-pathspecs",)
     if known.returncode == 0:
         run(task, *literal, "checkout", "HEAD", "--", path)
     else:
         run(task, *literal, "rm", "-q", "--cached", "--ignore-unmatch", "--", path)
-        Path(target).unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
 
 
 def act(task: Task, action: str, data: dict[str, Any]) -> None:
@@ -465,7 +465,7 @@ def _abort(task: Task) -> None:
         raise WorkbenchError(_("There is nothing to abort."))
     still, added = _stages(task)
     for path in still | added:
-        history.remember(task, path, noop("giving up the operation"))
+        history.remember_itself(task, path, noop("giving up the operation"))
     run(task, current, "--abort", timeout=180)
 
 

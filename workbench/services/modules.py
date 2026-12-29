@@ -1,6 +1,7 @@
 """Files of a worktree, the links between modules, and go to definition."""
 
 import ast
+import os
 import posixpath
 import re
 import sys
@@ -53,6 +54,11 @@ def own_path(root: str, relative: str) -> Path:
     if name in {"", ".."}:
         raise WorkbenchError(_("Path outside the worktree."))
     return _inside(base, (base / relative).parent.resolve() / name)
+
+
+def is_taken(root: str, relative: str) -> bool:
+    """Whether the name is in use. That of a link that leads nowhere is, though nothing exists."""
+    return os.path.lexists(own_path(root, relative))
 
 
 def _inside(base: Path, target: Path) -> Path:
@@ -143,7 +149,7 @@ def create_file(root: str, relative: str) -> None:
     path = safe_path(root, relative)
     if path == Path(root).resolve() or not relative.strip() or relative.endswith("/"):
         raise WorkbenchError(_("Enter the file name."))
-    if path.exists():
+    if is_taken(root, relative):
         raise WorkbenchError(_("It already exists."))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -153,18 +159,20 @@ def create_file(root: str, relative: str) -> None:
 
 
 def rename_file(root: str, relative: str, target: str) -> None:
-    source, destination = safe_path(root, relative), safe_path(root, target)
-    if not source.is_file():
+    """A link is renamed itself, and leads where it led."""
+    source, destination = own_path(root, relative), own_path(root, target)
+    if not (source.is_symlink() or source.is_file()):
         raise WorkbenchError(_("The file does not exist."))
-    if destination.exists():
+    if is_taken(root, target):
         raise WorkbenchError(_("A file with that name already exists."))
     destination.parent.mkdir(parents=True, exist_ok=True)
     source.rename(destination)
 
 
 def delete_file(root: str, relative: str) -> None:
-    path = safe_path(root, relative)
-    if not path.is_file():
+    """Of a link only the link goes away: the file it leads to stays."""
+    path = own_path(root, relative)
+    if not (path.is_symlink() or path.is_file()):
         raise WorkbenchError(_("The file does not exist."))
     path.unlink()
 

@@ -151,7 +151,7 @@ def test_a_link_and_a_folder_are_not_versions_of_a_file(api, task, base) -> None
 
 @pytest.mark.parametrize("kind", ["copy", "turn"])
 @pytest.mark.parametrize("away", [False, True], ids=["link-inside", "link-outside"])
-def test_a_file_that_became_a_link_comes_back_as_a_file(
+def test_a_file_that_became_a_link_comes_back_when_the_link_is_deleted(
     api, task, base, tmp_path, kind, away
 ) -> None:
     """Written through the link, its old text ended up in the file the link leads to."""
@@ -170,6 +170,10 @@ def test_a_file_that_became_a_link_comes_back_as_a_file(
     shown = api.get(f"{base}/history/", body).json()[0]["lines"]
     assert [line["text"] for line in shown if line["kind"] == "del"] == ["one"]
     assert "precious" not in str(shown)
+    assert api.post(f"{base}/history/", body, format="json").status_code == 409
+    assert file.is_symlink()
+    gone = {"action": "delete", "path": "a.txt"}
+    assert api.post(f"{base}/files/", gone, format="json").status_code == 200
     assert api.post(f"{base}/history/", body, format="json").status_code == 200
     assert other.read_text() == "precious"
     assert not file.is_symlink() and file.read_text() == "one"

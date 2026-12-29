@@ -31,7 +31,9 @@ from workbench.services import history, signatures, toolbox
 from workbench.services.git import git, parse_diff
 from workbench.services.modules import (
     SCRIPT_SUFFIXES,
+    is_taken,
     list_files,
+    own_path,
     read_file,
     rename_file,
     safe_path,
@@ -515,13 +517,15 @@ def references(root: str, path: str, source: str, start: int) -> list[tuple[str,
 def move_file(task: Task, path: str, target: str) -> None:
     """Rename or move a file, and correct the modules that import it."""
     root = str(Path(task.worktree).resolve())
-    if safe_path(root, target).exists():
+    if is_taken(root, target):
         raise WorkbenchError(_("A file with that name already exists."))
     edits: list[Edit] = []
     if path.endswith(".py"):
         edits = Python(task).run("move_file", path, 0, 0, {"to": target})[0]
     elif path.endswith(SCRIPTS):
         edits = script_edits(root, scripts(task, "move_file", path, 0, 0, {"to": target}))
+    if own_path(root, path).is_symlink():  # What it leads to does not move.
+        edits = [edit for edit in edits if edit.path != path]
     if edits:
         stamps = {edit.path: fingerprint(root, edit.path) for edit in edits}
         apply(task, [asdict(edit) for edit in edits], stamps)

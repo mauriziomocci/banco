@@ -2,6 +2,7 @@
 
 import re
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -287,8 +288,6 @@ needs_node = pytest.mark.skipif(not shutil.which("node"), reason="Node is not in
 
 @pytest.fixture
 def web(code, monkeypatch):
-    from pathlib import Path
-
     from workbench.services import toolbox
 
     cached = Path.home() / ".cache" / "banco-tests"
@@ -363,3 +362,16 @@ def test_a_file_that_is_not_the_expected_one_is_refused(tmp_path, settings, monk
     with pytest.raises(WorkbenchError):
         toolbox.folder(tool)
     assert not (settings.BANCO_HOME / "tools" / "fake").exists()
+
+
+@needs_node
+def test_moving_a_link_does_not_rewrite_its_file(web) -> None:
+    """A module that moves has its own imports corrected: here the module stays where it is."""
+    text = 'import { total } from "./price";\nexport const twice = total(2);\n'
+    user = 'import { twice } from "./link";\ntwice;\n'
+    write(web.worktree, {"web/real.ts": text, "web/user.ts": user, "lib/x.ts": ""})
+    Path(web.worktree, "web/link.ts").symlink_to("real.ts")
+    refactoring.move_file(web, "web/link.ts", "lib/link.ts")
+    assert read(web, "web/real.ts") == text
+    assert Path(web.worktree, "lib/link.ts").is_symlink()
+    assert 'from "../lib/link"' in read(web, "web/user.ts")

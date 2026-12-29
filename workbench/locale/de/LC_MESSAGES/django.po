@@ -1120,6 +1120,11 @@ msgstr "Dieser Benutzername existiert bereits."
 msgid "This version is gone."
 msgstr "Diese Version gibt es nicht mehr."
 
+#: workbench/services/history.py
+#, python-brace-format
+msgid "“{path}” is now a link to “{target}”. Delete the link, then restore this version."
+msgstr "„{path}“ ist jetzt ein Link auf „{target}“. Lösche den Link und stelle dann diese Version wieder her."
+
 #: workbench/services/refactoring.py
 msgid "This way {path} would no longer be valid: {error}, line {line}."
 msgstr "So wäre {path} nicht mehr gültig: {error}, Zeile {line}."

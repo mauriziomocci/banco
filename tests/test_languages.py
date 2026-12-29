@@ -230,7 +230,9 @@ def test_the_history_keeps_its_labels_in_english() -> None:
         node.args[2]
         for __, tree in sources()
         for node in ast.walk(tree)
-        if called(node) == "remember" and len(node.args) > 2
+        if called(node) in {"remember", "remember_itself"}
+        and len(node.args) > 2
+        and getattr(node.args[2], "id", "") != "label"  # What one passes on to the other.
     ]
     # A label that says more than itself has a name: it is written once, in the same way.
     named = {

@@ -34,8 +34,7 @@ def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
     through a link changes the file it leads to: the version belongs to that file.
     """
     target = safe_path(task.worktree, path)
-    if own_path(task.worktree, path).is_symlink():
-        path = str(target.relative_to(Path(task.worktree).resolve()))
+    path = str(target.relative_to(Path(task.worktree).resolve()))
     if not target.is_file() or target.stat().st_size > MAX_FILE_BYTES:
         return
     versions = FileVersion.objects.filter(project=task.project, root=task.worktree, path=path)
@@ -52,6 +51,12 @@ def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
     extra = versions.values_list("pk", flat=True)[KEEP_VERSIONS:]
     FileVersion.objects.filter(pk__in=list(extra)).delete()
     FileVersion.objects.filter(created_at__lt=now - timedelta(days=KEEP_DAYS)).delete()
+
+
+def remember_itself(task: Task, path: str, label: str) -> None:
+    """Before the path is removed, moved or replaced: a link takes nothing away with it."""
+    if not own_path(task.worktree, path).is_symlink():
+        remember(task, path, label)
 
 
 def versions(task: Task, path: str) -> list[dict[str, Any]]:
@@ -140,12 +145,14 @@ def compare(task: Task, path: str, version: str) -> list[dict[str, Any]]:
 
 
 def restore(task: Task, path: str, version: str) -> None:
-    """Put back the file itself: a link that took its place goes away, what it leads to stays."""
+    """Put back the file. A link that took its place is not replaced: links have no versions."""
     before = raw(task, path, version)
     target = own_path(task.worktree, path)
     if target.is_symlink():
-        target.unlink()
-    else:
-        remember(task, path, noop("restoring a version"))
+        text = _(
+            "“{path}” is now a link to “{target}”. Delete the link, then restore this version."
+        ).format(path=path, target=target.readlink())
+        raise WorkbenchError(text)
+    remember(task, path, noop("restoring a version"))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(before)
