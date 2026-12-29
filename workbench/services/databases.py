@@ -62,6 +62,11 @@ class Target:
     def production(self) -> bool:
         return bool(PRODUCTION.search(f"{self.name} {self.host} {self.database}"))
 
+    @property
+    def place(self) -> tuple[str, ...]:
+        """Which database this is: writing is allowed there, not wherever the key leads later."""
+        return self.name, self.engine, self.database, self.host, str(self.port), self.user
+
     def view(self) -> dict[str, Any]:
         shown = ("key", "name", "engine", "database", "host", "port", "user", "writable", "origin")
         return {key: getattr(self, key) for key in shown} | {"production": self.production}
@@ -69,7 +74,8 @@ class Target:
 
 # --- connections ----------------------------------------------------------------------------
 _django: dict[int, tuple[float, dict[str, dict[str, str]]]] = {}
-_writable: set[tuple[int, str]] = set()
+# Where each task may write with a connection, by the key of the connection.
+_writable: dict[tuple[int, str], tuple[str, ...]] = {}
 
 
 def django_settings(task: Task) -> dict[str, dict[str, str]]:
@@ -139,8 +145,7 @@ def targets(task: Task) -> tuple[list[Target], str]:
                     int(value["PORT"] or 5432) if kind == "postgres" else 0,
                     value["USER"],
                     value["PASSWORD"],
-                    (task.pk, key) in _writable,
-                    "django",
+                    origin="django",
                 )
             )
     except WorkbenchError as error:
@@ -156,9 +161,10 @@ def targets(task: Task) -> tuple[list[Target], str]:
                 item.port or 5432,
                 item.user,
                 vault.get(f"database:{item.pk}"),
-                (task.pk, str(item.pk)) in _writable,
             )
         )
+    for item in found:
+        item.writable = _writable.get((task.pk, item.key)) == item.place
     return found, problem
 
 
@@ -176,7 +182,10 @@ def set_writable(task: Task, key: str, writable: bool, confirm: str) -> None:
         raise WorkbenchError(
             _("This looks like a production database: to write to it, confirm its name.")
         )
-    (_writable.add if writable else _writable.discard)((task.pk, key))
+    if writable:
+        _writable[task.pk, key] = item.place
+    else:
+        _writable.pop((task.pk, key), None)
 
 
 def save(task: Task, data: dict[str, Any]) -> None:

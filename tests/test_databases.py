@@ -112,6 +112,67 @@ def test_production_needs_its_name(do, sqlite) -> None:
     assert data["connections"][0]["writable"]
 
 
+def may_write(task, key: str) -> bool:
+    return databases.target(task, key).writable
+
+
+def test_writing_does_not_follow_a_connection_to_another_database(do, sqlite, task, make_task):
+    """Production needs its name typed also when a connection that may write is moved there."""
+    second = make_task(title="Second")
+    do("write", connection=sqlite, writable=True)
+    databases.set_writable(second, sqlite, True, "")
+    body = {"name": "Locale", "engine": "sqlite", "database": "app.db", "connection": sqlite}
+    data = do("save", **(body | {"database": "production.db"}))
+    assert [item["writable"] for item in data["connections"]] == [False]
+    assert not may_write(second, sqlite)
+    do("write", 409, connection=sqlite, writable=True)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "shop-prod"},
+        {"database": "other"},
+        {"host": "db.example.com"},
+        {"port": 5433},
+        {"user": "admin"},
+        {"engine": "sqlite"},
+    ],
+)
+def test_writing_was_allowed_there_and_nowhere_else(do, task, change) -> None:
+    body = {"name": "A", "engine": "postgres", "database": "d", "host": "h", "user": "u"}
+    key = do("save", **body)["connections"][0]["key"]
+    do("write", connection=key, writable=True)
+    do("save", **(body | {"password": "new", "connection": key}))
+    assert may_write(task, key)
+    do("save", **(body | change | {"connection": key}))
+    assert not may_write(task, key)
+
+
+def test_a_new_connection_with_the_number_of_a_removed_one_is_read_only(do, sqlite, task) -> None:
+    do("write", connection=sqlite, writable=True)
+    do("remove", connection=sqlite)
+    values = {"name": "New", "engine": "sqlite", "database": "new.db"}
+    Database.objects.create(pk=int(sqlite), project=task.project, **values)
+    assert not may_write(task, sqlite)
+
+
+def test_writing_does_not_follow_the_settings_of_django(do, task, monkeypatch) -> None:
+    value = {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": "shop",
+        "USER": "u",
+        "PASSWORD": "",
+        "HOST": "localhost",
+        "PORT": "",
+    }
+    monkeypatch.setattr(databases, "django_settings", lambda task: {"default": value})
+    do("write", connection="django:default", writable=True)
+    assert may_write(task, "django:default")
+    value["HOST"] = "prod.example.com"
+    assert not may_write(task, "django:default")
+
+
 def test_passwords_stay_on_the_server(do, home) -> None:
     body = {"name": "A", "engine": "postgres", "database": "d", "host": "h", "password": "s3cret"}
     data = do("save", **body)
