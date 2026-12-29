@@ -1,5 +1,7 @@
 """Local history, problems while typing, formatting."""
 
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -48,6 +50,10 @@ def test_a_deleted_file_comes_back(api, task, base) -> None:
     assert api.get(f"{base}/history/").json() == []
 
 
+# GIT_ATTR_SOURCE came with git 2.41.
+FOUND = re.search(r"(\d+)\.(\d+)", subprocess.check_output(["git", "version"], text=True))
+OLD_GIT = tuple(map(int, FOUND.groups())) < (2, 41)
+
 BYTES = pytest.mark.parametrize(
     "before",
     ["perch\u00e9\n".encode("latin-1"), b"\x89PNG\r\n\x1a\n\x00\xff", "s\u00ec\r\nno\n".encode()],
@@ -92,6 +98,54 @@ def test_line_ends_that_git_converts_come_back_too(api, task, base) -> None:
     file.write_text("changed by the agent")
     assert api.post(f"{base}/history/", body, format="json").status_code == 200
     assert file.read_bytes() == b"echo one\r\necho two\r\n"
+
+
+@pytest.mark.skipif(OLD_GIT, reason="this git reads .gitattributes from the folder only")
+@pytest.mark.parametrize(
+    ("rules", "later", "before"),
+    [("", "*.bat text eol=crlf\n", b"one\n"), ("*.bat text eol=crlf\n", "", b"one\r\n")],
+    ids=["rule-added", "rule-removed"],
+)
+def test_line_ends_follow_the_rules_of_then(api, task, base, rules, later, before) -> None:
+    write(task.worktree, {".gitattributes": rules})
+    file = Path(task.worktree, "run.bat")
+    file.write_bytes(before)
+    body = at_a_turn(task, "run.bat")
+    write(task.worktree, {".gitattributes": later, "run.bat": "changed by the agent"})
+    assert api.post(f"{base}/history/", body, format="json").status_code == 200
+    assert file.read_bytes() == before
+
+
+def test_a_file_that_was_not_there_yet_stays_as_it_is(api, task, base) -> None:
+    body = at_a_turn(task, "new.txt")
+    write(task.worktree, {"new.txt": "mine"})
+    assert api.post(f"{base}/history/", body, format="json").status_code == 409
+    assert Path(task.worktree, "new.txt").read_text() == "mine"
+
+
+def test_a_version_that_git_cannot_rebuild_is_not_written(api, task, base) -> None:
+    """For example a file of Git LFS on a machine that does not have it any more."""
+    for name, value in (("clean", "cat"), ("smudge", "false"), ("required", "true")):
+        git.git(task.worktree, "config", f"filter.gone.{name}", value)
+    write(task.worktree, {".gitattributes": "*.big filter=gone\n", "a.big": "one"})
+    body = at_a_turn(task, "a.big")
+    write(task.worktree, {"a.big": "mine"})
+    assert api.post(f"{base}/history/", body, format="json").status_code == 409
+    assert Path(task.worktree, "a.big").read_text() == "mine"
+
+
+def test_a_link_and_a_folder_are_not_versions_of_a_file(api, task, base) -> None:
+    """Git keeps the name a link leads to: written through the link, it ruined the other file."""
+    write(task.worktree, {"real.txt": "precious", "was/inside.txt": "x"})
+    Path(task.worktree, "link.txt").symlink_to("real.txt")
+    link, folder = at_a_turn(task, "link.txt"), {"path": "was"}
+    Path(task.worktree, "was/inside.txt").unlink()
+    Path(task.worktree, "was").rmdir()
+    write(task.worktree, {"real.txt": "changed", "was": "a file now"})
+    for body, name, text in ((link, "real.txt", "changed"), (link | folder, "was", "a file now")):
+        assert api.get(f"{base}/history/", {"path": body["path"]}).json() == []
+        assert api.post(f"{base}/history/", body, format="json").status_code == 409
+        assert Path(task.worktree, name).read_text() == text
 
 
 def test_versions_belong_to_their_file(api, task, base) -> None:

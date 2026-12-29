@@ -63,9 +63,11 @@ def capture(
     return _finished(args, cwd, timeout, env=env, text=True, errors="replace", **given)
 
 
-def capture_bytes(args: Sequence[str], cwd: str | Path) -> subprocess.CompletedProcess[bytes]:
+def capture_bytes(
+    args: Sequence[str], cwd: str | Path, env: dict[str, str]
+) -> subprocess.CompletedProcess[bytes]:
     """For the content of a file: as text it would lose what is not UTF-8, and its line ends."""
-    return _finished(args, cwd, 60, stdin=subprocess.DEVNULL)
+    return _finished(args, cwd, 60, env=env, stdin=subprocess.DEVNULL)
 
 
 def _finished(

@@ -4,6 +4,7 @@ Banco keeps a copy whenever it overwrites or removes a file. For what an agent d
 already the restore points, one for each turn: here they show up as versions too.
 """
 
+import os
 import zlib
 from datetime import timedelta
 from pathlib import Path
@@ -65,8 +66,7 @@ def versions(task: Task, path: str) -> list[dict[str, Any]]:
     seen = ""
     turns = Message.objects.filter(task=task).exclude(checkpoint="").order_by("-id")[:60]
     for message in turns:
-        command = ["git", "rev-parse", "-q", "--verify", f"{message.checkpoint}:{path}"]
-        blob = capture(command, task.worktree).stdout.strip()
+        blob = _blob(task, message.checkpoint, path)
         if blob and blob != seen:
             label = (
                 _("Before: {text}").format(text=message.text.strip().splitlines()[0][:80])
@@ -78,6 +78,13 @@ def versions(task: Task, path: str) -> list[dict[str, Any]]:
             )
         seen = blob
     return sorted(rows, key=lambda item: item["date"], reverse=True)
+
+
+def _blob(task: Task, commit: str, path: str) -> str:
+    """The object that holds a file. Of a link git keeps where it leads: it is not a version."""
+    command = ["git", "--literal-pathspecs", "ls-tree", "--full-tree", commit, "--", path]
+    mode, _kind, blob = (capture(command, task.worktree).stdout.split() or ["", "", ""])[:3]
+    return blob if mode.startswith("100") else ""
 
 
 def deleted(task: Task) -> list[dict[str, Any]]:
@@ -104,11 +111,14 @@ def raw(task: Task, path: str, version: str) -> bytes:
         if item:
             return zlib.decompress(bytes(item.content))
     elif Message.objects.filter(task=task, checkpoint=version[1:]).exclude(checkpoint="").exists():
-        # With the filters of Git, as when it writes the file: line ends are those of the folder.
-        command = ["git", "cat-file", "--filters", f"{version[1:]}:{path}"]
-        result = capture_bytes(command, task.worktree)
-        if not result.returncode:
-            return result.stdout
+        if blob := _blob(task, version[1:], path):
+            # With the rules of then, as git writes the file. Line ends that git itself put in
+            # order when it kept the file, for example a mix of the two, do not come back.
+            rules = os.environ | {"GIT_ATTR_SOURCE": version[1:]}
+            command = ["git", "cat-file", "--filters", f"--path={path}", blob]
+            result = capture_bytes(command, task.worktree, rules)
+            if not result.returncode:
+                return result.stdout
     raise WorkbenchError(_("This version is gone."))
 
 
