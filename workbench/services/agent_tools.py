@@ -7,7 +7,7 @@ see is recorded by Banco, so the evidence of a task is never the word of a model
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -88,7 +88,7 @@ async def load(task_id: int) -> Task:
 async def save(task: Task, kind: str, title: str, body: str, **values: Any) -> str:
     if not title:
         return ""
-    await in_thread(evidence.record)(task, kind, title, body, **values)
+    await in_thread(evidence.record)(task, kind, title, evidence.storable(body), **values)
     return "\n\n[Saved as evidence]"
 
 
@@ -420,9 +420,12 @@ async def call(task_id: int, permission_mode: str, name: str, arguments: dict[st
         raise WorkbenchError("Plan mode: nothing runs until the user approves the plan.")
     task = await load(task_id)
     try:
-        return await TOOLS[name].run(task, **arguments)
+        answer = await TOOLS[name].run(task, **arguments)
+    except WorkbenchError as error:  # a debugger repeats what the program said
+        raise WorkbenchError(evidence.storable(str(error))) from error
     except TimeoutError as error:
         raise WorkbenchError("The program did not answer in time.") from error
+    return replace(answer, text=evidence.storable(answer.text))
 
 
 async def release(task_id: int) -> None:

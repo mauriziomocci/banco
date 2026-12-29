@@ -359,7 +359,7 @@ def like(text: str, other: str) -> str:
     A lone \\r ends a line only where nothing else does. In the new text it always stays.
     """
     ends = set(re.findall("\r?\n", other) or re.findall("\r", other))
-    return re.sub("\r?\n", ends.pop(), text) if len(ends) == 1 else text
+    return re.sub("(?<!\r)\r?\n", ends.pop(), text) if len(ends) == 1 else text
 
 
 def clip(text: str) -> str:

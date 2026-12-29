@@ -159,6 +159,7 @@ def test_a_replaced_file_keeps_its_line_ends(task, file, before, after) -> None:
     [
         (b"10%\r20%\rdone\nnext\n", "10%\r20%\r30%\rdone\nnext\n"),
         (b"a\r\r\ntwo\r\n", "a\r\r\n2\r\n"),
+        (b"one\ntwo\n", "a\r\r\nb\n"),
         (b"one\ntwo\n", "one\rtwo"),
     ],
 )

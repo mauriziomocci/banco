@@ -11,7 +11,10 @@ import pytest
 
 from tests.conftest import reply, serving, wait_for
 from tests.test_sessions import settled
+from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, Evidence, Provider, Task
+from workbench.services import agent_tools
+from workbench.services.browser import Page
 from workbench.services.engines.openai import OMITTED, fit, repair, strip_reasoning
 from workbench.services.sessions import manager
 
@@ -205,24 +208,88 @@ class HalfAnEmoji(BaseHTTPRequestHandler):
         """Quiet."""
 
 
-@pytest.mark.parametrize("title", [{}, {"title": "The mood"}], ids=["look", "evidence"])
-def test_a_page_that_answers_half_an_emoji_does_not_end_the_turn(
-    make_task, local, endpoint, title
-) -> None:
-    """It is valid JSON, and neither the evidence nor the conversation can hold it."""
-    with serving(HalfAnEmoji) as port:
-        ask = call("http_request", method="GET", url=f"http://127.0.0.1:{port}/", **title)
-        endpoint.script = sequence(reply("", ask), reply("ok"), reply("Bye"))
-        task = make_task(provider=local)
-        manager.send(task, "go")
-        settled(task)
-    assert '"mood": "so ?"' in endpoint.requests[1]["messages"][-1]["content"]
-    assert ['"so ?"' in row.text for row in Evidence.objects.filter(task=task)] == [True] * len(
-        title
-    )
+SO = r"so \ud83d"  # what the program said, in characters that can be saved and sent
+TITLES = pytest.mark.parametrize("title", [{}, {"title": "The mood"}], ids=["look", "evidence"])
+
+
+def heard(task: Task, endpoint: Any, ask: dict[str, Any]) -> str:
+    """What a tool says to the model, in a conversation that goes on after it."""
+    endpoint.script = sequence(reply("", ask), reply("ok"), reply("Bye"))
+    manager.send(task, "go")
+    settled(task)
     manager.send(task, "Thanks")
     settled(task)
     assert endpoint.requests[2]["messages"][-1]["content"] == "Thanks"
+    return endpoint.requests[1]["messages"][-1]["content"]
+
+
+def proved(task: Task) -> bool:
+    return Evidence.objects.filter(task=task, text__contains=SO).exists()
+
+
+@TITLES
+def test_half_an_emoji_in_an_answer_does_not_end_the_turn(
+    make_task, local, endpoint, title
+) -> None:
+    """It is valid JSON, and neither the evidence nor the conversation can hold it as it is."""
+    task = make_task(provider=local)
+    with serving(HalfAnEmoji) as port:
+        ask = call("http_request", method="GET", url=f"http://127.0.0.1:{port}/", **title)
+        assert f'"mood": "{SO}"' in heard(task, endpoint, ask)
+    assert proved(task) == bool(title)
+
+
+@TITLES
+def test_half_an_emoji_in_a_page_does_not_end_the_turn(
+    make_task, local, endpoint, monkeypatch, title
+) -> None:
+    async def nothing(*_: object) -> bytes:
+        return b""
+
+    async def run(*_: object) -> str:
+        return "so \ud83d"
+
+    for name in ("start", "open", "picture"):
+        monkeypatch.setattr(Page, name, nothing)
+    monkeypatch.setattr(Page, "run", run)
+    task = make_task(provider=local)
+    ask = call("browser_open", url="http://localhost", **title)
+    assert f"Title: {SO}" in heard(task, endpoint, ask)
+    assert proved(task) == bool(title)
+
+
+class Stopped:
+    """A program at a breakpoint, that holds half an emoji."""
+
+    state, reason, output, root = "stopped", "", (), "/"
+    frames = ({"id": 1, "name": "main", "path": "", "file": "app.js", "line": 1},)
+    variables = ({"name": "mood", "value": "so \ud83d"},)
+
+    async def evaluate(self, expression: str, _frame: int) -> str:
+        if expression == "mood":
+            return "so \ud83d"
+        raise WorkbenchError("Not a name: so \ud83d")
+
+    async def close(self) -> None:
+        """Nothing runs."""
+
+
+@pytest.mark.parametrize(
+    ("ask", "said", "saved"),
+    [
+        (call("debug_evaluate", expression="mood"), SO, False),
+        (call("debug_evaluate", expression="?"), f"Error: Not a name: {SO}", False),
+        (call("debug_evidence", title="The mood"), "[Saved as evidence]", True),
+    ],
+    ids=["value", "error", "evidence"],
+)
+def test_half_an_emoji_in_a_program_does_not_end_the_turn(
+    make_task, local, endpoint, ask, said, saved
+) -> None:
+    task = make_task(provider=local)
+    agent_tools.workspace(task.pk).debug = Stopped()
+    assert heard(task, endpoint, ask) == said
+    assert proved(task) == saved
 
 
 def test_plan_mode_changes_nothing(make_task, local, endpoint) -> None:
