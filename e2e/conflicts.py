@@ -87,6 +87,7 @@ with sync_playwright() as pw:
     held=[]; p.route('**/api/tasks/*/files/',lambda route: held.append(route) if route.request.method=='GET' else route.continue_())
     row('prices.db').locator('button').click(); one.locator('text=Usa la versione di main').click(); expect(row('prices.db')).not_to_contain_text('da risolvere'); row('legacy.txt').locator('button').click(); one.locator('text=Elimina il file').click(); sure=p.locator('dialog .danger')
     check('the answer waits for what is not over', sure.is_disabled() and (R/'legacy.txt').exists());
+    ink=sure.evaluate('(e) => getComputedStyle(e).color'); check('its words are still read', ink=='rgb(255, 255, 255)', ink)
     # A command of the keyboard is refused in the meantime: the page behind the window is not read, so it is said in the window.
     p.keyboard.press('Shift+F10'); p.wait_for_timeout(400); told=p.locator('dialog [role=status] .grow'); check('with a window open a refusal is said in it', told.all_inner_texts()==["L'ultimo comando non è partito: quello prima era ancora in corso. Se ti serve ancora, ripetilo."], (told.all_inner_texts(), p.locator('.notice').all_inner_texts()))
     [route.continue_() for route in held]; held.clear(); p.unroute('**/api/tasks/*/files/'); expect(sure).to_be_enabled()
