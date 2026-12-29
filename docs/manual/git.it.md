@@ -51,9 +51,9 @@ Le linee accanto ai commit mostrano dove un branch si stacca e dove torna.
 
 - Una linea blu con i punti pieni è ciò che ha il tuo branch. Se a sinistra ne hai scelto un altro, è ciò che ha quello.
 - Una linea grigia con i punti vuoti è tutto il resto.
-- Una linea tratteggiata sta per più branch insieme, quando più di sette corrono affiancati.
+- Un punto senza linea è un commit di un branch che non ha posto: affiancate ci stanno dodici linee.
 
-Le linee ci sono quando la pagina è larga almeno 1024 pixel. Non ci sono con una ricerca o nella storia di un file, perché mancano dei commit e una linea non direbbe il vero.
+I titoli vengono prima. In un elenco stretto l'autore sparisce, e lo leggi nel commit aperto; in uno ancora più stretto spariscono anche le linee. Non ci sono nemmeno con una ricerca o nella storia di un file, perché mancano dei commit e una linea non direbbe il vero.
 
 ## Fare qualcosa con un commit
 

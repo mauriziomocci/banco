@@ -8,9 +8,19 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="Node is not installed")
-
 GRAPH = Path(__file__).parent.parent / "frontend/src/graph.ts"
+
+
+def why_not() -> str:
+    """Node reads a TypeScript file by itself from 22.18 and from 23.6: an older one says so."""
+    if not (node := shutil.which("node")):
+        return "Node is not installed"
+    asked = [node, "-p", "[process.version, process.features.typescript || ''].join(' ')"]
+    version, _, reads = subprocess.run(asked, capture_output=True, text=True).stdout.partition(" ")
+    return "" if reads.strip() else f"Node {version.strip()} does not read TypeScript: 22.18 does"
+
+
+pytestmark = pytest.mark.skipif(bool(why_not()), reason=why_not() or "Node reads TypeScript")
 
 
 def draw(histories: list[dict]) -> list[list[dict]]:
@@ -114,7 +124,8 @@ def test_the_branch_one_is_on_is_the_first_line() -> None:
             | {"branch": "main"},
         ]
     )
-    assert [cell["lane"] for cell in cells] == [1, 1, 0, 2, 0]
+    # What waits for that commit keeps its own line down to it.
+    assert [cell["lane"] for cell in cells] == [1, 2, 0, 1, 0]
     assert [cell["mine"] for cell in cells] == [False, False, True, True, True]
     assert [cell["mine"] for cell in detached] == [False, True, False, False, True]
     assert detached[1]["lane"] == 0
@@ -130,8 +141,8 @@ def test_one_branch_alone_is_told_from_its_first_commit() -> None:
 @pytest.mark.parametrize(
     ("rows", "lanes"),
     [
-        # Its commit is not read yet, or there is no more of it: no place is kept for it.
-        ([row("a", "b"), row("b")], [0, 0]),
+        # Its commit is not read yet: its place is kept, or all the lines would move when it comes.
+        ([row("a", "b"), row("b")], [1, 1]),
         ([row("tip", refs=("main",)), row("a", "b"), row("b")], [0, 0, 0]),
         # A merge from a branch that is already drawn: that one stays where it is.
         ([row("a", "b"), row("tip", "c", "b", refs=("main",)), row("b"), row("c")], [1, 0, 1, 0]),
@@ -153,8 +164,10 @@ def test_no_place_is_left_empty_and_no_line_moves_without_a_reason(rows, lanes) 
     assert [cell["lane"] for cell in cells] == lanes
 
 
-def test_the_lines_stay_where_they_are_when_older_commits_come() -> None:
+@pytest.mark.parametrize("last", [0, 50, 101, 150])
+def test_the_lines_stay_where_they_are_when_older_commits_come(last) -> None:
+    """Also when the branch one is on is so far behind that its last commit is on another page."""
     rows = [row(str(at), str(at + 1), *[str(at + 5)] * (at % 4 == 0)) for at in range(300)]
-    rows[0]["refs"] = ["main"]
+    rows[last]["refs"] = ["main"]
     (first, both) = draw([{"rows": rows[:100], "branch": "main"}, {"rows": rows, "branch": "main"}])
     assert both[:100] == first

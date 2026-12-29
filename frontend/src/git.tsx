@@ -134,10 +134,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   // It opens when the branches are read, and then it stays as it is: a command that comes later would move the others under the mouse.
   const [menu, setMenu] = useState<{ x: number; y: number; row: LogRow } | null>(null), read = !task.in_place || !!branches.data || !!branches.error;
   const items = useMemo(() => menu && read ? actionsOf(menu.row) : null, [menu, read]);
-  // Under 1024 the names of the branches and the titles need the room.
-  const tight = useNarrow(1023), graph = useMemo(() => rows && whose !== null && !tight ? graphOf(rows, whose === "*" ? task.branch : "") : null, [rows, whose, tight, task.branch]);
-  const widest = useMemo(() => graph?.reduce((most, { lane, lines }) => Math.max(most, lane, ...lines.map((line) => line.to)), 0) ?? 0, [graph]);
-  const room = graph?.length ? 14 + LANE * Math.min(LANES, widest) : 0;
+  const { graph, room } = useGraph(rows, whose, task.branch);
   const show = (row: LogRow) => (x: number, y: number) => setMenu({ x, y, row });
   return (
     <div className={`fill history ${tall ? "tall" : ""} ${row ? "reading" : ""}`}>
@@ -153,7 +150,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
         {columns && <BranchColumn {...view} branches={branches} onNew={onNew} onStash={onStash} />}
         <ul ref={list} className="log-rows" style={{ "--graph": `${room}px` } as CSSProperties} aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{unsaved && <li className="mine"><button data-door tabIndex={stop === "" ? 0 : -1} onFocus={() => setLast("")} onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
           {rows?.map((item, at) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) show(item)(event.clientX, event.clientY); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
-          {graph && <Lines cell={graph[at]} room={room} />}<span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} />{item.merge && <span className="said">{t("Merge commit")}</span>}<span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
+          {graph && <Lines cell={graph[at]} />}<span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} />{item.merge && <span className="said">{t("Merge commit")}</span>}<span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {!rows && !problem && <li className="empty"><span role="status">{t("Reading the history…")}</span></li>}{rows && !rows.length && <li className="empty">{query ? <>{t("No commits with “{0}”", query)} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button data-door tabIndex={-1} onClick={(event) => { (event.currentTarget.parentElement!.previousElementSibling!.firstElementChild as HTMLElement).focus(); older(); }}>{t("More commits")}</button></li>}</ul>
         {row ? <Commit key={row.sha} task={task} row={row} path={path} busy={!!branches.busy} onActions={show(row)} onBack={back} onOpen={onOpen} /> : <div className="log-detail">{rows && rows.length > 0 && <p className="empty">{t("Select a commit to see what changes")}</p>}</div>}
       </div>
@@ -162,15 +159,26 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   );
 }
 
-/** How far a line is from the next one, and how many have a place of their own: the others share the last one, dashed, and the title keeps its room. */
-const LANE = 12, LANES = 7;
+/** How far a line is from the next one, and how many there is room for. The others are not drawn, because in one place they would join commits that have nothing to do with each other: of those a dot is left, after the last line. */
+const LANE = 12, LANES = 12;
 
-/** The piece of the graph of one row, 26 high as the row. A full dot is a commit that is in the branch one is on, or in the one chosen. */
-const Lines = memo(function Lines({ cell, room }: { cell: Cell; room: number }) {
+/** The lines of the rows, and the room they take. `whose` is null where some parents are missing: a line would say what is not true. */
+function useGraph(rows: LogRow[] | null, whose: string | null, branch: string) {
+  return useMemo(() => {
+    const graph = rows && whose !== null ? graphOf(rows, whose === "*" ? branch : "") : null;
+    const widest = graph?.reduce((most, { lane, lines }) => Math.max(most, lane, ...lines.map((line) => line.to)), 0) ?? 0;
+    return { graph, room: graph?.length ? 14 + LANE * Math.min(LANES, widest) : 0 };
+  }, [rows, whose, branch]);
+}
+
+/** The piece of the graph of one row, as high as the row: it is drawn from the middle, and what is longer than the row is cut. A full dot is a commit that is in the branch one is on, or in the one chosen. */
+const Lines = memo(function Lines({ cell }: { cell: Cell }) {
   const x = (lane: number) => 7 + LANE * Math.min(lane, LANES);
-  const path = ({ from, to, part }: Cell["lines"][number]) => `M${x(from)} ${part === "bottom" ? 13 : 0}` + (part === "top" ? "V13" : from === to ? "V26" : `V13C${x(from)} 20 ${x(to)} 19 ${x(to)} 26`);
+  const path = ({ from, to, part }: Cell["lines"][number]) => `M${x(from)} ${part === "bottom" ? 0 : -99}`
+    + (part === "top" ? (from === to ? "V0" : `V-13C${x(from)} -6 ${x(to)} -7 ${x(to)} 0`) : from === to ? "V99" : `V0C${x(from)} 7 ${x(to)} 6 ${x(to)} 13V99`);
   // The line of the branch is drawn last, over the others.
-  return <svg className="lines" aria-hidden="true" width={room} height="26">{[...cell.lines].sort((a, b) => +a.mine - +b.mine).map((line, at) => <path key={at} className={line.mine ? "mine" : ""} strokeDasharray={Math.max(line.from, line.to) >= LANES ? "2 3" : undefined} d={path(line)} />)}<circle className={cell.mine ? "mine" : ""} cx={x(cell.lane)} cy="13" r="3.5" /></svg>;
+  const lines = cell.lines.filter((line) => Math.max(line.from, line.to) < LANES).sort((a, b) => +a.mine - +b.mine);
+  return <svg className="lines" aria-hidden="true"><svg y="50%" overflow="visible">{lines.map((line, at) => <path key={at} className={line.mine ? "mine" : ""} d={path(line)} />)}<circle className={cell.mine ? "mine" : ""} cx={x(cell.lane)} r="3.5" /></svg></svg>;
 });
 
 /** One branch for each row, and its tags: the title of the commit is what is read. The rest is counted, for a commit with a dozen of names. */

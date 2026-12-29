@@ -51,9 +51,9 @@ The lines beside the commits show where a branch leaves and where it comes back.
 
 - A blue line with full dots is what your branch has. If you chose another branch on the left, it is what that one has.
 - A grey line with empty dots is everything else.
-- A dashed line stands for several branches together, when more than seven run side by side.
+- A dot without a line is a commit of a branch that has no room: twelve lines fit side by side.
 
-The lines are there when the page is at least 1024 pixels wide. They are not there with a search or in the history of a file, because some commits are missing and a line would not be true.
+The titles come first. In a narrow list the author goes away, and you read it in the open commit; in a narrower one the lines go too. They are not there either with a search or in the history of a file, because some commits are missing and a line would not be true.
 
 ## Do something with a commit
 
