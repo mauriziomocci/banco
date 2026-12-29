@@ -4,7 +4,8 @@ import asyncio
 import json
 import os
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -34,6 +35,10 @@ from workbench.services.shell import capture, project_env, stream
 MAX_STEPS = 80
 MAX_AGENT_STEPS = 40
 TOOL_OUTPUT_LIMIT = 16_000
+# As one group that is never tried again: the two halves of `\r\n` are not two ends.
+LINE_END = re.compile(r"(?>\r\n|\r|\n)")
+# A null cuts a command after the part that runs. Half a character cannot be saved.
+IMPOSSIBLE = re.compile("[\0\ud800-\udfff]")
 OMITTED = "[Old output removed to save context. Read it again if you need it.]"
 
 RULES = """\
@@ -184,10 +189,7 @@ class Toolbox:
         }
         if name not in SCHEMAS or not allows(self.job.reach, name):
             raise ToolError(f"Unknown tool: {name}")
-        try:
-            jsonschema.validate(arguments, SCHEMAS[name])
-        except jsonschema.ValidationError as error:
-            raise ToolError(f"Wrong arguments: {error.json_path}: {error.message}") from error
+        arguments = checked(arguments, SCHEMAS[name])
         if name in agent_tools.TOOLS:
             return await self.banco_tool(name, arguments)
         try:
@@ -198,8 +200,6 @@ class Toolbox:
             raise ToolError(str(error)) from error
         except UnicodeDecodeError as error:
             raise ToolError("The file is not UTF-8 text.") from error
-        except (TypeError, ValueError) as error:
-            raise ToolError(f"Wrong arguments: {error}") from error
 
     async def banco_tool(self, name: str, arguments: dict[str, Any]) -> str:
         if agent_tools.needs_approval(name, arguments):
@@ -243,7 +243,8 @@ class Toolbox:
         return result.stdout or "No matches."
 
     async def read_file(self, path: str, start: int = 1, limit: int = 400) -> str:
-        lines = self.path(path).read_text(errors="replace").splitlines()
+        with self.path(path).open(errors="replace") as handle:
+            lines = [line.rstrip("\n") for line in handle]
         first = max(int(start), 1)  # 3.0 is an integer too
         chosen = lines[first - 1 : first - 1 + int(limit)]
         body = "\n".join(f"{number}\t{line}" for number, line in enumerate(chosen, first))
@@ -254,8 +255,7 @@ class Toolbox:
         before = held(target)
         written = like(content, (before or b"").decode(errors="replace")).encode()
         await self.allow("write_file", {"path": path, "content": content}, edits=True)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        replace(target, written, before)
+        self.put(target, written, before)
         return "Written."
 
     async def edit_file(self, path: str, old_text: str, new_text: str) -> str:
@@ -264,8 +264,12 @@ class Toolbox:
         payload = {"path": path, "old_text": old_text, "new_text": new_text}
         await self.allow("edit_file", payload, edits=True)
         now = target.read_bytes()  # the answer may come after hours
-        replace(target, edited(now, old_text, new_text), now)
+        self.put(target, edited(now, old_text, new_text), now)
         return "Edited."
+
+    def put(self, target: Path, content: bytes, before: bytes | None) -> None:
+        if not replace(target, content, before):
+            raise ToolError("The file has changed in the meantime. Read it again.")
 
     async def run_command(self, command: str) -> str:
         await self.allow("run_command", {"command": command}, edits=False)
@@ -274,28 +278,57 @@ class Toolbox:
         return f"Exit code {code}\n{output}"
 
 
+def checked(arguments: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a call, before anybody is asked. A null stands for one left out."""
+    given = {key: value for key, value in arguments.items() if value is not None}
+    for key, value in given.items():
+        if any(IMPOSSIBLE.search(text) for text in texts(value)):
+            raise ToolError(f"Wrong arguments: {key!r}: a text holds a null, or half a character.")
+    try:
+        jsonschema.validate(given, {**schema, "additionalProperties": False})
+    except jsonschema.ValidationError as error:
+        # The other messages repeat the whole value, that the model has already.
+        reason = f"expected {error.validator}: {error.validator_value}"
+        if error.validator in {"required", "additionalProperties"}:
+            reason = error.message
+        raise ToolError(f"Wrong arguments: {error.json_path}: {reason}") from error
+    return given
+
+
+def texts(value: Any) -> Iterator[str]:
+    """Every text inside a value that was JSON, names included."""
+    left = [value]
+    while left:
+        item = left.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, dict):
+            left += [*item, *item.values()]
+        elif isinstance(item, list):
+            left += item
+
+
 def edited(content: bytes, old: str, new: str) -> bytes:
     """What a file becomes when `old`, which must be there once, gives its place to `new`.
 
     The model is shown lines, not how they end: a line end of `old` stands for any.
     """
     text = content.decode()
-    lines = old.replace("\r\n", "\n").split("\n")
-    places = list(re.finditer("\r?\n".join(map(re.escape, lines)), text)) if old else []
+    lines = map(re.escape, LINE_END.split(old))
+    places = list(re.finditer(LINE_END.pattern.join(lines), text)) if old else []
     if not places:
         raise ToolError("old_text not found. Read the file and copy the exact text.")
     if len(places) > 1:
         raise ToolError(f"old_text appears {len(places)} times: add context.")
     place = places[0]
-    ends = place[0] if "\n" in place[0] else text
+    ends = place[0] if LINE_END.search(place[0]) else text
     return f"{text[: place.start()]}{like(new, ends)}{text[place.end() :]}".encode()
 
 
 def like(text: str, other: str) -> str:
-    """The text with the line ends of Windows, if the other one has only those."""
-    if not 0 < other.count("\n") == other.count("\r\n"):
-        return text
-    return text.replace("\r\n", "\n").replace("\n", "\r\n")
+    """The text with the line ends of the other one, if those are all alike."""
+    ends = set(LINE_END.findall(other))
+    return LINE_END.sub(ends.pop(), text) if len(ends) == 1 else text
 
 
 def clip(text: str) -> str:
@@ -452,24 +485,7 @@ class OpenAIEngine(Engine):
         call_id: str,
     ) -> list[dict[str, Any]]:
         """Subagents run in parallel, everything else in order."""
-
-        async def one(call: dict[str, Any]) -> str:
-            name = call["function"]["name"]
-            try:
-                arguments = json.loads(call["function"].get("arguments") or "{}")
-                if not isinstance(arguments, dict):
-                    raise ToolError("Arguments must be a JSON object.")
-                # Half a character is valid JSON, and nothing here can save it.
-                json.dumps(arguments, ensure_ascii=False).encode()
-                if name == "delegate" and not agent:
-                    return await self._delegate(client, job, sink, call["id"], arguments)
-                await sink.activity(describe_tool(name, arguments), agent, call_id)
-                return clip(await toolbox.execute(name, arguments))
-            except json.JSONDecodeError as error:
-                return f"Error: invalid JSON arguments ({error})."
-            except (ToolError, UnicodeEncodeError) as error:
-                return f"Error: {error}"
-
+        one = partial(self._answer, client, job, sink, toolbox, agent, call_id)
         delegated = {
             call["id"]: asyncio.create_task(one(call))
             for call in calls
@@ -489,6 +505,33 @@ class OpenAIEngine(Engine):
             {"role": "tool", "tool_call_id": call["id"], "content": results[call["id"]]}
             for call in calls
         ]
+
+    async def _answer(
+        self,
+        client: httpx.AsyncClient,
+        job: Job,
+        sink: Sink,
+        toolbox: Toolbox,
+        agent: str,
+        call_id: str,
+        call: dict[str, Any],
+    ) -> str:
+        """What a call gives back to the model, its own mistakes included."""
+        name = call["function"]["name"]
+        try:
+            arguments = json.loads(call["function"].get("arguments") or "{}")
+            if not isinstance(arguments, dict):
+                raise ToolError("Arguments must be a JSON object.")
+            if name == "delegate" and not agent:
+                return await self._delegate(client, job, sink, call["id"], arguments)
+            # The line comes before the check, and half a character cannot be saved here either.
+            line = describe_tool(name, arguments).encode(errors="replace").decode()
+            await sink.activity(line, agent, call_id)
+            return clip(await toolbox.execute(name, arguments))
+        except json.JSONDecodeError as error:
+            return f"Error: invalid JSON arguments ({error})."
+        except ToolError as error:
+            return clip(f"Error: {error}")
 
     @staticmethod
     def _delegate_tool(team: list[AgentSpec]) -> dict[str, Any]:
@@ -510,8 +553,9 @@ class OpenAIEngine(Engine):
         call_id: str,
         arguments: dict[str, Any],
     ) -> str:
-        spec = next((item for item in job.team if item.name == arguments.get("agent")), None)
-        assignment = str(arguments.get("job", ""))
+        arguments = checked(arguments, self._delegate_tool(job.team)["function"]["parameters"])
+        spec = next((item for item in job.team if item.name == arguments["agent"]), None)
+        assignment = arguments["job"]
         if spec is None or not assignment:
             raise ToolError("Unknown agent or empty job.")
         await sink.agent_started(call_id, spec.name, assignment[:300])

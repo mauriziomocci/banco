@@ -9,7 +9,7 @@ import pytest
 
 from tests.conftest import reply, wait_for
 from tests.test_sessions import settled
-from workbench.models import Approval, Provider, Task
+from workbench.models import AgentRun, Approval, Provider, Task
 from workbench.services.engines.openai import OMITTED, fit, repair, strip_reasoning
 from workbench.services.sessions import manager
 
@@ -90,13 +90,26 @@ def test_wrong_arguments_do_not_end_the_turn(make_task, local, endpoint) -> None
         call("list_files", "b", contains=5),
         call("read_file", "c", path="\ud800"),
         call("debug_evaluate", "d", expression=["x"]),
+        call("delegate", "e", agent="tester", job={"a": 1}),
+        call("delegate", "f", agent="tester", job="\ud800"),
+        call("list_files", "g", **{"x" * 20_000: 1}),
     ]
     endpoint.script = sequence(reply("", *wrong), reply("ok"))
     task = make_task(provider=local)
     manager.send(task, "go")
     settled(task)
-    answers = [item["content"] for item in endpoint.requests[1]["messages"][-4:]]
-    assert [answer[:7] for answer in answers] == ["Error: "] * 4
+    *answers, long = [item["content"] for item in endpoint.requests[1]["messages"][-7:]]
+    impossible = "a text holds a null, or half a character."
+    assert answers == [
+        "Error: Wrong arguments: $.start: expected type: integer",
+        "Error: Wrong arguments: $.contains: expected type: string",
+        f"Error: Wrong arguments: 'path': {impossible}",
+        "Error: Wrong arguments: $.expression: expected type: string",
+        "Error: Wrong arguments: $.job: expected type: string",
+        f"Error: Wrong arguments: 'job': {impossible}",
+    ]
+    assert long.startswith("Error: Wrong arguments: $: ") and len(long) < 16_100
+    assert not AgentRun.objects.filter(task=task).exists()
 
 
 def test_plan_mode_changes_nothing(make_task, local, endpoint) -> None:

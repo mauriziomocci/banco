@@ -1,5 +1,6 @@
 """The tools that read and write files, for the models that are not Claude."""
 
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -57,22 +58,32 @@ def test_an_edit_that_no_longer_has_one_place_is_refused(task, file, now) -> Non
 
 def test_a_file_that_changed_meanwhile_is_not_replaced(task, file) -> None:
     person = Person(lambda: file.write_text("mine\n"))
-    with pytest.raises(ToolError, match="changed"):
+    with pytest.raises(ToolError, match="Read it again"):
         use(task, person, "write_file", path="notes.txt", content="all new\n")
     assert file.read_text() == "mine\n"
 
 
 def test_a_file_born_meanwhile_is_not_replaced(task) -> None:
     path = Path(task.worktree, "new.txt")
-    with pytest.raises(ToolError, match="changed"):
+    with pytest.raises(ToolError, match="Read it again"):
         use(task, Person(lambda: path.touch()), "write_file", path="new.txt", content="x")
     assert path.read_text() == ""
 
 
 def test_a_file_gone_meanwhile_is_not_written_again(task, file) -> None:
-    with pytest.raises(ToolError, match="changed"):
+    with pytest.raises(ToolError, match="Read it again"):
         use(task, Person(file.unlink), "write_file", path="notes.txt", content="x")
     assert not file.exists()
+
+
+def test_a_refused_file_leaves_no_folder(task) -> None:
+    folder = Path(task.worktree, "folder")
+    folder.mkdir()
+    (folder / "notes.txt").write_text(BEFORE)
+    with pytest.raises(ToolError, match="Read it again"):
+        gone = Person(lambda: shutil.rmtree(folder))
+        use(task, gone, "write_file", path="folder/notes.txt", content="x")
+    assert not folder.exists()
 
 
 def test_a_file_is_written_and_replaced(task, file) -> None:
@@ -107,6 +118,11 @@ def test_the_models_are_offered_no_edit_of_many_places() -> None:
         (b"one\r\ntwo\r\nthree\r\n", "two", "2\n2", b"one\r\n2\r\n2\r\nthree\r\n"),
         (b"one\r\ntwo\nthree\r\n", "two\nthree", "2\n3", b"one\r\n2\n3\r\n"),
         (b"one\r\ntwo\nthree\r\n", "one\n", "1\n", b"1\r\ntwo\nthree\r\n"),
+        (b"one\ntwo\n", "one\r\ntwo", "1\r\n2", b"1\n2\n"),
+        (b"one\ntwo\n", "two", "2\r\n2", b"one\n2\n2\n"),
+        (b"one\rtwo\rthree\r", "one\ntwo", "1\n2", b"1\r2\rthree\r"),
+        (b"one\r\ntwo\nthree\n", "two\r\nthree", "2\r\n3", b"one\r\n2\n3\n"),
+        (b"one\r\ntwo\rthree\n", "two", "2\n2", b"one\r\n2\n2\rthree\n"),
         (b"\xef\xbb\xbfone\ntwo", "two", "2", b"\xef\xbb\xbfone\n2"),
     ],
 )
@@ -122,6 +138,7 @@ def test_an_edit_keeps_the_line_ends_of_the_file(task, file, before, old, new, a
     [
         (b"one\r\ntwo\r\n", b"all\r\nnew\r\n"),
         (b"one\r\ntwo\n", b"all\nnew\n"),  # mixed: what the model says is as good
+        (b"one\rtwo\r", b"all\rnew\r"),
         (b"one", b"all\nnew\n"),
     ],
 )
@@ -131,18 +148,30 @@ def test_a_replaced_file_keeps_its_line_ends(task, file, before, after) -> None:
     assert file.read_bytes() == after
 
 
-@pytest.mark.parametrize(
-    ("name", "arguments"),
-    [
-        ("write_file", {"content": "all \ud800"}),
-        ("edit_file", {"old_text": "two", "new_text": "\ud800"}),
-    ],
-)
-def test_a_text_that_cannot_be_written_leaves_the_file(task, file, name, arguments) -> None:
-    person = Person()
-    with pytest.raises(ToolError, match="can't encode"):
-        use(task, person, name, path="notes.txt", **arguments)
-    assert file.read_text() == BEFORE and not person.asked
+def test_a_replaced_file_does_not_take_the_ends_of_windows(task, file) -> None:
+    use(task, Person(), "write_file", path="notes.txt", content="all\r\nnew\r\n")
+    assert file.read_bytes() == b"all\nnew\n"
+
+
+def test_one_line_end_of_windows_is_not_two(task, file) -> None:
+    file.write_bytes(b"one\r\ntwo\r\n")
+    with pytest.raises(ToolError, match="not found"):
+        use(task, Person(), "edit_file", path="notes.txt", old_text="one\n\ntwo", new_text="x")
+
+
+@pytest.mark.parametrize("text", ["a\x0cb", "a\u2028b", "a\x85b"])
+def test_what_is_read_as_a_line_can_be_edited(task, file, text) -> None:
+    """Python ends a line in more places than an editor does."""
+    file.write_text(f"{text}\nc\n")
+    shown = use(task, Person(), "read_file", path="notes.txt")
+    assert shown == f"1\t{text}\n2\tc\n(2 lines in total)"
+    use(task, Person(), "edit_file", path="notes.txt", old_text=f"{text}\nc", new_text="d")
+    assert file.read_text() == "d\n"
+
+
+def test_an_empty_file_has_no_lines(task, file) -> None:
+    file.write_text("")
+    assert use(task, Person(), "read_file", path="notes.txt") == "\n(0 lines in total)"
 
 
 def test_a_file_that_is_not_text_is_not_edited(task, file) -> None:
@@ -155,6 +184,7 @@ def test_a_file_that_is_not_text_is_not_edited(task, file) -> None:
 # --- arguments that make no sense ----------------------------------------------------------------
 RIGHT = {"string": "x", "integer": 1, "number": 1, "array": [], "object": {}}
 FUNCTIONS = [item["function"] for item in TOOLS]
+ALL = [pytest.param(item, id=item["name"]) for item in FUNCTIONS]
 WRONG = [
     pytest.param(item, key, id=f"{item['name']}-{key}")
     for item in FUNCTIONS
@@ -162,19 +192,84 @@ WRONG = [
 ]
 
 
+def right(item: dict) -> dict:
+    """What a tool needs, and nothing else."""
+    kinds = item["parameters"]["properties"]
+    needed = item["parameters"].get("required", [])
+    return {key: kinds[key].get("enum", [RIGHT[kinds[key]["type"]]])[0] for key in needed}
+
+
+def refusal(task: Task, name: str, arguments: dict) -> str:
+    """What the model is told, before the user is asked."""
+    person = Person()
+    with pytest.raises(ToolError, match="Wrong arguments: ") as error:
+        use(task, person, name, **arguments)
+    assert not person.asked
+    return str(error.value)
+
+
 @pytest.mark.parametrize(("item", "key"), WRONG)
 def test_a_wrong_kind_of_argument_is_told_to_the_model(task, item, key) -> None:
-    """Every argument of every tool, and before the user is asked."""
-    kinds = {name: value["type"] for name, value in item["parameters"]["properties"].items()}
-    arguments = {name: RIGHT[kinds[name]] for name in item["parameters"].get("required", [])}
-    arguments[key] = 5 if kinds[key] == "string" else "abc"
-    person = Person()
-    with pytest.raises(ToolError, match="Wrong arguments"):
-        use(task, person, item["name"], **arguments)
-    assert not person.asked
+    kind = item["parameters"]["properties"][key]["type"]
+    wrong = right(item) | {key: 5 if kind == "string" else "abc"}
+    assert f"$.{key}: expected " in refusal(task, item["name"], wrong)
 
 
-@pytest.mark.parametrize("arguments", [{}, {"path": "a\0b"}, {"path": "notes.txt", "colour": "x"}])
-def test_missing_impossible_and_unknown_arguments_are_told_too(task, file, arguments) -> None:
-    with pytest.raises(ToolError, match="Wrong arguments"):
-        use(task, Person(), "read_file", **arguments)
+@pytest.mark.parametrize("item", ALL)
+def test_an_argument_that_does_not_exist_is_refused_before_the_card(task, item) -> None:
+    assert "'colour'" in refusal(task, item["name"], right(item) | {"colour": "x"})
+
+
+@pytest.mark.parametrize("item", ALL)
+def test_a_text_that_no_tool_can_use_is_refused_before_the_card(task, item) -> None:
+    """A null cuts a command after the part that runs. Half a character cannot be saved."""
+    kinds = item["parameters"]["properties"]
+    for key in [key for key in kinds if kinds[key]["type"] == "string"]:
+        for text in ("a\0b", "\ud800"):
+            assert f"'{key}'" in refusal(task, item["name"], right(item) | {key: text})
+
+
+@pytest.mark.parametrize("headers", [{"A": "b\0"}, {"\ud800": "b"}, {"\ud800": 5}])
+def test_such_a_text_is_found_inside_an_argument_too(task, headers) -> None:
+    said = refusal(task, "http_request", {"url": "http://localhost", "headers": headers})
+    assert "'headers'" in said and said.isprintable()
+
+
+def test_such_a_text_is_found_in_a_list_too(task) -> None:
+    assert "'options'" in refusal(task, "ask_user", {"question": "x", "options": ["a", "b\0"]})
+
+
+def test_an_impossible_name_does_not_come_back_as_it_is(task) -> None:
+    """The answer goes in the conversation, that is saved."""
+    assert refusal(task, "read_file", {"path": "x", "\ud800": "x"}).isprintable()
+
+
+def test_a_missing_argument_is_named(task) -> None:
+    assert "'path'" in refusal(task, "read_file", {})
+
+
+def test_a_null_stands_for_an_argument_that_is_not_there(task, file) -> None:
+    """Many models send it for every argument that they may leave out."""
+    text = use(task, Person(), "read_file", path="notes.txt", start=None, limit=None)
+    assert text.startswith("1\tone")
+    assert "'path'" in refusal(task, "read_file", {"path": None})
+
+
+def test_a_number_written_as_a_text_is_refused(task, file) -> None:
+    said = refusal(task, "read_file", {"path": "notes.txt", "start": "10"})
+    assert said == "Wrong arguments: $.start: expected type: integer"
+
+
+def test_a_refused_value_does_not_come_back(task) -> None:
+    content = {"key": "x" * 20_000}
+    said = refusal(task, "write_file", {"path": "a.json", "content": content})
+    assert said == "Wrong arguments: $.content: expected type: string"
+
+
+def test_a_defect_of_banco_is_not_told_as_a_mistake_of_the_model(task, monkeypatch) -> None:
+    async def broken(self, pattern: str) -> str:
+        raise ValueError("ours")
+
+    monkeypatch.setattr(Toolbox, "search", broken)
+    with pytest.raises(ValueError, match="ours"):
+        use(task, Person(), "search", pattern="x")

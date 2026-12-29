@@ -666,6 +666,10 @@ msgstr "L'IDE ne peut être ouvert que depuis la machine où Banco s'exécute."
 msgid "The Python code cannot be parsed: {error}"
 msgstr "Impossible d'analyser le code Python : {error}"
 
+#: workbench/services/modules.py
+msgid "The text has a character that cannot be saved: remove it, then try again."
+msgstr "Le texte contient un caractère qui ne peut pas être enregistré : supprimez-le, puis réessayez."
+
 #: workbench/services/maps.py
 msgid "The XML file cannot be read: {error}"
 msgstr "Impossible de lire le fichier XML : {error}"
