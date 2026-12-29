@@ -373,7 +373,7 @@ const it = {
   "I already have an account": "Ho già un account",
   "I trust it, add": "Mi fido, aggiungi",
   "If it is a Django field or model, run makemigrations afterwards.": "Se è un campo o un modello Django, dopo esegui makemigrations.",
-  "If you deny: what to do instead (optional)": "Se neghi: cosa fare invece (facoltativo)",
+  "If not: what to do instead": "Se neghi: cosa fare invece",
   "Implement": "Realizza",
   "In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.": "Nell'editor Tab fa rientrare il testo. Per uscirne con la tastiera: Esc, poi Tab.",
   "In the file: {0}": "Nel file: {0}",

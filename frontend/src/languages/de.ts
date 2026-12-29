@@ -374,7 +374,7 @@ const de: Record<Phrase, string> = {
   "I already have an account": "Ich habe bereits ein Konto",
   "I trust it, add": "Vertrauen und hinzufügen",
   "If it is a Django field or model, run makemigrations afterwards.": "Falls es ein Django-Feld oder -Modell ist, führe danach makemigrations aus.",
-  "If you deny: what to do instead (optional)": "Falls du ablehnst: was stattdessen zu tun ist (optional)",
+  "If not: what to do instead": "Sonst: was stattdessen tun",
   "Implement": "Umsetzen",
   "In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.": "Im Editor rückt Tab ein. Um ihn mit der Tastatur zu verlassen: Esc, dann Tab.",
   "In the file: {0}": "In der Datei: {0}",
