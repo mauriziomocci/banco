@@ -91,12 +91,12 @@ function between(a: number[], b: number[], stayed: [number, number][]): Change[]
   });
 }
 
-/** The words that changed inside a change of lines. When there is no time left the lines are marked whole, but for the line break that both end with, or start with at the end of the text. */
+/** The words that changed inside a change of lines. With no time left the package still leaves out how the two begin and end alike.
+ *  It then moves a change over a line that is repeated next to it, and joins two with less than three characters between, as around a "}": only there
+ *  the time can make a block a little larger or smaller. It always holds all that changed. */
 function changedWords(a: string, b: string, left: number): readonly Change[] {
-  if (left > 0) return presentableDiff(a, b, { ...LIMIT, timeout: left });
-  if (a === b) return [];
-  const first = a.startsWith("\n") && b.startsWith("\n") ? 1 : 0, last = !first && a.endsWith("\n") && b.endsWith("\n") ? 1 : 0;
-  return [new Change(first, a.length - last, first, b.length - last)];
+  // For the package 0 is no limit at all.
+  return presentableDiff(a, b, { ...LIMIT, timeout: left || -1 });
 }
 
 /** First the lines, then the characters inside the lines that changed. The package looks at characters alone, and gives up on a long file:

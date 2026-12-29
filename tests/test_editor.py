@@ -182,37 +182,79 @@ console.log(JSON.stringify(wrong.slice(0, 3)));
     assert in_node(code) == []
 
 
-def test_without_time_for_the_words_the_blocks_are_the_same() -> None:
-    """The clock of the first comparison stands still, the one of the second is always late."""
+@pytest.mark.parametrize(
+    ("before", "after", "starts"),
+    [
+        # The package puts an empty change on the lines that stayed, the two "b".
+        ("['a', 'a', 'b', 'b']", "['b', 'b', 'c']", [[0, 0], [6, 2]]),
+        # Between the new line and the one that changed there is only a brace.
+        ("['}', 'x = one']", "['open()', '}', 'x = two']", [[0, 0], [2, 9]]),
+    ],
+)
+def test_without_time_two_changes_stay_two_blocks(before: str, after: str, starts: list) -> None:
+    blocks = """
+let now = 0;
+Date.now = () => now += 1000;
+state = EditorState.create({ doc: after.join("\\n"), extensions });
+console.log(JSON.stringify(getChunks(state).chunks.map(({ fromA, fromB }) => [fromA, fromB])));
+"""
+    assert compared(before, after, blocks) == starts
+
+
+def test_the_time_that_ends_to_the_millisecond_is_no_time() -> None:
+    """For the package 0 milliseconds are no limit: a long line would take all the time it wants."""
+    asked = """
+let now = 0, asked = 0;
+Date.now = () => { asked++; return now += 50; };
+BY_LINES.override("one line", "another text");
+console.log(asked);
+"""
+    # Twice to know how much is left, then the package: when it starts, and when it looks.
+    assert compared("['']", "['']", asked) == 4
+
+
+@pytest.mark.parametrize("step", [1000, 10])
+def test_without_time_for_the_words_no_change_is_lost(step: int) -> None:
+    """The first clock stands still. The second is late at once, or in the middle of the work."""
     code = f"""
 import {{ BY_LINES }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
 import {{ getChunks, presentableDiff, unifiedMergeView }} from "@codemirror/merge";
 import {{ EditorState }} from "@codemirror/state";
 let seed = 7, now = 0;
 const pick = (count) => (seed = seed * 48271 % 2147483647) % count;
-const lines = ["", "}}", "a", "bb cc", "return total", "x = 1", "yy zz"];
-const text = () => Array.from({{ length: pick(12) }}, () => lines[pick(lines.length)]).join("\\n");
+const code = ["bb cc", "return a + b", "return c + b", "x = one", "x = two", "y = one", "}});"];
+const lines = ["", "}}", "a", ...code];
+const any = () => Array.from({{ length: pick(12) }}, () => lines[pick(lines.length)]);
+// The package makes a block larger next to a line that is repeated, or of one character.
+const apart = () => {{
+  const some = code.filter(() => pick(3)), at = pick(code.length);
+  return [...some.slice(at), ...some.slice(0, at)];
+}};
 const blocks = (original, doc) => {{
   const extensions = [unifiedMergeView({{ original, diffConfig: BY_LINES }})];
   const {{ chunks }} = getChunks(EditorState.create({{ doc, extensions }}));
   return JSON.stringify(chunks.map(({{ fromA, endA, fromB, endB }}) => [fromA, endA, fromB, endB]));
 }};
 const wrong = [];
+let cut = 0;
 for (let n = 0; n < 20000; n++) {{
-  const a = text(), b = text();
+  const text = n % 2 ? any : apart, a = text().join("\\n"), b = text().join("\\n");
   Date.now = () => 0;
-  const all = blocks(a, b);
-  Date.now = () => now += 1000;
+  const all = blocks(a, b), words = JSON.stringify(presentableDiff(a, b, BY_LINES));
+  Date.now = () => now += {step};
+  now = 0;
+  const marked = presentableDiff(a, b, BY_LINES);
+  if (JSON.stringify(marked) !== words) cut++;
   let rebuilt = "", at = 0;
-  for (const change of presentableDiff(a, b, BY_LINES)) {{
+  for (const change of marked) {{
     rebuilt += a.slice(at, change.fromA) + b.slice(change.fromB, change.toB);
     at = change.toA;
   }}
-  if (blocks(a, b) !== all || rebuilt + a.slice(at) !== b) wrong.push([a, b]);
+  if ((text === apart && blocks(a, b) !== all) || rebuilt + a.slice(at) !== b) wrong.push([a, b]);
 }}
-console.log(JSON.stringify(wrong.slice(0, 1)));
+console.log(JSON.stringify([wrong.slice(0, 1), cut > 0]));
 """
-    assert in_node(code) == []
+    assert in_node(code) == [[], True]
 
 
 @pytest.mark.parametrize(
