@@ -270,9 +270,11 @@ def links(root: str, path: str) -> dict[str, Any]:
     files = frozenset(names)
 
     def of(name: str) -> tuple[tuple[int, str], ...]:
-        target = Path(root) / name
-        size = target.stat().st_size
-        return _links(root, name, target.stat().st_mtime_ns, files) if size < 500_000 else ()
+        try:
+            found = (Path(root) / name).stat()
+            return _links(root, name, found.st_mtime_ns, files) if found.st_size < 500_000 else ()
+        except FileNotFoundError:  # deleted since the list was made, by the agent or by the user
+            return ()
 
     uses = [{"line": line, "path": target} for line, target in of(path)] if path in files else []
     family = (

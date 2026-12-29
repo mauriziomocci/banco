@@ -50,6 +50,32 @@ def test_python_links_both_ways(task) -> None:
     ]
 
 
+@pytest.mark.parametrize("step", ["list_files", "_links"])
+def test_a_file_deleted_while_the_links_are_read_is_skipped(task, monkeypatch, step) -> None:
+    """It goes right after the list of the files, or between its size and its text."""
+    write(task.worktree, {"shop/gone.py": "from shop import services\n"})
+    gone, list_files, links = (
+        Path(task.worktree, "shop/gone.py"),
+        modules.list_files,
+        modules._links,
+    )
+
+    def listed(root):
+        names = list_files(root)
+        gone.unlink()
+        return names
+
+    def read(root, path, *rest):
+        if path == "shop/gone.py":
+            gone.unlink()
+        return links(root, path, *rest)
+
+    monkeypatch.setattr(modules, step, {"list_files": listed, "_links": read}[step])
+    found = modules.links(task.worktree, "shop/services.py")
+    assert not gone.exists()
+    assert found["used_by"] == ["tests/test_services.py"]
+
+
 def test_script_and_java_links(task) -> None:
     write(
         task.worktree,
