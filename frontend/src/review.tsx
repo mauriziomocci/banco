@@ -96,10 +96,10 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   const file = CHANGE.test(tool);
   const why = command && typeof payload.description === "string" ? payload.description : "";
   return (
-    <section className="request">
+    <section className="request" aria-labelledby={`request-${approval.id}`}>
       <h3 id={`request-${approval.id}`}>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
       <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>
-      {plan ? <Rich text={plan} /> : <pre tabIndex={0} role="region" aria-labelledby={`request-${approval.id}`}>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
+      {plan ? <Rich text={plan} /> : <pre>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">
         <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>

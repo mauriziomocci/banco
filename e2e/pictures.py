@@ -9,11 +9,13 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import contextmanager
+from itertools import product
 from pathlib import Path
 
 from measure import COVERED as UNDER
-from measure import CUT
-from playwright.sync_api import Page, TimeoutError, expect, sync_playwright
+from measure import CUT, HIDDEN
+from playwright.sync_api import Page, expect, sync_playwright
 
 URL = "http://localhost:8799/"
 PROJECT = "/tmp/banco-e2e/ticketing-api"
@@ -358,6 +360,22 @@ def unsaved(page: Page, album: Album) -> None:
     told("avviso-sparito", "Quello che hai scritto è ancora qui", "Tieni la mia versione")
 
 
+@contextmanager
+def asked(page: Page, tool: str, payload: dict):
+    """A request that arrives now, and at the end is gone."""
+    asks = answering(approvals=[{"id": 9001, "tool": tool, "status": "pending", "payload": payload}])
+    page.route(TASK, asks)
+    look(page)
+    expect(page.locator(".request")).to_be_visible()
+    yield
+    page.unroute(TASK, asks)
+    look(page)
+    expect(page.locator(".request")).to_have_count(0)
+
+
+EVALUATE = "mcp__banco__debug_evaluate"
+
+
 def request(page: Page, album: Album) -> None:
     """The question arrives at each size: where the page stops is what is looked at."""
     lines = "\n".join(f"total_{n} = check({n}, 'a text that goes on')" for n in range(80))
@@ -365,30 +383,53 @@ def request(page: Page, album: Album) -> None:
     menu(page, "Vista", "Conversazione")
     for name, tool, payload in (
         ("richiesta", "Bash", command),
-        ("richiesta-alta", "mcp__banco__debug_evaluate", {"expression": lines, "frame": 2}),
+        ("richiesta-alta", EVALUATE, {"expression": lines, "frame": 2}),
     ):
-        asks = answering(approvals=[{"id": 9001, "tool": tool, "status": "pending", "payload": payload}])
         for width, height in [(1440, 900), *SHORT]:
             page.set_viewport_size({"width": width, "height": height})
-            page.route(TASK, asks)
-            look(page)
-            expect(page.locator(".request")).to_be_visible()
-            album.everywhere(name, [(width, height)])
-            page.unroute(TASK, asks)
-            look(page)
-            expect(page.locator(".request")).to_have_count(0)
-    page.route(TASK, asks)
-    look(page)
-    text = page.locator(".request pre")
-    text.focus()
-    page.keyboard.press("End")
-    try:
-        page.wait_for_function("(e) => e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 2", arg=text.element_handle())
-    except TimeoutError:
-        album.failed.append("richiesta-alta: the keyboard does not scroll the text")
-    page.unroute(TASK, asks)
-    look(page)
-    expect(page.locator(".request")).to_have_count(0)
+            with asked(page, tool, payload):
+                album.everywhere(name, [(width, height)])
+    look_alikes(page, album)
+
+
+# Two requests that differ only where they end: a yes to one is not a yes to the other.
+ENDS = {
+    "expression": (EVALUATE, "expression", "total * 2" + "\n" * 40, ("done()", "__import__('os').system('ls')")),
+    "command": ("Bash", "command", "make test" + "\n" * 40, ("echo done", "rm -rf build")),
+    "full-page": ("Bash", "command", f"echo {'x' * 300}\n" + "\t" * 40 + "ls\n" + "make test\n" * 17, ("echo done", "rm -rf build")),
+    "empty-line": ("Bash", "command", "ls", ("", "\n")),
+}
+
+
+def look_alikes(page: Page, album: Album) -> None:
+    for (width, height), theme, name in product([(1280, 900), (375, 800), (720, 450)], ("light", "dark"), ENDS):
+        page.set_viewport_size({"width": width, "height": height})
+        page.emulate_media(color_scheme=theme)
+        compare(page, album, f"richiesta-{name}-{width}x{height}-{theme}", *ENDS[name])
+    page.set_viewport_size({"width": 1440, "height": 900})
+
+
+def compare(page: Page, album: Album, scene: str, tool: str, key: str, start: str, ends: tuple[str, str]) -> None:
+    """Read from the start to the end, two different requests never give the same pictures, and nothing of them is hidden."""
+    seen = []
+    for end in (*ends, ends[0]):  # The first again: a border drawn half a pixel away is not a difference.
+        with asked(page, tool, {key: start + end}):
+            album.cut += [f"FAIL {scene}: {what}" for what in page.locator(".request").evaluate(HIDDEN)]
+            seen.append(read_through(page))
+    if seen[1] in (seen[0], seen[2]):
+        album.cut.append(f"FAIL {scene}: two different requests look the same")
+    Path(f"{scene}.png").write_bytes(seen[1][-1])
+
+
+def read_through(page: Page) -> list[bytes]:
+    """What is seen of the conversation, one screen after the other."""
+    talk = page.locator(".right > .window-body")
+    screens = talk.evaluate("(e) => Math.ceil(e.scrollHeight / e.clientHeight)")
+    seen = []
+    for screen in range(screens):
+        talk.evaluate("(e, screen) => { e.scrollTop = screen * e.clientHeight; }", screen)
+        seen.append(talk.screenshot())
+    return seen
 
 
 def database_form(page: Page, album: Album) -> None:
