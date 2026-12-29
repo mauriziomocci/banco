@@ -83,7 +83,7 @@ COVERED = """() => [...document.querySelectorAll('.notice > .grow')].filter((e) 
 HIDDEN = """(card) => {
   const boxes = [card, ...card.querySelectorAll('*')].filter((e) => !e.matches('input') && getComputedStyle(e).overflow !== 'visible');
   const out = boxes.filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map((e) => `${e.tagName} shows ${e.clientWidth}x${e.clientHeight} of ${e.scrollWidth}x${e.scrollHeight}`);
-  const text = document.createRange(); text.selectNodeContents(card.querySelector('pre'));
+  const text = document.createRange(); text.setStart(card, 0); text.setEndBefore(card.querySelector(':scope > .row'));
   if (text.getBoundingClientRect().bottom > card.querySelector('.primary').getBoundingClientRect().top) out.push('the button comes before the last line');
   return out;
 }"""

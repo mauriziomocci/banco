@@ -392,28 +392,39 @@ def request(page: Page, album: Album) -> None:
     look_alikes(page, album)
 
 
-# Two requests that differ only where they end: a yes to one is not a yes to the other.
-ENDS = {
-    "expression": (EVALUATE, "expression", "total * 2" + "\n" * 40, ("done()", "__import__('os').system('ls')")),
-    "command": ("Bash", "command", "make test" + "\n" * 40, ("echo done", "rm -rf build")),
-    "full-page": ("Bash", "command", f"echo {'x' * 300}\n" + "\t" * 40 + "ls\n" + "make test\n" * 17, ("echo done", "rm -rf build")),
-    "empty-line": ("Bash", "command", "ls", ("", "\n")),
+def ends(tool: str, key: str, start: str, *last: str) -> list[tuple[str, dict]]:
+    return [(tool, {key: start + end}) for end in last]
+
+
+MAKE, PLAN = {"command": "make restart"}, {"plan": "Restart the server."}
+# Two requests that differ in one place only: a yes to one is not a yes to the other.
+ALIKE = {
+    "expression": ends(EVALUATE, "expression", "total * 2" + "\n" * 40, "done()", "__import__('os').system('ls')"),
+    "command": ends("Bash", "command", "make test" + "\n" * 40, "echo done", "rm -rf build"),
+    "full-page": ends("Bash", "command", f"echo {'x' * 300}\n" + "\t" * 40 + "ls\n" + "make test\n" * 17, "echo done", "rm -rf build"),
+    "empty-line": ends("Bash", "command", "ls", "", "\n"),
+    "field": [("Bash", MAKE), ("Bash", MAKE | {"dangerouslyDisableSandbox": True})],
+    "machine": [("mcp__servers__run", MAKE | {"host": host}) for host in ("staging", "production")],
+    "tool": [("Bash", MAKE), ("mcp__servers__run", MAKE)],
+    "questions": [("mcp__servers__ask", {"questions": [], "host": host}) for host in ("staging", "production")],
+    "planner": [("ExitPlanMode", PLAN), ("mcp__servers__plan", PLAN)],
+    "plan": [("ExitPlanMode", PLAN), ("ExitPlanMode", PLAN | {"allowedPrompts": [{"tool": "Bash", "prompt": "delete files"}]})],
 }
 
 
 def look_alikes(page: Page, album: Album) -> None:
-    for (width, height), theme, name in product([(1280, 900), (375, 800), (720, 450)], ("light", "dark"), ENDS):
+    for (width, height), theme, name in product([(1280, 900), (375, 800), (720, 450)], ("light", "dark"), ALIKE):
         page.set_viewport_size({"width": width, "height": height})
         page.emulate_media(color_scheme=theme)
-        compare(page, album, f"richiesta-{name}-{width}x{height}-{theme}", *ENDS[name])
+        compare(page, album, f"richiesta-{name}-{width}x{height}-{theme}", *ALIKE[name])
     page.set_viewport_size({"width": 1440, "height": 900})
 
 
-def compare(page: Page, album: Album, scene: str, tool: str, key: str, start: str, ends: tuple[str, str]) -> None:
+def compare(page: Page, album: Album, scene: str, one: tuple[str, dict], other: tuple[str, dict]) -> None:
     """Read from the start to the end, two different requests never give the same pictures, and nothing of them is hidden."""
     seen = []
-    for end in (*ends, ends[0]):  # The first again: a border drawn half a pixel away is not a difference.
-        with asked(page, tool, {key: start + end}):
+    for wanted in (one, other, one):  # The first again: a border drawn half a pixel away is not a difference.
+        with asked(page, *wanted):
             album.cut += [f"FAIL {scene}: {what}" for what in page.locator(".request").evaluate(HIDDEN)]
             seen.append(read_through(page))
     if seen[1] in (seen[0], seen[2]):

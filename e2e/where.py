@@ -107,6 +107,8 @@ with sync_playwright() as pw:
             # The next request may come in the place of this one, as tall as it is: who was at the buttons has not read it.
             waiting(evaluate,{'expression':payload['expression'].replace(' = ',' == ').replace(' * ',' + '),'frame':2}); seen=starts(); check(f'{at}: the next request is read from its start too', begins(seen), seen)
     p.set_viewport_size({'width':720,'height':450}); nothing(); waiting(evaluate,short); waiting('Bash',after); check('also when the field under the buttons was out of sight', starts()[0], starts())
+    for name,rest in (('a plan',{}),('a plan with another field',{'allowedPrompts':[{'tool':'Bash','prompt':'run the tests'}]})):
+        nothing(); waiting('ExitPlanMode',{'plan':'Restart the server.\n'+'\n'.join(['- one more step']*60)}|rest); check(f'{name} that does not fit is read from its start', p.locator('.request h3').evaluate(INSIDE)); check(f'{name}: the button is reached by going down', go_down())
     p.set_viewport_size({'width':1280,'height':900}); nothing(); talk_box.evaluate('(e) => { e.scrollTop = 0; }'); p.evaluate(SETTLED); waiting(evaluate,long); check('who was reading above goes down to the button, and stays there', go_down())
     # Who does not see the page hears that the agent waits, and goes on writing.
     p.set_viewport_size({'width':1440,'height':900}); nothing(); told=p.locator('.right p.said[role=status]'); there=told.count()==1; check('a place that is always there says when the agent waits', there and told.inner_text()=='', told.all_inner_texts())

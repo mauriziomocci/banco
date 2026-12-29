@@ -94,18 +94,23 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   const { payload, tool } = approval;
   const decide = (body: object) => run(() => api(`approvals/${approval.id}/`, "POST", body));
   const deny = () => decide({ allow: false, message: reason });
-  if (Array.isArray(payload.questions)) {
+  if (tool === "AskUserQuestion" && Array.isArray(payload.questions)) {
     return <section className="request"><h3>{t("A question for you")}</h3><Questions approval={approval} decide={decide} /></section>;
   }
-  const plan = typeof payload.plan === "string" ? payload.plan : "";
-  const command = typeof payload.command === "string" ? payload.command : "";
+  // The name decides, not the fields: a tool of somebody else may have a command too, that runs elsewhere.
+  const plan = tool === "ExitPlanMode" && typeof payload.plan === "string" ? payload.plan : "";
+  const command = COMMAND.test(tool.replace(/^mcp__banco__/, "")) && typeof payload.command === "string" ? payload.command : "";
   const file = CHANGE.test(tool);
   const why = command && typeof payload.description === "string" ? payload.description : "";
+  // A yes allows all that the tool receives, also what the card does not say in words.
+  const told = plan ? ["plan"] : command ? ["command", why && "description"] : [];
+  const rest = Object.entries(payload).filter(([key]) => !told.includes(key)).map(entry).join("\n");
   return (
     <section className="request" aria-labelledby={`request-${approval.id}`}>
       <h3 id={`request-${approval.id}`}>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
       <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>
-      {plan ? <Rich text={plan} /> : <pre>{command ? commandText(command) : Object.entries(payload).map(entry).join("\n")}</pre>}
+      {plan ? <Rich text={plan} /> : command && <pre>{commandText(command)}</pre>}
+      {rest && <pre>{rest}</pre>}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">
         <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>
@@ -190,9 +195,11 @@ function useShots(task: Task, groups: Message[][]) {
 }
 
 const lastRequest = (box: Element) => [...box.querySelectorAll(".request")].at(-1);
+/** What a request asks to allow starts under the line that says who waits. */
+const ASKED = ":scope > p + *";
 /** How far down a request is read from: its start, or just enough further to see its buttons too, when they fit with the text that they allow. */
 function startOf(request: Element, view: DOMRect) {
-  const start = request.getBoundingClientRect().top - view.top - 4, text = request.querySelector(":scope > pre"), buttons = request.querySelector(":scope > .row");
+  const start = request.getBoundingClientRect().top - view.top - 4, text = request.querySelector(ASKED), buttons = request.querySelector(":scope > .row");
   if (!text || !buttons) return start;
   const end = buttons.getBoundingClientRect().bottom + 4;
   return end - text.getBoundingClientRect().top > view.height ? start : Math.max(start, end - view.bottom);
@@ -210,7 +217,7 @@ function useFollow(task: Task) {
     if (!box) return;
     const view = box.getBoundingClientRect(), asked = lastRequest(box);
     // Who has read a long request down to its buttons is not taken back to its start.
-    const read = asked && asked === shown.current && (asked.querySelector(":scope > pre") ?? asked).getBoundingClientRect().top < view.top;
+    const read = asked && asked === shown.current && (asked.querySelector(ASKED) ?? asked).getBoundingClientRect().top < view.top;
     shown.current = asked;
     box.scrollTop = box.scrollHeight;
     // What is asked is read from its start: the buttons alone do not say what they allow.
