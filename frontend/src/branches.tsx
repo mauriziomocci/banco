@@ -3,7 +3,7 @@ import { type Repository, type Task, api, useResource } from "./api";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { ContextMenu } from "./menubar";
-import { Confirm, Dialog, moment, useAction } from "./ui";
+import { Confirm, Dialog, Field, moment, useAction } from "./ui";
 
 const never = () => false;
 type Branch = Repository["local"][number];
@@ -170,9 +170,9 @@ export function MergeRequest({ task, onClose }: { task: Task; onClose: () => voi
       {(error || problem) && <pre className="bad" role="alert">{problem || error}</pre>}
       {!request && !error && <p className="pulse">{t("One moment…")}</p>}
       {request && <form onSubmit={(event) => { event.preventDefault(); void run(send); }}>
-        <label htmlFor="request-title">{t("Title")}</label><input id="request-title" required value={request.title} onChange={(event) => setWritten({ ...written, title: event.target.value })} />
-        <label htmlFor="request-target">{t("Branch it goes into")}</label><input id="request-target" className="mono" required value={request.target} onChange={(event) => setWritten({ ...written, target: event.target.value })} />
-        <label htmlFor="request-text">{t("Description")}</label><textarea id="request-text" rows={10} value={request.description} onChange={(event) => setWritten({ ...written, description: event.target.value })} />
+        <Field label={t("Title")}><input id="request-title" required value={request.title} onChange={(event) => setWritten({ ...written, title: event.target.value })} /></Field>
+        <Field label={t("Branch it goes into")}><input id="request-target" className="mono" required value={request.target} onChange={(event) => setWritten({ ...written, target: event.target.value })} /></Field>
+        <Field label={t("Description")}><textarea id="request-text" rows={10} value={request.description} onChange={(event) => setWritten({ ...written, description: event.target.value })} /></Field>
         <p className="muted">{t("Whoever sees the project on GitLab will see it. When it is merged, GitLab deletes the remote branch.")}</p>
         <div className="row"><button className="primary" disabled={busy}>{t("Open on GitLab")}</button></div></form>}
     </Dialog>
