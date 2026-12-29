@@ -270,9 +270,11 @@ def links(root: str, path: str) -> dict[str, Any]:
     files = frozenset(names)
 
     def of(name: str) -> tuple[tuple[int, str], ...]:
-        target = Path(root) / name
-        size = target.stat().st_size
-        return _links(root, name, target.stat().st_mtime_ns, files) if size < 500_000 else ()
+        try:
+            found = (Path(root) / name).stat()
+            return _links(root, name, found.st_mtime_ns, files) if found.st_size < 500_000 else ()
+        except FileNotFoundError:  # deleted since the list was made, by the agent or by the user
+            return ()
 
     uses = [{"line": line, "path": target} for line, target in of(path)] if path in files else []
     family = (
@@ -313,7 +315,11 @@ def definition(root: str, path: str, line: int, column: int) -> dict[str, Any] |
     pattern = re.compile(keyword + re.escape(word) + r"(?![\w$])")
     linked = [item["path"] for item in links(root, path)["uses"]]
     for candidate in dict.fromkeys([path, *linked]):
-        for number, content in enumerate(read_file(root, candidate).splitlines(), 1):
+        try:
+            lines = read_file(root, candidate).splitlines()
+        except WorkbenchError:  # a linked module that is gone or is not text: look in the next one
+            continue
+        for number, content in enumerate(lines, 1):
             if pattern.search(content):
                 return {"path": candidate, "line": number}
     return None
