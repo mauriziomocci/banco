@@ -281,6 +281,23 @@ def test_an_interruption_brings_the_old_version_back(
     assert not (installed.root / ".venv.old").exists()
 
 
+def test_a_signal_in_the_first_instant_of_the_way_back_does_not_stop_it(
+    installed: Installation,
+) -> None:
+    """It landed before the signals were ignored: no way back, no message, Banco stopped."""
+    launcher, start = installed.root / "banco", "\nrevert() {\n"
+    text = launcher.read_text()
+    assert text.count(start) == 1
+    once = '[ -n "${hit:-}" ] || { hit=1; kill -s TERM $$; }'
+    launcher.write_text(text.replace(start, f"{start}  {once}\n"))
+    run(installed.root, "git", "commit", "-qam", "impatient")
+    old = installed.head
+    installed.publish("broken")
+    done = installed.banco("update", str(installed.bundle))
+    assert "The previous version stays, and is running again." in done.stderr
+    assert (done.returncode, installed.head, installed.answer) == (1, old, "one")
+
+
 @pytest.mark.parametrize(
     ("problem", "message"),
     [

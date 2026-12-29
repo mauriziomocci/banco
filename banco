@@ -65,7 +65,7 @@ updating() {
 }
 
 # Any way out of the update before its end comes here. Nothing stops the way back: not a second
-# Ctrl+C, not a step that fails.
+# Ctrl+C, not a step that fails. A signal that lands before they are ignored starts it again.
 revert() {
   trap - EXIT
   trap '' HUP INT TERM
@@ -118,8 +118,7 @@ update() {
   mkdir -p "$home"
   echo $$ >"$lock"
   BANCO_UPDATING=$$; export BANCO_UPDATING
-  trap revert EXIT
-  trap 'exit 1' HUP INT TERM
+  trap revert EXIT HUP INT TERM
   stop
   rm -rf .venv.old
   if [ -d .venv ]; then cp -Rp .venv .venv.old; fi
