@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 SERVICE_ACTIONS = {"start", "stop", "restart"}
 # Seconds a Docker that does not answer may hold up the deletion of a task.
 PATIENCE = 60
+# Compose writes on every container the folder it was started from.
+FOLDER_LABEL = "com.docker.compose.project.working_dir"
 
 
 class Containers:
@@ -102,6 +104,42 @@ class Containers:
         ports = {int(item["HostPort"]) for group in bindings for item in group or []}
         return {"name": name, "state": data["State"]["Status"], "ports": sorted(ports)}
 
+    @staticmethod
+    def _said_on(task: Task, env: dict[str, str], which: str, label: str) -> set[str]:
+        """What a label says on the containers that have the name of the task.
+
+        Only for a name from before: the task with the same number in another Banco may have it
+        too. Fails when Docker does not answer, because silence does not make them ours.
+        """
+        if task.docker_mark:
+            return set()
+        line = ["docker", "ps", "-a", "--filter", which, "--format", f'{{{{.Label "{label}"}}}}']
+        listed = capture(line, task.worktree, env=env, timeout=PATIENCE)
+        if listed.returncode:
+            reason = listed.stderr.strip()[-1500:]
+            raise WorkbenchError(reason or _("Docker is installed but not running."))
+        return set(listed.stdout.splitlines()) - {""}
+
+    def _strange_container(self, task: Task, env: dict[str, str]) -> str:
+        """Why the container of the Dockerfile is not of this task, or nothing."""
+        name, (label, own) = task.docker_name, image_label().split("=")
+        if not self._said_on(task, env, f"name=^{name}$", label) - {own}:
+            return ""
+        taken = _("The container {name} belongs to another Banco on this machine.")
+        return taken.format(name=name)
+
+    def _strange_services(self, task: Task, env: dict[str, str]) -> str:
+        """Why the services of Compose are not of this task, or nothing."""
+        name, mine = task.docker_name, os.path.realpath(task.worktree)
+        folders = self._said_on(task, env, f"label=com.docker.compose.project={name}", FOLDER_LABEL)
+        others = sorted(folder for folder in folders if os.path.realpath(folder) != mine)
+        if not others:
+            return ""
+        return _(
+            "The services with the name {name} were started from {folder}, not from this task. "
+            "Stop them from there, or work in a new task: it has a name of its own."
+        ).format(name=name, folder=others[0])
+
     def act(self, task: Task, action: str, service: str = "") -> None:
         name = task.docker_name
         if service and service.startswith("-"):
@@ -132,6 +170,14 @@ class Containers:
         else:
             raise WorkbenchError(_("Unknown Docker action."))
         env = project_env(task.project.path, {"BUILDKIT_PROGRESS": "plain", "NO_COLOR": "1"})
+        if action in {"run", "stop_container"}:
+            problem = self._strange_container(task, env)
+        elif action in {"up", "down"} | SERVICE_ACTIONS:
+            problem = self._strange_services(task, env)
+        else:
+            problem = ""  # reading a log, or stopping to read it, harms nobody
+        if problem:
+            raise WorkbenchError(problem)
         runtime.run(self._start(task.pk, task.worktree, action, steps, env))
 
     async def _start(
@@ -189,12 +235,18 @@ class Containers:
             line = ["docker", *args]
             return capture(line, task.worktree, env=env, timeout=PATIENCE).stdout.strip()
 
-        docker("rm", "-f", name)
+        def keeps(problem: str) -> str:
+            if problem:
+                logger.warning("Docker keeps what it has with the name %s: %s", name, problem)
+            return problem
+
+        if not keeps(self._strange_container(task, env)):
+            docker("rm", "-f", name)
         # The name is not enough: another Banco or the user may have given it to an image of theirs.
         ours = ("--filter", f"label={image_label()}", "--filter", f"reference={name}:latest")
         if docker("images", "-q", *ours):
             docker("rmi", name)  # without -f Docker keeps an image that a container uses
-        if self.modes(task)["compose"]:
+        if self.modes(task)["compose"] and not keeps(self._strange_services(task, env)):
             capture(
                 [*compose_command(task), "down", "--remove-orphans", "--rmi", "local"],
                 task.worktree,

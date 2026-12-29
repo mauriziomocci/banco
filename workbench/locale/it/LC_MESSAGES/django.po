@@ -8,6 +8,14 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #: workbench/services/containers.py
+msgid "The container {name} belongs to another Banco on this machine."
+msgstr "Il contenitore {name} è di un altro Banco su questa macchina."
+
+#: workbench/services/containers.py
+msgid "The services with the name {name} were started from {folder}, not from this task. Stop them from there, or work in a new task: it has a name of its own."
+msgstr "I servizi con il nome {name} sono stati avviati da {folder}, non da questo task. Fermali da lì, oppure lavora in un task nuovo: ha un nome suo."
+
+#: workbench/services/containers.py
 msgid "\nExited with code {code}\n"
 msgstr "\nUscito con codice {code}\n"
 

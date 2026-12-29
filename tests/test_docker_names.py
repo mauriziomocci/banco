@@ -122,3 +122,80 @@ def test_only_the_model_makes_the_name() -> None:
         if re.search(r"[`\s]banco-\$", path.read_text())
     ]
     assert (python, page) == (["workbench/models.py"], [])
+
+
+# --- the tasks from before, whose name another Banco may have too --------------------------------
+@pytest.fixture
+def old(task) -> Task:
+    Task.objects.update(docker_mark="")
+    task.refresh_from_db()
+    Path(task.worktree, "compose.yaml").write_text(COMPOSE)
+    return task
+
+
+def asked(monkeypatch, tmp_path, answer: str) -> Path:
+    """A Docker with containers of that name: `answer` is the label Banco asks for."""
+    return stand_in(tmp_path, monkeypatch, f'case "$1 $2" in "ps -a") {answer};; esac')
+
+
+def did(log: Path, *words: str) -> list[str]:
+    return [line for line in log.read_text().splitlines() if set(words) <= set(line.split())]
+
+
+@pytest.mark.parametrize("action", ["up", "start", "stop", "restart", "down"])
+def test_the_services_of_another_banco_are_refused(api, old, tmp_path, monkeypatch, action) -> None:
+    log = asked(monkeypatch, tmp_path, "echo /other/worktrees/shop")
+    answer = api.post(f"/api/tasks/{old.pk}/docker/", {"action": action}, format="json")
+    assert answer.status_code == 409 and "/other/worktrees/shop" in answer.json()["detail"]
+    assert not did(log, "compose", "-p")
+
+
+@pytest.mark.parametrize("action", ["run", "stop_container"])
+def test_the_container_of_another_banco_is_refused(api, old, tmp_path, monkeypatch, action) -> None:
+    log = asked(monkeypatch, tmp_path, "echo 0123456789ab")
+    answer = api.post(f"/api/tasks/{old.pk}/docker/", {"action": action}, format="json")
+    assert answer.status_code == 409
+    assert not did(log, "rm") and not did(log, "build")
+
+
+def test_a_deleted_task_leaves_what_belongs_to_another_banco(
+    api, old, tmp_path, monkeypatch, caplog
+) -> None:
+    log = asked(monkeypatch, tmp_path, "echo /other/worktrees/shop")
+    assert api.delete(f"/api/tasks/{old.pk}/").status_code == 204
+    assert not did(log, "down") and not did(log, "rm")
+    assert "/other/worktrees/shop" in caplog.text
+
+
+@pytest.mark.parametrize("answer", ["exit 1", "exec sleep 30"])
+def test_without_an_answer_nothing_is_stopped(old, tmp_path, monkeypatch, caplog, answer) -> None:
+    log = asked(monkeypatch, tmp_path, answer)
+    monkeypatch.setattr("workbench.services.containers.PATIENCE", 0.5)
+    containers.forget(old)
+    assert not did(log, "down") and not did(log, "rm")
+    assert "banco-" in caplog.text
+
+
+@pytest.mark.parametrize("link", [False, True])
+def test_the_services_of_the_task_itself_are_stopped(old, tmp_path, monkeypatch, link) -> None:
+    """Also those started before the update: Compose has always written the folder on them."""
+    folder = old.worktree
+    if link:
+        (tmp_path / "link").symlink_to(folder)
+        folder = tmp_path / "link"
+    log = asked(monkeypatch, tmp_path, f'case "$*" in *working_dir*) echo "{folder}";; esac')
+    containers.forget(old)
+    assert did(log, "down") and did(log, "rm")
+
+
+def test_a_container_without_our_label_is_from_before(old, tmp_path, monkeypatch) -> None:
+    log = asked(monkeypatch, tmp_path, "echo")
+    containers.forget(old)
+    assert did(log, "rm") and did(log, "down")
+
+
+def test_a_task_with_its_own_name_asks_nothing(task, tmp_path, monkeypatch) -> None:
+    Path(task.worktree, "compose.yaml").write_text(COMPOSE)
+    log = asked(monkeypatch, tmp_path, "echo /other/worktrees/shop")
+    containers.forget(task)
+    assert did(log, "down") and not did(log, "ps", "-a")

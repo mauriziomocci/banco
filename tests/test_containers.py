@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import wait_for
+from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services import shell
 from workbench.services.containers import containers
@@ -110,3 +111,55 @@ def test_banco_ending_leaves_the_containers_of_the_window(built) -> None:
     _task, name = built
     shell._remove_containers(shell.container_flags()[1])
     assert docker("container", "inspect", name)
+
+
+SERVICES = """\
+services:
+  db:
+    image: busybox
+    command: sleep 600
+    stop_signal: SIGKILL
+    volumes: ["data:/data"]
+volumes:
+  data:
+"""
+
+
+@needs_docker
+@pytest.mark.parametrize("from_before", [False, True])
+def test_two_bancos_share_nothing(docker_task, make_task, request, from_before) -> None:
+    """Two tasks with the same number, one in each Banco: never together in one database."""
+
+    def ready(task: Task) -> Task:
+        Path(task.worktree, "compose.yaml").write_text(SERVICES)
+        if from_before:
+            task.docker_mark = ""
+            task.save()
+        request.addfinalizer(lambda: clean(task.docker_name))
+        return task
+
+    def clean(name: str) -> None:
+        docker("rm", "-f", f"{name}-db-1")
+        docker("network", "rm", f"{name}_default")
+        docker("volume", "rm", f"{name}_data")
+
+    def up(task: Task) -> None:
+        containers.act(task, "up")
+        wait_for(lambda: not containers.view(task)["running"], timeout=60)
+
+    theirs = ready(docker_task)
+    up(theirs)
+    service = f"{theirs.docker_name}-db-1"
+    docker("exec", service, "touch", "/data/theirs")
+    assert docker("exec", service, "ls", "/data") == "theirs"
+    Task.objects.all().delete()  # it stays in Docker, as for a Banco with another database
+    ours = ready(make_task(pk=theirs.pk, title="Another Banco"))
+    if from_before:
+        with pytest.raises(WorkbenchError):
+            containers.act(ours, "up")
+    else:
+        up(ours)
+        assert docker("container", "inspect", f"{ours.docker_name}-db-1")
+        assert docker("exec", f"{ours.docker_name}-db-1", "ls", "/data") == ""
+    containers.forget(ours)
+    assert docker("exec", service, "ls", "/data") == "theirs"
