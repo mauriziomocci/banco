@@ -1,7 +1,7 @@
 """Where the agent works and where one is writing: the project folder or the copy of the task. Marks of the margin too."""
-import os, re, sys
+import os, re, sys, zlib
 from pathlib import Path
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import TimeoutError, sync_playwright, expect
 SAMPLE=Path('/tmp/banco-e2e/ticketing-api'); OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out'))
 (SAMPLE/'broken.py').write_text('import os\n\n\ndef broken():\n    return missing\n'); (SAMPLE/'halved.py').write_text('def halved(:\n    return 1\n')
 failed=[]
@@ -85,7 +85,30 @@ with sync_playwright() as pw:
     for width,height in ((720,450),(844,390),(640,400),(375,800)):
         p.route(any_task,quiet); p.set_viewport_size({'width':width,'height':height}); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(0); p.unroute(any_task,quiet); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(1); p.wait_for_timeout(400)
         seen=[p.locator('.request pre').evaluate(INSIDE), p.locator('.request .primary').evaluate(INSIDE)]; check(f'{width}x{height}: the command and its button are seen together', seen==[True,True], seen); p.wait_for_timeout(1500); check(f'{width}x{height}: and they stay there', p.locator('.request pre').evaluate(INSIDE)); p.screenshot(path=OUT/f'where-asked-{width}x{height}.png')
-    p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(200)
+    # What does not fit with its button is read from its start, and the button comes by going down the conversation.
+    SETTLED="document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))"; STARTS=INSIDE.replace('r.bottom <=','r.top + 24 <='); talk_box=p.locator('.right > .window-body'); refresh=lambda: p.evaluate("window.dispatchEvent(new Event('focus'))")
+    def waiting(tool,payload):
+        def route(route): response=route.fetch(); route.fulfill(response=response,json=response.json()|{'approvals':[{'id':zlib.crc32(str(payload).encode()),'tool':tool,'payload':payload,'status':'pending'}]})
+        p.unroute(any_task); p.route(any_task,route); refresh(); expect(request).to_have_count(1); expect(request).to_contain_text(str([*payload.values()][0]).split('\n')[0]); p.evaluate(SETTLED)
+    def nothing(): p.unroute(any_task); p.route(any_task,quiet); refresh(); expect(request).to_have_count(0); p.evaluate(SETTLED)
+    def go_down():
+        talk_box.focus(); p.keyboard.press('End')
+        try: p.wait_for_function("(e) => e.scrollTop + e.clientHeight > e.scrollHeight - 2",arg=talk_box.element_handle(),timeout=5000)
+        except TimeoutError: pass  # What is looked at next says it.
+        p.evaluate(SETTLED); return p.locator('.request .primary').evaluate(INSIDE)
+    starts=lambda: [p.locator('.request h3').evaluate(INSIDE), p.locator('.request pre').evaluate(STARTS), p.locator('.request .primary').evaluate(INSIDE)]
+    evaluate='mcp__banco__debug_evaluate'; short={'expression':'x = 1\n__import__("os").system("ls")','frame':2}; long={'expression':'total * 2'+'\n'*40+'__import__("os").system("ls")','frame':2}; after={'command':'\n'.join(['make test']*60)}
+    begins=lambda seen: seen[0] or (seen[1] and seen[2])
+    for name,payload in (('two lines',short),('a long text',long)):
+        for width,height in ((1280,900),(720,450),(844,390),(640,400),(375,800)):
+            at=f'{width}x{height}: {name}'; p.set_viewport_size({'width':width,'height':height}); nothing(); waiting(evaluate,payload)
+            seen=starts(); check(f'{at}: read from the start, or together with its button', begins(seen), seen); check(f'{at}: the button is reached by going down', go_down())
+            if height>=800: p.fill('#message','\n'.join('abcdefgh')); p.evaluate(SETTLED); check(f'{at}: and it stays while one writes below', p.locator('.request .primary').evaluate(INSIDE)); p.fill('#message','')
+            # The next request may come in the place of this one, as tall as it is: who was at the buttons has not read it.
+            waiting(evaluate,{'expression':payload['expression'].replace(' = ',' == ').replace(' * ',' + '),'frame':2}); seen=starts(); check(f'{at}: the next request is read from its start too', begins(seen), seen)
+    p.set_viewport_size({'width':720,'height':450}); nothing(); waiting(evaluate,short); waiting('Bash',after); check('also when the field under the buttons was out of sight', starts()[0], starts())
+    p.set_viewport_size({'width':1280,'height':900}); nothing(); talk_box.evaluate('(e) => { e.scrollTop = 0; }'); p.evaluate(SETTLED); waiting(evaluate,long); check('who was reading above goes down to the button, and stays there', go_down())
+    p.set_viewport_size({'width':1440,'height':900}); p.unroute(any_task); refresh(); expect(request).to_contain_text('make deploy-staging')
     # An empty answer decides nothing: Enter denies when it says what to do instead.
     p.press('.request input','Enter'); p.wait_for_timeout(600); check('Enter on an empty answer does not deny', request.count()==1, request.count()); p.fill('.request input','Niente deploy.'); p.press('.request input','Enter'); note=p.locator('.talk',has_text='Non eseguito, perché'); expect(note).to_be_visible()
     talk=p.locator('.talk').inner_text(); check('the denied command is written, with the reason', '\nmake deploy-staging' in talk and 'Bash' not in talk and 'Eseguito' not in talk and "Hai scritto all'agente: «Niente deploy.»" in talk); p.screenshot(path=OUT/'where-denied.png'); b.close()

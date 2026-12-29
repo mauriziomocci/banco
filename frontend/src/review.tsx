@@ -189,24 +189,38 @@ function useShots(task: Task, groups: Message[][]) {
   };
 }
 
+const lastRequest = (box: Element) => [...box.querySelectorAll(".request")].at(-1);
+/** How far down a request is read from: its start, or just enough further to see its buttons too, when they fit with the text that they allow. */
+function startOf(request: Element, view: DOMRect) {
+  const start = request.getBoundingClientRect().top - view.top - 4, text = request.querySelector(":scope > pre"), buttons = request.querySelector(":scope > .row");
+  if (!text || !buttons) return start;
+  const end = buttons.getBoundingClientRect().bottom + 4;
+  return end - text.getBoundingClientRect().top > view.height ? start : Math.max(start, end - view.bottom);
+}
+
 /** The conversation follows whoever is at its end. Who reads above stays there, and is told that something came. */
 function useFollow(task: Task) {
   const talk = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const seen = useRef(0);
   const [fresh, setFresh] = useState(false);
+  const shown = useRef<Element>(undefined);
   const goDown = () => {
     const box = talk.current?.parentElement;
     if (!box) return;
+    const view = box.getBoundingClientRect(), asked = lastRequest(box);
+    // Who has read a long request down to its buttons is not taken back to its start.
+    const read = asked && asked === shown.current && (asked.querySelector(":scope > pre") ?? asked).getBoundingClientRect().top < view.top;
+    shown.current = asked;
     box.scrollTop = box.scrollHeight;
     // What is asked is read from its start: the buttons alone do not say what they allow.
-    const asked = [...box.querySelectorAll(".request")].at(-1);
-    if (asked) box.scrollTop += Math.min(0, asked.getBoundingClientRect().top - box.getBoundingClientRect().top - 4);
+    if (asked && !read) box.scrollTop += Math.min(0, startOf(asked, view));
     setFresh(false);
   };
   useEffect(() => {
     const box = talk.current!.parentElement!;
-    const look = () => { atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40; if (atEnd.current) setFresh(false); };
+    // At the buttons of a request one is at the end: only the field for the reason is below.
+    const look = () => { shown.current = lastRequest(box); atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; if (atEnd.current) setFresh(false); };
     box.addEventListener("scroll", look);
     return () => box.removeEventListener("scroll", look);
   }, []);
@@ -215,7 +229,7 @@ function useFollow(task: Task) {
     const mine = arrived.some((message) => message.role === "user");
     seen.current = task.messages.length;
     if (atEnd.current || mine) goDown(); else if (arrived.length || task.approvals.length) setFresh(true);
-  }, [task.messages.length, task.approvals.length]);
+  }, [task.messages.length, task.approvals.at(-1)?.id]);
   useEffect(() => {
     const watch = new ResizeObserver(() => { if (atEnd.current) goDown(); });
     watch.observe(talk.current!);
