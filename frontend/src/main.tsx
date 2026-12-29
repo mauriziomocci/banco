@@ -153,7 +153,10 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const { dark, toggle } = useDark();
   const [notice, setNotice] = useState<{ text: string; bad: boolean; stays?: boolean; over?: Element }>({ text: "", bad: false });
   // What goes wrong in a dialog is said in it: the page behind cannot be read nor reached.
-  const notify = useCallback((text: string, bad = false, stays = bad) => setNotice({ text, bad, stays, over: stays ? [...document.querySelectorAll("dialog[open]")].pop() : undefined }), []);
+  const notify = useCallback((text: string, bad = false, stays = bad, only?: string) => {
+    const over = stays ? [...document.querySelectorAll("dialog[open]")].pop() : undefined;
+    setNotice((now) => only !== undefined && now.text !== only ? now : { text, bad, stays, over });
+  }, []);
   const [online, setOnline] = useState(true);
   const projects = useResource<Project[]>("projects/", never);
   const providers = useResource<Provider[]>("providers/", never);

@@ -2,24 +2,29 @@ import { type Language, LANGUAGES, choose, language, t } from "./i18n";
 import { Icon } from "./icons";
 import { Fragment, useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-/** What went wrong stays until it is closed, and so does what is said with "stays". */
-export const Notice = createContext<(text: string, bad?: boolean, stays?: boolean) => void>(() => {});
+/** What went wrong stays until it is closed, and so does what is said with "stays". With "only", nothing changes unless that is what is said now. */
+export const Notice = createContext<(text: string, bad?: boolean, stays?: boolean, only?: string) => void>(() => {});
 
 /** Run an action once at a time and report its failure in the notice bar. */
 export function useAction() {
   const notify = useContext(Notice);
   const [busy, setBusy] = useState(false);
   const refused = useRef(false);
+  const left = useRef(""); // What this left on screen until somebody closes it.
+  const leave = (text: string, bad: boolean) => { left.current = text; notify(text, bad, true); };
   const run = async (action: () => Promise<unknown>, done?: string) => {
-    if (busy) { refused.current = true; notify(t("The last command did not start: the one before was still running. If you still need it, give it again."), false, true); return false; }
+    if (busy) { refused.current = true; leave(t("The last command did not start: the one before was still running. If you still need it, give it again."), false); return false; }
     setBusy(true);
     refused.current = false;
     try {
       await action();
-      if (!refused.current) notify(done ?? ""); // what was refused meanwhile stays in sight
+      if (refused.current) return true; // what was refused meanwhile stays in sight
+      if (done) notify(done);
+      else if (left.current) notify("", false, false, left.current); // Its own trouble is over. That of another action is not.
+      left.current = "";
       return true;
     } catch (error) {
-      notify((error as Error).message, true);
+      leave((error as Error).message, true);
       return false;
     } finally {
       setBusy(false);
