@@ -18,10 +18,12 @@ from tests.conftest import run, wait_for
 
 LAUNCHER = Path(__file__).parent.parent / "banco"
 MANAGE = """\
-import os, pathlib, sqlite3, sys, time
+import os, pathlib, signal, sqlite3, sys, time
 home = pathlib.Path(os.environ["BANCO_HOME"])
 version = pathlib.Path("version.txt").read_text()
 if sys.argv[1] == "migrate":
+    if (home / "impatient").exists():
+        os.killpg(0, signal.SIGTERM)
     with sqlite3.connect(home / "banco.sqlite3") as connection:
         connection.execute("create table if not exists seen (version text)")
         connection.execute("insert into seen values (?)", [version])
@@ -279,6 +281,36 @@ def test_an_interruption_brings_the_old_version_back(
     assert (installed.head, installed.answer) == (old, "one")
     assert installed.migrated == {"one"}
     assert not (installed.root / ".venv.old").exists()
+
+
+def test_a_signal_in_the_first_instant_of_the_way_back_does_not_stop_it(
+    installed: Installation,
+) -> None:
+    """It landed before the signals were ignored: no way back, no message, Banco stopped."""
+    launcher, start = installed.root / "banco", "\nrevert() {\n"
+    text = launcher.read_text()
+    assert text.count(start) == 1
+    once = '[ -n "${hit:-}" ] || { hit=1; kill -s TERM $$; }'
+    launcher.write_text(text.replace(start, f"{start}  {once}\n"))
+    run(installed.root, "git", "commit", "-qam", "impatient")
+    old = installed.head
+    installed.publish("broken")
+    done = installed.banco("update", str(installed.bundle))
+    assert "The previous version stays, and is running again." in done.stderr
+    assert (done.returncode, installed.head, installed.answer) == (1, old, "one")
+
+
+def test_a_signal_at_every_start_does_not_leave_banco_stopped(installed: Installation) -> None:
+    """The first one interrupts the new version, the second one the restart of the old one."""
+    old = installed.head
+    installed.publish("two")
+    (installed.home / "impatient").touch()
+    command = [str(installed.root / "banco"), "update", str(installed.bundle)]
+    update = subprocess.run(
+        command, env=installed.env, start_new_session=True, check=False, timeout=60
+    )
+    assert (update.returncode, installed.head, installed.answer) == (1, old, "one")
+    assert installed.banco("stop").stdout == "Banco stopped.\n"
 
 
 @pytest.mark.parametrize(
