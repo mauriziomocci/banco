@@ -71,12 +71,12 @@ KEY = """async () => {
   }
   return times.sort((a, b) => a - b).map((time) => Math.round(time * 10) / 10);
 }"""
-# Whether what is seen in the middle of an element is the element.
 # The boxes that go out of the window at the left or at the right, and by how much the page does.
 OUTSIDE = """(node) => {
   const out = [node, ...node.querySelectorAll('input, button, label')].filter((e) => { const r = e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; });
   return [...out.map((e) => e.name || e.className), document.documentElement.scrollWidth - innerWidth];
 }"""
+# Whether what is seen in the middle of an element is the element.
 ON_TOP = """(node) => { const r = node.getBoundingClientRect(); return node.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); }"""
 WRONG = "axe.run(%r, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }).then((r) => r.violations.map((v) => v.id + ': ' + v.nodes[0].target))"
 

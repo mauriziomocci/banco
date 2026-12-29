@@ -55,6 +55,7 @@ SPARSE = "before.map((line, n) => n % 60 === 30 ? `    changed(${n})` : line)"
 # Every line is there twice, so none tells where it was: nothing to hold on to.
 TWICE = "many(5000, (n) => row(n % 2500))"
 HALF = "before.map((line, n) => n % 2 ? `changed(${n})` : line)"
+BUT_BRACES = "before.map((line, n) => n % 10 ? `const v${n} = 0;` : line)"
 MANY = "many(56400, row)"
 REWRITTEN = "before.map((_, n) => `const v${n * 7919 % before.length} = other(${n});`)"
 
@@ -181,6 +182,39 @@ console.log(JSON.stringify(wrong.slice(0, 3)));
     assert in_node(code) == []
 
 
+def test_without_time_for_the_words_the_blocks_are_the_same() -> None:
+    """The clock of the first comparison stands still, the one of the second is always late."""
+    code = f"""
+import {{ BY_LINES }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
+import {{ getChunks, presentableDiff, unifiedMergeView }} from "@codemirror/merge";
+import {{ EditorState }} from "@codemirror/state";
+let seed = 7, now = 0;
+const pick = (count) => (seed = seed * 48271 % 2147483647) % count;
+const lines = ["", "}}", "a", "bb cc", "return total", "x = 1", "yy zz"];
+const text = () => Array.from({{ length: pick(12) }}, () => lines[pick(lines.length)]).join("\\n");
+const blocks = (original, doc) => {{
+  const extensions = [unifiedMergeView({{ original, diffConfig: BY_LINES }})];
+  const {{ chunks }} = getChunks(EditorState.create({{ doc, extensions }}));
+  return JSON.stringify(chunks.map(({{ fromA, endA, fromB, endB }}) => [fromA, endA, fromB, endB]));
+}};
+const wrong = [];
+for (let n = 0; n < 20000; n++) {{
+  const a = text(), b = text();
+  Date.now = () => 0;
+  const all = blocks(a, b);
+  Date.now = () => now += 1000;
+  let rebuilt = "", at = 0;
+  for (const change of presentableDiff(a, b, BY_LINES)) {{
+    rebuilt += a.slice(at, change.fromA) + b.slice(change.fromB, change.toB);
+    at = change.toA;
+  }}
+  if (blocks(a, b) !== all || rebuilt + a.slice(at) !== b) wrong.push([a, b]);
+}}
+console.log(JSON.stringify(wrong.slice(0, 1)));
+"""
+    assert in_node(code) == []
+
+
 @pytest.mark.parametrize(
     ("before", "after"),
     [
@@ -215,7 +249,19 @@ console.log(times.sort((a, b) => a - b)[7]);
     assert compared(before, after, keys) < 50
 
 
-def test_a_whole_new_text_does_not_stop_the_editor() -> None:
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        # Pieces of 200 lines in another order, always the same one.
+        (
+            "many(36000, row)",
+            "order.flatMap((piece) => before.slice(piece * 200, piece * 200 + 200))",
+        ),
+        # All is new but the braces: 3,300 blocks, with other words in every line.
+        ("many(33000, (n) => n % 10 ? row(n) : '}')", BUT_BRACES),
+    ],
+)
+def test_a_whole_new_text_does_not_stop_the_editor(before: str, after: str) -> None:
     """The file opens, or the agent writes it again: all of it is compared, once."""
     opening = """
 const times = [0, 1, 2].map(() => {
@@ -225,21 +271,19 @@ const times = [0, 1, 2].map(() => {
 });
 console.log(Math.min(...times));
 """
-    # Pieces of 200 lines in another order, always the same one.
-    after = "order.flatMap((piece) => before.slice(piece * 200, piece * 200 + 200))"
-    assert compared("many(36000, row)", after, opening) < 250
+    assert compared(before, after, opening) < 250
 
 
 def test_the_package_is_given_no_small_changes_to_join() -> None:
     """It joins them one at a time and moves all the others: 122,860 stopped it for 8 seconds."""
     before = "many(1100, (n) => n % 10 ? row(n) : '}')"
-    after = "before.map((line, n) => n % 10 ? `const v${n} = 0;` : line)"
     count = """
+Date.now = () => 0;
 const old = getOriginalDoc(state).toString(), now = state.doc.toString();
 const given = BY_LINES.override(old, now).length;
 console.log(JSON.stringify([given, presentableDiff(old, now, BY_LINES).length]));
 """
-    given, shown = compared(before, after, count)
+    given, shown = compared(before, BUT_BRACES, count)
     assert given == shown
 
 

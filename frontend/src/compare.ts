@@ -2,6 +2,8 @@ import { Change, diff, presentableDiff } from "@codemirror/merge";
 
 /** How far the package looks before it gives up. A count, not a time: on a busy computer the same file must give the same answer. */
 const LIMIT = { scanLimit: 500 };
+/** Milliseconds for the words that changed, in all the changes together: a new text must not stop the editor. The lines never wait for a time. */
+const WORDS = 50;
 /** Different lines that fit in one character each: from here on, a character is half of another, and the package can look for ever. */
 const LETTERS = 0xd800;
 
@@ -89,16 +91,25 @@ function between(a: number[], b: number[], stayed: [number, number][]): Change[]
   });
 }
 
+/** The words that changed inside a change of lines. When there is no time left the lines are marked whole, but for the line break that both end with, or start with at the end of the text. */
+function changedWords(a: string, b: string, left: number): readonly Change[] {
+  if (left > 0) return presentableDiff(a, b, { ...LIMIT, timeout: left });
+  if (a === b) return [];
+  const first = a.startsWith("\n") && b.startsWith("\n") ? 1 : 0, last = !first && a.endsWith("\n") && b.endsWith("\n") ? 1 : 0;
+  return [new Change(first, a.length - last, first, b.length - last)];
+}
+
 /** First the lines, then the characters inside the lines that changed. The package looks at characters alone, and gives up on a long file:
  *  one block from the first change to the last, that "Restore" takes back as a whole. */
 function compare(a: string, b: string): Change[] {
   const known = new Map<string, number>(), before = rows(a, known), after = rows(b, known);
-  return changedLines(before.lines, after.lines).flatMap((change) => {
+  const lines = changedLines(before.lines, after.lines), end = Date.now() + WORDS;
+  return lines.flatMap((change) => {
     // The last line has no line break after it: lines added or removed there take the one before.
     const back = before.starts[change.fromA] > a.length || after.starts[change.fromB] > b.length ? 1 : 0;
     const fromA = before.starts[change.fromA] - back, fromB = after.starts[change.fromB] - back;
     // The words are joined here, a change at a time: the package joins them all together, and on thousands of changes it stops the editor.
-    return presentableDiff(a.slice(fromA, before.starts[change.toA]), b.slice(fromB, after.starts[change.toB]), LIMIT).map(from(fromA, fromB));
+    return changedWords(a.slice(fromA, before.starts[change.toA]), b.slice(fromB, after.starts[change.toB]), end - Date.now()).map(from(fromA, fromB));
   });
 }
 
