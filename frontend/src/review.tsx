@@ -277,6 +277,8 @@ export function Conversation({ task, files, onOpen, text, setText, aside, quick,
   };
   return (
     <>
+      {/* Always here: a reader of the screen hears only what changes in a place that it already knows. */}
+      <p className="said" role="status">{task.approvals.length > 0 && t("The agent waits for your answer.")}</p>
       {/* The box where one writes is out of what scrolls: nothing that has the focus can end under it. */}
       <div className="window-body" tabIndex={0} role="region" aria-label={t("Messages")}><div className="talk" ref={talk}>
       {!task.messages.length && <p className="start">{t("What shall we do?")}</p>}
