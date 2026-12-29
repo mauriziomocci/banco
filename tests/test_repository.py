@@ -1080,7 +1080,9 @@ def test_the_draft_starts_from_the_remote_base(repo, remote, folder) -> None:
 
 
 def test_commits_on_no_branch_are_counted(repo, folder, detail) -> None:
-    ahead = lambda: detail()["repository"]["ahead"]  # noqa: E731
+    def ahead():
+        return detail()["repository"]["ahead"]
+
     run(repo, "git", "switch", "-q", "--detach")
     assert ahead() == 0
     for n in range(2):
@@ -1129,6 +1131,28 @@ def test_an_empty_commit_does_not_stop_the_ones_after_it(repo, folder, call, det
     call("continue", 409)
     assert (sh(repo, "log", "-1", "--format=%s"), (repo / "b.txt").exists()) == ("feat: b", True)
     assert detail()["repository"]["operation"] == ""
+
+
+def test_an_empty_commit_is_left_out_also_when_the_next_one_conflicts(
+    repo, folder, call, detail
+) -> None:
+    """What was left out is told, and the page shows the new conflict: it can be resolved."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    add(repo, "b.txt", "one\n", "feat: b")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "a.txt", "theirs\n", "feat: theirs")
+    add(repo, "b.txt", "theirs\n", "feat: theirs too")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "a.txt", "ours\n", "feat: ours")
+    add(repo, "b.txt", "ours\n", "feat: ours too")
+    subprocess.run(["git", "cherry-pick", "other~2..other"], cwd=repo, capture_output=True)
+    (repo / "a.txt").write_text("ours\n")
+    assert "nothing to bring" in str(call("continue", 409))
+    state = detail()["repository"]
+    assert (state["operation"], state["conflicts"]) == ("cherry-pick", ["b.txt"])
+    (repo / "b.txt").write_text("both\n")
+    assert call("continue")["repository"]["operation"] == ""
+    assert sh(repo, "log", "-1", "--format=%s") == "feat: theirs too"
 
 
 @pytest.mark.parametrize("said", ["nothing to commit", str(repository.NOTHING)])
@@ -1195,9 +1219,10 @@ def test_a_commit_is_found_by_its_hash(api, repo, folder) -> None:
     add(repo, "a.txt", "one", "feat: one")
     made, start = sh(repo, "rev-parse", "HEAD"), sh(repo, "rev-parse", "HEAD~1")
     add(repo, "b.txt", "two", f"revert: what {made[:8]} did")
-    find = lambda **data: [  # noqa: E731
-        row["sha"] for row in api.get(f"/api/tasks/{folder.pk}/log/", data).json()
-    ]
+
+    def find(**data):
+        return [row["sha"] for row in api.get(f"/api/tasks/{folder.pk}/log/", data).json()]
+
     assert find(text=made) == find(text=made[:10].upper()) == [made]
     # On any branch, and once: there is no second page.
     run(repo, "git", "branch", "old", start)
@@ -1261,9 +1286,11 @@ def test_a_short_number_is_searched_in_the_messages(api, repo, folder) -> None:
     number = made[:6]
     add(repo, "a.txt", "one", f"fix: ticket {number}")
     ticket = sh(repo, "rev-parse", "HEAD")
-    find = lambda text: [  # noqa: E731
-        row["sha"] for row in api.get(f"/api/tasks/{folder.pk}/log/", {"text": text}).json()
-    ]
+
+    def find(text):
+        rows = api.get(f"/api/tasks/{folder.pk}/log/", {"text": text}).json()
+        return [row["sha"] for row in rows]
+
     assert find(number[:4]) == find(number) == [ticket]
     assert find(made[:7]) == [made]
 
