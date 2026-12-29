@@ -20,7 +20,7 @@ with sync_playwright() as pw:
         p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
         p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); p.fill('#provider-name','Claude Code locale'); p.select_option('#provider-kind','anthropic_compatible'); p.fill('#provider-url','http://localhost:1298'); p.fill('#provider-model','qwen3-coder-30b'); p.locator('form .primary').click()
         expect(p.locator('dialog >> text=Claude Code locale')).to_be_visible(); p.locator('dialog header button').click(); step('setup')
-        p.locator('.status .branch').wait_for(); p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\nRispondi 409.'); p.select_option('#provider',label='Claude Code locale'); p.click('summary:has-text("Team")'); p.check('.team label:has-text("tester") input'); p.click("text=Avvia l'agente")
+        p.locator('.status .branch').wait_for(); p.click('#new-task'); p.fill('#prompt','Impedisci la doppia validazione di un biglietto\nRispondi 409.'); p.select_option('#provider',label='Claude Code locale'); p.click('summary:has-text("Team")'); p.check('.team label:has-text("tester") input'); p.click("text=Avvia l'agente")
         expect(p.locator('.request')).to_contain_text('make deploy-staging'); p.click('.request >> text=Nega'); expect(p.locator('.talk')).to_contain_text('TicketAlreadyValidated',timeout=60000); step('agent')
         # tree + double click + typing directly
         tree=p.locator('.tree'); row=lambda n:tree.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'([MAR].*)?$'))

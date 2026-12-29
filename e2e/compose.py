@@ -6,7 +6,7 @@ with sync_playwright() as pw:
     try:
         p.goto('http://localhost:8799/'); p.fill('#username','dev');p.fill('#password','correct-horse-9');p.click('text=Entra')
         p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path','/tmp/banco-e2e/ticketing-api'); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
-        p.locator('.status .branch').wait_for(); p.click('[aria-label="Nuovo task"]'); p.click('text=Apri senza agente'); expect(p.locator('.status .branch')).to_contain_text('task/')
+        p.locator('.status .branch').wait_for(); p.click('#new-task'); p.click('text=Apri senza agente'); expect(p.locator('.status .branch')).to_contain_text('task/')
         p.click('.gear summary'); p.click('text=Impostazioni del progetto'); expect(p.locator('#p-interpreter option',has_text='servizio web')).to_have_count(1); p.select_option('#p-interpreter','compose:web'); p.wait_for_timeout(300); p.screenshot(path='c-settings.png'); p.locator('dialog form .primary').click(); expect(p.locator('.status')).to_contain_text('Compose: web')
         # endpoints read inside the container
         (p.click('[aria-label="Altre finestre"]'), p.click('.menu [role=menuitem]:has-text("Endpoint")')); expect(p.locator('.endpoints')).to_contain_text('/tickets/<str:code>/validations/'); p.click('.endpoints .route'); expect(p.locator('.crumbs > .grow')).to_contain_text('views.py'); print('endpoints from container')
