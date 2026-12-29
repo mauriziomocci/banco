@@ -89,7 +89,10 @@ with sync_playwright() as pw:
     check('the answer waits for what is not over', sure.is_disabled() and (R/'legacy.txt').exists());
     ask=p.locator('dialog[open]').last; why="Aspetto che finisca l'azione in corso."
     check('a button that waits says why', why in ask.inner_text() and sure.get_attribute('aria-describedby') is not None, ask.inner_text())
-    ink=sure.evaluate('(e) => getComputedStyle(e).color'); check('its words are still read', ink=='rgb(255, 255, 255)', ink)
+    for theme in ('light','dark'):  # waiting is not gone: its words are read, at rest and under the pointer
+        p.emulate_media(color_scheme=theme); p.wait_for_timeout(250)
+        for state,reach in (('at rest',lambda: p.mouse.move(0,0)),('under the pointer',sure.hover)):
+            reach(); p.wait_for_timeout(100); worst=p.evaluate(CONTRAST,'dialog .danger'); check(f'{theme}: its words are read {state}', worst[0]>=4.5, worst)
     # A command of the keyboard is refused in the meantime: the page behind the window is not read, so it is said in the window.
     p.keyboard.press('Shift+F10'); p.wait_for_timeout(400); told=p.locator('dialog [role=status] .grow'); check('with a window open a refusal is said in it', told.all_inner_texts()==["L'ultimo comando non è partito: quello prima era ancora in corso. Se ti serve ancora, ripetilo."], (told.all_inner_texts(), p.locator('.notice').all_inner_texts()))
     [route.continue_() for route in held]; held.clear(); p.unroute('**/api/tasks/*/files/'); expect(sure).to_be_enabled()
