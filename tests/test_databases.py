@@ -212,18 +212,43 @@ def test_the_csv_is_that_of_the_rows_on_screen(do, sqlite) -> None:
     """The server gives back the start of each statement: the query is the one that was sent."""
 
     def exported(query: str) -> str:
-        found = do("run", connection=sqlite, sql=query)
-        return in_page("rowsOf", {**found, "sql": query}, False)
+        sql = in_page("rowsOf", query, False)
+        return do("csv", connection=sqlite, sql=sql)["csv"]
 
     # Its first 300 characters are a query too, with another result.
-    short, long = "select 1 as a", f"select 1 as b where 1 = 1{' or 1 = 1' * 40}"
-    assert exported(short) == short
-    assert exported(long) == long
-    assert exported(f"{long}; {short}") == short
-    # The last one cannot be told apart from the text: the server refuses, it does not export less.
-    do("csv", 409, connection=sqlite, sql=exported(f"{short}; {long}"))
-    view = do("table", connection=sqlite, schema="main", table="line")
-    assert in_page("rowsOf", view, True) == view["sql"].removesuffix("\nLIMIT 200 OFFSET 0")
+    short, long = "select 1 as a", f"select 2 as b where 1 = 1{' or 1 = 1' * 40}"
+    assert exported(short) == exported(f"{long}; {short}") == "a\r\n1\r\n"
+    assert exported(long) == exported(f"{short}; {long};") == "b\r\n2\r\n"
+    assert exported("select 1 as a limit 10 offset 0") == "a\r\n1\r\n"
+    view = do("table", connection=sqlite, schema="main", table="line")["sql"]
+    assert in_page("rowsOf", view, True) == view.removesuffix("\nLIMIT 200 OFFSET 0")
+
+
+def test_the_csv_runs_all_the_text_and_writes_nothing(do, sqlite, task) -> None:
+    do("write", connection=sqlite, writable=True)
+    change = "update line set name = 'X'; select name from line"
+    assert "without writing" in str(do("csv", 409, connection=sqlite, sql=change))
+    pragma = "select 1; pragma user_version = 1"
+    assert "without writing" in str(do("csv", 409, connection=sqlite, sql=pragma))
+    without_rows = "select 1; create temp table other (id integer)"
+    assert "no rows" in str(do("csv", 409, connection=sqlite, sql=without_rows))
+    assert "Write a query" in str(do("csv", 409, connection=sqlite, sql=" -- nothing"))
+    do("csv", 409, connection=sqlite, sql="select 1; commit")
+    with sqlite3.connect(f"{task.worktree}/app.db") as connection:
+        assert connection.execute("select name from line").fetchall() == [("LA",), ("LB",)]
+        assert connection.execute("pragma user_version").fetchone() == (0,)
+    assert may_write(task, sqlite)
+
+
+@needs_postgres
+def test_the_csv_has_the_rows_of_the_schema_on_screen(do, postgres) -> None:
+    do("write", connection=postgres, writable=True)
+    text = "set search_path to shop; select name from line"
+    assert do("csv", connection=postgres, sql=text)["csv"] == "name\r\nLA\r\n"
+    hidden = "set default_transaction_read_only = off; select shop.touch()"
+    assert "without writing" in str(do("csv", 409, connection=postgres, sql=hidden))
+    count = do("run", connection=postgres, sql="select count(*) from shop.line")
+    assert count["results"][0]["rows"] == [[1]]
 
 
 def test_production_needs_its_name(do, sqlite) -> None:

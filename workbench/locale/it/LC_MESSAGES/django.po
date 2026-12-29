@@ -323,8 +323,8 @@ msgid "Exception: {detail}"
 msgstr "Eccezione: {detail}"
 
 #: workbench/services/databases.py
-msgid "Exporting requires a single query."
-msgstr "Per esportare serve una sola query."
+msgid "The CSV runs the text again, without writing: leave out what changes the data."
+msgstr "Il CSV esegue di nuovo il testo senza scrivere: togli quello che cambia i dati."
 
 #: workbench/services/modules.py
 msgid "File too large for the editor."

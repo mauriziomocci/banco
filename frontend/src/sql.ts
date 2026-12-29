@@ -42,9 +42,5 @@ export function changeOf(table: Table, row: Cell[], index: number, engine: Engin
   return `UPDATE ${full(table)}\nSET ${changed.name} = ${changed.value}\nWHERE ${keys.map((key) => `${key.name} = ${key.value}`).join(" AND ")};`;
 }
 
-/** The query behind the last rows on screen, all of them. Of a statement the server gives back only the start. */
-export function rowsOf({ results, sql }: { results: Result[]; sql: string }, paged: boolean): string {
-  if (paged) return sql.replace(/\nLIMIT \d+ OFFSET \d+$/, "");
-  const last = results.at(-1)!.statement;
-  return results.length > 1 && last.length < 300 ? last : sql;
-}
+/** What gives the last rows on screen, all of them: a table is read a page at a time. */
+export const rowsOf = (sql: string, paged: boolean) => paged ? sql.replace(/\nLIMIT \d+ OFFSET \d+$/, "") : sql;

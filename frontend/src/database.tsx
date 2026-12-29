@@ -140,7 +140,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
     else notify(t("This value, or the key of its row, is not shown here exactly as it is: it is too long, or it may be binary. A query made from it would ruin it. Write the change by hand."), true);
   };
   const exportCsv = () => run(async () => {
-    const { csv } = await send<{ csv: string }>("csv", { sql: rowsOf(answer!, !!view) });
+    const { csv } = await send<{ csv: string }>("csv", { sql: rowsOf(answer!.sql, !!view) });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: "text/csv" }));
     link.download = `${view?.table ?? "query"}.csv`;

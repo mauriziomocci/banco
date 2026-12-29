@@ -514,9 +514,13 @@ def _has_written(running: Running, wrote: bool) -> bool:
     return running.connection.execute(query).fetchone()[0]
 
 
+def _is_refused_write(error: Exception) -> bool:
+    return "read-only" in str(error) or "readonly" in str(error)
+
+
 def _explain(error: Exception, item: Target) -> str:
     text = str(error).strip()
-    if "read-only" in text or "readonly" in text:
+    if _is_refused_write(error):
         return _("The connection is read-only: to write, turn on writing.\n{text}").format(
             text=text
         )
@@ -606,16 +610,17 @@ def table_query(task: Task, key: str, data: dict[str, Any]) -> str:
 
 
 def export(task: Task, key: str, text: str) -> str:
-    """The rows of one query as CSV."""
+    """The rows of the last query as CSV. Those before it run too: they may decide what it reads."""
     todo = statements(text)
-    if len(todo) != 1:
-        raise WorkbenchError(_("Exporting requires a single query."))
+    if not todo:
+        raise WorkbenchError(_("Write a query."))
     refuse_escapes(todo)
     item = target(task, key)
     item.writable = False
     connection = connect(task, item)
     try:
-        cursor = _run(connection, item, todo[0])
+        for statement in todo:
+            cursor = _run(connection, item, statement)
         if not cursor.description:
             raise WorkbenchError(_("This query returns no rows."))
         output = io.StringIO()
@@ -628,6 +633,10 @@ def export(task: Task, key: str, text: str) -> str:
             )
         return output.getvalue()
     except (psycopg.Error, sqlite3.Error) as error:
+        if _is_refused_write(error):
+            raise WorkbenchError(
+                _("The CSV runs the text again, without writing: leave out what changes the data.")
+            ) from error
         raise WorkbenchError(_explain(error, item)) from error
     finally:
         connection.close()
