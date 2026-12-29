@@ -64,10 +64,11 @@ with sync_playwright() as pw:
     runs=[(text,text) for text in ('make a  && make b','true','if true; then\n\tls "a b"\nfi')]+[('rm bu\u200bild','"rm bu\\u200bild"'),('rm\u00a0build','"rm\\u00a0build"'),('rm build ','"rm build "'),('echo a \nls','"echo a \\nls"'),('echo \u202edliub','"echo \\u202edliub"'),('rm bui\ufe0fld','"rm bui\\ufe0fld"'),('rm bui\u2800ld','"rm bui\\u2800ld"'),('"a\\u200bb"','"\\"a\\\\u200bb\\""')]
     asked+=[('Bash',{'command':command},'Posso eseguire questo comando?',shown) for command,shown in runs]
     def fake(route):
-        response=route.fetch(); data=response.json(); data['approvals']=[{'id':9000+n,'tool':tool,'payload':payload,'status':'pending'} for n,(tool,payload,*_) in enumerate(asked)]; route.fulfill(response=response,json=data)
-    real=f'**/api/tasks/{copy}/'; p.route(real,fake); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(len(asked))
-    for n,(tool,_,title,body) in enumerate(asked):
-        card=request.nth(n); check(f'{tool}: asked in words', card.locator('h3').inner_text()==title and card.locator('pre').inner_text()==body and 'Lavora in una copia del progetto' in card.inner_text(), (card.locator('h3').inner_text(), card.locator('pre').inner_text()))
+        response=route.fetch(); data=response.json(); data['approvals']=[{'id':9000+turn[0],'tool':asked[turn[0]][0],'payload':asked[turn[0]][1],'status':'pending'}]; route.fulfill(response=response,json=data)
+    real=f'**/api/tasks/{copy}/'; turn=[0]; p.route(real,fake)
+    for n,(tool,_,title,body) in reversed([*enumerate(asked)]):
+        turn[0]=n; p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(p.locator(f'#request-{9000+n}')).to_be_visible()
+        card=request; check(f'{tool}: asked in words', card.locator('h3').inner_text()==title and card.locator('pre').inner_text()==body and 'Lavora in una copia del progetto' in card.inner_text(), (card.locator('h3').inner_text(), card.locator('pre').inner_text()))
     for theme in ('light','dark'):
         p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-tools-{theme}.png')
         p.set_viewport_size({'width':375,'height':900}); p.wait_for_timeout(300); request.first.scroll_into_view_if_needed(); p.screenshot(path=OUT/f'where-tools-375-{theme}.png'); p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(200)
@@ -83,7 +84,7 @@ with sync_playwright() as pw:
     def quiet(route): response=route.fetch(); route.fulfill(response=response,json=response.json()|{'approvals':[]})
     INSIDE="(e) => { const r = e.getBoundingClientRect(), b = e.closest('.window-body').getBoundingClientRect(); return r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1; }"
     for width,height in ((720,450),(844,390),(640,400),(375,800)):
-        p.route(any_task,quiet); p.set_viewport_size({'width':width,'height':height}); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(0); p.unroute(any_task,quiet); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(1); p.wait_for_timeout(400)
+        p.route(any_task,quiet); p.set_viewport_size({'width':width,'height':height}); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(0); p.locator('.right > .window-body').evaluate('(e) => { e.scrollTop = e.scrollHeight; }'); p.wait_for_timeout(100); p.unroute(any_task,quiet); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(request).to_have_count(1); p.wait_for_timeout(400)
         seen=[p.locator('.request pre').evaluate(INSIDE), p.locator('.request .primary').evaluate(INSIDE)]; check(f'{width}x{height}: the command and its button are seen together', seen==[True,True], seen); p.wait_for_timeout(1500); check(f'{width}x{height}: and they stay there', p.locator('.request pre').evaluate(INSIDE)); p.screenshot(path=OUT/f'where-asked-{width}x{height}.png')
     # What does not fit with its button is read from its start, and the button comes by going down the conversation.
     SETTLED="document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))"; STARTS=INSIDE.replace('r.bottom <=','r.top + 24 <='); talk_box=p.locator('.right > .window-body'); refresh=lambda: p.evaluate("window.dispatchEvent(new Event('focus'))")
@@ -110,6 +111,23 @@ with sync_playwright() as pw:
     for name,rest in (('a plan',{}),('a plan with another field',{'allowedPrompts':[{'tool':'Bash','prompt':'run the tests'}]})):
         nothing(); waiting('ExitPlanMode',{'plan':'Restart the server.\n'+'\n'.join(['- one more step']*60)}|rest); check(f'{name} that does not fit is read from its start', p.locator('.request h3').evaluate(INSIDE)); check(f'{name}: the button is reached by going down', go_down())
     p.set_viewport_size({'width':1280,'height':900}); nothing(); talk_box.evaluate('(e) => { e.scrollTop = 0; }'); p.evaluate(SETTLED); waiting(evaluate,long); check('who was reading above goes down to the button, and stays there', go_down())
+    # A yes is for what was read: a second click does not allow the request that comes in the place of the first, or after it.
+    for name,together in (('one after the other',1),('together',2)):
+        left=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','rm -rf build'))]; given=[]; nothing()
+        def two(route): response=route.fetch(); route.fulfill(response=response,json=response.json()|{'approvals':left[:together]})
+        def yes(route): given.append(int(route.request.url.rstrip('/').split('/')[-1])); left[:]=[item for item in left if item['id']!=given[-1]]; route.fulfill(json={})
+        p.unroute(any_task); p.route(any_task,two); p.route('**/api/approvals/*/',yes); refresh(); expect(request.first).to_contain_text('make test'); p.evaluate(SETTLED); p.wait_for_timeout(600)
+        check(f'two requests {name}: one is shown', request.count()==1, request.count())
+        told_box=p.locator('.right p.said[role=status]').element_handle(); p.evaluate("(e) => { window.spoken = 0; new MutationObserver((all) => { window.spoken += all.filter((one) => one.addedNodes.length).length; }).observe(e, {childList: true, subtree: true, characterData: true}); }",told_box)
+        spot=p.locator('.request .primary').first.bounding_box(); at=(spot['x']+spot['width']/2,spot['y']+spot['height']/2); p.mouse.click(*at); refresh(); expect(p.locator('#request-7001')).to_be_visible(); expect(p.locator('#request-7000')).to_have_count(0); p.mouse.click(*at); p.locator('.request .primary').click(timeout=100,force=True); p.wait_for_timeout(150)
+        check(f'two requests {name}: a double click allows the first only', given==[7000], given); check(f'two requests {name}: the second is announced', p.evaluate('window.spoken')>0)
+        if given==[7000]: p.locator('.request .primary').click(); p.wait_for_timeout(150); check(f'two requests {name}: and then it can be allowed', given==[7000,7001], given)
+        if together==2:
+            left[:]=[{'id':7000+n,'tool':'Bash','payload':payload,'status':'pending'} for n,payload in enumerate(({'command':'make test'},after))]; given.clear(); p.set_viewport_size({'width':720,'height':450}); nothing(); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request).to_contain_text('make test'); p.locator('.request .primary').click(); refresh(); expect(p.locator('#request-7001')).to_be_visible(); p.evaluate(SETTLED); check('a long request behind a short one is read from its start', starts()[0], starts()); p.set_viewport_size({'width':1280,'height':900})
+        if together==2:
+            left[:]=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','make lint'))]; nothing(); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request).to_contain_text('make test'); p.evaluate(SETTLED); p.locator('.right > .window-body').evaluate('(e) => { e.scrollTop = 0; }'); p.wait_for_timeout(200)
+            check('who reads above has nothing new yet', p.locator('.right button.fresh').count()==0); left.pop(0); refresh(); expect(p.locator('#request-7001')).to_have_count(1); p.wait_for_timeout(200); check('who reads above is told of the second request', p.locator('.right button.fresh').count()==1)
+        p.unroute('**/api/approvals/*/',yes)
     # Who does not see the page hears that the agent waits, and goes on writing.
     p.set_viewport_size({'width':1440,'height':900}); nothing(); told=p.locator('.right p.said[role=status]'); there=told.count()==1; check('a place that is always there says when the agent waits', there and told.inner_text()=='', told.all_inner_texts())
     p.locator('#message').focus(); p.unroute(any_task); refresh(); expect(request).to_contain_text('make deploy-staging'); check('and it does when the request arrives', told.all_inner_texts()==["L'agente aspetta la tua risposta."], told.all_inner_texts()); check('without moving who writes', p.evaluate("document.activeElement.id")=='message', p.evaluate("document.activeElement.id"))

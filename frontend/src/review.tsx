@@ -103,9 +103,17 @@ function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode
   return { title: question(tool, payload), told: [], always: CHANGE.test(tool) ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn") };
 }
 
+/** The text that a yes allows, one line at a time: what goes on under a line is further in, and does not read as the next one. */
+const Lines = ({ text }: { text: string }) => <pre>{text.split("\n").map((line, n) => <span key={n}>{line || <br />}</span>)}</pre>;
+
+/** For so long a new card takes no click: the second of two was for the card before. */
+const JUST_CAME = 500;
+
 export function Request({ approval, task }: { approval: Approval; task: Task }) {
   const { busy, run } = useAction();
   const [reason, setReason] = useState("");
+  const [ready, setReady] = useState(false);
+  useEffect(() => { const timer = window.setTimeout(() => setReady(true), JUST_CAME); return () => clearTimeout(timer); }, []);
   const { payload, tool } = approval;
   const decide = (body: object) => run(() => api(`approvals/${approval.id}/`, "POST", body));
   const deny = () => decide({ allow: false, message: reason });
@@ -119,13 +127,13 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
     <section className="request" aria-labelledby={`request-${approval.id}`}>
       <h3 id={`request-${approval.id}`}>{title}</h3>
       <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>
-      {text && <pre>{text}</pre>}
-      {rest && <pre>{rest}</pre>}
+      {text && <Lines text={text} />}
+      {rest && <Lines text={rest} />}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">
-        <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>{yes}</button>
-        {always && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{always}</button>}
-        <button disabled={busy} onClick={deny}>{t("Deny")}</button>
+        <button className="primary" disabled={busy} aria-disabled={!ready} onClick={() => ready && decide({ allow: true })}>{yes}</button>
+        {always && <button disabled={busy} aria-disabled={!ready} onClick={() => ready && decide({ allow: true, always: true })}>{always}</button>}
+        <button disabled={busy} aria-disabled={!ready} onClick={() => ready && deny()}>{t("Deny")}</button>
       </div>
       <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If not: what to do instead")}
         value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && reason.trim()) void deny(); }} />
@@ -202,7 +210,6 @@ function useShots(task: Task, groups: Message[][]) {
   };
 }
 
-const lastRequest = (box: Element) => [...box.querySelectorAll(".request")].at(-1);
 /** What a request asks to allow starts under the line that says who waits. */
 const ASKED = ":scope > p + *";
 /** How far down a request is read from: its start, or just enough further to see its buttons too, when they fit with the text that they allow. */
@@ -223,7 +230,7 @@ function useFollow(task: Task) {
   const goDown = () => {
     const box = talk.current?.parentElement;
     if (!box) return;
-    const view = box.getBoundingClientRect(), asked = lastRequest(box);
+    const view = box.getBoundingClientRect(), asked = box.querySelector(".request") ?? undefined;
     // Who has read a long request down to its buttons is not taken back to its start.
     const read = asked && asked === shown.current && (asked.querySelector(ASKED) ?? asked).getBoundingClientRect().top < view.top;
     shown.current = asked;
@@ -235,7 +242,7 @@ function useFollow(task: Task) {
   useEffect(() => {
     const box = talk.current!.parentElement!;
     // At the buttons of a request one is at the end: only the field for the reason is below.
-    const look = () => { shown.current = lastRequest(box); atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; if (atEnd.current) setFresh(false); };
+    const look = () => { shown.current = box.querySelector(".request") ?? undefined; atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; if (atEnd.current) setFresh(false); };
     box.addEventListener("scroll", look);
     return () => box.removeEventListener("scroll", look);
   }, []);
@@ -244,7 +251,7 @@ function useFollow(task: Task) {
     const mine = arrived.some((message) => message.role === "user");
     seen.current = task.messages.length;
     if (atEnd.current || mine) goDown(); else if (arrived.length || task.approvals.length) setFresh(true);
-  }, [task.messages.length, task.approvals.at(-1)?.id]);
+  }, [task.messages.length, task.approvals[0]?.id]);
   useEffect(() => {
     const watch = new ResizeObserver(() => { if (atEnd.current) goDown(); });
     watch.observe(talk.current!);
@@ -293,7 +300,7 @@ export function Conversation({ task, files, onOpen, text, setText, aside, quick,
   return (
     <>
       {/* Always here: a reader of the screen hears only what changes in a place that it already knows. */}
-      <p className="said" role="status">{task.approvals.length > 0 && t("The agent waits for your answer.")}</p>
+      <p className="said" role="status">{task.approvals.length > 0 && <span key={task.approvals[0].id}>{t("The agent waits for your answer.")}</span>}</p>
       {/* The box where one writes is out of what scrolls: nothing that has the focus can end under it. */}
       <div className="window-body" tabIndex={0} role="region" aria-label={t("Messages")}><div className="talk" ref={talk}>
       {!task.messages.length && <p className="start">{t("What shall we do?")}</p>}
@@ -305,7 +312,8 @@ export function Conversation({ task, files, onOpen, text, setText, aside, quick,
           {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>{t("Restore to before")}</button>}
         </article>
       ))}
-      {task.approvals.map((approval) => <Request key={approval.id} approval={approval} task={task} />)}
+      {/* One at a time, as in the backlog: a yes is for what was read. */}
+      {task.approvals.slice(0, 1).map((approval) => <Request key={approval.id} approval={approval} task={task} />)}
       {task.error && <pre className="bad">{task.error}</pre>}
       {working && !task.approvals.length && (
         <p className="pulse"><i className="spin" />{task.status === "queued" ? t("Waiting for a free session") : t("Working")}

@@ -396,6 +396,8 @@ def ends(tool: str, key: str, start: str, *last: str) -> list[tuple[str, dict]]:
     return [(tool, {key: start + end}) for end in last]
 
 
+# As long as a line of the card: what comes after it goes to the next one.
+COMMENT = "Removes what the tests left behind and prints what is still in the"
 MAKE, PLAN = {"command": "make restart"}, {"plan": "Restart the server."}
 # Two requests that differ in one place only: a yes to one is not a yes to the other.
 ALIKE = {
@@ -403,6 +405,9 @@ ALIKE = {
     "command": ends("Bash", "command", "make test" + "\n" * 40, "echo done", "rm -rf build"),
     "full-page": ends("Bash", "command", f"echo {'x' * 300}\n" + "\t" * 40 + "ls\n" + "make test\n" * 17, "echo done", "rm -rf build"),
     "empty-line": ends("Bash", "command", "ls", "", "\n"),
+    "wrapped": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", "\nrm -rf ~/projects"),
+    "wrapped-indented": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", "\n  rm -rf ~/projects"),
+    "wrapped-field": [("mcp__servers__run", {"note": f"{COMMENT[8:]} host: production"}), ("mcp__servers__run", {"note": COMMENT[8:], "host": "production"})],
     "field": [("Bash", MAKE), ("Bash", MAKE | {"dangerouslyDisableSandbox": True})],
     "machine": [("mcp__servers__run", MAKE | {"host": host}) for host in ("staging", "production")],
     "tool": [("Bash", MAKE), ("mcp__servers__run", MAKE)],
