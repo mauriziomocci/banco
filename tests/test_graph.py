@@ -78,6 +78,7 @@ def test_the_lines_go_from_every_commit_to_its_parents() -> None:
         shown = [item["sha"] for item in rows]
         head = next((item["sha"] for item in rows if item["refs"]), None)
         mine = reached(rows, head) if head else set()
+        followed = []
         for at, (item, cell) in enumerate(zip(rows, cells, strict=True)):
             assert cell["mine"] == (item["sha"] in mine)
             leaving = [one for one in cell["lines"] if one["part"] == "bottom"]
@@ -86,12 +87,16 @@ def test_the_lines_go_from_every_commit_to_its_parents() -> None:
                 parent for parent in item["parents"] if parent in shown
             )
             assert len(ends) == len(item["parents"])
+            followed += [piece for _, pieces in ends for piece in pieces[1:]]
             # What is in the branch is one line without breaks down to its first commit.
             if cell["mine"]:
                 assert all(piece["mine"] for _, pieces in ends for piece in pieces)
             # No line crosses a commit that is not its own.
             passing = {one["from"] for one in cell["lines"] if one["part"] == "whole"}
             assert cell["lane"] not in passing
+        # And no line is left that comes from nowhere.
+        arriving = [one for cell in cells for one in cell["lines"] if one["part"] != "bottom"]
+        assert all(any(one is piece for piece in followed) for one in arriving)
 
 
 def test_the_branch_one_is_on_is_the_first_line() -> None:
@@ -120,6 +125,32 @@ def test_one_branch_alone_is_told_from_its_first_commit() -> None:
     rows = [row("other", "shared", refs=("feature",)), row("shared", refs=("main",))]
     ((one, both),) = draw([{"rows": rows, "branch": ""}])
     assert [(cell["lane"], cell["mine"]) for cell in (one, both)] == [(0, True), (0, True)]
+
+
+@pytest.mark.parametrize(
+    ("rows", "lanes"),
+    [
+        # Its commit is not read yet, or there is no more of it: no place is kept for it.
+        ([row("a", "b"), row("b")], [0, 0]),
+        ([row("tip", refs=("main",)), row("a", "b"), row("b")], [0, 0, 0]),
+        # A merge from a branch that is already drawn: that one stays where it is.
+        ([row("a", "b"), row("tip", "c", "b", refs=("main",)), row("b"), row("c")], [1, 0, 1, 0]),
+        # Its own line ends in the one of the branch: the place is free for the other parent.
+        (
+            [
+                row("tip", "old", refs=("main",)),
+                row("a", "b"),
+                row("b", "old", "c"),
+                row("c", "old"),
+                row("old"),
+            ],
+            [0, 1, 1, 1, 0],
+        ),
+    ],
+)
+def test_no_place_is_left_empty_and_no_line_moves_without_a_reason(rows, lanes) -> None:
+    (cells,) = draw([{"rows": rows, "branch": "main"}])
+    assert [cell["lane"] for cell in cells] == lanes
 
 
 def test_the_lines_stay_where_they_are_when_older_commits_come() -> None:
