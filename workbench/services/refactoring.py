@@ -552,7 +552,11 @@ def signature_edits(
     notes = []
     word = source[first:last]
     for other in [name for name in list_files(root) if name.endswith(".py")]:
-        text = normalized(root, other)
+        try:
+            text = normalized(root, other)
+        except WorkbenchError as error:  # it may call the function: the user is told to look
+            notes.append(f"{other}: {error}")
+            continue
         found, doubts = [], []
         if places[other]:
             found, doubts = signatures.rewrite_calls(text, places[other], plan)

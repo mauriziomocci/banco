@@ -248,6 +248,30 @@ def test_signature_tells_what_it_cannot_change(code, do, at) -> None:
     assert any("used without being called" in note for note in found["notes"])
 
 
+@pytest.mark.parametrize(
+    ("other", "why"), [("gone", "The file does not exist."), ("not text", "The file is not UTF-8.")]
+)
+def test_a_new_signature_tells_the_file_it_could_not_read(
+    code, do, at, monkeypatch, other, why
+) -> None:
+    place = at("shop/models.py", "cheap(ticket")
+    unread, list_files = Path(code.worktree, "shop/other.py"), refactoring.list_files
+
+    def then_gone(root):
+        names = list_files(root)
+        unread.unlink()
+        return names
+
+    if other == "gone":
+        monkeypatch.setattr(refactoring, "list_files", then_gone)
+    else:
+        unread.write_bytes(b"\xff\xfe")
+    wanted = [{"name": "currency", "new": True, "value": '"EUR"'}, {"name": "ticket"}]
+    found = do(action="signature", parameters=wanted, **place)
+    assert {edit["path"] for edit in found["edits"]} == {"shop/models.py", "shop/views.py"}
+    assert f"shop/other.py: {why}" in found["notes"]
+
+
 def test_renaming_a_module_updates_its_imports(api, code) -> None:
     body = {"action": "rename", "path": "shop/models.py", "to": "shop/entities.py", "imports": True}
     assert api.post(f"/api/tasks/{code.pk}/files/", body, format="json").status_code == 200
