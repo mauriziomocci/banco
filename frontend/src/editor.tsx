@@ -16,7 +16,7 @@ import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror
 import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
-import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
@@ -24,7 +24,7 @@ import { type Operation, conflictBoxes, toConflict } from "./boxes";
 import { readConflicts } from "./conflicts";
 import { codeColours } from "./highlight";
 import { MAC } from "./keys";
-import { moment } from "./ui";
+import { moment, useStored } from "./ui";
 
 const LANGUAGES: [RegExp, () => ReturnType<typeof python>][] = [
   [/\.pyi?$/, python], [/\.tsx?$/, () => javascript({ typescript: true, jsx: true })],
@@ -131,8 +131,11 @@ const notes = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
+/** A comment being written: kept until it is added or cancelled. */
+export type HalfComment = Pick<Comment, "side" | "line" | "line_text" | "body">;
+
 /** The line a comment talks about: same number, or the nearest line with the same text. */
-export function placeComment(comment: Comment, lines: string[]): number | null {
+export function placeComment(comment: Pick<Comment, "side" | "line" | "line_text">, lines: string[]): number | null {
   if (comment.side === "old") return null;
   if (lines[comment.line - 1] === comment.line_text) return comment.line;
   let best: number | null = null;
@@ -195,7 +198,7 @@ export type EditAction = "cut" | "copy" | "paste" | keyof typeof COMMANDS;
 type Props = {
   taskId: number; path: string; /** What git is doing, when this file is in conflict. */ conflict: Operation | null; loaded: { text: string }; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; /** The one that has the keyboard. */ working: boolean; version: string;
   target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null; wrap: boolean;
-  renderComment: (comment: Comment) => ReactNode; renderDraft: (line: number, text: string, close: () => void) => ReactNode;
+  renderComment: (comment: Comment) => ReactNode; renderDraft: (draft: HalfComment, onChange: (body: string) => void, onClose: () => void) => ReactNode;
   onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
   onDefinition: (line: number, column: number) => void; onCursor: (line: number, column: number) => void;
   onTest: (name: string, debug: boolean) => void; onAsk: () => void; onFormat: () => void; onRefactor: (action: Refactoring) => void; onUsages: () => void; onMenu: (x: number, y: number) => void; onMargin: (x: number, y: number, line: number) => void; /** The author of a line was chosen. */ onAuthor: (line: number) => void; handle: (handle: EditorHandle | null) => void;
@@ -208,13 +211,13 @@ export function Editor(props: Props) {
   latest.current = props;
   const parts = useRef({ locked: new Compartment(), theme: new Compartment(), diff: new Compartment(), blame: new Compartment(), wrap: new Compartment(), conflict: new Compartment() });
   const slots = useRef(new Map<string, HTMLElement>());
-  const [draft, setDraft] = useState<{ line: number; text: string } | null>(null);
+  const [draft, setDraft] = useStored<HalfComment | null>(`banco-note-${props.taskId}-${props.path}`, null);
   const theme = (dark: boolean) => EditorView.theme({}, { dark });
   const diff = (original: string | null) => original === null ? [] : [
     diffView(original),
     gutter({
       class: "note-gutter", lineMarker: () => plus, initialSpacer: () => plus,
-      domEventHandlers: press((line, v) => setDraft({ line, text: v.state.doc.line(line).text })),
+      domEventHandlers: press((line, v) => setDraft((old) => ({ side: "new", line, line_text: v.state.doc.line(line).text, body: old?.body ?? "" }))),
     }),
   ];
 
@@ -381,7 +384,7 @@ export function Editor(props: Props) {
   }, [props.loaded]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.locked.reconfigure(EditorState.readOnly.of(props.readOnly)) }); }, [props.readOnly]);
   useEffect(() => { view.current!.dispatch({ effects: parts.current.theme.reconfigure(theme(props.dark)) }); }, [props.dark]);
-  useEffect(() => { view.current!.dispatch({ effects: parts.current.diff.reconfigure(diff(props.original)) }); if (props.original === null) setDraft(null); }, [props.original]);
+  useEffect(() => { view.current!.dispatch({ effects: parts.current.diff.reconfigure(diff(props.original)) }); if (props.original === null) setDraft((old) => old?.body.trim() ? old : null); }, [props.original]);
   useEffect(() => {
     const { blame } = props;
     view.current!.dispatch({ effects: parts.current.blame.reconfigure(!blame ? [] : gutter({
@@ -437,7 +440,11 @@ export function Editor(props: Props) {
       const line = placeComment(comment, lines);
       if (line) placed.push({ key: `c${comment.id}`, line, content: props.renderComment(comment) });
     }
-    if (draft) placed.push({ key: "draft", line: draft.line, content: props.renderDraft(draft.line, draft.text, () => setDraft(null)) });
+    if (draft) {
+      // Without its line, what was written stays at the same height.
+      const line = placeComment(draft, lines) ?? Math.min(draft.line, lines.length);
+      placed.push({ key: "draft", line, content: props.renderDraft({ ...draft, line, line_text: lines[line - 1] }, (body) => setDraft({ ...draft, body }), () => { setDraft(null); view.current?.focus(); }) });
+    }
   }
   const hostFor = (key: string) => {
     let node = slots.current.get(key);

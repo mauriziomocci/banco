@@ -1,6 +1,7 @@
 import { language, t } from "./i18n";
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf, useResource } from "./api";
+import type { HalfComment } from "./editor";
 import { FileIcon, Icon } from "./icons";
 import { keys } from "./keys";
 import { Confirm, Copy, Letter, Rich, moment, useAction, useStored } from "./ui";
@@ -342,15 +343,16 @@ export function Note({ comment, task }: { comment: Comment; task: Task }) {
   );
 }
 
-export function Draft({ task, path, line, text, onClose }: { task: Task; path: string; line: number; text: string; onClose: () => void }) {
+export function Draft({ task, path, draft, onChange, onClose }: { task: Task; path: string; draft: HalfComment; onChange: (body: string) => void; onClose: () => void }) {
   const { busy, run } = useAction();
-  const [body, setBody] = useState("");
+  const { body } = draft;
   const save = async () => {
-    if (body.trim() && await run(() => api(`tasks/${task.id}/comments/`, "POST", { path, line, side: "new", line_text: text, body }))) onClose();
+    if (body.trim() && await run(() => api(`tasks/${task.id}/comments/`, "POST", { path, ...draft }))) onClose();
   };
   return (
     <div className="note">
-      <textarea autoFocus rows={2} aria-label={t("Comment on the line")} placeholder={t("What needs to change here?")} value={body} onChange={(e) => setBody(e.target.value)}
+      {/* One that comes back does not take the keyboard from who is doing something else. */}
+      <textarea autoFocus={!body} rows={2} aria-label={t("Comment on the line")} placeholder={t("What needs to change here?")} value={body} onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Escape" && !body.trim()) onClose(); submitKey(save)(e); }} />
       <div className="row"><button className="primary" disabled={busy || !body.trim()} onClick={save}>{t("Add comment")}</button><button onClick={onClose}>{t("Cancel")}</button></div>
     </div>
