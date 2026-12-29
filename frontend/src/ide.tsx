@@ -612,13 +612,16 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   ];
   const commands = menus.flatMap((menu) => menu.items.flatMap((item) => item === "-" || !item.keys ? [] : [{ menu: menu.title, ...item }]));
 
-  const twoRows = useNarrow(600), onlyIcon = useNarrow(400);
+  const twoRows = useNarrow(700), onlyIcon = useNarrow(400);
   const hints = <div className="hints"><p>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></p><p>{t("Find in files")} <kbd>{keys("⇧⌘F")}</kbd></p><p>{t("Commit")} <kbd>{keys("⌘K")}</kbd></p><p>{TITLES.agent} <kbd>{keys("⌘3")}</kbd></p><p>{t("Terminal")} <kbd>{keys("⌥F12")}</kbd></p><p className="muted">{t("Double-click a file to open it")}</p></div>;
   const olderProps = { path: older, locked: working, onClose: () => { setOlder(""); setReviewed(false); }, onRestored: async () => { await onRefresh(); await listing.reload(); } };
-  // What runs. On a narrow window it is the second row of the bar, here and for who moves with Tab.
+  const agentState = !working || beside.right === "agent" ? "" : task.approvals.length ? t("The agent is waiting for you") : t("Agent working");
+  // In two rows the sentence gives its place to a sign on the button: the button says it.
+  const said = (...parts: (string | number)[]) => [...parts, twoRows && agentState].filter(Boolean).join(", ");
+  // What runs. On a narrow window it is the second row of the bar, here and for who moves with Tab, and the state of the agent goes on the button to press.
   const running = <>
     <span className="grow" />
-    {working && beside.right !== "agent" && <span className="pulse">{task.approvals.length ? t("The agent is waiting for you") : t("Agent working")}</span>}
+    {!twoRows && agentState && <span className="pulse">{agentState}</span>}
     <RunControls project={project} config={config} busy={busy} debugging={debugging} onPick={setPicked} onEdit={() => setDialog("configs")} onStart={() => start()} onDebug={() => act("launch")} onStop={() => act("stop")} />
   </>;
   return (
@@ -627,7 +630,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         {projects}
         <button id="new-task" title={onlyIcon ? t("New task") : undefined} onClick={onNew}><Icon name="plus" /><span className={onlyIcon ? "said" : undefined}>{t("New task")}</span></button>
         {!twoRows && running}
-        <button className="icon" title={t("Conversation ({0})", keys("⌘3"))} aria-label={task.approvals.length ? `${TITLES.agent}, ${task.approvals.length}` : TITLES.agent} aria-pressed={!!beside.right} onClick={() => setRight(beside.right ? null : "agent")}><Icon name="panel" />{task.approvals.length > 0 && <span className="badge">{task.approvals.length}</span>}</button>
+        <button className="icon" title={said(t("Conversation ({0})", keys("⌘3")))} aria-label={said(TITLES.agent, task.approvals.length)} aria-pressed={!!beside.right} onClick={() => setRight(beside.right ? null : "agent")}><Icon name="panel" />{task.approvals.length > 0 ? <span className="badge">{task.approvals.length}</span> : twoRows && agentState && <span className="badge at-work" />}</button>
         {menu}
         {twoRows && running}
       </header></div>
