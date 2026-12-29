@@ -166,7 +166,7 @@ def entrance(page: Page, album: Album) -> None:
 
 
 def agent(page: Page, album: Album) -> None:
-    page.click('[aria-label="Nuovo task"]')
+    page.click('#new-task')
     page.fill("#prompt", "Impedisci la doppia validazione di un biglietto\nRispondi 409.")
     page.select_option("#provider", label="Claude Code locale")
     page.click('summary:has-text("Team")')

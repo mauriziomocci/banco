@@ -56,15 +56,15 @@ with sync_playwright() as pw:
     start=screen(); shells.nth(1).click(); p.wait_for_timeout(1000); shells.nth(0).focus(); p.keyboard.press('Enter'); p.wait_for_timeout(1000)
     check('the tab of a terminal does not write in the shell', start!='' and screen()==start)
     # Closing the app, or the Mac, must not lose what was not sent yet.
-    p.fill('#message','da non perdere'); p.click('[aria-label="Nuovo task"]'); p.fill('#prompt','anche questo'); p.wait_for_timeout(200); p.reload(); p.locator('#message').wait_for()
+    p.fill('#message','da non perdere'); p.click('#new-task'); p.fill('#prompt','anche questo'); p.wait_for_timeout(200); p.reload(); p.locator('#message').wait_for()
     check('an unsent message survives', p.input_value('#message')=='da non perdere')
-    p.click('[aria-label="Nuovo task"]'); check('an unsent task too', p.input_value('#prompt')=='anche questo')
+    p.click('#new-task'); check('an unsent task too', p.input_value('#prompt')=='anche questo')
     # A search typed by hand is still there after a look at the files.
     p.locator('dialog header button').first.click(); p.keyboard.press('ControlOrMeta+Shift+f'); p.fill('#search','sell'); p.keyboard.press('Enter'); p.locator('.hits').first.wait_for(); p.keyboard.press('ControlOrMeta+1'); p.locator('.tree').wait_for(); p.keyboard.press('ControlOrMeta+Shift+f'); check('the search window keeps the last search', p.input_value('#search')=='sell'); p.keyboard.press('ControlOrMeta+1')
     # Running something leaves the keyboard to who is writing.
     p.locator('.cm-content:visible').click(); p.locator('button.go').first.click(); p.locator('.xterm').first.wait_for(); p.wait_for_timeout(1500); check('running does not take the keyboard', not p.evaluate("() => !!document.activeElement.closest('.xterm')"))
-    p.click('[aria-label="Nuovo task"]')
+    p.click('#new-task')
     # Once the task exists, its request is not a draft any more.
-    p.click('dialog .primary'); expect(p.locator('dialog')).to_have_count(0,timeout=20000); p.click('[aria-label="Nuovo task"]'); check('a created task leaves no draft', p.input_value('#prompt')=='')
+    p.click('dialog .primary'); expect(p.locator('dialog')).to_have_count(0,timeout=20000); p.click('#new-task'); check('a created task leaves no draft', p.input_value('#prompt')=='')
     b.close()
 print('failed:',failed)

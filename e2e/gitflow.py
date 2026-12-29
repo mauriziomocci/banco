@@ -2,7 +2,7 @@ import os,re,subprocess,pathlib,shutil
 from playwright.sync_api import sync_playwright, expect
 R=pathlib.Path('/tmp/gitdemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp/banco-e2e')); shutil.rmtree(R,ignore_errors=True); R.mkdir()
 def g(*a,cwd=R/'shop'): return subprocess.check_output(['git',*a],cwd=cwd,text=True,stderr=subprocess.STDOUT).strip()
-subprocess.check_call(['git','clone','-q','/tmp/banco-e2e/ticketing-api',str(R/'shop')]); g('checkout','-qB','main'); g('remote','remove','origin'); g('config','user.name','Maurizio Mocci'); g('config','user.email','m@e.it')
+subprocess.check_call(['git','clone','-q','/tmp/banco-e2e/ticketing-api',str(R/'shop')]); g('checkout','-qB','main'); g('remote','remove','origin'); g('config','user.name','Ada Verdi'); g('config','user.email','m@e.it')
 g('init','-q','--bare','-b','main',str(R/'r.git')); g('remote','add','origin',str(R/'r.git')); g('push','-qu','origin','main')
 g('switch','-qc','feature/pagamenti'); f=R/'shop/validations/services.py'; base=f.read_text(); f.write_text(base.replace('return len(ticket.validations)','return len(ticket.validations) or 1')); g('commit','-qam','feat(validations): count payments'); g('push','-qu','origin','feature/pagamenti')
 g('switch','-q','main'); f.write_text(base.replace('return len(ticket.validations)','return len(list(ticket.validations))')); g('commit','-qam','refactor(validations): list validations')
@@ -20,7 +20,7 @@ with sync_playwright() as pw:
         br=p.locator('.status .branch'); expect(br).to_contain_text('feature/pagamenti'); expect(p.locator('.tree')).to_contain_text('appunti.txt'); step('opens on the current branch')
         t=p.locator('.tree'); row=lambda n:t.locator('[role=treeitem]',has_text=re.compile('^[a-z<>{}#·¶]*'+re.escape(n)+'([MAR].*)?$'))
         row('validations').dblclick(); row('services.py').dblclick(); expect(p.locator('.cm-content')).to_contain_text('or 1')
-        p.click('text=Autori'); expect(p.locator('.author',has_text='Mocci').first).to_be_visible(); shot('blame'); step('blame')
+        p.click('text=Autori'); expect(p.locator('.author',has_text='Verdi').first).to_be_visible(); shot('blame'); step('blame')
         l=p.locator('.cm-line',has_text='or 1'); l.click(); p.keyboard.press('End'); p.keyboard.type('  # nota'); p.wait_for_timeout(1800); assert '# nota' in f.read_text(); step('edits the real file')
         # a conflicting switch is refused, then stash
         br.click(); p.locator('.branches .name',has_text='main').first.click(); p.click('text=Passa a main'); expect(p.locator('dialog .bad')).to_contain_text('non committate'); shot('branches')

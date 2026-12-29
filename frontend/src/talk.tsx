@@ -54,7 +54,6 @@ export function Talk(props: Props) {
   const others: MenuItem[] = (["plan", "team", "spec"] as const).map((key) => ({ label: TITLES[key], ...key === "spec" && { keys: "⌘4" }, run: () => onShow(key) }));
   const head = <select id="task" aria-label={t("Task")} title={titleOf(task)} value={task.id} onChange={(e) => onPick(Number(e.target.value))}>{tasks.map((item) => <option key={item.id} value={item.id}>{titleOf(item)}</option>)}</select>;
   const extra = <>
-    <button className="icon" title={t("New task")} aria-label={t("New task")} onClick={onNew}><Icon name="plus" /></button>
     <button className="icon" aria-haspopup="menu" aria-expanded={!!at} title={t("Plan, subagents and Spec Kit")} aria-label={t("Plan, subagents and Spec Kit")} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); setAt({ x: left, y: bottom }); }}><Icon name="dots" /></button>
     {wide !== undefined && <button className="icon expand" title={wide ? t("Move back to the side") : t("Expand")} aria-label={t("Expand the conversation")} aria-pressed={wide} onClick={() => onWide(!wide)}><Icon name="expand" /></button>}</>;
   return (

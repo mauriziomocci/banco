@@ -24,7 +24,7 @@ import { Branches, MergeRequest, NewBranch, type Outcome, StashDialog, halted } 
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
-import { Confirm, Dialog, Field, Notice, Window, useAction, useStored } from "./ui";
+import { Confirm, Dialog, Field, Notice, useAction, useNarrow, useStored, Window } from "./ui";
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
@@ -607,17 +607,27 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   ];
   const commands = menus.flatMap((menu) => menu.items.flatMap((item) => item === "-" || !item.keys ? [] : [{ menu: menu.title, ...item }]));
 
+  const twoRows = useNarrow(700), onlyIcon = useNarrow(400);
   const hints = <div className="hints"><p>{t("Go to file")} <kbd>{keys("⇧⇧")}</kbd></p><p>{t("Find in files")} <kbd>{keys("⇧⌘F")}</kbd></p><p>{t("Commit")} <kbd>{keys("⌘K")}</kbd></p><p>{TITLES.agent} <kbd>{keys("⌘3")}</kbd></p><p>{t("Terminal")} <kbd>{keys("⌥F12")}</kbd></p><p className="muted">{t("Double-click a file to open it")}</p></div>;
   const olderProps = { path: older, locked: working, onClose: () => { setOlder(""); setReviewed(false); }, onRestored: async () => { await onRefresh(); await listing.reload(); } };
+  const agentState = !working || beside.right === "agent" ? "" : task.approvals.length ? t("The agent is waiting for you") : t("Agent working");
+  // In two rows the sentence gives its place to a sign on the button: the button says it.
+  const said = (...parts: (string | number)[]) => [...parts, twoRows && agentState].filter(Boolean).join(", ");
+  // What runs. On a narrow window it is the second row of the bar, here and for who moves with Tab, and the state of the agent goes on the button to press.
+  const running = <>
+    <span className="grow" />
+    {!twoRows && agentState && <span className="pulse">{agentState}</span>}
+    <RunControls project={project} config={config} busy={busy} debugging={debugging} onPick={setPicked} onEdit={() => setDialog("configs")} onStart={() => start()} onDebug={() => act("launch")} onStop={() => act("stop")} />
+  </>;
   return (
     <div className="ide">
       <div className="top"><MenuBar menus={menus} /><header className="bar">
         {projects}
-        <span className="grow" />
-        {working && beside.right !== "agent" && <span className="pulse">{task.approvals.length ? t("The agent is waiting for you") : t("Agent working")}</span>}
-        <RunControls project={project} config={config} busy={busy} debugging={debugging} onPick={setPicked} onEdit={() => setDialog("configs")} onStart={() => start()} onDebug={() => act("launch")} onStop={() => act("stop")} />
-        <button className="icon" title={t("Conversation ({0})", keys("⌘3"))} aria-label={task.approvals.length ? `${TITLES.agent}, ${task.approvals.length}` : TITLES.agent} aria-pressed={!!beside.right} onClick={() => setRight(beside.right ? null : "agent")}><Icon name="panel" />{task.approvals.length > 0 && <span className="badge">{task.approvals.length}</span>}</button>
+        <button id="new-task" title={onlyIcon ? t("New task") : undefined} onClick={onNew}><Icon name="plus" /><span className={onlyIcon ? "said" : undefined}>{t("New task")}</span></button>
+        {!twoRows && running}
+        <button className="icon" title={said(t("Conversation ({0})", keys("⌘3")))} aria-label={said(TITLES.agent, task.approvals.length)} aria-pressed={!!beside.right} onClick={() => setRight(beside.right ? null : "agent")}><Icon name="panel" />{task.approvals.length > 0 ? <span className="badge">{task.approvals.length}</span> : twoRows && agentState && <span className="badge at-work" />}</button>
         {menu}
+        {twoRows && running}
       </header></div>
       {notice}
       {task.in_place && <Unfinished key={task.id} task={task} busy={busy} asking={providers.length > 0} onOpen={(path) => go(path)} onReview={(path) => { setReviewed(true); setOlder(path); }} onAct={git} onAsk={askFor} />}
@@ -625,7 +635,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         <Strip left={beside.left} bottom={bottom} onLeft={setLeft} onBottom={openBottom} badges={{ commit: changes.length, tasks: waiting, checks: task.gate.checks.failed }} />
         <div className="center">
           <div hidden={tall} className={`upper ${alone ? "talking" : ""}`}>
-            {left && <><div ref={leftSide} className="side" style={{ width: size.left }}>{left === "files" ? <Files title={leftTitle} onHide={() => setLeft(null)} name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} onAside={(path) => { open.aside(path); setWide(false); setTarget(null); }} /> : <Window title={leftTitle} onHide={() => setLeft(null)} extra={left === "tasks" && <button className="icon" title={t("New task")} aria-label={t("New task")} onClick={onNew}><Icon name="plus" /></button>}>
+            {left && <><div ref={leftSide} className="side" style={{ width: size.left }}>{left === "files" ? <Files title={leftTitle} onHide={() => setLeft(null)} name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} onAside={(path) => { open.aside(path); setWide(false); setTarget(null); }} /> : <Window title={leftTitle} onHide={() => setLeft(null)}>
               {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
               {left === "tasks" && tree}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}

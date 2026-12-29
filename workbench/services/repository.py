@@ -335,10 +335,11 @@ def _interruptible(task: Task, *args: str) -> None:
     try:
         run(task, *args, timeout=300)
     except WorkbenchError:
-        if not (stopped := _stages(task)):
+        still, _added = _stages(task)
+        if not still:
             raise
         # The two versions can be read again after somebody has resolved the conflict.
-        for path in stopped:
+        for path in still:
             history.remember(task, path, history.CONFLICT)
 
 
@@ -398,12 +399,12 @@ def _unresolved(task: Task) -> tuple[list[str], list[str]]:
     Where git cannot write markers, it leaves one version in the folder and the user has to choose.
     """
     # A file added to git may still have its markers: an agent adds too early, an undo brings them.
-    added = _stages(task, "--resolve-undo")
+    still, added = _stages(task)
     # Git keeps these records after the commit too, when the same signs may be text.
     over = not operation(task)
     left = [path for path, stages in added.items() if _has_markers(task, path, stages, over)]
     waiting = []
-    for path, stages in _stages(task).items():
+    for path, stages in still.items():
         file = Path(task.worktree, path)
         if _has_markers(task, path, stages):
             left.append(path)
@@ -432,18 +433,20 @@ def _markers(content: bytes) -> set[bytes]:
     return {line.strip() for line in re.findall(rb"^(?:<{7,}|>{7,}) .*", content, re.MULTILINE)}
 
 
-def _stages(task: Task, which: str = "-u") -> dict[str, dict[str, str]]:
+def _stages(task: Task) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
     """The versions of each file in conflict: 1 is the common one, 2 and 3 are the two sides.
 
-    With `--resolve-undo`, of the files whose conflict was closed with `git add`.
+    First the files still in conflict, then the ones closed with `git add`. Git is asked once:
+    between two questions somebody may add a file, and it would be in neither answer.
     """
-    found: dict[str, dict[str, str]] = {}
-    for row in core.git(task.worktree, "ls-files", which, "-z").split("\0"):
+    still: dict[str, dict[str, str]] = {}
+    added: dict[str, dict[str, str]] = {}
+    for row in core.git(task.worktree, "ls-files", "-t", "-u", "--resolve-undo", "-z").split("\0"):
         if row:
             meta, path = row.split("\t", 1)
-            _, blob, stage = meta.split()
-            found.setdefault(path, {})[stage] = blob
-    return found
+            tag, _, blob, stage = meta.split()
+            (added if tag == "U" else still).setdefault(path, {})[stage] = blob
+    return still, added
 
 
 def _untouched(task: Task, path: str, stages: dict[str, str]) -> bool:
@@ -493,7 +496,8 @@ def act(task: Task, action: str, data: dict[str, Any]) -> None:
 def _abort(task: Task) -> None:
     if not (current := operation(task)):
         raise WorkbenchError(_("There is nothing to abort."))
-    for path in _stages(task) | _stages(task, "--resolve-undo"):
+    still, added = _stages(task)
+    for path in still | added:
         history.remember(task, path, noop("giving up the operation"))
     run(task, current, "--abort", timeout=180)
 
