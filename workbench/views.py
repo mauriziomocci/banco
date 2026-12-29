@@ -795,8 +795,10 @@ class TaskViewSet(
     @action(detail=True, methods=["post"])
     def complete(self, request: Request, pk: str) -> Response:
         data = request.data
+        task = self.get_object()
         found = modules.complete(
-            self.get_object().worktree,
+            task.worktree,
+            task.project.path,
             str(data["path"]),
             str(data["content"]),
             int(data["line"]),

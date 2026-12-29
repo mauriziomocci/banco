@@ -166,7 +166,7 @@ L'**interprete** del progetto è in **Impostazioni progetto**: questa macchina, 
 
 ![Il debugger fermo in un container](docs/debug.png)
 
-Il completamento legge i pacchetti installati su questa macchina, non quelli nel container: per averlo sulle dipendenze serve anche un `.venv` locale.
+Il completamento legge la libreria standard e i pacchetti del `.venv` (o `venv`) del progetto, non quelli nel container: per averlo sulle dipendenze serve anche un `.venv` locale.
 
 **Docker** avvia i servizi Compose o il Dockerfile dal worktree del task, con stato, porte, log e terminale. **Kubernetes** mostra pod, deployment e servizi del contesto scelto. Prima di applicare un manifest vedi le differenze, e se il contesto sembra di produzione devi scriverne il nome.
 

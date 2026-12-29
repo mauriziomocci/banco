@@ -166,7 +166,7 @@ The project **interpreter** is in **Project settings**: this machine, a service 
 
 ![The debugger stopped inside a container](docs/debug.png)
 
-Completion reads the packages installed on this machine, not those in the container: to have it for your dependencies you also need a local `.venv`.
+Completion reads the standard library and the packages in the `.venv` (or `venv`) of the project, not those in the container: to have it for your dependencies you also need a local `.venv`.
 
 **Docker** starts the Compose services or the Dockerfile from the task's worktree, with state, ports, logs and a terminal. **Kubernetes** shows pods, deployments and services of the chosen context. You see the differences before applying a manifest, and if the context looks like production you have to type its name.
 

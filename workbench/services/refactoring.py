@@ -35,6 +35,7 @@ from workbench.services.modules import (
     read_file,
     rename_file,
     safe_path,
+    site_packages,
 )
 from workbench.services.shell import capture, project_env
 
@@ -101,15 +102,10 @@ class Python:
     def __init__(self, task: Task) -> None:
         self.root = str(Path(task.worktree).resolve())
         self.paths = [path for path in list_files(self.root) if path.endswith(".py")]
-        packages = [
-            str(folder)
-            for name in (".venv", "venv")
-            for folder in Path(task.project.path, name).glob("lib/python3*/site-packages")
-        ]
         self.project = RopeProject(
             self.root,
             ropefolder=None,
-            python_path=packages,
+            python_path=site_packages(task.project.path),
             ignored_resources=[".git", ".venv", "venv", "node_modules", "__pycache__", "*.pyc"],
             automatic_soa=False,
             save_history=False,
