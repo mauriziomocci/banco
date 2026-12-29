@@ -25,6 +25,7 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Database, Task
 from workbench.services import vault
+from workbench.services.containers import containers
 from workbench.services.interpreters import Interpreter, compose_file
 from workbench.services.modules import safe_path
 from workbench.services.shell import capture, project_env
@@ -103,6 +104,8 @@ def published(task: Task, host: str, port: int) -> tuple[str, int]:
     for project in ([], ["-p", task.docker_name]):
         command = [*base[:2], *project, *base[2:], "port", host, str(port)]
         with suppress(WorkbenchError):
+            if project and containers.stranger(task, env):
+                continue
             output = capture(command, task.worktree, env=env).stdout.strip()
             if match := re.fullmatch(r"(\S+):(\d+)", output.splitlines()[0] if output else ""):
                 return "127.0.0.1", int(match[2])

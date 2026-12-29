@@ -239,6 +239,19 @@ async def test_terminal_survives_a_closed_tab(task, browser) -> None:
     await second.disconnect()
 
 
+async def test_the_terminal_knows_the_name_of_the_task_in_docker(task, browser) -> None:
+    """The button of the Docker window opens a shell in a service with it."""
+    socket, shell = live(browser), {"task": task.pk, "name": "1"}
+    assert (await socket.connect())[0]
+    await socket.send_json_to(shell | {"type": "terminal.open"})
+    await socket.send_json_to(shell | {"type": "terminal.input", "data": "echo [$BANCO_DOCKER]\n"})
+    seen = ""
+    while f"[{task.docker_name}]" not in seen:
+        seen += (await socket.receive_json_from(timeout=30)).get("data", "")
+    await socket.send_json_to(shell | {"type": "terminal.close"})
+    await socket.disconnect()
+
+
 async def test_several_terminals_are_independent(task, browser) -> None:
     socket = live(browser)
     assert (await socket.connect())[0]

@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import wait_for
-from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services import shell
 from workbench.services.containers import containers
@@ -211,6 +210,7 @@ def test_two_bancos_share_nothing(docker_task, make_task, request, from_before) 
             task.docker_mark = ""
             task.save()
         request.addfinalizer(lambda: clean(task.docker_name))
+        request.addfinalizer(lambda: containers.act(task, "cancel"))  # the first to run
         return task
 
     def clean(name: str) -> None:
@@ -230,8 +230,8 @@ def test_two_bancos_share_nothing(docker_task, make_task, request, from_before) 
     Task.objects.all().delete()  # it stays in Docker, as for a Banco with another database
     ours = ready(make_task(pk=theirs.pk, title="Another Banco"))
     if from_before:
-        with pytest.raises(WorkbenchError):
-            containers.act(ours, "up")
+        up(ours)
+        assert theirs.worktree in containers.view(ours)["log"]
     else:
         up(ours)
         assert docker("container", "inspect", f"{ours.docker_name}-db-1")

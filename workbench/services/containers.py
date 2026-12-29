@@ -67,6 +67,8 @@ class Containers:
         return view
 
     def _services(self, task: Task, env: dict[str, str]) -> tuple[list[dict[str, Any]], str]:
+        if refusal := self._refusal(task, env, "up"):  # its window has a shell for each
+            return [], refusal
         base = compose_command(task)
         names = capture([*base, "config", "--services"], task.worktree, env=env)
         if names.returncode:
@@ -110,7 +112,8 @@ class Containers:
         """Fails when Docker does not answer: silence does not make anything ours."""
         answer = capture(["docker", *args], task.worktree, env=env, timeout=PATIENCE)
         if answer.returncode:
-            raise WorkbenchError(answer.stderr.strip()[-1500:])
+            reason = answer.stderr.strip()[-1500:]
+            raise WorkbenchError(reason or _("Docker is installed but not running."))
         return answer.stdout.splitlines()
 
     def _labelled(
@@ -131,7 +134,7 @@ class Containers:
         identifier, owner = found[0] if found else ("", "")
         return identifier, owner in ("", home)
 
-    def _stranger(self, task: Task, env: dict[str, str]) -> str:
+    def stranger(self, task: Task, env: dict[str, str]) -> str:
         """Why the services with the name of the task are not its own, or nothing.
 
         Only a name from before can be of two: the task with the same number in another Banco.
@@ -148,13 +151,17 @@ class Containers:
             "Stop them from there, or work in a new task: it has a name of its own."
         ).format(name=name, folder=min(others))
 
-    def _check_owner(self, task: Task, env: dict[str, str], action: str) -> None:
-        """Refuse to touch what belongs to another Banco. Reading its log harms nobody."""
-        if action in {"run", "stop_container"} and not self._container(task, env)[1]:
-            taken = _("The container {name} belongs to another Banco on this machine.")
-            raise WorkbenchError(taken.format(name=task.docker_name))
-        if action in {"up", "down"} | SERVICE_ACTIONS and (why := self._stranger(task, env)):
-            raise WorkbenchError(why)
+    def _refusal(self, task: Task, env: dict[str, str], action: str) -> str:
+        """Why an action would touch what is not ours, or nothing. Reading a log harms nobody."""
+        try:
+            if action in {"run", "stop_container"} and not self._container(task, env)[1]:
+                taken = _("The container {name} belongs to another Banco on this machine.")
+                return taken.format(name=task.docker_name)
+            if action in {"up", "down"} | SERVICE_ACTIONS:
+                return self.stranger(task, env)
+        except WorkbenchError as error:
+            return str(error)
+        return ""
 
     def act(self, task: Task, action: str, service: str = "") -> None:
         name = task.docker_name
@@ -186,8 +193,11 @@ class Containers:
         else:
             raise WorkbenchError(_("Unknown Docker action."))
         env = project_env(task.project.path, {"BUILDKIT_PROGRESS": "plain", "NO_COLOR": "1"})
-        self._check_owner(task, env, action)
-        runtime.run(self._start(task.pk, task.worktree, action, steps, env))
+        refusal = self._refusal(task, env, action)
+        job = self._start(task.pk, task.worktree, action, [] if refusal else steps, env)
+        runtime.run(job)
+        if refusal:  # in the log, as for a command that fails
+            self._logs[task.pk].append(refusal)
 
     async def _start(
         self, task_id: int, cwd: str, action: str, steps: list[list[str]], env: dict[str, str]
@@ -259,7 +269,7 @@ class Containers:
         if self._ask(task, env, "images", "-q", *built):
             yield ["docker", "rmi", name]  # without -f an image in use stays
         if self.modes(task)["compose"]:
-            if stranger := self._stranger(task, env):
+            if stranger := self.stranger(task, env):
                 self._left(task, stranger)
             else:
                 yield [*compose_command(task), "down", "--remove-orphans", "--rmi", "local"]
