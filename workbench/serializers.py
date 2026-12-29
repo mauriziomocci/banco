@@ -476,7 +476,7 @@ def gate(task: Task) -> dict[str, Any]:
             "tree": tree,
             "committed": not changed and commit == task.commit_sha,
             "can_undo": commit == task.commit_sha and not pushed,
-            "can_push": remote and not pushed and not task.branch.startswith("HEAD "),
+            "can_push": remote and not git.is_sent(task) and not task.branch.startswith("HEAD "),
             "ready": changed and not task.is_busy,
         }
     return {

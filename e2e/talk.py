@@ -60,8 +60,8 @@ with sync_playwright() as pw:
     for width, height, touch in ((1440,900,False),(1280,900,False),(1024,900,False),(768,1024,False),(720,450,False),(375,812,True),(320,640,True)):
         q=b.new_context(viewport={'width':width,'height':height},has_touch=touch,is_mobile=touch,storage_state=c.storage_state()).new_page(); q.set_default_timeout(15000)
         q.route('**/api/tasks/*/',task); q.route('**/api/tasks/*/evidence/',evidence); q.route('**/api/tasks/*/evidence/*/',lambda r: r.fulfill(body=PICTURE,content_type='image/svg+xml')); q.goto('http://localhost:8799/')
-        q.wait_for_timeout(1200)
-        if not q.locator('.talk').is_visible(): q.locator('[aria-label^="Conversazione"], [aria-label^="Agente"]').first.click()
+        button=q.locator('[aria-label^="Conversazione"], [aria-label^="Agente"]').first
+        if button.get_attribute('aria-pressed')!='true': button.click()
         expect(q.locator('.talk')).to_contain_text('Prego.'); q.locator('.talk .tools summary').first.click(); q.wait_for_timeout(200)
         wide=lambda s: round(q.locator(s).first.bounding_box()['width']); check(f'{width}: the box of the operations is as wide as the code', abs(wide('.talk .sheet')-wide('.talk .code pre'))<=1, (wide('.talk .sheet'),wide('.talk .code pre')))
         check(f'{width}: nothing to scroll sideways', q.evaluate("[document.documentElement, ...document.querySelectorAll('.talk, .talk *')].every(e => e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).display === 'inline' || e.closest('.said, svg, summary'))"))
@@ -81,6 +81,7 @@ with sync_playwright() as pw:
     state='idle'; said=[m for m in said if 'browser_open' not in m['text']]; asked.clear(); p.reload(); expect(p.locator('.talk')).to_contain_text('Prego.'); p.wait_for_timeout(600); check('without a page nobody reads the evidence', not asked, len(asked))
     # The browser may refuse: then it is said, and the button does not claim it.
     p.evaluate("() => { navigator.clipboard.writeText = () => Promise.reject(new Error('no')); }"); code.locator('button').click(); refused=p.locator('.notice.bad'); expect(refused).to_contain_text('non ha permesso a Banco di copiare'); check('a refused copy is not called done', code.locator('[role=status]').inner_text()=='')
+    p.evaluate("() => { delete navigator.clipboard.writeText; }"); after.first.locator('button').click(); expect(after.first.locator('[role=status]')).to_have_text('Copiato'); check('a copy that works leaves the notice where it is', refused.count()==1)
     # Served without https the browser gives no clipboard: a button that does nothing is not offered.
     p.add_init_script("Object.defineProperty(navigator, 'clipboard', { value: undefined })"); p.reload(); expect(p.locator('.talk')).to_contain_text('Prego.'); check('without a clipboard nothing offers to copy, and the time stays', p.locator('.talk .copy').count()==0 and p.locator('.talk .after').count()==2, (p.locator('.talk .copy').count(),p.locator('.talk .after').count()))
     check('no error in the page', not broken, broken[:2]); b.close()

@@ -1,6 +1,7 @@
 """A merge with conflicts, from the band to the commit: by hand, with the agent, giving up. Both themes, every width."""
 import os, pathlib, shutil, subprocess, sys
 from playwright.sync_api import sync_playwright, expect
+from measure import COVERED
 R=pathlib.Path('/tmp/conflictdemo'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); shutil.rmtree(R,ignore_errors=True); R.mkdir()
 def g(*a, ok=True): return subprocess.run(['git',*a],cwd=R,text=True,capture_output=True,check=ok).stdout.strip()
 BASE='"""Prices of a basket."""\n\n\ndef total(lines):\n    return sum(line.price for line in lines)\n\n\ndef count(lines):\n    """How many things, not how many rows."""\n    return sum(line.quantity for line in lines)\n\n\ndef shipping(country):\n    return 5\n\n\ndef label(lines):\n    return f"{len(lines)} items"\n'
@@ -46,7 +47,9 @@ with sync_playwright() as pw:
     one=p.locator('.notice.waits:not(.unfinished):visible'); row('prices.db').locator('button').click(); p.locator('.empty:visible',has_text='File binario').wait_for(); check('a file that is not text can be resolved', one.count()==1 and 'non si può risolvere qui' in one.inner_text(), one.all_inner_texts()); command=one.locator('code').inner_text(); check('the command for the other version', command=="git checkout --theirs -- 'prices.db' && git add -- 'prices.db'", command)
     subprocess.run(command,shell=True,cwd=R,check=True,capture_output=True); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(row('prices.db')).to_contain_text('risolto'); expect(row('prices.db')).not_to_contain_text('da risolvere'); check('that command does what it says', (R/'prices.db').read_bytes()==b'\0coupons')
     # Without marks: a file deleted on one side only.
-    row('legacy.txt').locator('button').click(); expect(one).to_contain_text('git ha lasciato una sola delle due versioni'); p.screenshot(path=OUT/'conflicts-one.png'); one.locator('text=Usa la versione di main').click(); expect(band).to_contain_text('Tutto risolto.'); check('the file is still there', text('legacy.txt')=='old rules, revised\n'); check('now Continue is the thing to do', more.is_enabled())
+    row('legacy.txt').locator('button').click(); expect(one).to_contain_text('git ha lasciato una sola delle due versioni'); p.screenshot(path=OUT/'conflicts-one.png'); size=p.viewport_size; p.keyboard.press('ControlOrMeta+Shift+F12')
+    for width in (375,320): p.set_viewport_size({'width':width,'height':800}); p.wait_for_timeout(300); check(f'at {width} the choice of a version is not under its buttons', one.is_visible() and p.evaluate(COVERED)==[], (one.is_visible(),p.evaluate(COVERED))); p.screenshot(path=OUT/f'conflicts-one-{width}.png')
+    p.set_viewport_size(size); p.wait_for_timeout(300); p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Conversazione').first.click(); one.locator('text=Usa la versione di main').click(); expect(band).to_contain_text('Tutto risolto.'); check('the file is still there', text('legacy.txt')=='old rules, revised\n'); check('now Continue is the thing to do', more.is_enabled())
     # What was done stays in reach, to be read again.
     p.reload(); expect(row('basket.py')).to_contain_text('risolto'); check('the list is still there after a reload', row('legacy.txt').count()==1)
     asked=[]; history=lambda route: (asked.append(1), route.fulfill(json=[])) if 'version=' in route.request.url else route.fulfill(json=[{'id':f'v{n}','date':'2026-12-27T10:00:00Z','label':'Prima'} for n in range(210)])

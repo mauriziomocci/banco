@@ -71,3 +71,10 @@ UNDO = """() => [...document.querySelectorAll('.editor .revert')].filter((e) => 
   const hides = [...document.querySelectorAll('.editor .cm-line')].filter((line) => { const l = line.getBoundingClientRect(); return l.height && l.top < r.bottom - 1 && l.bottom > r.top + 1; });
   return [...seen(r.left + 3) && seen(r.right - 3) ? [] : ['cut'], ...hides.map((line) => `on ${line.textContent.slice(0, 20)}`)];
 })"""
+
+# A warning is read next to its commands, not under them.
+COVERED = """() => [...document.querySelectorAll('.notice > .grow')].filter((e) => e.checkVisibility()).flatMap((e) => {
+  const range = document.createRange(); range.selectNodeContents(e);
+  const seen = (x, y) => e.contains(document.elementFromPoint(x, y));
+  const lines = [...range.getClientRects()].filter((line) => line.width > 4);
+  return lines.some((line) => [line.left + 2, line.left + line.width / 2, line.right - 2].some((x) => !seen(x, line.top + line.height / 2))) ? [e.textContent.slice(0, 40)] : []; })"""

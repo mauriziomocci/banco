@@ -1,4 +1,4 @@
-# Banco
+<h1><img src="assets/banco.svg" alt="" height="40"> Banco</h1>
 
 [Read in English](README.md)
 
@@ -65,8 +65,8 @@ Il progetto si apre sulla tua cartella, come in ogni IDE: vedi e modifichi i fil
 
 Il nome del **branch**, in basso a sinistra, apre l'elenco dei branch locali e remoti. Da lì cambi branch, ne crei uno, fai fetch, pull, push, merge, rebase e stash. **Stash…** apre quello che hai messo da parte. Nella copia di un task queste voci non sono nel menu, e una riga dice dove si trovano. **Merge…** nel menu Git apre lo stesso elenco, pronto a unire nel branch in cui sei. Se un merge, un rebase, un cherry-pick o un revert trova conflitti, una barra elenca i file. Nel codice ogni conflitto mostra le due versioni, con il nome del loro branch: **Usa questa** ne tiene una, **Usa tutte e due, una dopo l'altra** tiene entrambe, e annullando il conflitto torna. **Risolvi con l'agente** scrive la richiesta nella conversazione, dove la rileggi prima di inviarla, e l'agente lavora con il modello, le istruzioni e le skill che ha sempre. Un file risolto resta nella barra: con un clic vedi le due versioni e, in mezzo, quello che c'è adesso nel file; **Riapri il conflitto** lo riporta com'era. **Continua** si accende quando non resta niente da risolvere, e **Annulla** chiede conferma; quello che hai corretto resta nella storia locale. Per un'operazione fatta qui, il messaggio di commit parte da quello che git ha pronto, se non ne hai già scritto uno.
 
-- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è ancora sul remoto. Cmd/Ctrl + Invio nel messaggio fa il commit. I file nuovi partono senza spunta, anche quelli creati dall'agente nella cartella del progetto: un file privato resta fuori finché non lo dici tu. Durante un merge i suoi file entrano comunque, e Banco non sa dirti quali dei nuovi sono.
-- **Git** (Cmd/Ctrl + 9) occupa la pagina. A sinistra ci sono i branch: un clic mostra i commit di quello scelto senza spostarti, i tre puntini dicono che cosa puoi farci. A destra la storia, e sotto il commit con i suoi file, uno alla volta, cherry-pick e revert. Il pulsante in alto la riporta sotto il codice. Per un solo file: tasto destro, **Storia del file**.
+- **Commit** (Cmd/Ctrl + K): scegli i file con le caselle, committa, invia, oppure aggiungi all'ultimo commit se non è mai stato inviato. Cmd/Ctrl + Invio nel messaggio fa il commit. I file nuovi partono senza spunta, anche quelli creati dall'agente nella cartella del progetto: un file privato resta fuori finché non lo dici tu. Durante un merge i suoi file entrano comunque, e Banco non sa dirti quali dei nuovi sono.
+- **Git** (Cmd/Ctrl + 9) occupa la pagina. A sinistra ci sono i branch: un clic mostra i commit di quello scelto senza spostarti, i tre puntini dicono che cosa puoi farci. A destra la storia, e sotto il commit con i suoi file, uno alla volta, cherry-pick e revert. Per un progetto su GitLab, fuori dal branch principale, **Apri merge request…** nel menu **Git** ne prepara una. Il pulsante in alto la riporta sotto il codice. Per un solo file: tasto destro, **Storia del file**.
 - **Autori**, sopra l'editor o con il tasto destro sul margine sinistro, mostra chi ha scritto ogni riga, con giorno e ora. Un clic sull'autore apre il commit sotto il codice; da tastiera è **Codice > Commit di questa riga**. Il menu del margine apre anche la storia del file e il breakpoint, e manda a capo le righe lunghe.
 
 Nella tua cartella le verifiche avvisano ma non bloccano il commit. Nei task lo bloccano.
@@ -120,7 +120,7 @@ La striscia a sinistra ha le finestre che servono di più; i tre puntini in fond
 
 Tutto si raggiunge anche dai menu in alto, con la scorciatoia accanto. **Aiuto** le elenca.
 
-Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo.
+Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo. Per i tipi Banco prende dalla configurazione di Pyrefly nella radice del progetto solo le regole del controllo: il preset, i tipi di errore, la versione di Python e la piattaforma, come si ricavano i tipi non scritti, che cosa fare con le funzioni senza tipi, con gli import che mancano e con le righe da ignorare. Se il Pyrefly di Banco non ne conosce una, non ne vale nessuna. Non legge percorsi di ricerca, file esclusi, sotto-configurazioni e programmi, né le configurazioni delle cartelle interne, e usa l'ambiente virtuale del progetto: un file del progetto non deve avviare programmi. Per lo stesso motivo non ci sono tipi quando la cartella temporanea del sistema sta dentro il progetto.
 
 ### Refactoring
 
@@ -137,7 +137,7 @@ Tasto destro nell'editor, oppure le scorciatoie di PyCharm. Vedi sempre un'antep
 
 Nella rinomina le occorrenze certe sono già selezionate. Quelle in stringhe, template e commenti, o di cui non si conosce il tipo, sono a parte e le scegli tu. Per Java e gli altri linguaggi la rinomina cerca solo il testo.
 
-La **storia locale**, nel menu di un file, conserva per 60 giorni la versione prima di ogni modifica fatta da Banco, anche se non committata. I file eliminati si ritrovano dal menu File.
+La **storia locale**, nel menu di un file, conserva per 60 giorni la versione prima di ogni modifica fatta da Banco, anche se non committata. Conserva anche un file ignorato da git, come `.env`, quando un branch, un merge o un pull ne porta un altro con lo stesso nome: git ci scrive sopra senza chiedere. I file oltre 1,5 MB e i link non vengono conservati. I file eliminati si ritrovano dal menu File.
 
 ### Database
 
@@ -239,7 +239,7 @@ I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usan
 
 La versione 1.0 è nuova. I test automatici girano su Linux e macOS con modelli simulati, un debugger vero, container veri e PostgreSQL. Sul Mac ho provato davvero l'app, con chiusura e riapertura mentre un agente aspetta, e un turno con Claude: piano, debugger, browser, prove e il primo passo di Spec Kit. Kubernetes è stato provato con un `kubectl` simulato. LM Studio, un cluster vero e l'immagine Docker di Banco vanno ancora provati.
 
-Nel server ci sono già, senza ancora una finestra: Jira, merge request GitLab, rilasci guidati, analisi delle migrazioni, Celery e RabbitMQ, mappa, Markdown in Word, tentativi a confronto, task su più repository.
+Nel server ci sono già, senza ancora una finestra: Jira, rilasci guidati, analisi delle migrazioni, Celery e RabbitMQ, mappa, Markdown in Word, tentativi a confronto, task su più repository.
 
 ## Sviluppo
 

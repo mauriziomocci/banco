@@ -14,7 +14,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import Project, Provider, Task
 from workbench.services import git as core
 from workbench.services import history
-from workbench.services.modules import safe_path
+from workbench.services.modules import inside_git, safe_path
 from workbench.services.shell import capture
 
 FIELD, RECORD = "\x1f", "\x1e"
@@ -165,7 +165,12 @@ def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) ->
     if paths == []:
         raise WorkbenchError(_("Select at least one file."))
     if amend and core.is_pushed(task):
-        raise WorkbenchError(_("The last commit is already on the remote: make a new one."))
+        raise WorkbenchError(
+            _(
+                "The last commit has already been pushed to a remote. "
+                "To make a new one, untick “Amend last commit”."
+            )
+        )
     return core.commit(task, message, paths, amend=amend)
 
 
@@ -238,17 +243,74 @@ def valid_revision(task: Task, name: str) -> str:
     return name
 
 
+def _brings(task: Task, action: str, data: dict[str, Any]) -> str:
+    """The commit that an operation takes the files of. Nothing for one that brings no file."""
+    name = str(data.get("name", "")).strip()
+    match action:
+        case "switch":
+            return _local_name(task, name) or name
+        case "merge" | "rebase" | "cherry-pick" | "unstash":
+            return name
+        case "revert":
+            return f"{name}^"
+        case "create":
+            return str(data.get("base", "")).strip()
+        case "pull":
+            return "@{upstream}"
+        case "continue" | "abort" | "stash":
+            # A rebase keeps aside where the branch was: it goes back there, or takes what is left.
+            started = (_git_folder(task) / name / "orig-head" for name in OPERATIONS)
+            return next((file.read_text().strip() for file in started if file.is_file()), "HEAD")
+    return ""
+
+
+def _keep_ignored(task: Task, revision: str, *, replayed: bool) -> None:
+    """Git writes over the files that it ignores without a word: the local history has them first.
+
+    A rebase also writes again, one by one, the commits of the branch (`replayed`): they may bring
+    files that the last one no longer has. A submodule brings no file: git leaves its folder there.
+    """
+    known = ["git", "rev-parse", "-q", "--verify", "--end-of-options", f"{revision}^{{commit}}"]
+    if not revision or capture(known, task.worktree).returncode:
+        return
+    rows = core.git(task.worktree, "ls-tree", "-r", "-z", revision).split("\0")
+    brought = {row.partition("\t")[2] for row in rows if not row.startswith("160000 ")}
+    if replayed:
+        own = "--format=", "--name-only", "--no-renames", "--relative", "--ignore-submodules", "-z"
+        brought |= set(core.git(task.worktree, "log", *own, f"{revision}...HEAD").split("\0"))
+    tracked = set(core.git(task.worktree, "ls-files", "-z").split("\0"))
+    root = Path(task.worktree).resolve()
+    for name in sorted(brought - tracked - {""}):
+        for file in _in_the_way(root, root / name):
+            path = str(file.relative_to(root))
+            if path not in tracked:
+                history.remember(task, path, noop("a git operation"))
+
+
+def _in_the_way(root: Path, target: Path) -> list[Path]:
+    """What goes away to make room: a file, the whole folder that has its name, or a file that
+    has the name of one of its folders. Of a link only the link is lost."""
+    if target.is_dir():
+        found = [file for file in target.rglob("*") if not inside_git(file.relative_to(root))]
+    else:
+        found = [target, *(folder for folder in target.parents if folder != root)]
+    return [file for file in found if file.is_file() and file.resolve() == file]
+
+
+def _local_name(task: Task, name: str) -> str:
+    """The local branch for a name, that may be the one of its copy on a remote."""
+    for local in (name, name.partition("/")[2]):
+        known = ["git", "show-ref", "--verify", "-q", f"refs/heads/{local}"]
+        if local and capture(known, task.worktree).returncode == 0:
+            return local
+    return ""
+
+
 def switch(task: Task, name: str) -> None:
     """Go to a local branch, or create the local copy of a remote one."""
     valid_revision(task, name)
-    local = capture(["git", "show-ref", "--verify", "-q", f"refs/heads/{name}"], task.worktree)
-    if local.returncode == 0:
-        run(task, "switch", name, timeout=180)
-        return
-    short = name.partition("/")[2]
-    known = capture(["git", "show-ref", "--verify", "-q", f"refs/heads/{short}"], task.worktree)
-    if known.returncode == 0:
-        run(task, "switch", short, timeout=180)
+    if local := _local_name(task, name):
+        run(task, "switch", local, timeout=180)
     else:
         run(task, "switch", "--track", name, timeout=180)
 
@@ -321,7 +383,8 @@ def _has_markers(task: Task, path: str, stages: dict[str, str], over: bool = Fal
     """Whether git wrote markers in the file: one that was in a version already is its text.
 
     With the operation `over`, or never there as after `merge --squash`, one line alone may be text
-    too: it takes both sides of a conflict, or a name that git gives.
+    too: it takes both sides of a conflict, or a name that git gives. So after `merge --squash` a
+    line that names a branch, left alone, is committed: git keeps no record that tells it from text.
     """
     file = Path(task.worktree, path)
     found = _markers(file.read_bytes()) if file.is_file() else set()
@@ -384,10 +447,22 @@ def rollback(task: Task, path: str) -> None:
 
 def act(task: Task, action: str, data: dict[str, Any]) -> None:
     before = prepared_message(task)
+    if action == "pull":
+        run(task, "fetch", timeout=180)  # What comes has to be here, to say which files it brings.
+    replayed = "rebase" in (action, data.get("mode"), operation(task))
+    _keep_ignored(task, _brings(task, action, data), replayed=replayed)
     try:
         _perform(task, action, data)
     finally:
         _propose_message(task, before)
+
+
+def _abort(task: Task) -> None:
+    if not (current := operation(task)):
+        raise WorkbenchError(_("There is nothing to abort."))
+    for path in _stages(task) | _stages(task, "--resolve-undo"):
+        history.remember(task, path, noop("giving up the operation"))
+    run(task, current, "--abort", timeout=180)
 
 
 def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
@@ -419,11 +494,7 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "continue":
             _resume(task)
         case "abort":
-            if not (current := operation(task)):
-                raise WorkbenchError(_("There is nothing to abort."))
-            for path in _stages(task) | _stages(task, "--resolve-undo"):
-                history.remember(task, path, noop("giving up the operation"))
-            run(task, current, "--abort", timeout=180)
+            _abort(task)
         case "stash":
             run(task, "stash", "push", "-u", "-m", name or "Banco", timeout=180)
         case "unstash" | "drop":

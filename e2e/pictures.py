@@ -1,14 +1,17 @@
 """Takes and measures every window and dialog in both themes, at 200% and on a phone, and the editor at every width.
 
 AXE is the path of axe.min.js (npm pack axe-core). Pictures and measures.json go to the current folder.
+PARTS chooses some of the parts, as in PARTS=warnings: the entrance is always there.
 """
 
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
+from measure import COVERED as UNDER
 from measure import CUT
 from playwright.sync_api import Page, expect, sync_playwright
 
@@ -17,6 +20,7 @@ PROJECT = "/tmp/banco-e2e/ticketing-api"
 WIDTHS = [320, 375, 768, 1024, 1280, 1440]
 # 200% of a common screen, and a phone.
 NARROW = [(720, 450), (375, 800)]
+SHORT = [(720, 450), (844, 390), (375, 800), (320, 800)]
 MEASURE = """async () => {
   const seen = [...document.querySelectorAll('button, a, input, select, textarea, summary, [role=tab], [role=treeitem]')].filter((e) => e.checkVisibility() && !e.closest('.cm-editor'));
   const box = (e) => e.getBoundingClientRect();
@@ -52,16 +56,23 @@ class Album:
     def take(self, name: str) -> None:
         """Both themes: the page follows the system one, so nothing has to be reopened."""
         name = f"{len(self.measures) // 2 + 1:02d}-{name}"
-        for theme in ("light", "dark"):
-            self.page.emulate_media(color_scheme=theme)
-            self.page.wait_for_timeout(350)
-            self.page.screenshot(path=f"{name}-{theme}.png")
-            self.page.evaluate(self.axe)
-            self.measures[f"{name}-{theme}"] = self.page.evaluate(MEASURE)
+        self.themes(name)
         # A menu closes when the page changes size.
         if self.alone and "-menu-" not in name and "-larghezza-" not in name:
             self.narrow(name)
         print("·", name, flush=True)
+
+    def themes(self, name: str, cut: bool = False) -> None:
+        """The picture and the measures of what is in the page, light and dark."""
+        for theme in ("light", "dark"):
+            scene = f"{name}-{theme}"
+            self.page.emulate_media(color_scheme=theme)
+            self.page.wait_for_timeout(350)
+            self.page.screenshot(path=f"{scene}.png")
+            self.page.evaluate(self.axe)
+            self.measures[scene] = self.page.evaluate(MEASURE)
+            for measure in (CUT, UNDER) if cut else ():
+                self.cut += [f"FAIL {scene}: {what}" for what in self.page.evaluate(measure)]
 
     def narrow(self, name: str) -> None:
         self.page.emulate_media(color_scheme="light")
@@ -72,6 +83,15 @@ class Album:
             self.cut += [f"FAIL {name}-{width}: {what}" for what in self.page.evaluate(CUT)]
         self.page.set_viewport_size({"width": 1440, "height": 900})
         self.page.wait_for_timeout(150)
+
+    def everywhere(self, name: str, sizes: list[tuple[int, int]]) -> None:
+        """A scene that costs a mistake when it is not read: every size, both themes, axe at each."""
+        for width, height in sizes:
+            self.page.set_viewport_size({"width": width, "height": height})
+            self.themes(f"{name}-{width}x{height}", cut=True)
+        self.page.set_viewport_size({"width": 1440, "height": 900})
+        self.page.wait_for_timeout(150)
+        print("·", name, flush=True)
 
     def violations(self) -> list[str]:
         """What axe found. A button behind an open menu is not small: it is covered."""
@@ -179,7 +199,7 @@ def windows(page: Page, album: Album) -> None:
     album.attempt("client-http", lambda: menu(page, "Strumenti", "Client HTTP"))
     album.attempt("database-vuoto", show("Database"))
     album.attempt("database-connessione", lambda: page.click('[aria-label="Aggiungi connessione"]'), lambda: connection(page))
-    album.attempt("database", lambda: page.click("dialog >> text=Salva"), lambda: page.select_option("#db-connection", label="Biglietti locale"), lambda: page.locator(".db-tables summary", has_text="line").hover(), lambda: page.locator('.db-table:has(summary:has-text("line")) > .link').click(), lambda: expect(page.locator(".grid")).to_contain_text("PF"))
+    album.attempt("database", lambda: page.click("dialog >> text=Salva"), lambda: page.select_option("#db-connection", label="Biglietti locale"), lambda: page.locator(".db-tables summary", has_text="line").hover(), lambda: page.locator('.db-table:has(summary:has-text("line")) > .link').click(), lambda: expect(page.locator(".grid")).to_contain_text("Linea A"))
     menu(page, "Vista", "Nascondi tutte")
     album.alone = True
     album.attempt("debug-fermo", lambda: stopped(page), lambda: page.wait_for_timeout(500))
@@ -207,8 +227,8 @@ def one_at_a_time(page: Page, album: Album) -> None:
         album.narrow(f"sola-{item.lower().replace(' ', '-')}")
 
 
-def connection(page: Page) -> None:
-    for field, value in {"name": "Biglietti locale", "host": "127.0.0.1", "port": "5544", "user": "banco", "password": "secret", "database": "postgres"}.items():
+def connection(page: Page, name: str = "Biglietti locale") -> None:
+    for field, value in {"name": name, "host": "127.0.0.1", "port": "5544", "user": "banco", "password": "secret", "database": "postgres"}.items():
         page.fill(f"#db-{field}", value)
 
 
@@ -257,6 +277,127 @@ def widths(page: Page, album: Album) -> None:
         album.attempt(f"larghezza-{width}")
 
 
+
+EVERYWHERE = [(1440, 900), (720, 450), (375, 800), (320, 800)]
+TASK = re.compile(r"/api/tasks/\d+/$")
+
+
+def look(page: Page) -> None:
+    """The page reads the task and the files again when its window comes back in front."""
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+
+
+def answering(**values):
+    """The route of the task, with these values in its answer."""
+    def route(route) -> None:
+        if route.request.method != "GET":
+            return route.continue_()
+        response = route.fetch()
+        route.fulfill(response=response, json=response.json() | values)
+    return route
+
+
+def warnings(page: Page, album: Album) -> None:
+    """What the page says when a text is not saved, and what it asks before something runs or leaves."""
+    project_folder(page)
+    unsaved(page, album)
+    request(page, album)
+    database_form(page, album)
+    merge_request(page, album)
+
+
+def project_folder(page: Page) -> None:
+    """These scenes change the files of the project: the ones before may have left the page in a copy."""
+    token = next(c["value"] for c in page.context.cookies() if c["name"] == "banco_csrf")
+    project = page.request.get(f"{URL}api/tasks/").json()[0]["project"]
+    opened = page.request.post(f"{URL}api/projects/{project}/open/", headers={"X-CSRFToken": token})
+    page.goto("about:blank")
+    page.goto(f"{URL}#task-{opened.json()['id']}")
+    expect(page.locator(".status .branch")).to_be_visible()
+
+
+def unsaved(page: Page, album: Album) -> None:
+    file = Path(PROJECT, "validations/services.py")
+
+    def aside(label: str) -> None:
+        page.locator(".file-tabs .on").last.click(button="right")
+        page.locator(".menu[role=menu] >> text=" + label).click()
+
+    def told(name: str, says: str, answer: str) -> None:
+        expect(page.get_by_role("alert").filter(has_text=says)).to_be_visible()
+        album.everywhere(name, EVERYWHERE)
+        aside("Apri a lato")
+        album.everywhere(f"{name}-a-lato", [(1440, 900)])
+        aside("Sposta dall'altra parte")
+        page.unroute("**/file/")
+        page.click("text=" + answer)
+        expect(page.get_by_role("alert")).to_have_count(0)
+
+    def write() -> None:
+        page.locator(".cm-content:visible").first.click()
+        page.keyboard.press("ControlOrMeta+End")
+        page.keyboard.type("# mine")
+
+    def refuse(route) -> None:
+        route.fulfill(status=409, json={"detail": "Permission denied"}) if route.request.method == "PUT" else route.continue_()
+
+    open_file(page, "models.py")
+    open_file(page, "services.py")
+    menu(page, "Vista", "Nascondi tutte")  # below 900 pixels a window covers the editor
+    page.route("**/file/", refuse)
+    write()
+    told("avviso-rifiutato", "Permission denied", "Riprova")
+    text = file.read_text()
+    write()
+    file.write_text(text + "# another hand\n")
+    look(page)
+    told("avviso-cambiato", "cambiato su disco", "Ricarica dal disco")
+    write()
+    file.unlink()
+    look(page)
+    told("avviso-sparito", "Quello che hai scritto è ancora qui", "Tieni la mia versione")
+
+
+def request(page: Page, album: Album) -> None:
+    """The question arrives at each size: where the page stops is what is looked at."""
+    payload = {"command": "make deploy-staging", "description": "Deploy the branch to staging"}
+    asks = answering(approvals=[{"id": 9001, "tool": "Bash", "status": "pending", "payload": payload}])
+    menu(page, "Vista", "Conversazione")
+    for width, height in [(1440, 900), *SHORT]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.route(TASK, asks)
+        look(page)
+        expect(page.locator(".request")).to_be_visible()
+        album.everywhere("richiesta", [(width, height)])
+        page.unroute(TASK, asks)
+        look(page)
+        expect(page.locator(".request")).to_have_count(0)
+
+
+def database_form(page: Page, album: Album) -> None:
+    menu(page, "Vista", "Nascondi tutte")
+    menu(page, "Vista", "Database")
+    page.click('[aria-label="Aggiungi connessione"]')
+    connection(page, "Biglietti di prova")
+    album.everywhere("nuova-connessione", EVERYWHERE)
+    page.click("dialog >> text=Salva")
+    page.select_option("#db-connection", label="Biglietti di prova")
+    page.locator(".db-tables summary", has_text="line").wait_for()
+    album.everywhere("database", [(1440, 900), *SHORT])
+    menu(page, "Vista", "Nascondi tutte")
+
+
+def merge_request(page: Page, album: Album) -> None:
+    subprocess.run(["git", "switch", "-qc", "feature/coupons"], cwd=PROJECT, check=True)
+    page.route("**/merge-request/", lambda route: route.fulfill(json={"title": "feat: coupons", "description": "What changes.", "target": "main"}))
+    page.route(TASK, answering(gitlab=True, request_url=""))
+    page.reload()
+    expect(page.locator(".status .branch")).to_contain_text("feature/coupons")
+    menu(page, "Git", "Apri merge request")
+    expect(page.locator("#request-title")).to_have_value("feat: coupons")
+    album.everywhere("merge-request", EVERYWHERE)
+
+
 def main() -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -266,7 +407,10 @@ def main() -> None:
         expect.set_options(timeout=20000)
         album = Album(page)
         try:
-            for part in (entrance, agent, windows, one_at_a_time, dialogs, widths):
+            chosen = os.environ.get("PARTS", "").split()
+            for part in (entrance, agent, windows, one_at_a_time, dialogs, widths, warnings):
+                if chosen and part is not entrance and part.__name__ not in chosen:
+                    continue
                 album.alone = part is not windows
                 part(page, album)
         finally:

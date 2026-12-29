@@ -18,7 +18,7 @@ export function theirsOf({ operation, branch }: Operation, name: string): string
   switch (operation) {
     case "merge": return /^[0-9a-f]{40}$/.test(name) ? t("{0} on the remote", branch) : name;
     case "revert": return t("Before “{0}”", subject);
-    case "": return t("From the stash");
+    case "": return name === "Stashed changes" ? t("From the stash") : subject;
     default: return subject;
   }
 }

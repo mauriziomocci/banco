@@ -12,7 +12,7 @@ def check(name, ok, seen=''):
     print(('ok   ' if ok else 'FAIL ')+name+(f' ({seen})' if seen!='' else ''))
     if not ok: failed.append(name)
 with sync_playwright() as pw:
-    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
+    b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.on('pageerror',lambda e: check('no error in the page',False,str(e))); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(12000); expect.set_options(timeout=12000)
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','versions'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(R)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.talk .start').wait_for()
     band=p.locator('.unfinished'); bars=p.locator('.conflict-bar:visible'); row=band.locator('li',has_text='prices.txt'); look=lambda: p.evaluate("window.dispatchEvent(new Event('focus'))")
@@ -28,6 +28,8 @@ with sync_playwright() as pw:
     expect(row).not_to_contain_text('da risolvere'); check('no line is left of the conflict', F.read_text()=='my first\na\nb\nc\nd\ne\n', F.read_text()); back('merge','--abort')
     put('feat: again', l0='mine again', l6=None); stop('revert','--no-edit',start); whose("Com'è adesso",'Prima di “feat: mine”'); back('revert','--abort')
     F.write_text(F.read_text().replace('mine again','put aside')); g('stash'); put('feat: more', l0='mine once more', l6=None); stop('stash','pop'); whose('Nella cartella','Dallo stash'); back('reset','-q','--hard')
+    # Nothing is under way for git here either, and the other text comes from a branch.
+    stop('merge','--squash','other'); whose('Nella cartella','other'); check('no stash is named without one', 'stash' not in band.inner_text().lower(), band.inner_text()); band.get_by_role('button',name="Risolvi con l'agente").click(); told=p.locator('.composer textarea').input_value(); check('the agent is told of no operation', 'conflitti in prices.txt' in told and 'merge' not in told.lower().split('\n')[0], told[:80]); p.locator('.composer textarea').fill(''); back('reset','-q','--hard')
     g('switch','-qc','topic','main~2'); put('feat: topic', l0='topic first'); look(); expect(p.locator('.status .branch')).to_contain_text('topic'); stop('cherry-pick',there); whose('Già nel branch','feat: other'); back('cherry-pick','--abort')
     b.close()
 print('failed:',failed); sys.exit(1 if failed else 0)

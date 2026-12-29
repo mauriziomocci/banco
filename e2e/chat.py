@@ -35,7 +35,12 @@ with sync_playwright() as pw:
     check('who reads above stays there', place()[0]==0, place()); fresh=p.locator('.composer button',has_text='Nuovi messaggi'); there=fresh.count()==1 and fresh.is_visible(); check('and sees that something came', there)
     if there: p.screenshot(path=OUT/'chat-fresh.png'); fresh.click(); p.wait_for_timeout(500); check('one click goes down', place()[1]<4, place()); check('and the button goes away', fresh.count()==0)
     body.evaluate('e => { e.scrollTop = 0; }'); p.wait_for_function("() => fetch('/api/tasks/').then((r) => r.json()).then((all) => all.every((x) => x.state !== 'checking'))",polling=300)  # While the checks run a message is refused.
-    p.fill('#message','Grazie.'); p.click('.composer .primary'); expect(p.locator('.talk')).to_contain_text('Grazie.'); p.wait_for_timeout(1500); check('who sends goes down', place()[1]<4, place())
+    p.fill('#message','Grazie.'); said=p.locator('.talk article',has_text='Grazie.')
+    for _ in range(20):  # The checks may start just now: the message is refused and comes back in the box.
+        if said.count(): break
+        if p.locator('#message').input_value(): p.click('.composer .primary')
+        p.wait_for_timeout(500)
+    expect(said).to_have_count(1); p.wait_for_timeout(1500); check('who sends goes down', place()[1]<4, place())
     # With the keyboard: what has the focus is never under the box where one writes, also when the box has grown.
     UNDER="""() => { const e = document.activeElement, r = e.getBoundingClientRect(); if (!e.closest('.talk') || e.closest('.composer') || r.width < 2) return ''; const box = document.querySelector('.composer').getBoundingClientRect(); return r.bottom > box.top + 1 ? e.textContent.slice(0, 40) || e.tagName : 'seen'; }"""
     for size, words in (((1440,520),'Una riga'),((1440,900),'\n'.join(['Una riga']*12)),((720,450),'\n'.join(['Una riga']*12)),((320,640),'Una riga')):

@@ -1,4 +1,4 @@
-# Banco
+<h1><img src="assets/banco.svg" alt="" height="40"> Banco</h1>
 
 [Leggi in italiano](README.it.md)
 
@@ -65,8 +65,8 @@ The project opens on your own folder, like in any IDE: you see and edit the real
 
 The **branch** name at the bottom left opens the list of local and remote branches. From there you switch, create, fetch, pull, push, merge, rebase and stash. **Stash…** opens what was put aside. In the copy of a task these entries are not in the menu, and a line says where they are. **Merge…** in the Git menu opens the same list, ready to merge into the branch you are on. If a merge, a rebase, a cherry-pick or a revert finds conflicts, a bar lists the files. In the code each conflict shows the two versions, with the name of their branch: **Use this** keeps one, **Use both, one after the other** keeps the two, and undo brings the conflict back. **Resolve with the agent** writes the request in the conversation, where you read it before you send it, and the agent works with the model, the instructions and the skills it always has. A resolved file stays in the bar: a click shows the two versions with what is in the file between them, and **Open the conflict again** brings it back. **Continue** wakes up when nothing is left to resolve, and **Abort** asks first; what you corrected stays in the local history. For an operation made here, the commit message starts from the one git has ready, unless you already wrote one.
 
-- **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it is not on the remote yet. Cmd/Ctrl + Enter in the message commits. New files start without a tick, also those the agent creates in the project folder: a private file stays out until you say so. During a merge its own files go in anyway, and Banco cannot tell you which of the new ones they are.
-- **Git** (Cmd/Ctrl + 9) takes the page. The branches are on the left: a click shows the commits of one without moving you there, the three dots say what you can do with it. The history is on the right, and under it the commit with its files, one at a time, cherry-pick and revert. The button at the top puts it back under the code. For a single file: right click, **File history**.
+- **Commit** (Cmd/Ctrl + K): tick the files, commit, push, or amend the last commit if it was never pushed. Cmd/Ctrl + Enter in the message commits. New files start without a tick, also those the agent creates in the project folder: a private file stays out until you say so. During a merge its own files go in anyway, and Banco cannot tell you which of the new ones they are.
+- **Git** (Cmd/Ctrl + 9) takes the page. The branches are on the left: a click shows the commits of one without moving you there, the three dots say what you can do with it. The history is on the right, and under it the commit with its files, one at a time, cherry-pick and revert. For a project on GitLab, away from the main branch, **Open merge request…** in the **Git** menu prepares one. The button at the top puts it back under the code. For a single file: right click, **File history**.
 - **Authors**, above the editor or with a right click on the left margin, shows who wrote each line, with day and time. A click on the author opens the commit under the code; from the keyboard it is **Code > Commit of this line**. The menu of the margin also opens the history of the file and the breakpoint, and wraps long lines.
 
 In your own folder checks warn but do not block the commit. In tasks they do.
@@ -131,7 +131,7 @@ The strip on the left has the windows used most; the three dots at its bottom op
 
 Everything is also in the menus at the top, with its shortcut. **Help** lists them.
 
-Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next.
+Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next. For the types Banco takes from the Pyrefly configuration at the root of the project only the rules of the check: the preset, the kinds of error, the version of Python and the platform, how the types that are not written are worked out, what to do with functions without types, missing imports and ignored lines. If the Pyrefly of Banco does not know one of them, none counts. It does not read search paths, excluded files, sub-configurations and programs, nor the configurations of the folders below, and uses the virtual environment of the project: a file of the project must not start programs. For the same reason there are no types when the temporary folder of the system is inside the project.
 
 ### Refactoring
 
@@ -148,7 +148,7 @@ Right click in the editor, or use PyCharm's shortcuts. You always see a preview 
 
 When renaming, the certain occurrences are already ticked. Those in strings, templates and comments, or whose type is unknown, are listed apart for you to choose. For Java and other languages a rename only looks at the text.
 
-**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. Deleted files are in the File menu.
+**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. A file that git ignores, as `.env`, is kept too when a branch, a merge or a pull brings another with its name: git writes over it without asking. Files over 1.5 MB and links are not kept. Deleted files are in the File menu.
 
 ### Databases
 
@@ -250,7 +250,7 @@ New worktrees receive the project's `.env` and `node_modules`, and commands use 
 
 Version 1.0 is new. The automated tests run on Linux and macOS with scripted models, a real debugger, real containers and PostgreSQL. On a Mac the app was tried for real, closed and reopened while an agent was waiting, and so was a turn with Claude: plan, debugger, browser, evidence and the first Spec Kit step. Kubernetes was tested against a simulated `kubectl`. All five languages were tried in the browser, in light and dark theme, but nobody who speaks French, Spanish or German as a first language has read the texts yet. LM Studio, a real cluster and the Docker image of Banco still need testing.
 
-The server already has these, still without a window: Jira, GitLab merge requests, guided releases, migration analysis, Celery and RabbitMQ, map, Markdown to Word, compared attempts, tasks over several repositories.
+The server already has these, still without a window: Jira, guided releases, migration analysis, Celery and RabbitMQ, map, Markdown to Word, compared attempts, tasks over several repositories.
 
 ## Development
 
