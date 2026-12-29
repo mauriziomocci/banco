@@ -18,3 +18,10 @@ export function changeOf(table: Table, row: Cell[], index: number): string | nul
   const where = keys.map((at) => `${quoted(table.columns[at].name)} = ${literal(row[at])}`).join(" AND ");
   return `UPDATE ${full(table)}\nSET ${quoted(table.columns[index].name)} = ${literal(row[index])}\nWHERE ${where};`;
 }
+
+/** The query behind the last rows on screen, all of them. Of a statement the server gives back only the start. */
+export function rowsOf({ results, sql }: { results: Result[]; sql: string }, paged: boolean): string {
+  if (paged) return sql.replace(/\nLIMIT \d+ OFFSET \d+$/, "");
+  const last = results.at(-1)!.statement;
+  return results.length > 1 && last.length < 300 ? last : sql;
+}

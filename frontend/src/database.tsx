@@ -11,11 +11,11 @@ import { codeColours } from "./highlight";
 import { Icon } from "./icons";
 import { keys } from "./keys";
 import { Diagram } from "./preview";
-import { type Cell, type Result, type Table, changeOf, full } from "./sql";
+import { type Cell, type Result, type Table, changeOf, full, rowsOf } from "./sql";
 import { Confirm, Dialog, Field, Notice, store, stored, useAction } from "./ui";
 
 type Connection = { key: string; name: string; engine: "postgres" | "sqlite"; database: string; host: string; port: number; user: string; writable: boolean; production: boolean; origin: "django" | "saved" };
-type Answer = { results: Result[]; pending: string; sql?: string };
+type Answer = { results: Result[]; pending: string };
 type View = { schema: string; table: string; where: string; order: string; descending: boolean; offset: number };
 
 function Console({ value, dark, tables, engine, onRun, onChange }: { value: { text: string }; dark: boolean; tables: Table[]; engine: string; onRun: (text: string) => void; onChange: (text: string) => void }) {
@@ -74,7 +74,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   const [filter, setFilter] = useState("");
   const [text, setText] = useState(() => ({ text: stored(`banco-sql-${taskId}`) }));
   const current = useRef(text.text);
-  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [answer, setAnswer] = useState<Answer & { sql: string; connection: string } | null>(null);
   const [view, setView] = useState<View | null>(null);
   const [form, setForm] = useState<typeof BLANK | null>(null);
   const [confirming, setConfirming] = useState<"write" | "remove" | null>(null);
@@ -97,9 +97,9 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
     if (answer?.pending) return;
     const id = crypto.randomUUID();
     setView(null); setToken(id);
-    void run(async () => setAnswer(await send<Answer>("run", { sql: query, token: id }))).finally(() => setToken(""));
+    void run(async () => setAnswer({ ...await send<Answer>("run", { sql: query, token: id }), sql: query, connection: key })).finally(() => setToken(""));
   };
-  const show = (next: View) => { if (answer?.pending) return; setView(next); void run(async () => { const found = await send<Answer>("table", next); setAnswer(found); }); };
+  const show = (next: View) => { if (answer?.pending) return; setView(next); void run(async () => { setAnswer({ ...await send<Answer & { sql: string }>("table", next), connection: key }); }); };
   const save = () => run(async () => { take(await api(url, "POST", { action: "save", ...form })); setForm(null); }, t("Connection saved."));
   const setWritable = (writable: boolean) => run(async () => { take(await send("write", { writable, confirm: typed })); setConfirming(null); setTyped(""); });
   const table = view && tables?.find((item) => item.schema === view.schema && item.name === view.table);
@@ -111,7 +111,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
     else notify(t("This value is longer than the part shown here: a query made from it would lose the rest. Write the change by hand."), true);
   };
   const exportCsv = () => run(async () => {
-    const { csv } = await send<{ csv: string }>("csv", { sql: view ? answer!.sql!.replace(/\nLIMIT \d+ OFFSET \d+$/, "") : answer!.results.at(-1)!.statement.length < 300 ? answer!.results.at(-1)!.statement : current.current });
+    const { csv } = await send<{ csv: string }>("csv", { sql: rowsOf(answer!, !!view), connection: answer!.connection });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: "text/csv" }));
     link.download = `${view?.table ?? "query"}.csv`;

@@ -5,6 +5,7 @@ import os
 import sqlite3
 import threading
 import time
+from typing import Any
 
 import pytest
 
@@ -107,15 +108,18 @@ def test_table_view_and_export(do, sqlite) -> None:
     assert text == "a,b\r\n1,'=1+1\r\n"
 
 
+def in_page(name: str, *values: object) -> Any:
+    """What a function of the page that writes queries answers."""
+    source = json.dumps((FRONTEND / "src/sql.ts").as_uri())
+    call = f"{name}({', '.join(json.dumps(value) for value in values)})"
+    return in_node(f"import {{ {name} }} from {source}; console.log(JSON.stringify({call}));")
+
+
 def query_of(row: list, index: int) -> str | None:
     """The query that the page prepares for a cell of the table `note`."""
     columns = [{"name": name, "pk": name == "id"} for name in ("id", "body", "other")]
     table = {"schema": "main", "name": "note", "columns": columns}
-    source = json.dumps((FRONTEND / "src/sql.ts").as_uri())
-    call = f"changeOf({json.dumps(table)}, {json.dumps(row)}, {index})"
-    return in_node(f"""
-import {{ changeOf }} from {source};
-console.log(JSON.stringify({call}));""")
+    return in_page("changeOf", table, row, index)
 
 
 @needs_page
@@ -134,6 +138,25 @@ def test_a_value_shown_in_part_does_not_go_into_a_query(value) -> None:
 def test_a_value_shown_whole_does(value) -> None:
     shown = databases.show(value)
     assert query_of([1, shown, "x"], 1) == f"UPDATE note\nSET body = '{shown}'\nWHERE id = 1;"
+
+
+@needs_page
+def test_the_csv_is_that_of_the_rows_on_screen(do, sqlite) -> None:
+    """The server gives back the start of each statement: the query is the one that was sent."""
+
+    def exported(query: str) -> str:
+        found = do("run", connection=sqlite, sql=query)
+        return in_page("rowsOf", {**found, "sql": query}, False)
+
+    # Its first 300 characters are a query too, with another result.
+    short, long = "select 1 as a", f"select 1 as b where 1 = 1{' or 1 = 1' * 40}"
+    assert exported(short) == short
+    assert exported(long) == long
+    assert exported(f"{long}; {short}") == short
+    # The last one cannot be told apart from the text: the server refuses, it does not export less.
+    do("csv", 409, connection=sqlite, sql=exported(f"{short}; {long}"))
+    view = do("table", connection=sqlite, schema="main", table="line")
+    assert in_page("rowsOf", view, True) == view["sql"].removesuffix("\nLIMIT 200 OFFSET 0")
 
 
 def test_production_needs_its_name(do, sqlite) -> None:
