@@ -1209,7 +1209,7 @@ def test_a_commit_is_found_by_its_hash(api, repo, folder) -> None:
 
 def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, call) -> None:
     """Git keeps the new files in a commit of their own, the third parent: one that cannot be
-    read is an error, never a stash without new files."""
+    read is an error, never a stash without new files. Another commit does not show them."""
     add(repo, "old.txt", "one\n", "feat: one")
     (repo / "old.txt").write_text("two\n")
     (repo / "new.txt").write_text("new\n")
@@ -1217,10 +1217,11 @@ def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, ca
     third = sh(repo, "rev-parse", "stash@{0}^3^{tree}")
     log = f"/api/tasks/{folder.pk}/log/"
 
-    def look():
-        return api.get(f"{log}{api.get(log, {'ref': 'stash@{0}'}).json()[0]['sha']}/")
+    def look(ref="stash@{0}"):
+        return api.get(f"{log}{api.get(log, {'ref': ref}).json()[0]['sha']}/")
 
     assert [file["path"] for file in look().json()["files"]] == ["old.txt", "new.txt"]
+    assert [file["path"] for file in look("main").json()["files"]] == ["old.txt"]
     assert not (repo / "new.txt").exists()
     (repo / ".git/objects" / third[:2] / third[2:]).unlink()
     assert (look().status_code, list(look().json())) == (409, ["detail"])
