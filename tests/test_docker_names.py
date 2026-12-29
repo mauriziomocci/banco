@@ -10,6 +10,7 @@ import pytest
 from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
+from django.utils import translation
 
 from tests.conftest import wait_for
 from tests.test_containers import stand_in
@@ -180,7 +181,61 @@ ON_CONTAINER = ["run", "stop_container", "container_logs"]
 def test_the_services_of_another_banco_are_refused(api, old, asked, action) -> None:
     log = asked(folder=ELSEWHERE)
     assert ELSEWHERE in press(api, old, action)["log"]
-    assert not did(log, "up") and not did(log, "down") and not did(log, action)
+    assert not any(did(log, word) for word in ("build", "up", "down", action))
+
+
+def test_the_refusal_is_in_the_language_of_who_pressed_the_button(old, asked) -> None:
+    asked(folder=ELSEWHERE)
+    with translation.override("it"):
+        containers.act(old, "down")
+    assert "Rimuovili da lì" in wait_for(lambda: containers.view(old)["log"])
+
+
+def changing(folder: str, script: str, tmp_path: Path, monkeypatch) -> Path:
+    """A Docker where another Banco takes the name while an image is being built."""
+    built = tmp_path / "built"
+    script = script.format(built=built, elsewhere=ELSEWHERE, mine=folder)
+    return stand_in(tmp_path, monkeypatch, script)
+
+
+def test_the_services_that_change_owner_during_a_build_are_left_alone(
+    api, old, tmp_path, monkeypatch
+) -> None:
+    script = """case "$*" in
+        *" build"*) touch {built};;
+        *compose.project=*) [ -e {built} ] && echo c1 {elsewhere} || echo c1 {mine};;
+    esac"""
+    log = changing(old.worktree, script, tmp_path, monkeypatch)
+    assert ELSEWHERE in press(api, old, "up")["log"]
+    assert did(log, "compose", "build") and not did(log, "up")
+
+
+def test_the_container_that_changes_owner_during_a_build_is_left_alone(
+    api, old, tmp_path, monkeypatch
+) -> None:
+    script = """case "$*" in
+        build*) touch {built};;
+        *name=^*) [ -e {built} ] && echo c2 0123456789ab;;
+    esac; exit 0"""
+    log = changing(old.worktree, script, tmp_path, monkeypatch)
+    assert f"container {old.docker_name} belongs" in press(api, old, "run")["log"]
+    assert did(log, "build") and not did(log, "rm") and not did(log, "run")
+
+
+@pytest.mark.parametrize("body", [{"action": "erase"}, {"action": "up", "service": "--help"}])
+def test_what_no_button_asks_for_is_refused(api, old, asked, body) -> None:
+    log = asked(folder=old.worktree)
+    assert api.post(f"/api/tasks/{old.pk}/docker/", body, format="json").status_code == 409
+    assert not log.exists()
+
+
+def test_one_service_is_built_with_those_it_needs(old, asked) -> None:
+    """As `up --build` did, when the two were one command."""
+    log = asked(folder=old.worktree)
+    containers.act(old, "up", "web")
+    wait_for(lambda: not containers.view(old)["running"])
+    assert did(log, "up", "-d", "web")
+    assert did(log, "build", "--with-dependencies", "web")
 
 
 @pytest.mark.parametrize("action", ON_CONTAINER)
@@ -218,7 +273,7 @@ def test_the_windows_show_only_the_services_of_the_task(old, asked, mine) -> Non
     if mine:
         assert published(old, "db", 5432) == ("127.0.0.1", 7)
     else:
-        with pytest.raises(WorkbenchError):
+        with pytest.raises(WorkbenchError, match=ELSEWHERE):
             published(old, "db", 5432)
 
 
@@ -265,9 +320,10 @@ def test_a_button_waits_for_the_end_of_the_one_before(old, tmp_path, monkeypatch
     log = stand_in(tmp_path, monkeypatch, script)
     containers.act(old, "run")
     wait_for(lambda: number.exists() and number.read_text().strip())
-    number_of_questions = len(did(log, "ps"))
+    before = len(did(log, "ps"))
     containers.act(old, action)
-    assert len(did(log, "ps")) > number_of_questions and "together" not in log.read_text()
+    wait_for(lambda: len(did(log, "ps")) > before)
+    assert "together" not in log.read_text()
     containers.act(old, "cancel")
 
 
@@ -289,6 +345,7 @@ def inside(old) -> Task:
         ("celery", None),
         ("debug", {"action": "launch", "command": "manage.py"}),
         ("databases", {"action": "schema", "connection": "django:default"}),
+        ("map", {"connection": "django:default", "sql": "select 1"}),
     ],
 )
 def test_nothing_runs_among_the_services_of_another_banco(api, inside, asked, route, body) -> None:
@@ -296,6 +353,30 @@ def test_nothing_runs_among_the_services_of_another_banco(api, inside, asked, ro
     answer = api.post(url, body, format="json") if body else api.get(url)
     assert answer.status_code == 409 and ELSEWHERE in answer.json()["detail"]
     assert not did(log, "compose", "run")
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        ("echo cannot connect >&2; exit 1", "cannot connect"),
+        ("exec sleep 30", "docker did not respond within 0.5 seconds."),
+    ],
+)
+def test_the_terminal_says_why_also_when_docker_is_off(
+    api, inside, tmp_path, monkeypatch, answer, said
+) -> None:
+    stand_in(tmp_path, monkeypatch, answer)
+    monkeypatch.setattr("workbench.services.ownership.PATIENCE", 0.5)
+    config = {"type": "shell", "command": "ls"}
+    monkeypatch.setattr(Interpreter, "_ports", lambda _place: [])
+    answer = api.post(f"/api/tasks/{inside.pk}/run-line/", config, format="json")
+    assert (answer.status_code, answer.json()["text"]) == (200, f"echo '{said}'")
+
+
+def test_the_reason_says_how_to_free_the_name(old, asked) -> None:
+    """To stop them is not enough: a stopped container still has the name."""
+    asked(folder=ELSEWHERE)
+    assert "Stop all" in containers.view(old)["error"]
 
 
 def test_a_connection_that_is_gone_is_only_not_found(api, inside, asked) -> None:

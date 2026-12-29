@@ -67,10 +67,6 @@ class Options:
 NO_OPTIONS = Options()
 
 
-class NotOurServices(WorkbenchError):
-    """The services of the project may be of another Banco: a command there would reach its data."""
-
-
 class Interpreter:
     def __init__(self, task: Task, choice: str = "") -> None:
         self.task = task
@@ -106,8 +102,8 @@ class Interpreter:
         if not self.is_container:
             return command
         env = project_env(self.task.project.path)
-        if self.kind == "compose" and (stranger := ownership.stranger(self.task, env)):
-            raise NotOurServices(stranger)
+        if self.kind == "compose":  # a command there would reach the data of another Banco
+            ownership.check_services(self.task, env)
         root = self.remote_root
         flags = ["--rm", "-w", root, "-v", f"{self.task.worktree}:{root}"]
         flags += container_flags()
@@ -211,5 +207,5 @@ def run_line(task: Task, config: dict[str, str]) -> str:
         if by_hand:
             return shlex.join(interpreter.shell(command, options))
         return shlex.join(interpreter.wrap([python, *split_words(command)], options))
-    except NotOurServices as error:
+    except (ownership.NotOurs, ownership.DockerSilent) as error:
         return shlex.join(["echo", str(error)])

@@ -102,9 +102,9 @@ def published(task: Task, host: str, port: int) -> tuple[str, int]:
     base = ["docker", "compose", "-f", name]
     for project in ([], ["-p", task.docker_name]):
         command = [*base[:2], *project, *base[2:], "port", host, str(port)]
+        if project:
+            ownership.check_services(task, env)
         with suppress(WorkbenchError):
-            if project and ownership.stranger(task, env):
-                continue
             output = capture(command, task.worktree, env=env).stdout.strip()
             if match := re.fullmatch(r"(\S+):(\d+)", output.splitlines()[0] if output else ""):
                 return "127.0.0.1", int(match[2])
