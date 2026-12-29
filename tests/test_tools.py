@@ -101,6 +101,25 @@ def test_script_and_java_links(task) -> None:
     assert found == {"path": "web/src/ui/index.ts", "line": 1}
 
 
+@pytest.mark.parametrize("first", ["gone", "not text"])
+def test_a_definition_is_found_past_a_module_that_cannot_be_read(task, monkeypatch, first) -> None:
+    app = 'import { other } from "./a";\nimport { price } from "./b";\nprice();\n'
+    write(task.worktree, {"web/app.ts": app, "web/a.ts": "", "web/b.ts": "const price = 1;\n"})
+    linked, links = Path(task.worktree, "web/a.ts"), modules.links
+
+    def then_gone(root, path):
+        found = links(root, path)
+        linked.unlink()
+        return found
+
+    if first == "gone":
+        monkeypatch.setattr(modules, "links", then_gone)
+    else:
+        linked.write_bytes(b"\xff\xfe")
+    found = modules.definition(task.worktree, "web/app.ts", 3, 2)
+    assert found == {"path": "web/b.ts", "line": 1}
+
+
 def test_python_definition(task) -> None:
     found = modules.definition(task.worktree, "tests/test_services.py", 7, 12)
     assert found == {"path": "shop/services.py", "line": 4}

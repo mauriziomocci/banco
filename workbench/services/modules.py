@@ -315,7 +315,11 @@ def definition(root: str, path: str, line: int, column: int) -> dict[str, Any] |
     pattern = re.compile(keyword + re.escape(word) + r"(?![\w$])")
     linked = [item["path"] for item in links(root, path)["uses"]]
     for candidate in dict.fromkeys([path, *linked]):
-        for number, content in enumerate(read_file(root, candidate).splitlines(), 1):
+        try:
+            lines = read_file(root, candidate).splitlines()
+        except WorkbenchError:  # a linked module that is gone or is not text: look in the next one
+            continue
+        for number, content in enumerate(lines, 1):
             if pattern.search(content):
                 return {"path": candidate, "line": number}
     return None
