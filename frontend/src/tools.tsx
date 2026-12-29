@@ -299,12 +299,12 @@ export function Docker({ task, onShell }: { task: Task; onShell: (name: string, 
   return (
     <div className="stack">
       {!view.compose && !view.dockerfile && <p>{t("The worktree has neither a Compose file nor a Dockerfile.")}</p>}
+      {view.error && <pre className="bad">{view.error}</pre>}
       {view.compose && <>
         <div className="row"><h3 className="grow">{t("Docker Compose")} <span className="muted">{view.compose}</span></h3>
           <button className="primary" disabled={busy} onClick={() => act("up")}>{t("Start all")}</button>
           <button disabled={busy} onClick={() => act("logs")}>Log</button>
           <button disabled={busy} onClick={() => act("down")}>{t("Stop all")}</button></div>
-        {view.error && <pre className="bad">{view.error}</pre>}
         <ul className="rows">{view.services.map((service) => (
           <li key={service.name}>
             <b className="of-row">{service.name}</b>

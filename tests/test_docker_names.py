@@ -67,7 +67,7 @@ def test_a_task_gets_its_mark_wherever_it_is_born(api, project, subscription) ->
 def test_every_command_uses_the_name_of_the_task(task, tmp_path, monkeypatch) -> None:
     log = stand_in(tmp_path, monkeypatch, 'case "$*" in *" port "*) echo 0.0.0.0:7;; esac')
     Path(task.worktree, "compose.yaml").write_text(COMPOSE)
-    for action in ("up", "run", "container_logs"):
+    for action in ("up", "run", "logs"):
         containers.act(task, action)
         wait_for(lambda: not containers.view(task)["running"])
     containers.forget(task)
@@ -141,6 +141,8 @@ def asked(old, tmp_path, monkeypatch) -> Callable[..., Path]:
         script = f"""case "$*" in
             '{services}') echo 'c1 {folder}';;
             '{container}') echo 'c2 {banco}';;
+            images*"label=banco.image={installation()} "*) ;;
+            images*) echo i1;;
             *inspect*) echo '{INSPECTED}';;
             *" config --services") echo web;;
             *"-p {old.docker_name} "*" port "*) echo 0.0.0.0:7;;
@@ -162,8 +164,8 @@ def press(api, task: Task, action: str) -> dict:
     return containers.view(task)
 
 
-ON_SERVICES = ["up", "start", "stop", "restart", "down"]
-ON_CONTAINER = ["run", "stop_container"]
+ON_SERVICES = ["up", "start", "stop", "restart", "down", "logs"]
+ON_CONTAINER = ["run", "stop_container", "container_logs"]
 
 
 @pytest.mark.parametrize("action", ON_SERVICES)
@@ -177,14 +179,16 @@ def test_the_services_of_another_banco_are_refused(api, old, asked, action) -> N
 def test_the_container_of_another_banco_is_refused(api, old, asked, action) -> None:
     log = asked(banco="0123456789ab")
     assert old.docker_name in press(api, old, action)["log"]
-    assert not did(log, "rm") and not did(log, "build")
+    assert not did(log, "rm") and not did(log, "build") and not did(log, "logs")
 
 
 @pytest.mark.parametrize("action", [*ON_SERVICES, *ON_CONTAINER])
 def test_what_is_ours_goes_on(api, old, asked, action) -> None:
     log = asked(folder=old.worktree, banco=installation())
     press(api, old, action)
-    assert did(log, {"start": "up", "stop_container": "rm"}.get(action, action))
+    assert did(
+        log, {"start": "up", "stop_container": "rm", "container_logs": "logs"}.get(action, action)
+    )
 
 
 @pytest.mark.parametrize("action", ["down", "stop_container"])
@@ -220,7 +224,21 @@ def test_the_window_shows_only_the_container_of_the_task(old, asked, mine) -> No
     assert (old.docker_name in view["error"]) is not mine
 
 
-@pytest.mark.parametrize("action", ON_CONTAINER)
+def test_the_window_says_all_that_is_not_ours(old, asked) -> None:
+    asked(folder=ELSEWHERE, banco="0123456789ab")
+    error = containers.view(old)["error"]
+    assert ELSEWHERE in error and f"container {old.docker_name} belongs" in error
+
+
+def test_a_container_with_a_name_of_its_own_is_ours(task, tmp_path, monkeypatch) -> None:
+    """Also with another label: it says where the home of Banco was, and the user may move it."""
+    Path(task.worktree, "Dockerfile").write_text("FROM scratch\n")
+    log = stand_in(tmp_path, monkeypatch, 'case "$1" in ps) echo c2 0123456789ab;; esac')
+    containers.forget(task)
+    assert did(log, "rm", "c2")
+
+
+@pytest.mark.parametrize("action", ["run", "stop_container"])
 def test_the_buttons_remove_the_container_they_asked_about(api, old, asked, action) -> None:
     """Another Banco may take the name while the image is being built."""
     log = asked(banco=installation())
@@ -255,7 +273,7 @@ def test_a_deleted_task_leaves_what_belongs_to_another_banco(api, old, asked, ca
 @pytest.mark.parametrize("answer", ["exit 1", "exec sleep 30"])
 def test_without_an_answer_nothing_is_stopped(old, tmp_path, monkeypatch, caplog, answer) -> None:
     log = stand_in(tmp_path, monkeypatch, f'case "$1 $2" in "ps -a") {answer};; esac')
-    monkeypatch.setattr("workbench.services.containers.PATIENCE", 0.5)
+    monkeypatch.setattr("workbench.services.ownership.PATIENCE", 0.5)
     containers.forget(old)
     assert not did(log, "down") and not did(log, "rm")
     assert "banco-" in caplog.text

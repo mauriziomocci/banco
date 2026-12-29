@@ -41,7 +41,7 @@ def test_a_docker_that_does_not_answer_keeps_no_task(
     api, task, tmp_path, monkeypatch, script
 ) -> None:
     log = stand_in(tmp_path, monkeypatch, script)
-    monkeypatch.setattr("workbench.services.containers.PATIENCE", 0.5)
+    monkeypatch.setattr("workbench.services.ownership.PATIENCE", 0.5)
     assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
     assert log.exists()
     assert not Task.objects.filter(pk=task.pk).exists()
@@ -52,7 +52,7 @@ def test_what_may_be_left_is_in_the_log(
     task, tmp_path, monkeypatch, caplog, script, reason
 ) -> None:
     stand_in(tmp_path, monkeypatch, script)
-    monkeypatch.setattr("workbench.services.containers.PATIENCE", 0.5)
+    monkeypatch.setattr("workbench.services.ownership.PATIENCE", 0.5)
     containers.forget(task)
     assert task.docker_name in caplog.text and reason in caplog.text
 
@@ -83,7 +83,7 @@ def test_the_container_is_the_first_to_go(
 ) -> None:
     """Whatever Docker does afterwards."""
     log = stand_in(tmp_path, monkeypatch, script)
-    monkeypatch.setattr("workbench.services.containers.PATIENCE", 0.5)
+    monkeypatch.setattr("workbench.services.ownership.PATIENCE", 0.5)
     containers.forget(task)
     assert "rm -f c1\n" in log.read_text()
     assert task.docker_name in caplog.text and reason in caplog.text
@@ -97,7 +97,9 @@ def build(name: str, *lines: str) -> None:
 
 @pytest.fixture
 def named(docker_task):
-    """A task and its name in Docker, where nothing with that name stays."""
+    """A task from before and its name in Docker, where nothing with that name stays."""
+    docker_task.docker_mark = ""
+    docker_task.save()
     name = docker_task.docker_name
     yield docker_task, name
     docker("rm", "-f", name, f"{name}-other", f"other-{name}")
@@ -231,12 +233,11 @@ def test_two_bancos_share_nothing(docker_task, make_task, request, from_before) 
     assert docker("exec", service, "ls", "/data") == "theirs"
     Task.objects.all().delete()  # it stays in Docker, as for a Banco with another database
     ours = ready(make_task(pk=theirs.pk, title="Another Banco"))
+    up(ours)
     if from_before:
-        up(ours)
         assert theirs.worktree in containers.view(ours)["log"]
     else:
-        up(ours)
-        assert docker("container", "inspect", f"{ours.docker_name}-db-1")
-        assert docker("exec", f"{ours.docker_name}-db-1", "ls", "/data") == ""
+        docker("exec", f"{ours.docker_name}-db-1", "touch", "/data/ours")
+        assert docker("exec", f"{ours.docker_name}-db-1", "ls", "/data") == "ours"
     containers.forget(ours)
     assert docker("exec", service, "ls", "/data") == "theirs"

@@ -7,11 +7,11 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
-#: workbench/services/containers.py
+#: workbench/services/ownership.py
 msgid "The container {name} belongs to another Banco on this machine."
 msgstr "Le conteneur {name} appartient à un autre Banco sur cette machine."
 
-#: workbench/services/containers.py
+#: workbench/services/ownership.py
 msgid "The services with the name {name} were started from {folder}, not from this task. Stop them from there, or work in a new task: it has a name of its own."
 msgstr "Les services du nom de {name} ont été démarrés depuis {folder}, pas depuis cette tâche. Arrêtez-les depuis là, ou travaillez dans une nouvelle tâche : elle a son propre nom."
 

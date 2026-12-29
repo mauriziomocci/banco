@@ -12,6 +12,7 @@ from tests.test_tools import write
 from workbench.errors import WorkbenchError
 from workbench.models import Project
 from workbench.services.checks import detect_run_configs
+from workbench.services.containers import containers
 from workbench.services.interpreters import Interpreter, Options, run_line
 from workbench.services.runtime import runtime
 from workbench.services.shell import stream
@@ -74,7 +75,8 @@ def test_run_configs_are_detected_and_saved(api, task, tmp_path) -> None:
 
 @needs_image
 @pytest.mark.parametrize("kind", ["image", "compose"])
-def test_debugger_stops_inside_the_container(api, task, kind) -> None:
+def test_debugger_stops_inside_the_container(api, task, kind, request) -> None:
+    request.addfinalizer(lambda: containers.forget(task))  # the network of the project
     write(
         task.worktree,
         {"job.py": PROGRAM, "compose.yaml": f"services:\n  web:\n    image: {IMAGE}\n"},
