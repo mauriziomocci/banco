@@ -14,6 +14,7 @@ from tests.test_tools import write
 from workbench.errors import WorkbenchError
 from workbench.models import Project
 from workbench.services.checks import detect_run_configs
+from workbench.services.debug import debugger
 from workbench.services.interpreters import Interpreter, Options, run_line
 from workbench.services.runtime import runtime
 from workbench.services.shell import stream
@@ -51,6 +52,21 @@ console.log(testCommand({json.dumps(folder)} + "/test_a.py", "TestCart::test_tot
     assert shlex.split(command) == words
     line = run_line(task, {"type": "python", "command": command})
     assert shlex.split(line) == ["python", *words]
+
+
+@pytest.mark.parametrize("command", ["-m pytest 'my tests", 'app.py "', "app.py \\"])
+@pytest.mark.parametrize(
+    ("route", "extra"), [("run-line", {"type": "python"}), ("debug", {"action": "launch"})]
+)
+def test_a_command_with_an_open_quote_says_so(api, task, command, route, extra) -> None:
+    api.raise_request_exception = False
+    data = {"command": command, **extra}
+    answer = api.post(f"/api/tasks/{task.pk}/{route}/", data, format="json")
+    assert answer.status_code == 409
+    assert answer.json() == {
+        "detail": "The command has a quote that is not closed, or a backslash at the end."
+    }
+    assert debugger.view(task.pk)["state"] in {"off", "ended"}
 
 
 def test_image_interpreter_mounts_the_worktree(task) -> None:

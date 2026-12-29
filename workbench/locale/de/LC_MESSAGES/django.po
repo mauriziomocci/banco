@@ -735,6 +735,10 @@ msgid "The configuration has no Python command."
 msgstr "Die Konfiguration hat keinen Python-Befehl."
 
 #: workbench/services/interpreters.py
+msgid "The command has a quote that is not closed, or a backslash at the end."
+msgstr "Der Befehl enthält ein nicht geschlossenes Anführungszeichen oder endet mit einem Backslash."
+
+#: workbench/services/interpreters.py
 msgid "The configuration has no command."
 msgstr "Die Konfiguration hat keinen Befehl."
 

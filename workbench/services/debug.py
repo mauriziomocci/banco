@@ -18,7 +18,7 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services import toolbox
-from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options
+from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
 from workbench.services.shell import capture, kill_group, project_env, start, stream
 
@@ -618,7 +618,7 @@ class DebugManager:
                     raise WorkbenchError(_("Invalid debugger address: use host:port."))
                 runtime.run(session.attach(host, int(port), task.breakpoints), 40)
                 return
-            program = shlex.split(command.strip().removeprefix("python3 ").removeprefix("python "))
+            program = split_words(command.strip().removeprefix("python3 ").removeprefix("python "))
             if not program:
                 raise WorkbenchError(_("The configuration has no Python command."))
             port_number = free_port()

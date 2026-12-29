@@ -735,6 +735,10 @@ msgid "The configuration has no Python command."
 msgstr "La configuración no tiene un comando de Python."
 
 #: workbench/services/interpreters.py
+msgid "The command has a quote that is not closed, or a backslash at the end."
+msgstr "El comando tiene una comilla sin cerrar, o una barra invertida al final."
+
+#: workbench/services/interpreters.py
 msgid "The configuration has no command."
 msgstr "La configuración no tiene un comando."
 
