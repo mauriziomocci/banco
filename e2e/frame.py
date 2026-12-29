@@ -75,20 +75,28 @@ with sync_playwright() as pw:
         hidden=p.evaluate(COVERED); check(f'{width}: no command is covered', not hidden, hidden[:6]); p.screenshot(path=f'{OUT}/frame-{width}.png')
     finger=b.new_context(has_touch=True,is_mobile=True,storage_state=p.context.storage_state()); hand=finger.new_page(); hand.set_default_timeout(15000)
     detail=re.compile(r'/api/tasks/\d+/$'); waits=[{'id':1,'tool':'Bash','payload':{'command':'make deploy'},'status':'pending'}]; states={'rest':{},'working':{'status':'working'},'waiting':{'status':'working','approvals':waits}}
+    def pretend(page, extra):  # the task as the server gives it, with something else going on
+        def answer(route): real=route.fetch(); route.fulfill(response=real,json={**real.json(),**extra})
+        page.unroute(detail); page.route(detail,answer)
+    def narrow(page, talk, where, width, wide, sentence):
+        page.set_viewport_size({'width':width,'height':800}); page.wait_for_timeout(150); bar(page,where); lost=page.evaluate(STARTS); check(f'{where}: what starts is read, and nothing leaves the window', lost==[], lost)
+        if not sentence: return
+        if width>700: check(f'{where}: the state of the agent is written', page.locator('.bar .pulse').all_inner_texts()==[sentence], [sentence, page.locator('.bar .pulse').all_inner_texts()]); return
+        told=[talk.get_attribute(name) for name in ('aria-label','title')]; check(f'{where}: the button shows the state of the agent and says it', talk.locator('.badge').is_visible() and talk.locator('.badge').inner_text().split()==wide[0].split(', ')[1:] and told==[f'{x}, {sentence}' for x in wide], told)
     for language in ('en','fr','es','de','it'):
         for who,page,widths in (('mouse',p,(320,375,400,401,521,600,601,700,701,768,1024,1096,1280)),('finger',hand,(320,375,390,412,600,640,667,700,768))):
             page.context.add_cookies([{'name':'banco_language','value':language,'url':'http://localhost:8799'}])
             for state,extra in states.items():
-                page.unroute(detail); page.route(detail,(lambda extra: lambda route: (lambda a: route.fulfill(response=a,json={**a.json(),**extra}))(route.fetch()))(extra)); page.set_viewport_size({'width':1440,'height':800}); page.goto(p.url); page.reload(); talk=page.locator('.bar .icon[aria-pressed]').first; talk.wait_for()
+                pretend(page,extra); page.set_viewport_size({'width':1440,'height':800}); page.goto(p.url); page.reload(); talk=page.locator('.bar .icon[aria-pressed]').first; talk.wait_for()
                 if talk.get_attribute('aria-pressed')=='true': talk.click()
-                for width in widths:
-                    page.set_viewport_size({'width':width,'height':800}); page.wait_for_timeout(150); where=f'{language} {who} {state} {width}'; bar(page,where); starts_=page.evaluate(STARTS); check(f'{where}: what starts is read, and nothing leaves the window', starts_==[], starts_)
-                    if state!='rest': told=talk.get_attribute('aria-label') if width<=700 else page.locator('.bar .pulse').inner_text(); check(f'{where}: the state of the agent is told', len(told)>(8 if width>700 else 18) and (width>700 or talk.locator('.badge').is_visible()), told)
-                    if state!='rest' and width<=700: seen=talk.locator('.badge').inner_text().strip(); check(f'{where}: the name says what is seen, and the mouse reads it', seen in told and told.split(', ')[-1] in talk.get_attribute('title'), [seen, told, talk.get_attribute('title')])
+                wide=[talk.get_attribute(name) for name in ('aria-label','title')]; sentence='' if state=='rest' else page.locator('.bar .pulse').inner_text()
+                if language=='it': check(f'{who} {state}: the sentence is the right one', sentence=={'rest':'','working':'Agente al lavoro','waiting':"L'agente aspetta te"}[state], sentence)
+                if state=='waiting': check(f'{language} {who}: how many requests wait is in the name', wide[0].split(', ')[1:]==['1']==talk.locator('.badge').all_inner_texts(), wide)
+                for width in widths: narrow(page,talk,f'{language} {who} {state} {width}',width,wide,sentence)
                 for theme in ('light','dark') if language in ('it','de') else (): page.emulate_media(color_scheme=theme); [(page.set_viewport_size({'width':width,'height':800}),page.wait_for_timeout(150),page.screenshot(path=f"{OUT}/frame-{language}-{who}-{'' if state=='rest' else state+'-'}{width}-{theme}.png")) for width in (320,412,600)]
             page.unroute(detail)
     # The dot is the only sign of the agent in a narrow bar: three to one with what is under it, in every state of its button.
-    p.route(detail,lambda route: (lambda a: route.fulfill(response=a,json={**a.json(),'status':'working'}))(route.fetch())); p.set_viewport_size({'width':375,'height':800}); p.reload(); talk=p.locator('.bar .icon[aria-pressed]').first; dot=talk.locator('.badge'); dot.wait_for()
+    pretend(p,{'status':'working'}); p.set_viewport_size({'width':375,'height':800}); p.reload(); talk=p.locator('.bar .icon[aria-pressed]').first; dot=talk.locator('.badge'); dot.wait_for()
     def seen(where):
         p.wait_for_timeout(300); r=dot.bounding_box(); shot=base64.b64encode(p.screenshot(clip={'x':r['x'],'y':r['y']-3,'width':r['width'],'height':r['height']+3})).decode(); ratio=p.evaluate(RATIO,shot); check(f'{where}: the dot of the agent is seen', ratio>=3, round(ratio,2))
     for theme in ('light','dark'):
