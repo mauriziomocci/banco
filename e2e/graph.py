@@ -63,6 +63,12 @@ with sync_playwright() as pw:
     g('switch','-q','--detach','work/3'); p.reload(); lines.first.wait_for(); check('on no branch, it starts from the commit one is on', mine('feat: more work 3') and column('feat: more work 3')==7 and not mine('docs: notes')); g('switch','-q','main')
     p.reload(); lines.first.wait_for(); (R/'notes.md').write_text('changed\n'); p.reload(); own=p.locator('.log-rows li.mine'); own.wait_for(); lines.first.wait_for(); left=lambda place: place.locator('.subject').bounding_box()['x']; check('what is not committed yet is in line with the titles', abs(left(own)-left(rows.first))<=1, (left(own),left(rows.first))); p.screenshot(path=OUT/'graph-changes.png')
     p.locator('.branch-column li',has_text='work/3').locator('.name').click(); within(lambda: 'more work 3' in rows.first.inner_text()); full=p.locator('.lines circle.mine'); check('one branch alone: all that is shown is in it', full.count()==lines.count()==rows.count(), (full.count(),lines.count(),rows.count())); p.screenshot(path=OUT/'graph-one.png')
+    # A merge has two histories behind it: which one to bring would be a guess.
+    p.locator('.branch-column .name',has_text='Tutti i branch').click(); line('Merge branch').wait_for(); line('Merge branch').click(button='right'); menu=p.locator('.menu[role=menu]'); menu.wait_for(); check('a merge is not brought here, nor undone', menu.get_by_role('menuitem').all_inner_texts()==['Copia hash','Nuovo branch da qui'], menu.get_by_role('menuitem').all_inner_texts()); p.keyboard.press('Escape')
+    # Where lines share a place, the one of the branch is over the others.
+    check('the line of the branch is drawn over the others', p.evaluate("[...document.querySelectorAll('.log-rows .lines')].every((e) => { const mine = [...e.querySelectorAll('path')].map((path) => path.classList.contains('mine')); return !mine.slice(mine.indexOf(true)).includes(false) || !mine.includes(true); })"))
+    # Without a remote there is no push to warn about.
+    p.locator('.branch-column li',has_text='work/3').locator('.icon').click(); menu.get_by_text('Rebase di main su questo').click(); asked=p.locator('dialog'); asked.wait_for(); check('without a remote, a rebase does not speak of it', 'hash' in asked.inner_text() and 'push' not in asked.inner_text(), asked.inner_text()); p.keyboard.press('Escape'); expect(asked).to_have_count(0)
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)

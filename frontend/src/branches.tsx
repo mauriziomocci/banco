@@ -142,13 +142,13 @@ function useBranches({ task, onAct, onPush }: Work, /** Closes the dialog. The w
     hold();
     setBusy(label); setEnded(""); setProblem("");
     const { failure, found } = action === "push" ? await onPush() : await onAct(action, values);
-    setBusy("");
-    if (failure) { setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return false; }
+    if (failure) { setBusy(""); setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return false; }
     turned();
     const words = halted(found) || done(found!);
     if (leave && onDone) { onDone(); notify(words); return true; }
-    setEnded(words, found);
+    // It ends when the list has been read again: before that, the keyboard would go back to a row that is about to leave.
     await reload();
+    setBusy(""); setEnded(words, found);
     return true;
   };
   const read = async () => {

@@ -107,6 +107,8 @@ with sync_playwright() as pw:
     again=lambda: (strip.click(),expect(under).to_have_count(0),strip.click(),rows.nth(99).wait_for(),p.wait_for_timeout(500))
     for what,move in (('made',('commit','-q','--allow-empty','-m','chore: meanwhile')),('taken away',('reset','-q','--soft','HEAD~1'))):
         again(); g(*move); p.get_by_role('button',name='Altri commit').click(); check(f'a commit {what} in the terminal between two pages', within(lambda: shown()==order()), (len(shown()),len(order()),[x for x in zip(shown(),order()) if x[0]!=x[1]][:3]))
+    # More commits asked while the history is read again: the rows on the page are the old ones.
+    again(); g('branch','fresh-label'); p.route('**/log/?*',lambda route: (p.wait_for_timeout(700), route.continue_())); p.click('.window-tools [aria-label="Aggiorna"] >> visible=true'); p.get_by_role('button',name='Altri commit').click(); check('a page more never keeps what was being read again', within(lambda: rows.count()==123,10) and 'fresh-label' in rows.first.inner_text(), (rows.count(),rows.first.inner_text())); p.unroute('**/log/?*'); g('branch','-D','fresh-label')
     again()
     p.wait_for_timeout(500); p.evaluate('performance.clearResourceTimings()'); p.get_by_role('button',name='Altri commit').click(); expect(rows).to_have_count(123); asked=p.evaluate("performance.getEntriesByType('resource').map((e) => e.name).filter((name) => name.includes('/log/?'))"); check('the older commits, read alone', len(asked)==1 and 'skip=99' in asked[0], asked)
     column.get_by_role('button',name='Fetch',exact=True).click(); p.wait_for_timeout(1500); check('and they stay after an action', rows.count()==123, rows.count())
