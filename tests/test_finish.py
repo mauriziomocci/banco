@@ -182,6 +182,30 @@ def asked(api, a, item, local, endpoint) -> Task:
     return a
 
 
+def test_an_item_by_hand_is_given_to_a_new_conversation(api, project, local, endpoint) -> None:
+    """As the page does it: the task is created with the text, then the item is put in its hands."""
+    item = project.work_items.create(title="Export the sales", state="todo")
+    endpoint.script = sequence(
+        reply("", tool("record_command", command="true", title="Tests")),
+        reply("", tool("finish_item")),
+        reply("Done"),
+    )
+    text = "Export the sales\n\nOne row for each."
+    body = {"project": project.pk, "provider": local.pk, "prompt": text}
+    task = Task.objects.get(pk=api.post("/api/tasks/", body, format="json").data["id"])
+    given = {"task": task.pk, "state": "doing"}
+    url = f"/api/projects/{project.pk}/backlog/{item.pk}/"
+    assert api.patch(url, given, format="json").status_code == 200
+    approval = wait_for(lambda: task.approvals.filter(status="pending").first())
+    assert Task.objects.get(pk=task.pk).doing == item
+    api.post(f"/api/approvals/{approval.pk}/", {"allow": True}, format="json")
+    settled(task)
+    item.refresh_from_db()
+    assert (item.state, item.task, task.doing) == ("review", task, None)
+    assert endpoint.requests[0]["messages"][-1]["content"] == text
+    assert [proof.item for proof in task.evidence.all()] == [item]
+
+
 def test_an_item_is_finished_a_turn_after_a_question(asked) -> None:
     manager.send(asked, "Blue")
     settled(asked)

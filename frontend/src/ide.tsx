@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { t } from "./i18n";
 import { LOCAL, RunConfigs, RunControls, debuggable } from "./run";
+import type { Job } from "./request";
 import type { Goal } from "./sheet";
 import { type Bottom, type Left, type Right, Strip, TITLES } from "./strip";
 import { Talk } from "./talk";
@@ -231,7 +232,7 @@ export type Commands = Record<"project" | "settings" | "models" | "theme" | "log
 type Props = {
   general: Commands;
   id: number; project: Project; projects: ReactNode; providers: Provider[]; agents: AgentSpec[]; system: System | null; dark: boolean; online: boolean; tasks: TaskItem[]; tree: ReactNode; waiting: number;
-  onPick: (id: number | null) => void; onGo: (goal: Goal) => void; goal: Goal | null; onNew: () => void; onProject: () => void; onProjectChange: () => void; menu: ReactNode; notice: ReactNode;
+  onPick: (id: number | null) => void; onGo: (goal: Goal) => void; goal: Goal | null; onNew: () => void; onJob: (job: Job) => void; onProject: () => void; onProjectChange: () => void; menu: ReactNode; notice: ReactNode;
 };
 
 export function Ide(props: Props) {
@@ -242,7 +243,7 @@ export function Ide(props: Props) {
   return <TaskIde {...props} task={task} onRefresh={reload} />;
 }
 
-function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onGo, goal, onNew, onProject, onProjectChange, onRefresh, menu, general, notice }: Props & { task: Task; onRefresh: () => Promise<void> }) {
+function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onGo, goal, onNew, onJob, onProject, onProjectChange, onRefresh, menu, general, notice }: Props & { task: Task; onRefresh: () => Promise<void> }) {
   const { busy, run } = useAction();
   const [left, putLeft] = useStored<Left | null>("banco-left", "files");
   const [right, putRight] = useStored<Right | null>("banco-right", "agent");
@@ -648,7 +649,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
           </div>
           {bottom && <>{!tall && <Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} onReset={() => setSize({ ...size, bottom: SIZES.bottom })} />}<div className={`under ${tall ? "tall" : ""}`} style={{ height: tall ? undefined : size.bottom }}><Window title={TITLES[bottom]} onHide={() => openBottom(null)}
             extra={spacious(bottom) && <button className="icon expand" title={tall ? t("Move back below") : t("Expand")} aria-label={bottom === "git" ? t("Expand the window of git") : t("Expand the backlog")} aria-pressed={tall} onClick={() => setLarge(!tall)}><Icon name="expand" /></button>}>
-            {bottom === "backlog" && <Backlog project={project} tasks={tasks} start={<button onClick={() => setRight("spec")}>{t("Write a specification")}</button>} onGo={onGo} onModels={providers.length ? undefined : general.models} />}
+            {bottom === "backlog" && <Backlog project={project} tasks={tasks} start={<button onClick={() => setRight("spec")}>{t("Write a specification")}</button>} onJob={onJob} onGo={onGo} onModels={providers.length ? undefined : general.models} />}
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
             {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}

@@ -6,6 +6,7 @@ import { EpicCard } from "./epiccard";
 import { t } from "./i18n";
 import { Lanes } from "./lanes";
 import { LineCard, LostCard } from "./linecard";
+import type { Job } from "./request";
 import type { Goal } from "./sheet";
 
 const TINTS = ["purple", "teal", "orange", "blue", "yellow"];
@@ -25,8 +26,8 @@ function useBoard(project: Project, tasks: TaskItem[]) {
   return board;
 }
 
-/** The work of a project in six columns: the items written by hand and the epics of Spec Kit. `start` is what to do when there is none, `onGo` leads to the place of the work, `onModels` to the first model when there is none. */
-export function Backlog({ project, tasks, start, onGo, onModels }: { project: Project; tasks: TaskItem[]; start: ReactNode; onGo: (goal: Goal) => void; onModels?: () => void }) {
+/** The work of a project in six columns: the items written by hand and the epics of Spec Kit. `start` is what to do when there is none, `onJob` begins an item by hand, `onGo` leads to the place of the work, `onModels` to the first model when there is none. */
+export function Backlog({ project, tasks, start, onJob, onGo, onModels }: { project: Project; tasks: TaskItem[]; start: ReactNode; onJob: (job: Job) => void; onGo: (goal: Goal) => void; onModels?: () => void }) {
   const { data, error, reload } = useBoard(project, tasks);
   const [wanted, setWanted] = useState("");
   const [only, setOnly] = useState("");
@@ -60,7 +61,7 @@ export function Backlog({ project, tasks, start, onGo, onModels }: { project: Pr
     if (face.line) return <LineCard {...props} key={face.key} card={data.items.find((item) => item.id === face.line!.card)} tasks={tasks} onEpic={() => setOpen(epicKey(face.source!))} onGo={onGo} onStale={() => void reload()} />;
     // The same page for all its copies: one passes from one to the other.
     if (face.source) return <EpicCard {...props} key={`epic-${face.path}`} copies={data.epics.filter((epic) => epic.path === face.path)} onModels={onModels} onOpen={setOpen} onGo={onGo} onStale={() => void reload()} />;
-    return face.path ? <LostCard {...props} key={face.key} epics={data.epics} /> : <ItemCard {...props} key={face.key} />;
+    return face.path ? <LostCard {...props} key={face.key} epics={data.epics} /> : <ItemCard {...props} key={face.key} tasks={tasks} onJob={onJob} onGo={onGo} onModels={onModels} />;
   };
   const add = <button className="primary" onClick={() => setWriting(true)}>{t("New item")}</button>;
   const dialogs = <>

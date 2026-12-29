@@ -2,7 +2,7 @@ import { t } from "./i18n";
 import "@fontsource-variable/jetbrains-mono";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Backlog } from "./backlog";
 import { Icon } from "./icons";
@@ -10,7 +10,8 @@ import { type Commands, forgetBuffers, Ide } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
 import { TaskTree } from "./tree";
 import { submitKey } from "./review";
-import type { Goal } from "./sheet";
+import { type Job, begin } from "./request";
+import { type Goal, useDraft } from "./sheet";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
 import { Confirm, Dialog, Field, LanguageField, Notice, Window, useAction, useStored } from "./ui";
@@ -114,12 +115,16 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
   );
 }
 
-function NewTask({ project, origin, providers, agents, onClose, onDone }: {
-  project: Project; origin: TaskItem | null; providers: Provider[]; agents: AgentSpec[]; onClose: () => void; onDone: (id: number) => void;
+/** A new conversation, from what one writes or from `job`, an item of the board that begins. */
+function NewTask({ project, origin, job, providers, agents, onClose, onDone }: {
+  project: Project; origin: TaskItem | null; job: Job | null; providers: Provider[]; agents: AgentSpec[]; onClose: () => void; onDone: (id: number) => Promise<void>;
 }) {
   const { busy, run } = useAction();
   const draft = `banco-new-task-${project.id}`;
-  const [prompt, setPrompt] = useStored(draft, "");
+  const [written, setWritten] = useStored(draft, "");
+  // What is changed in the text of an item is kept until the item says something else.
+  const [changed, setChanged] = useDraft<string>(job ? `${job.item.id} ${job.text}` : draft);
+  const [prompt, setPrompt] = job ? [changed ?? job.text, setChanged] : [written, setWritten];
   const [provider, setProvider] = useState((providers.find((p) => p.is_default) ?? providers[0])?.id);
   const [model, setModel] = useState("");
   const [mode, setMode] = useState("acceptEdits");
@@ -127,25 +132,28 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
   const [planning, setPlanning] = useState(false);
   const chosen = providers.find((item) => item.id === provider);
   const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => {
-    const { id } = await api<{ id: number }>("tasks/", "POST", { project: project.id, parent: origin?.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" });
-    if (withAgent) localStorage.removeItem(draft);
-    onDone(id);
+    const { id } = await api<{ id: number }>("tasks/", "POST", { project: project.id, parent: origin?.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent && !job?.spec ? prompt : "" });
+    // The conversation is there: whatever goes wrong now is said in it, or a second click would make another one.
+    const refused = job && await begin(project, job, id, prompt).catch((reason: Error) => reason);
+    if (job) setChanged(undefined); else if (withAgent) localStorage.removeItem(draft);
+    await onDone(id);
+    if (refused) throw refused;
   });
   return (
-    <Dialog title={t("New task in {0}", project.name)} onClose={onClose}>
+    <Dialog title={job?.spec ? t("Write a specification") : t("New task in {0}", project.name)} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
         {origin && <p className="muted">{t("It comes from “{0}” and stays under it. It starts from the main branch, with a conversation of its own.", origin.title)}</p>}
-        <Field label={t("What needs to be done?")}><textarea id="prompt" autoFocus required rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={submitKey(() => void create())} /></Field>
+        <Field label={t("What needs to be done?")} hint={job?.spec ? t("What is needed and why, without talking about technology.") : undefined}><textarea id="prompt" autoFocus required rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={submitKey(() => void create())} /></Field>
         <div className="cols">
           <Field label={t("Who does the work")}><select id="provider" value={provider} onChange={(e) => { setProvider(Number(e.target.value)); setModel(""); }}>{providers.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}</select></Field>
           <Field label={t("Model")}><ModelInput id="model" provider={chosen} value={model} onChange={setModel} /></Field>
         </div>
         <Field label={t("Permissions")}><select id="mode" value={mode} onChange={(e) => setMode(e.target.value)}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><small>{MODE_NOTES[mode]}</small></Field>
-        <label className="check"><input id="planning" type="checkbox" checked={planning} onChange={(e) => setPlanning(e.target.checked)} /> {t("Plan first: you read it, edit it, and only then is the code touched")}</label>
+        {!job?.spec && <label className="check"><input id="planning" type="checkbox" checked={planning} onChange={(e) => setPlanning(e.target.checked)} /> {t("Plan first: you read it, edit it, and only then is the code touched")}</label>}
         <details><summary>{t("Team of subagents{0}", team.length > 0 && `: ${team.join(", ")}`)}</summary>
           <div className="team">{agents.map((agent) => <label key={agent.name}><input type="checkbox" checked={team.includes(agent.name)} onChange={(e) => setTeam(e.target.checked ? [...team, agent.name] : team.filter((n) => n !== agent.name))} /><span><b>{agent.name}</b><small>{agent.description}</small></span></label>)}</div></details>
         <div className="row"><button className="primary" disabled={busy || !prompt.trim()}>{busy ? t("Preparing the worktree…") : planning ? t("Prepare the plan") : t("Start the agent")}</button>
-          <button type="button" disabled={busy} title={t("A new branch to work by hand")} onClick={() => void create(false)}>{t("Open without agent")}</button></div>
+          {!job?.spec && <button type="button" disabled={busy} title={t("A new branch to work by hand")} onClick={() => void create(false)}>{t("Open without agent")}</button>}</div>
       </form>
     </Dialog>
   );
@@ -166,6 +174,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const [dialog, setDialog] = useState<"task" | "project" | "settings" | "providers" | null>(null);
   const [board, setBoard] = useState(false);
   const [origin, setOrigin] = useState<TaskItem | null>(null);
+  const [job, setJob] = useState<Job | null>(null);
 
   useEffect(() => connect(setOnline), []);
   // Good news leaves by itself, but not while somebody is reading it or is about to close it.
@@ -204,8 +213,8 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const go = async (next: Goal) => {
     // The folder of the project may have been opened just now.
     if (!tasks.data?.some((task) => task.id === next.task)) await tasks.reload();
-    setGoal(next);
-    if (next.task !== taskId) pick(next.task);
+    // Drawn at once: what is said after this belongs to the page it leads to, not to a dialog that goes away.
+    flushSync(() => { setGoal(next); if (next.task !== taskId) pick(next.task); });
   };
   // Like any IDE: opening a project shows its folder, on the branch it is on.
   const openFolder = async (id: number) => {
@@ -218,7 +227,8 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   };
   const choose = (id: number) => { setProjectId(id); localStorage.setItem("banco-project", String(id)); void openFolder(id); };
   const close = () => setDialog(null);
-  const startTask = (from?: TaskItem) => { setOrigin(from ?? null); setDialog("task"); };
+  const startTask = (from?: TaskItem, begun?: Job) => { setOrigin(from ?? null); setJob(begun ?? null); setDialog("task"); };
+  const startJob = (begun: Job) => startTask(undefined, begun);
   const held = useRef(false);
   const tree = <TaskTree held={held} projects={list} tasks={tasks.data ?? []} current={selected?.id ?? null} onPick={pick} onNew={startTask} />;
 
@@ -239,14 +249,14 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     <Notice.Provider value={notify}>
       {selected && project && providers.data
         ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine} tree={tree} waiting={waiting}
-          onPick={pick} onGo={(next) => void go(next)} goal={goal} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
+          onPick={pick} onGo={(next) => void go(next)} goal={goal} onNew={() => startTask()} onJob={startJob} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu}</header>{banner}
-          {board && project ? <main className="work"><Window title={t("Backlog")} onHide={() => setBoard(false)}><Backlog key={project.id} project={project} tasks={mine} start={<button onClick={() => void openFolder(project.id)}>{t("Open the folder")}</button>} onGo={(next) => void go(next)} onModels={providers.data?.length === 0 ? () => setDialog("providers") : undefined} /></Window></main>
+          {board && project ? <main className="work"><Window title={t("Backlog")} onHide={() => setBoard(false)}><Backlog key={project.id} project={project} tasks={mine} start={<button onClick={() => void openFolder(project.id)}>{t("Open the folder")}</button>} onJob={startJob} onGo={(next) => void go(next)} onModels={providers.data?.length === 0 ? () => setDialog("providers") : undefined} /></Window></main>
           : <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
             ? <><h1>{t("Choose your first repository")}</h1><p>{t("It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.")}</p><button className="primary" onClick={() => setDialog("project")}>{t("Add project")}</button></>
             : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><p><button onClick={() => startTask()}>{t("New task")}</button> <button onClick={() => setBoard(true)}>{t("Backlog")}</button></p>{tree}</>}</main>}</div>}
       {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
-      {dialog === "task" && target && providers.data && <NewTask project={target} origin={origin} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
+      {dialog === "task" && target && providers.data && <NewTask project={target} origin={origin} job={job} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={async (id) => { close(); if (job) await go({ task: id, at: "talk" }); else { await tasks.reload(); pick(id); } }} />}
       {dialog === "settings" && project && <ProjectSettings project={project} onClose={close} onChange={() => void projects.reload()}
         onRemoved={() => { tasks.data?.forEach((item) => { if (item.project === project.id) forgetBuffers(item.id); }); void projects.reload(); }} />}
       {dialog === "providers" && providers.data && <Providers providers={providers.data} system={system.data} onClose={close} onChange={() => void providers.reload()} />}

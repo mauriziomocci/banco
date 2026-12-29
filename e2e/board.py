@@ -24,11 +24,11 @@ TASKS="""# Tasks
 def epics():
     epic('001-refunds','Rimborsi dei biglietti',TASKS); epic('002-offline','Validare un biglietto senza rete','# Tasks\n\n## Phase 1: Setup\n\n- [ ] T001 Keep the tickets\n- [ ] T002 Send them later\n'); git('add','-A'); git('commit','-qm','docs: the epics')
 CALL="""async ([path, method, body]) => { const { csrf } = await (await fetch('/api/auth/')).json(); const r = await fetch('/api/' + path, { method, headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: body ? JSON.stringify(body) : undefined }); const text = await r.text(); if (!r.ok) throw new Error(path + ' ' + r.status + ' ' + text); return text ? JSON.parse(text) : null }"""
-# Texts out of their box, targets too small, and a page that moves sideways. The words for a screen reader are out of sight on purpose.
+# Texts out of their box, targets too small (the target of a box to tick is its label), and a page that moves sideways. The words for a screen reader are out of sight on purpose.
 MEASURE="""(at) => { const bad = [], root = document.querySelector(at);
   if (document.documentElement.scrollWidth > innerWidth) bad.push('the page scrolls sideways');
   for (const e of root.querySelectorAll('h2, h3, .card-text, .label span, .foot span, button, select, dd, p')) if (e.checkVisibility() && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis' && getComputedStyle(e).display !== 'inline') bad.push('cut: ' + e.textContent.slice(0, 40));
-  for (const e of root.querySelectorAll('button, input, select')) { const { width, height } = e.getBoundingClientRect(); if (e.checkVisibility() && Math.min(width, height) < (matchMedia('(pointer: coarse)').matches ? 44 : 24)) bad.push('small: ' + (e.textContent || e.placeholder)); }
+  for (const e of root.querySelectorAll('button, input, select')) { const { width, height } = (e.type === 'checkbox' && e.closest('label') || e).getBoundingClientRect(); if (e.checkVisibility() && Math.min(width, height) < (matchMedia('(pointer: coarse)').matches ? 44 : 24)) bad.push('small: ' + (e.textContent || e.placeholder)); }
   return bad; }"""
 def sound(page, name, root='.backlog'):
     """Nothing cut, small or sideways, and nothing that axe finds, as the page is now."""
