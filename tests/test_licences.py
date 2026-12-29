@@ -22,8 +22,8 @@ INSIDE_PDF_JS = {
     "QCMS": "Copyright (C) 1998-2007 Marti Maria",
 }
 
-# The text of the Mozilla Foundation, word for word: a changed one is another licence.
-MPL_2 = "d8d2562a7cb68ffdfe91fc66af1ed4a8a4e272aa4ab59bea7451ba34b9aba3d4"
+# The text of the Mozilla Foundation, as GitHub gives it: https://api.github.com/licenses/mpl-2.0
+MPL_2 = "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
 
 
 def test_the_text_of_the_licence_is_the_official_one() -> None:
@@ -36,6 +36,12 @@ def test_every_part_of_banco_names_the_same_licence() -> None:
     locked = json.loads((ROOT / "frontend/package-lock.json").read_text())["packages"][""]
     app = json.loads((ROOT / "desktop/package.json").read_text())
     assert [part.get("license") for part in (project, page, locked, app)] == ["MPL-2.0"] * 4
+
+
+def test_the_image_carries_the_licence() -> None:
+    image = (ROOT / "Dockerfile").read_text().split("\nWORKDIR /app\n")[1]
+    assert "\nCOPY LICENSE ./\n" in image
+    assert "LICENSE" not in (ROOT / ".dockerignore").read_text()
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.it.md"])
