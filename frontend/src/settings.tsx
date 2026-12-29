@@ -77,7 +77,7 @@ function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone:
       <label className="check"><input type="checkbox" checked={data.is_default} onChange={(e) => set({ is_default: e.target.checked })} /> {t("Default for new tasks")}</label>
       <div className="row"><button className="primary" disabled={busy}>{t("Save")}</button>
         {provider && <button type="button" disabled={busy} onClick={() => setRemoving(true)}>{t("Delete")}</button>}</div>
-      {removing && <Confirm title={t("Delete this model?")} text={t("{0} and its key are removed from Banco.", provider!.name)} action={t("Delete")} onClose={() => setRemoving(false)}
+      {removing && <Confirm busy={busy} title={t("Delete this model?")} text={t("{0} and its key are removed from Banco.", provider!.name)} action={t("Delete")} onClose={() => setRemoving(false)}
         onYes={() => run(() => api(`providers/${provider!.id}/`, "DELETE"), t("Model deleted.")).then((ok) => { if (ok) onDone(); })} />}
     </form>
   );
@@ -130,7 +130,7 @@ export function ProjectSettings({ project, onChange, onRemoved, onClose }: { pro
         <Field label={t("Code folder in the container")}><input id="p-root" className="mono" value={data.debug_remote_root} onChange={(e) => set({ debug_remote_root: e.target.value })} /></Field>
         <div className="row"><button className="primary" disabled={busy}>{t("Save")}</button><button type="button" onClick={() => setRemoving(true)}>{t("Remove from Banco")}</button></div>
       </form>
-      {removing && <Confirm title={t("Remove the project?")} text={t("The repository on disk stays as it is.")} action={t("Remove")} onClose={() => setRemoving(false)}
+      {removing && <Confirm busy={busy} title={t("Remove the project?")} text={t("The repository on disk stays as it is.")} action={t("Remove")} onClose={() => setRemoving(false)}
         onYes={() => run(() => api(`projects/${project.id}/`, "DELETE"), t("Project removed.")).then((ok) => { if (ok) { onRemoved(); onClose(); } })} />}
     </Dialog>
   );

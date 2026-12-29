@@ -1,19 +1,22 @@
 import { type Language, LANGUAGES, choose, language, t } from "./i18n";
 import { Icon } from "./icons";
-import { useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-export const Notice = createContext<(text: string, bad?: boolean) => void>(() => {});
+/** What went wrong stays until it is closed, and so does what is said with "stays". */
+export const Notice = createContext<(text: string, bad?: boolean, stays?: boolean) => void>(() => {});
 
 /** Run an action once at a time and report its failure in the notice bar. */
 export function useAction() {
   const notify = useContext(Notice);
   const [busy, setBusy] = useState(false);
+  const refused = useRef(false);
   const run = async (action: () => Promise<unknown>, done?: string) => {
-    if (busy) return false;
+    if (busy) { refused.current = true; notify(t("The last command did not start: the one before was still running. If you still need it, give it again."), false, true); return false; }
     setBusy(true);
+    refused.current = false;
     try {
       await action();
-      notify(done ?? "");
+      if (!refused.current) notify(done ?? ""); // what was refused meanwhile stays in sight
       return true;
     } catch (error) {
       notify((error as Error).message, true);
@@ -63,13 +66,13 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   );
 }
 
-export function Confirm({ title, text, action, onYes, onClose }: {
-  title: string; text: string; action: string; onYes: () => void; onClose: () => void;
+export function Confirm({ title, text, action, busy = false, onYes, onClose }: {
+  title: string; text: string; action: string; /** For who stays open while the action runs. */ busy?: boolean; onYes: () => void; onClose: () => void;
 }) {
   return (
     <Dialog title={title} onClose={onClose}>
       <p>{text}</p>
-      <div className="row"><button className="danger" onClick={onYes}>{action}</button></div>
+      <div className="row">{/* Not "disabled": that would take the keyboard away from it. */}<button className="danger" aria-disabled={busy} onClick={busy ? undefined : onYes}>{action}</button></div>
     </Dialog>
   );
 }
@@ -84,9 +87,18 @@ export function Tabs({ label, className, items, active, title, closing, onPick, 
   label: string; className: string; items: string[]; active: string; title?: (item: string) => string; closing?: string;
   onPick: (item: string) => void; onClose: (item: string) => void; onMenu?: (x: number, y: number, item: string) => void; children: (item: string) => ReactNode;
 }) {
+  const strip = useRef<HTMLDivElement>(null);
+  // The open one is in sight whole, also when the strip gets narrower.
+  useEffect(() => {
+    const show = () => strip.current?.querySelector(".tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    show();
+    const watch = new ResizeObserver(show);
+    watch.observe(strip.current!);
+    return () => watch.disconnect();
+  }, [active]);
   // Not a tablist: a tab may not hold the button that closes it.
   return (
-    <div className={className} role="group" aria-label={label}>
+    <div ref={strip} className={className} role="group" aria-label={label}>
       {items.map((item) => (
         <div key={item} className={`tab ${item === active ? "on" : ""}`} title={title?.(item)} onAuxClick={(e) => { if (e.button === 1) onClose(item); }}
           onContextMenu={onMenu && ((e) => { e.preventDefault(); const at = e.currentTarget.getBoundingClientRect(); onMenu(e.clientX || at.left, e.clientY || at.bottom, item); })}>
@@ -129,6 +141,20 @@ function inline(text: string, opener?: Opener): ReactNode[] {
   });
 }
 
+const ITEM = /^(\s*)([-*]|\d+\.)\s/;
+const depthOf = (item: string) => item.match(ITEM)![1].length;
+const numbered = (item: string) => /^\s*\d/.test(item);
+
+/** A list: what is written further in is a list of the step above it. */
+function listOf(items: string[], opener?: Opener): ReactNode {
+  const steps = items.flatMap((item, at) => at === 0 || depthOf(item) <= depthOf(items[0]) ? [at] : []);
+  const content = steps.map((at, n) => {
+    const under = items.slice(at + 1, steps[n + 1]);
+    return <li key={at}>{inline(items[at].replace(ITEM, ""), opener)}{under.length > 0 && listOf(under, opener)}</li>;
+  });
+  return numbered(items[0]) ? <ol start={parseInt(items[0], 10)}>{content}</ol> : <ul>{content}</ul>;
+}
+
 /** The small part of Markdown that answers use. Everything stays text: no HTML is injected. */
 export function Rich({ text, opener }: { text: string; opener?: Opener }) {
   const blocks: ReactNode[] = [];
@@ -144,15 +170,11 @@ export function Rich({ text, opener }: { text: string; opener?: Opener }) {
       blocks.push(fence[2].trim() === "handoff"
         ? <details key={start} className="handoff"><summary><span>{t("Handoff")}</span><Icon name="chevron" /></summary><pre tabIndex={0}>{block}</pre></details>
         : <div key={start} className="code"><pre>{block}</pre><Copy text={block} label={t("Copy the code")} /></div>);
-    } else if (/^\s*([-*]|\d+\.)\s/.test(line)) {
+    } else if (ITEM.test(line)) {
       const start = i;
-      while (i + 1 < lines.length && /^\s*([-*]|\d+\.)\s/.test(lines[i + 1])) i++;
-      const items = lines.slice(start, i + 1);
-      const List = /^\s*\d/.test(line) ? "ol" : "ul";
-      blocks.push(
-        <List key={start}>
-          {items.map((item, n) => <li key={n}>{inline(item.replace(/^\s*([-*]|\d+\.)\s/, ""), opener)}</li>)}
-        </List>);
+      const goesOn = (next: string) => ITEM.test(next) && (depthOf(next) > depthOf(line) || (depthOf(next) === depthOf(line) && numbered(next) === numbered(line)));
+      while (i + 1 < lines.length && goesOn(lines[i + 1])) i++;
+      blocks.push(<Fragment key={start}>{listOf(lines.slice(start, i + 1), opener)}</Fragment>);
     } else if (/^#{1,6}\s/.test(line)) {
       blocks.push(<p key={i}><strong>{inline(line.replace(/^#+\s/, ""), opener)}</strong></p>);
     } else if (line.trim()) {
@@ -164,19 +186,28 @@ export function Rich({ text, opener }: { text: string; opener?: Opener }) {
   return <div className="rich">{blocks}</div>;
 }
 
+/** What the browser keeps for the next visit: a browser that keeps nothing is not an error. */
+export function stored(key: string) {
+  try { return localStorage.getItem(key) ?? ""; } catch { return ""; }
+}
+
+export function store(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* it may be full or off */ }
+}
+
 /** State that comes back at the next visit. */
 /** Only what somebody chose is stored, and at once: a choice survives the window it was made in. */
 export function useStored<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => {
-    try { return JSON.parse(localStorage.getItem(key) ?? "") as T; } catch { return initial; }
+    try { return JSON.parse(stored(key)) as T; } catch { return initial; }
   });
   const latest = useRef(value);
-  const store = useCallback((next: T | ((old: T) => T)) => {
+  const change = useCallback((next: T | ((old: T) => T)) => {
     latest.current = next instanceof Function ? next(latest.current) : next;
-    try { localStorage.setItem(key, JSON.stringify(latest.current)); } catch { /* storage may be full or off */ }
+    store(key, JSON.stringify(latest.current));
     setValue(latest.current);
   }, [key]);
-  return [value, store] as const;
+  return [value, change] as const;
 }
 
 /** The arrows and Enter in a tree, given the rows in sight. */

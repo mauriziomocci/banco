@@ -1420,5 +1420,8 @@ msgid "a git operation"
 msgstr "une opération de git"
 
 #: workbench/services/modules.py
+msgid "You may not write this file: check its permissions, then try again."
+msgstr "Vous n'avez pas le droit d'écrire ce fichier : vérifiez ses permissions, puis réessayez."
+
 msgid "Cannot write it: {error}"
 msgstr "Impossible de l'écrire : {error}"
