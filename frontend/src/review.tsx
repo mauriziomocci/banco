@@ -55,21 +55,27 @@ const place = (task: Task) => task.in_place ? t("Works in the project folder, on
 /** `file_path` reads "file path", `WebFetch` reads "Web Fetch". */
 const words = (name: string) => name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
 
+/** What nobody sees in a text: a control, a special space, a sign that turns its direction, a character that says to ignore it. */
+const UNSEEN = /\p{C}|[^\P{Z} ]|\p{DI}|\u2800/u;
 /** JSON where also the characters that nobody sees are written out. */
-const exact = (value: unknown) => JSON.stringify(value).replace(/[^\P{C} ]|[^\P{Z} ]/gu, (hidden) => hidden.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+const exact = (value: unknown) => JSON.stringify(value).replace(new RegExp(UNSEEN, "gu"), (hidden) => hidden.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
 const isJson = (text: string) => { try { JSON.parse(text); return true; } catch { return false; } };
 /** Whether a text can stand without quotes: nothing hidden, and no other value reads the same. */
-const isPlain = (text: string) => !/^ | $|^$|[^\P{C}]|[^\P{Z} ]/u.test(text) && !isJson(text);
+const isPlain = (text: string) => !/^ | $|^$/.test(text) && !UNSEEN.test(text) && !isJson(text);
+/** Whether each line shows all that it holds. A tab is in sight only where a line starts, a space where it does not end. */
+const isClear = (text: string) => !text.split("\n").some((line) => line.endsWith(" ") || UNSEEN.test(line.replace(/^\t+(?=.)/, "")));
 
 /** One entry of what a tool receives. Two that differ never look the same: this is what the user grants. */
 function entry([key, value]: [string, unknown]): string {
   const name = /^\w+$/.test(key) ? key.replaceAll("_", " ") : exact(key);
   if (typeof value !== "string") return `${name}: ${exact(value)}`;
-  const lines = value.split("\n");
-  // The lines of a long text stay whole, and under their name. A tab is in sight only where a line starts, a space where it does not end.
-  if (lines.length > 1 && !lines.some((line) => / $|[^\P{C}]|[^\P{Z} ]/u.test(line.replace(/^\t+(?=.)/, "")))) return [`${name}:`, ...lines.map((line) => `    ${line}`)].join("\n");
+  // The lines of a long text stay whole, and under their name.
+  if (value.includes("\n") && isClear(value)) return [`${name}:`, ...value.split("\n").map((line) => `    ${line}`)].join("\n");
   return `${name}: ${isPlain(value) ? value : exact(value)}`;
 }
+
+/** A command stays as it was written while that shows all of it. One that is all between quotes would read as one written out. */
+const commandText = (command: string) => isClear(command) && !(command.startsWith('"') && isJson(command)) ? command : exact(command);
 
 /** What a tool that is not a command asks to do. Banco's engine names its own tools without the prefix. */
 function question(tool: string, payload: Approval["payload"]) {
@@ -99,7 +105,7 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
     <section className="request" aria-labelledby={`request-${approval.id}`}>
       <h3 id={`request-${approval.id}`}>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
       <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>
-      {plan ? <Rich text={plan} /> : <pre>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
+      {plan ? <Rich text={plan} /> : <pre>{command ? commandText(command) : Object.entries(payload).map(entry).join("\n")}</pre>}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">
         <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>
