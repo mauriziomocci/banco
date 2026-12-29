@@ -11,7 +11,7 @@ import { codeColours } from "./highlight";
 import { Icon } from "./icons";
 import { keys } from "./keys";
 import { Diagram } from "./preview";
-import { Confirm, Dialog, Field, useAction } from "./ui";
+import { Confirm, Dialog, Field, store, stored, useAction } from "./ui";
 
 type Connection = { key: string; name: string; engine: "postgres" | "sqlite"; database: string; host: string; port: number; user: string; writable: boolean; production: boolean; origin: "django" | "saved" };
 type Column = { name: string; type: string; null: boolean; pk: boolean; fk: string };
@@ -75,10 +75,10 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   const { busy, run } = useAction();
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [problem, setProblem] = useState("");
-  const [key, setKey] = useState(() => localStorage.getItem(`banco-db-${taskId}`) ?? "");
+  const [key, setKey] = useState(() => stored(`banco-db-${taskId}`));
   const [tables, setTables] = useState<Table[] | null>(null);
   const [filter, setFilter] = useState("");
-  const [text, setText] = useState(() => ({ text: localStorage.getItem(`banco-sql-${taskId}`) ?? "" }));
+  const [text, setText] = useState(() => ({ text: stored(`banco-sql-${taskId}`) }));
   const current = useRef(text.text);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [view, setView] = useState<View | null>(null);
@@ -96,8 +96,8 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
   };
   useEffect(() => { void run(async () => take(await api(url))); }, [taskId]);
   const loadSchema = () => run(async () => setTables(await send<Table[]>("schema")));
-  useEffect(() => { setTables(null); setView(null); if (!key || !connections) return; localStorage.setItem(`banco-db-${taskId}`, key); void loadSchema(); }, [key, connections === null]);
-  const write = (value: string) => { current.current = value; localStorage.setItem(`banco-sql-${taskId}`, value); };
+  useEffect(() => { setTables(null); setView(null); if (!key || !connections) return; store(`banco-db-${taskId}`, key); void loadSchema(); }, [key, connections === null]);
+  const write = (value: string) => { current.current = value; store(`banco-sql-${taskId}`, value); };
   const settle = async (name: "commit" | "rollback") => { await run(() => api(url, "POST", { action: name, token: answer!.pending }), name === "commit" ? t("Changes saved to the database.") : t("Changes discarded.")); setAnswer((old) => old && { ...old, pending: "" }); };
   const execute = (query: string) => {
     if (answer?.pending) return;

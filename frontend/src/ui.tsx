@@ -173,19 +173,28 @@ export function Rich({ text, opener }: { text: string; opener?: Opener }) {
   return <div className="rich">{blocks}</div>;
 }
 
+/** What the browser keeps for the next visit: a browser that keeps nothing is not an error. */
+export function stored(key: string) {
+  try { return localStorage.getItem(key) ?? ""; } catch { return ""; }
+}
+
+export function store(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* it may be full or off */ }
+}
+
 /** State that comes back at the next visit. */
 /** Only what somebody chose is stored, and at once: a choice survives the window it was made in. */
 export function useStored<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => {
-    try { return JSON.parse(localStorage.getItem(key) ?? "") as T; } catch { return initial; }
+    try { return JSON.parse(stored(key)) as T; } catch { return initial; }
   });
   const latest = useRef(value);
-  const store = useCallback((next: T | ((old: T) => T)) => {
+  const change = useCallback((next: T | ((old: T) => T)) => {
     latest.current = next instanceof Function ? next(latest.current) : next;
-    try { localStorage.setItem(key, JSON.stringify(latest.current)); } catch { /* storage may be full or off */ }
+    store(key, JSON.stringify(latest.current));
     setValue(latest.current);
   }, [key]);
-  return [value, store] as const;
+  return [value, change] as const;
 }
 
 /** The arrows and Enter in a tree, given the rows in sight. */

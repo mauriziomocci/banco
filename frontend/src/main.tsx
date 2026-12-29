@@ -26,7 +26,7 @@ function useDark() {
   }, []);
   const dark = choice ? choice === "dark" : system;
   useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; }, [dark]);
-  const toggle = () => { const next = dark ? "light" : "dark"; localStorage.setItem("banco-theme", next); setChoice(next); };
+  const toggle = () => { const next = dark ? "light" : "dark"; store("banco-theme", next); setChoice(next); };
   return { dark, toggle };
 }
 
@@ -126,7 +126,7 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
   const chosen = providers.find((item) => item.id === provider);
   const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => {
     const { id } = await api<{ id: number }>("tasks/", "POST", { project: project.id, parent: origin?.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" });
-    if (withAgent) localStorage.removeItem(draft);
+    if (withAgent) setPrompt("");
     onDone(id);
   });
   return (
@@ -159,8 +159,8 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const providers = useResource<Provider[]>("providers/", never);
   const system = useResource<System>("system/", never);
   const tasks = useResource<TaskItem[]>("tasks/", (e) => e.type === "task" || e.type === "tasks");
-  const [projectId, setProjectId] = useState<number | null>(() => Number(localStorage.getItem("banco-project")) || null);
-  const [taskId, setTaskId] = useState<number | null>(() => Number(location.hash.match(/^#task-(\d+)$/)?.[1] ?? localStorage.getItem("banco-task")) || null);
+  const [projectId, setProjectId] = useState<number | null>(() => Number(stored("banco-project")) || null);
+  const [taskId, setTaskId] = useState<number | null>(() => Number(location.hash.match(/^#task-(\d+)$/)?.[1] ?? stored("banco-task")) || null);
   const [dialog, setDialog] = useState<"task" | "project" | "settings" | "providers" | null>(null);
   const [origin, setOrigin] = useState<TaskItem | null>(null);
 
@@ -196,7 +196,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       if (text) { const note = new Notification(titleOf(item), { body: text, tag: `task-${item.id}` }); note.onclick = () => { window.focus(); pick(item.id); }; }
     }
   }, [tasks.data]);
-  const pick = (id: number | null) => { setTaskId(id); localStorage.setItem("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
+  const pick = (id: number | null) => { setTaskId(id); store("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
   // Like any IDE: opening a project shows its folder, on the branch it is on.
   const openFolder = async (id: number) => {
     pick(null);
@@ -206,7 +206,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       pick(task);
     } catch (reason) { setNotice({ text: (reason as Error).message, bad: true }); }
   };
-  const choose = (id: number) => { setProjectId(id); localStorage.setItem("banco-project", String(id)); void openFolder(id); };
+  const choose = (id: number) => { setProjectId(id); store("banco-project", String(id)); void openFolder(id); };
   const close = () => setDialog(null);
   const startTask = (from?: TaskItem) => { setOrigin(from ?? null); setDialog("task"); };
   const held = useRef(false);
