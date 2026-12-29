@@ -149,9 +149,11 @@ def restore(task: Task, path: str, version: str) -> None:
     before = raw(task, path, version)
     target = own_path(task.worktree, path)
     if target.is_symlink():
+        # Both come from the project: they must not add lines to what Banco says.
+        name, leads = (" ".join(str(item).split()) for item in (path, target.readlink()))
         text = _(
             "“{path}” is now a link to “{target}”. Delete the link, then restore this version."
-        ).format(path=path, target=target.readlink())
+        ).format(path=name, target=leads)
         raise WorkbenchError(text)
     remember(task, path, noop("restoring a version"))
     target.parent.mkdir(parents=True, exist_ok=True)
