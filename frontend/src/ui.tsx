@@ -9,7 +9,7 @@ export function useAction() {
   const notify = useContext(Notice);
   const [busy, setBusy] = useState(false);
   const run = async (action: () => Promise<unknown>, done?: string) => {
-    if (busy) return false;
+    if (busy) { notify(t("Not done: the action before is not over yet. Try again in a moment."), true); return false; }
     setBusy(true);
     try {
       await action();

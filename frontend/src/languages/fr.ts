@@ -504,6 +504,7 @@ const fr: Record<Phrase, string> = {
   "Not committed: {0}.": "Hors commit : {0}.",
   "Not connected: in the Banco folder run ./banco login": "Non connecté : dans le dossier de Banco, exécutez ./banco login",
   "Not created": "Non créé",
+  "Not done: the action before is not over yet. Try again in a moment.": "Pas fait : l'action précédente n'est pas encore terminée. Réessayez dans un instant.",
   "Not saved": "Non enregistré",
   "Not sent yet": "À envoyer",
   "Now in the file": "Maintenant dans le fichier",
