@@ -39,6 +39,7 @@ class Workspace:
 
     page: Page | None = None
     debug: DebugSession | None = None
+    starting: asyncio.Task[None] | None = None
     request: asyncio.Task[str] | None = None
 
 
@@ -204,10 +205,13 @@ async def debug_start(
     # Only for this session: the breakpoints of the user stay as they are.
     task.breakpoints = points
     if language(split_words(program)):
-        await in_thread(debugger.start_other)(task, program)
+        start = in_thread(debugger.start_other)(task, program)
     else:
-        await in_thread(debugger.start)(task, False, program)
-    space.debug = debugger.active(task.pk)
+        start = in_thread(debugger.start)(task, False, program)
+    space.starting = asyncio.create_task(start)
+    # A stop does not wait for it: end_debugger closes what is being born.
+    await asyncio.shield(space.starting)
+    space.debug, space.starting = debugger.active(task.pk), None
     return Answer(await debug_outcome(space, min(max(wait, 1), 120)))
 
 
@@ -235,15 +239,27 @@ async def debug_evidence(task: Task, title: str) -> Answer:
     return Answer((await save(task, "debug", title, describe(stopped(task)))).strip())
 
 
+async def end_debugger(space: Workspace, task_id: int) -> None:
+    if starting := space.starting:
+        # Its thread puts the session there when it gets to it: closed as soon as it is seen.
+        while not starting.done():
+            await debugger.close(task_id)
+            await asyncio.wait({starting}, timeout=0.2)
+        starting.exception()  # Read here: whoever asked for the start may be gone.
+        space.starting = None
+        await debugger.close(task_id)
+    if space.debug:
+        await space.debug.close()
+        space.debug = None
+
+
 async def debug_stop(task: Task) -> Answer:
     space = workspace(task.pk)
     if space.request:
         space.request.cancel()
         space.request = None
-    if space.debug:
-        await space.debug.close()
-        space.debug = None
-        hub.publish({"type": "debug", "task": task.pk})
+    await end_debugger(space, task.pk)
+    hub.publish({"type": "debug", "task": task.pk})
     return Answer("Stopped.")
 
 
@@ -435,9 +451,8 @@ async def release(task_id: int) -> None:
         return
     if space.request:
         space.request.cancel()
-    if space.debug:
-        with contextlib.suppress(Exception):
-            await space.debug.close()
+    with contextlib.suppress(Exception):
+        await end_debugger(space, task_id)
     if space.page:
         with contextlib.suppress(Exception):
             await space.page.close()

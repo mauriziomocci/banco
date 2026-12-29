@@ -1,7 +1,6 @@
 """Agent sessions: queueing, approvals, persistence and recovery after a shutdown."""
 
 import asyncio
-import contextlib
 import json
 import logging
 import re
@@ -41,6 +40,7 @@ from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import hub, in_thread, runtime
 
 logger = logging.getLogger(__name__)
+STOP_WAIT = 20
 COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
 ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
 
@@ -341,8 +341,14 @@ class SessionManager:
         run = self._runs.get(task_id)
         if run and not run.done():
             run.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.wait_for(asyncio.shield(run), 20)
+            try:
+                await asyncio.wait_for(asyncio.shield(run), STOP_WAIT)
+            except asyncio.CancelledError:
+                pass
+            except TimeoutError as error:
+                raise WorkbenchError(
+                    _("Still stopping: what the agent started takes long to end. Try again soon.")
+                ) from error
         else:
             await in_thread(self._close)(task_id, Task.Status.IDLE)
 

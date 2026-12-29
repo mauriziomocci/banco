@@ -8,6 +8,7 @@ import os
 import shutil
 import socket
 from collections import deque
+from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -145,6 +146,8 @@ class DebugSession:
         self.current: Channel | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._jobs: set[asyncio.Task[Any]] = set()
+        self._opening: asyncio.Task[None] | None = None
+        self._closing = False
 
     # --- state ---------------------------------------------------------------
     def view(self) -> dict[str, Any]:
@@ -166,6 +169,18 @@ class DebugSession:
         job.add_done_callback(self._jobs.discard)
 
     # --- lifecycle -----------------------------------------------------------
+    async def begin(self, opening: Coroutine[Any, Any, None]) -> None:
+        """Open the session. Closing it meanwhile gives the opening up: it may last minutes."""
+        self._opening = asyncio.create_task(opening)
+        if self._closing:
+            self._opening.cancel()
+        try:
+            await self._opening
+        except asyncio.CancelledError:
+            if not self._closing:
+                raise
+            raise WorkbenchError(_("The debug session has ended.")) from None
+
     async def _start_process(self, command: list[str], env: dict[str, str]) -> None:
         self._process = await start(
             command,
@@ -234,6 +249,10 @@ class DebugSession:
         self._changed()
 
     async def close(self) -> None:
+        self._closing = True
+        if self._opening and not self._opening.done():
+            self._opening.cancel()
+            await asyncio.wait({self._opening}, timeout=5)
         if self.state != "ended":
             for channel in reversed(self.channels):
                 if not channel.closed:
@@ -243,12 +262,13 @@ class DebugSession:
                             channel.request("disconnect", terminateDebuggee=terminate), 3
                         )
             self._end()
-        if self.container:
-            # Killing the docker client leaves the container alive.
-            env = os.environ.copy()
-            await stream(["docker", "rm", "-f", self.container], self.root, env, timeout=30)
         if self._process and self._process.returncode is None:
             kill_group(self._process)
+            await self._process.wait()
+        if self.container:
+            # Killing the docker client leaves the container alive. After it, or it may start late.
+            env = os.environ.copy()
+            await stream(["docker", "rm", "-f", self.container], self.root, env, timeout=30)
         for job in tuple(self._jobs):
             job.cancel()
 
@@ -593,7 +613,7 @@ class DebugManager:
         session = self._sessions[task.pk] = kind(task.pk, task.worktree)
         env = project_env(task.project.path)
         try:
-            runtime.run(session.start(words, env, task.breakpoints), 90)
+            runtime.run(session.begin(session.start(words, env, task.breakpoints)), 90)
         except (WorkbenchError, TimeoutError, OSError) as error:
             session.error = str(error) or _("The debugger is not responding.")
             runtime.run(session.close())
@@ -611,7 +631,8 @@ class DebugManager:
                 host, _colon, port = project.debug_attach.rpartition(":")
                 if not (host and port.isdigit()):
                     raise WorkbenchError(_("Invalid debugger address: use host:port."))
-                runtime.run(session.attach(host, int(port), task.breakpoints), 40)
+                attaching = session.attach(host, int(port), task.breakpoints)
+                runtime.run(session.begin(attaching), 40)
                 return
             program = split_words(command.strip().removeprefix("python3 ").removeprefix("python "))
             if not program:
@@ -653,15 +674,18 @@ class DebugManager:
             ]
             line = place.wrap(debugged, options)
             launch = session.launch(line, port_number, env, task.breakpoints, patience)
-            runtime.run(launch, patience + 40)
+            runtime.run(session.begin(launch), patience + 40)
         except (WorkbenchError, TimeoutError) as error:
             session.error = str(error) or _("The debugger is not responding.")
             runtime.run(session.close())
             raise WorkbenchError(session.error) from error
 
     def stop(self, task_id: int) -> None:
+        runtime.run(self.close(task_id))
+
+    async def close(self, task_id: int) -> None:
         if session := self._sessions.get(task_id):
-            runtime.run(session.close())
+            await session.close()
 
     def active(self, task_id: int) -> DebugSession:
         session = self._sessions.get(task_id)

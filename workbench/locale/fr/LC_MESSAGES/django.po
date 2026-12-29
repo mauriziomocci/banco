@@ -93,6 +93,10 @@ msgid "At most five attempts at once."
 msgstr "Cinq tentatives au maximum à la fois."
 
 #: workbench/services/sessions.py
+msgid "Still stopping: what the agent started takes long to end. Try again soon."
+msgstr "L'arrêt est encore en cours : ce que l'agent a lancé met longtemps à se terminer. Réessayez bientôt."
+
+#: workbench/services/sessions.py
 msgid "Banco could not start the checks: {error}"
 msgstr "Banco n'a pas pu lancer les vérifications : {error}"
 

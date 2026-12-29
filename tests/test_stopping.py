@@ -2,10 +2,23 @@
 
 import asyncio
 import os
+import threading
+from collections.abc import Iterator
+from pathlib import Path
 
-from tests.conftest import wait_for
-from workbench.services import shell
+import pytest
+
+from tests.conftest import reply, wait_for
+from tests.test_openai_engine import call, sequence
+from tests.test_sessions import settled
+from workbench.errors import WorkbenchError
+from workbench.models import Approval, Task
+from workbench.services import agent_tools, debug, sessions, shell, toolbox
+from workbench.services.debug import DebugSession, NodeSession, debugger
 from workbench.services.runtime import runtime
+from workbench.services.sessions import manager
+
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def alive(pid: int) -> bool:
@@ -14,6 +27,153 @@ def alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     return True
+
+
+@pytest.fixture
+def born(monkeypatch) -> Iterator[list[asyncio.subprocess.Process]]:
+    """The programs that Banco starts. What a red test leaves alive is ended here."""
+    found: list[asyncio.subprocess.Process] = []
+    start = asyncio.create_subprocess_exec
+
+    async def noted(*words, **options) -> asyncio.subprocess.Process:
+        found.append(await start(*words, **options))
+        return found[-1]
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", noted)
+    yield found
+    for process in found:
+        shell.kill_group(process)
+
+
+@pytest.fixture
+def nobody_answers(monkeypatch) -> None:
+    """The program is there and its debugger does not answer yet: it may take minutes."""
+
+    async def forever(*_arguments) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(DebugSession, "_connect", forever)
+
+
+@pytest.fixture
+def program(task) -> str:
+    Path(task.worktree, "prog.py").write_text("print('x')\n")
+    return "prog.py"
+
+
+def test_stopping_the_agent_ends_the_debugger_that_starts(
+    api, make_task, local, endpoint, nobody_answers, born
+) -> None:
+    endpoint.script = sequence(
+        reply("", call("debug_start", program="manage.py check", breakpoints=[])), reply("ok")
+    )
+    task = make_task(provider=local)
+    manager.send(task, "go")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    born.clear()
+    api.post(f"/api/approvals/{approval.pk}/", {"allow": True}, format="json")
+    [process] = wait_for(lambda: list(born))
+    assert api.post(f"/api/tasks/{task.pk}/stop/").status_code == 200
+    assert not alive(process.pid) and debugger.view(task.pk)["state"] == "ended"
+    settled(task)
+
+
+def test_stopping_the_debugger_that_starts_ends_it(
+    api, task, program, nobody_answers, born
+) -> None:
+    said: list[str] = []
+
+    def start() -> None:
+        try:
+            debugger.start(task, False, program)
+        except WorkbenchError as error:
+            said.append(str(error))
+
+    starting = threading.Thread(target=start)
+    starting.start()
+    [process] = wait_for(lambda: list(born))
+    assert (
+        api.post(f"/api/tasks/{task.pk}/debug/", {"action": "stop"}, format="json").status_code
+        == 200
+    )
+    starting.join(10)
+    assert said == ["The debug session has ended."] and not alive(process.pid)
+
+
+def test_the_program_is_not_started_after_the_stop(task, program, born, monkeypatch) -> None:
+    """The thread that starts it may still be preparing the command."""
+    preparing, ready = threading.Event(), threading.Event()
+
+    def slow() -> int:
+        preparing.set()
+        ready.wait(20)
+        return 1
+
+    monkeypatch.setattr(debug, "free_port", slow)
+    started = runtime.submit(
+        agent_tools.call(task.pk, "default", "debug_start", {"program": program, "breakpoints": []})
+    )
+    preparing.wait(20)
+    release = runtime.submit(agent_tools.release(task.pk))
+    wait_for(lambda: debugger.view(task.pk)["state"] == "ended" or release.done())
+    ready.set()
+    release.result(20)
+    with pytest.raises(WorkbenchError, match="has ended"):
+        started.result(20)
+    assert not born
+
+
+def test_a_download_that_ends_after_the_stop_starts_nothing(task, born, monkeypatch) -> None:
+    """A thread cannot be interrupted, but what follows it is given up."""
+    asked, ready = threading.Event(), threading.Event()
+
+    def slow(_tool) -> Path:
+        asked.set()
+        ready.wait(20)
+        return Path(task.worktree)
+
+    monkeypatch.setattr(toolbox, "folder", slow)
+    monkeypatch.setattr("shutil.which", lambda name, path=None: "/bin/sleep")
+    session = NodeSession(task.pk, task.worktree)
+    starting = runtime.submit(session.begin(session.start(["node", "x.js"], {"PATH": ""}, {})))
+    asked.wait(20)
+    closing = runtime.submit(session.close())
+    ready.set()
+    closing.result(20)
+    with pytest.raises(WorkbenchError, match="has ended"):
+        starting.result(20)
+    assert not born
+
+
+def test_a_debugger_that_has_just_started_ends_too(task) -> None:
+    """The stop may come before the agent hears that its debugger is ready."""
+    session = debugger._sessions[task.pk] = DebugSession(task.pk, task.worktree)
+
+    async def started() -> None:
+        await session._start_process(["/bin/sleep", "1000"], {})
+        space = agent_tools.workspace(task.pk)
+        space.starting = asyncio.create_task(asyncio.sleep(0))
+        await space.starting
+
+    runtime.run(started())
+    runtime.run(agent_tools.release(task.pk))
+    assert not alive(session._process.pid)
+
+
+def test_a_container_is_removed_when_nobody_can_start_it_any_more(task, monkeypatch) -> None:
+    """Docker may still be asked for it by a client that lives."""
+    seen: list[bool] = []
+    session = DebugSession(task.pk, task.worktree)
+    session.container = "banco-test-none"
+
+    async def removed(*_arguments, **_options) -> tuple[int, str]:
+        seen.append(session._process.returncode is None)
+        return 0, ""
+
+    monkeypatch.setattr(debug, "stream", removed)
+    runtime.run(session._start_process(["/bin/sleep", "1000"], {}))
+    runtime.run(session.close())
+    assert seen == [False]
 
 
 def test_a_command_stopped_while_it_starts_leaves_no_child(tmp_path, monkeypatch) -> None:
@@ -42,3 +202,24 @@ def test_a_command_stopped_while_it_starts_leaves_no_child(tmp_path, monkeypatch
     finally:
         for process in found:
             shell.kill_group(process)
+
+
+def test_a_stop_that_takes_too_long_is_said(api, task, monkeypatch) -> None:
+    done = asyncio.Event()
+
+    class Stubborn:
+        async def run(self, job, sink) -> str:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await done.wait()
+            return ""
+
+    monkeypatch.setattr(sessions, "engine_for", lambda kind: Stubborn())
+    monkeypatch.setattr(sessions, "STOP_WAIT", 0.1, raising=False)
+    manager.send(task, "go")
+    wait_for(lambda: Task.objects.get(pk=task.pk).status == "working" and manager._engines)
+    answer = api.post(f"/api/tasks/{task.pk}/stop/")
+    runtime.loop.call_soon_threadsafe(done.set)
+    assert (answer.status_code, answer.json()["detail"][:14]) == (409, "Still stopping")
+    settled(task)
