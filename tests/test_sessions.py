@@ -426,7 +426,7 @@ def test_the_page_knows_the_tools_that_write() -> None:
     assert set(names.split("|")) == set(WRITERS)
 
 
-def hold_the_checks(monkeypatch) -> tuple[threading.Event, threading.Event]:
+def hold_the_checks(monkeypatch, error=None) -> tuple[threading.Event, threading.Event]:
     """Stop the checks that follow a turn after the turn has ended and before they start."""
     reached, go_on = threading.Event(), threading.Event()
     summary = checks.summary
@@ -435,6 +435,8 @@ def hold_the_checks(monkeypatch) -> tuple[threading.Event, threading.Event]:
         if not reached.is_set():
             reached.set()
             assert go_on.wait(30)
+            if error:
+                raise error
         return summary(task, tree)
 
     monkeypatch.setattr(checks, "summary", held)
@@ -489,3 +491,29 @@ def test_checks_that_cannot_start_are_said(task, fake_claude, monkeypatch) -> No
     manager.send(task, "Fix the bug")
     settled(task, "failed")
     assert "Git does not answer" in task.error
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_checks_that_break_late_do_not_fail_the_newer_turn(
+    task, fake_claude, monkeypatch, deleted
+) -> None:
+    """The error is said in the conversation, when there is still one to say it in."""
+    reached, go_on = hold_the_checks(monkeypatch, WorkbenchError("Git does not answer"))
+    manager.send(task, "Fix the bug")
+    assert reached.wait(30)
+    first = manager._runs[task.pk]
+    manager.send(task, "run a command")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    if deleted:
+        manager.stop(task.pk)
+        Task.objects.filter(pk=task.pk).delete()
+    go_on.set()
+    wait_for(first.done)
+    assert first.exception() is None
+    if not deleted:
+        task.refresh_from_db()
+        approval.refresh_from_db()
+        assert (task.status, task.error, approval.status) == ("working", "", "pending")
+        assert "Git does not answer" in task.messages.get(role="system").text
+        manager.decide(approval, Decision(True))
+        settled(task)

@@ -494,6 +494,14 @@ class SessionManager:
         for pk in Task.objects.filter(lead=task_id).values_list("pk", flat=True):
             hub.task_changed(pk)
 
+    @staticmethod
+    def _say_checks_broke(task_id: int, error: str) -> None:
+        """Those of a turn already over: the one that runs now has done nothing wrong."""
+        if Task.objects.filter(pk=task_id).exists():  # it may be deleted by now
+            why = _("Banco could not start the checks: {error}")
+            _note(task_id, [why.format(error=error)])
+            hub.task_changed(task_id)
+
     async def _work(self, job: Job) -> None:
         hub.task_changed(job.task_id)
         engine = self._engines[job.task_id] = engine_for(job.kind)
@@ -529,7 +537,11 @@ class SessionManager:
             await close(task_id, Task.Status.FAILED, str(error))
         except Exception as error:
             logger.exception("Task %s failed", task_id)
-            await close(task_id, Task.Status.FAILED, f"{type(error).__name__}: {error}")
+            why = f"{type(error).__name__}: {error}"
+            if self._runs.get(task_id) is asyncio.current_task():
+                await close(task_id, Task.Status.FAILED, why)
+            else:  # a newer turn took the task while the checks of this one were starting
+                await in_thread(self._say_checks_broke)(task_id, why)
         finally:
             if self._runs.get(task_id) is asyncio.current_task():
                 self._runs.pop(task_id, None)
