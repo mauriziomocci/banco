@@ -1,9 +1,11 @@
 """Local and container interpreters, run configurations and debugging inside a container."""
 
+import json
 import os
 import shlex
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +14,7 @@ from tests.test_tools import write
 from workbench.errors import WorkbenchError
 from workbench.models import Project
 from workbench.services.checks import detect_run_configs
+from workbench.services.debug import debugger
 from workbench.services.interpreters import Interpreter, Options, run_line
 from workbench.services.runtime import runtime
 from workbench.services.shell import stream
@@ -25,6 +28,13 @@ image_ready = (
     ).returncode
 )
 needs_image = pytest.mark.skipif(not image_ready, reason=f"{IMAGE} is not on this machine")
+# An older Node answers "undefined" or "false".
+reads_typescript = shutil.which("node") and subprocess.run(
+    ["node", "-p", "process.features.typescript"], capture_output=True, text=True, check=False
+).stdout.strip() in {"strip", "transform"}
+needs_typescript = pytest.mark.skipif(
+    not reads_typescript, reason="Node 22.18, 23.6 or later is needed to read TypeScript"
+)
 PROGRAM = "import os\nvalue = 40 + 2\nprint('value', value, os.getcwd(), flush=True)\n"
 
 
@@ -34,6 +44,44 @@ def test_local_commands_are_left_alone(task) -> None:
     assert place.advice() == ""
     config = {"type": "python", "command": "manage.py check --tag 'a b'"}
     assert run_line(task, config) == "python manage.py check --tag 'a b'"
+
+
+@needs_typescript
+@pytest.mark.parametrize("folder", ["tests", "my tests", "l'altro", 'the "old"', "$HOME", "a\\b"])
+def test_a_single_test_runs_from_a_folder_with_any_name(task, folder) -> None:
+    """The page writes the command. The terminal and the debugger both divide it into words."""
+    source = Path(__file__).parent.parent / "frontend/src/testline.ts"
+    code = f"""import {{ testCommand }} from {json.dumps(source.as_uri())};
+console.log(testCommand({json.dumps(folder)} + "/test_a.py", "TestCart::test_total"));"""
+    node = ["node", "--no-warnings", "--input-type=module", "-e", code]
+    command = subprocess.run(node, capture_output=True, text=True, timeout=30, check=True).stdout
+    words = ["-m", "pytest", f"{folder}/test_a.py::TestCart::test_total"]
+    assert shlex.split(command) == words
+    line = run_line(task, {"type": "python", "command": command})
+    assert shlex.split(line) == ["python", *words]
+
+
+@pytest.mark.parametrize("rest", ["'my file", 'app "', "app \\"])
+@pytest.mark.parametrize(
+    ("route", "extra", "program", "state"),
+    [
+        ("run-line", {"type": "python"}, "-m pytest", "off"),
+        ("debug", {"action": "launch"}, "-m pytest", "ended"),
+        ("debug", {"action": "launch", "type": "shell"}, "node", "off"),
+        ("debug", {"action": "launch", "type": "shell"}, "mvn", "off"),
+    ],
+)
+def test_a_command_with_an_open_quote_says_so(
+    api, task, rest, route, extra, program, state
+) -> None:
+    api.raise_request_exception = False
+    data = {"command": f"{program} {rest}", **extra}
+    answer = api.post(f"/api/tasks/{task.pk}/{route}/", data, format="json")
+    assert answer.status_code == 409
+    assert answer.json() == {
+        "detail": "The command has a quote that is not closed, or a backslash at the end."
+    }
+    assert debugger.view(task.pk)["state"] == state
 
 
 def test_image_interpreter_mounts_the_worktree(task) -> None:

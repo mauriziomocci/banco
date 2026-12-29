@@ -10,6 +10,7 @@ from tests.conftest import wait_for
 from tests.test_tools import write
 from workbench.services import toolbox
 from workbench.services.debug import debugger, language
+from workbench.services.interpreters import split_words
 
 pytestmark = pytest.mark.django_db(transaction=True)
 needs_node = pytest.mark.skipif(not shutil.which("node"), reason="Node is not installed")
@@ -26,11 +27,10 @@ needs_java = pytest.mark.skipif(not shutil.which("javac"), reason="A JDK is not 
         ("celery -A x worker", ""),
         ("npm run build && node x.js", ""),
         ("", ""),
-        ("node 'x", ""),
     ],
 )
 def test_which_debugger(command, expected) -> None:
-    assert language(command) == expected
+    assert language(split_words(command)) == expected
 
 
 @pytest.fixture

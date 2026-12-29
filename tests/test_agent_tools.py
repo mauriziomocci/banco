@@ -87,6 +87,8 @@ def test_the_agent_uses_the_real_debugger(task) -> None:
         assert "ended" in call(task, "debug_step", action="continue").text
         with pytest.raises(WorkbenchError, match="No such file"):
             call(task, "debug_start", program="prog.py", breakpoints=[{"path": "../x", "line": 1}])
+        with pytest.raises(WorkbenchError, match="a quote that is not closed"):
+            call(task, "debug_start", program="node 'my app.js", breakpoints=[])
     finally:
         runtime.run(agent_tools.release(task.pk))
     task.refresh_from_db()
