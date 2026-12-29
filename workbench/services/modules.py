@@ -125,14 +125,17 @@ def delete_file(root: str, relative: str) -> None:
     path.unlink()
 
 
-def search(root: str, text: str, limit: int = 300) -> list[dict[str, Any]]:
-    """Find a literal text in the project files, ignoring case."""
-    command = ["git", "grep", "-nIiFz", "--untracked", "--max-count=50", "-e", text]
+def search(root: str, text: str) -> list[dict[str, Any]]:
+    """Find a literal text in the project files, ignoring case.
+
+    50 lines of a file and 300 in all are shown: one more of each says that there are others.
+    """
+    command = ["git", "grep", "-nIiFz", "--untracked", "--max-count=51", "-e", text]
     result = capture(command, root)
     if result.returncode > 1:
         raise WorkbenchError(result.stderr.strip())
     found = []
-    for row in result.stdout.split("\n")[:limit]:
+    for row in result.stdout.split("\n")[:301]:
         path, _, rest = row.partition("\0")
         line, _, content = rest.partition("\0")
         if line.isdigit():
