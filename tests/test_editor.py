@@ -34,15 +34,15 @@ def in_node(code: str) -> Any:
 def compared(before: str, after: str, then: str) -> Any:
     """`then` runs on the state of an editor that compares two lists of lines. All in JavaScript."""
     return in_node(f"""
-import {{ PRECISION, unsafe }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
+import {{ BY_LINES }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
 import {{ getChunks, getOriginalDoc, unifiedMergeView }} from "@codemirror/merge";
 import {{ EditorState }} from "@codemirror/state";
 const many = (count, line) => Array.from({{ length: count }}, (_, n) => line(n));
 const order = many(180, (n) => n).sort((a, b) => a * 7919 % 181 - b * 7919 % 181);
 const row = (n) => `    total_${{n}} = compute(${{n * 7}}, "row")`;
 const before = {before}, after = {after};
-const view = unifiedMergeView({{ original: before.join("\\n"), diffConfig: PRECISION }});
-const extensions = [view, unsafe];
+const view = unifiedMergeView({{ original: before.join("\\n"), diffConfig: BY_LINES }});
+const extensions = [view];
 let state = EditorState.create({{ doc: after.join("\\n"), extensions }});
 const number = (at) => state.doc.lineAt(at).number;
 // The work done, in milliseconds: the clock counts the other programs too.
@@ -108,54 +108,52 @@ console.log(JSON.stringify(chunk.changes.map(text)));
 
 
 @pytest.mark.parametrize(
-    ("before", "after", "given_up"),
+    ("before", "after", "blocks"),
     [
-        ("many(1800, row)", SPARSE, False),
-        # All is new: one block is the truth, and it can go back.
-        ("many(1800, row)", REWRITTEN, False),
-        # The blank lines between the paragraphs stay.
-        (
-            "many(300, (n) => n % 3 ? row(n) : '')",
-            "before.map((line, n) => line && `const v${n} = 0;`)",
-            False,
+        ("many(1800, row)", SPARSE, 30),
+        # All is new: one block is the truth.
+        ("many(1800, row)", REWRITTEN, 1),
+        # A file written again, but for the lines that close a call or a function.
+        *(
+            (
+                f"many({count} * 3, (n) => n % 3 ? row(n) : '{closing}')",
+                "before.map((line, n) => n % 3 ? `const v${n} = 0;` : line)",
+                count,
+            )
+            for count in (19, 20, 600)
+            for closing in ("}", "    });", "    return total")
         ),
-        # And so do the brackets, in a file written again.
+        # The same, with fewer of those lines than before.
         (
-            "many(1800, (n) => n % 3 ? row(n) : '    }')",
-            "before.map((line, n) => n % 3 ? `const v${n} = 0;` : line)",
-            False,
+            "many(1800, (n) => n % 3 ? row(n) : '    });')",
+            "many(1500, (n) => n % 3 ? `const v${n} = 0;` : '    });')",
+            500,
         ),
-        # Two functions that changed places.
-        ("many(60, row)", "[...before.slice(30), ...before.slice(0, 30)]", False),
-        (TWICE, HALF, True),
-        ("many(600, (n) => row(n % 300))", HALF, True),
-        # More different lines than the comparison can number.
-        ("many(70000, row)", SPARSE, True),
+        # Two functions that changed places: one goes, one comes.
+        ("many(61, row)", "[...before.slice(30, 60), ...before.slice(0, 30), before[60]]", 2),
+        (TWICE, HALF, 2500),
+        ("many(600, (n) => row(n % 300))", HALF, 300),
+        # More different lines than a text has letters.
+        ("many(70000, row)", SPARSE, 1167),
     ],
 )
-def test_the_comparison_knows_when_it_gave_up(before: str, after: str, given_up: bool) -> None:
-    """A block that also holds lines that did not change must not offer to take them all back."""
-    assert compared(before, after, "console.log(state.field(unsafe));") is given_up
-
-
-def test_the_reason_leaves_with_its_cause_and_the_cursor_does_not_ask_again() -> None:
-    """Reading a long file again at every move of the cursor would make the cursor late."""
+def test_a_block_holds_only_lines_that_changed(before: str, after: str, blocks: int) -> None:
+    """A block goes back as a whole: with other lines inside, more goes back than it shows."""
     code = """
-const said = [state.field(unsafe)];
-getOriginalDoc(state).sliceString = () => { throw new Error("read again"); };
-state = state.update({ selection: { anchor: 9 } }).state;
-said.push(state.field(unsafe));
-delete getOriginalDoc(state).sliceString;
-state = state.update({ changes: { from: 0, to: state.doc.length, insert: "short" } }).state;
-console.log(JSON.stringify([...said, state.field(unsafe)]));
+const { chunks } = getChunks(state), old = getOriginalDoc(state);
+const wrong = chunks.filter((chunk) => {
+  const was = new Set(old.sliceString(chunk.fromA, chunk.endA).split("\\n"));
+  return state.sliceDoc(chunk.fromB, chunk.endB).split("\\n").some((line) => line && was.has(line));
+});
+console.log(JSON.stringify([chunks.length, wrong.length]));
 """
-    assert compared(TWICE, HALF, code) == [True, True, False]
+    assert compared(before, after, code) == [blocks, 0]
 
 
 def test_the_comparison_never_loses_a_character() -> None:
     """Between two changes the texts are the same, at the first line and at the last one too."""
     code = f"""
-import {{ PRECISION, unsafe }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
+import {{ BY_LINES }} from {json.dumps((FRONTEND / "src/compare.ts").as_uri())};
 import {{ presentableDiff, unifiedMergeView }} from "@codemirror/merge";
 import {{ EditorState }} from "@codemirror/state";
 let seed = 7;
@@ -166,13 +164,11 @@ const wrong = [];
 for (let n = 0; n < 20000; n++) {{
   const a = text(), b = text();
   let rebuilt = "", at = 0;
-  for (const change of presentableDiff(a, b, PRECISION)) {{
+  for (const change of presentableDiff(a, b, BY_LINES)) {{
     rebuilt += a.slice(at, change.fromA) + b.slice(change.fromB, change.toB);
     at = change.toA;
   }}
-  const extensions = [unifiedMergeView({{ original: a, diffConfig: PRECISION }}), unsafe];
-  const state = EditorState.create({{ doc: b, extensions }});
-  if (rebuilt + a.slice(at) !== b || state.field(unsafe)) wrong.push([a, b]);
+  if (rebuilt + a.slice(at) !== b) wrong.push([a, b]);
 }}
 console.log(JSON.stringify(wrong.slice(0, 3)));
 """
@@ -229,36 +225,38 @@ console.log(Math.min(...times));
 
 
 @pytest.mark.parametrize(
-    ("counts", "all_cut", "files"),
+    ("counts", "shown", "more", "files"),
     [
-        ([3, 2], False, []),
-        ([50, 2], True, ["f0"]),
-        ([49], False, []),
-        ([50] * 6, True, [f"f{n}" for n in range(6)]),
-        ([40] * 7 + [20], True, []),
+        ([3, 2], 5, False, []),
+        # Exactly as many as fit is all there is.
+        ([50, 2], 52, False, []),
+        ([51, 2], 52, True, ["f0"]),
+        ([50] * 6, 300, False, []),
+        ([50] * 6 + [1], 300, True, []),
+        ([51] * 5 + [46], 296, True, [f"f{n}" for n in range(5)]),
     ],
 )
-def test_the_search_says_when_it_stopped(
-    counts: list[int], all_cut: bool, files: list[str]
+def test_the_search_says_what_it_left_out(
+    counts: list[int], shown: int, more: bool, files: list[str]
 ) -> None:
-    """The server gives 50 lines of a file and 300 in all: who reads must know there may be more."""
+    """Who reads must know there is more, and only when there is."""
     code = f"""
-import {{ stoppedAt }} from {json.dumps((FRONTEND / "src/hits.ts").as_uri())};
+import {{ firstOf }} from {json.dumps((FRONTEND / "src/hits.ts").as_uri())};
 const hits = {json.dumps(counts)}.flatMap((count, n) => Array(count).fill({{ path: `f${{n}}` }}));
-const {{ any, files }} = stoppedAt(hits);
-console.log(JSON.stringify([any, [...files]]));
+const {{ shown, more, cut }} = firstOf(hits);
+console.log(JSON.stringify([shown.length, more, [...cut]]));
 """
-    assert in_node(code) == [all_cut, files]
+    assert in_node(code) == [shown, more, files]
 
 
-def test_the_page_knows_where_the_server_stops_searching(repo: Path) -> None:
+def test_the_server_gives_one_more_than_the_page_shows(repo: Path) -> None:
     code = f"""
 import {{ IN_A_FILE, IN_ALL }} from {json.dumps((FRONTEND / "src/hits.ts").as_uri())};
 console.log(JSON.stringify([IN_A_FILE, IN_ALL]));
 """
     in_a_file, in_all = in_node(code)
-    (repo / "many0.txt").write_text("needle\n" * (in_a_file + 1))
-    assert len(modules.search(str(repo), "needle")) == in_a_file
+    (repo / "many0.txt").write_text("needle\n" * (in_a_file + 2))
+    assert len(modules.search(str(repo), "needle")) == in_a_file + 1
     for n in range(1, in_all // in_a_file + 1):
         (repo / f"many{n}.txt").write_text("needle\n" * in_a_file)
-    assert len(modules.search(str(repo), "needle")) == in_all
+    assert len(modules.search(str(repo), "needle")) == in_all + 1

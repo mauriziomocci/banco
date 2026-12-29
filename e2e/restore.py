@@ -1,6 +1,6 @@
-"""Taking back one change of a long file, no "Restore" where the comparison gave up, and a search that says where it stopped.
+"""Taking back one change of a long file, also when no line tells where it was, and a search that says where it stopped.
 
-In both themes and at every width. It measures with axe too when AXE is the path of axe.min.js, and says so when it is not.
+It measures with axe too when AXE is the path of axe.min.js, and says so when it is not.
 """
 
 import os
@@ -12,7 +12,8 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 URL = os.environ.get("E2E_URL", "http://localhost:8799/")
-OUT = os.environ.get("E2E_OUT", "/tmp")
+OUT = Path(os.environ.get("E2E_OUT", "/tmp/banco-e2e-out"))
+OUT.mkdir(parents=True, exist_ok=True)
 AXE = os.environ.get("AXE")
 WIDTHS = [320, 375, 768, 1024, 1280, 1440]
 failed = []
@@ -52,8 +53,9 @@ git("config", "user.name", "Dev")
 git("add", "-A")
 git("commit", "-qm", "chore: start")
 write("long.txt", after)
-# Every line was there twice, so none tells where it was, and one in two changed: the comparison gives up.
-write("other.txt", [f"changed({n})" if n % 2 else line for n, line in enumerate(twice)])
+# Every line was there twice, so none tells where it was, and one in two changed.
+other = [f"changed({n})" if n % 2 else line for n, line in enumerate(twice)]
+write("other.txt", other)
 
 # From the key to the end of the work it asks for, layout included.
 KEY = """async () => {
@@ -71,13 +73,6 @@ KEY = """async () => {
 }"""
 # Whether what is seen in the middle of an element is the element.
 ON_TOP = """(node) => { const r = node.getBoundingClientRect(); return node.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); }"""
-CONTRAST = """(node) => {
-  const channel = (v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  const light = (c) => { const [r, g, b] = c.match(/[\\d.]+/g).map(Number); return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };
-  const style = getComputedStyle(node), pair = [light(style.color), light(style.backgroundColor)].sort((a, b) => b - a);
-  return Math.round((pair[0] + 0.05) / (pair[1] + 0.05) * 100) / 100;
-}"""
-
 WRONG = "axe.run(%r, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }).then((r) => r.violations.map((v) => v.id + ': ' + v.nodes[0].target))"
 
 
@@ -112,59 +107,54 @@ with sync_playwright() as pw:
         p.locator(".tree [role=treeitem]", has_text=name).dblclick()
         p.get_by_role("button", name="Differences").click()
 
+    def taken_back(name, changed):
+        """The lines of the file on the disk that are not as they were changed, after the first "Restore"."""
+        restore.first.click()
+        p.keyboard.press("ControlOrMeta+s")
+        for _ in range(50):
+            now = (shop / name).read_text().splitlines()
+            if now != changed:
+                break
+            p.wait_for_timeout(100)
+        return {n: line for n, line in enumerate(now) if line != changed[n]}
+
     editor = p.locator(".editor:not([hidden])")
     restore = editor.locator(".revert:visible")
-    reason = editor.locator(".notice", has_text="“Restore” is off")
 
     # --- a long file: one change goes back, the others stay
     open_changes("long.txt")
     expect(restore.first).to_be_visible()
-    check("a long file does not say the comparison gave up", reason.count() == 0)
-    restore.first.click()
-    p.keyboard.press("ControlOrMeta+s")
-    for _ in range(50):
-        now = (shop / "long.txt").read_text().splitlines()
-        if now != after:
-            break
-        p.wait_for_timeout(100)
-    back = [n for n, line in enumerate(now) if line != after[n]]
-    check("Restore takes back one change of thirty", back == [30] and now[30] == before[30], back)
+    back = taken_back("long.txt", after)
+    check("Restore takes back one change of thirty", back == {30: before[30]}, back)
 
-    # --- a comparison that gave up
+    # --- a file with no line to hold on to
     open_changes("other.txt")
-    expect(reason).to_be_visible()
-    check("no Restore where the comparison gave up", restore.count() == 0, restore.count())
-    check("the reason is announced", reason.get_attribute("role") == "status")
+    expect(restore.first).to_be_visible()
+    back = taken_back("other.txt", other)
+    check("Restore takes back one change of 2,500", back == {1: twice[1]}, back)
     editor.locator(".cm-line").last.click()
     times = p.evaluate(KEY)
-    check("a key in the largest block is on screen within 50 ms", times[7] < 50, f"median {times[7]}, longest {times[-1]}")
-    p.keyboard.press("ControlOrMeta+a")
-    p.keyboard.type("short")
-    expect(reason).to_have_count(0)
-    check("the reason leaves with the cause", restore.count() == 1, restore.count())
-    p.keyboard.press("ControlOrMeta+z")
-    expect(reason).to_be_visible()
+    check("a key is on screen within 50 ms", times[7] < 50, f"median {times[7]}, longest {times[-1]}")
+    for _ in times:
+        p.keyboard.press("Backspace")
 
+    # --- a window takes the whole room, and nothing of the editor stays above it
+    p.keyboard.press("ControlOrMeta+f")
+    bar = editor.locator(".cm-search")
     talk = p.get_by_role("button", name="Conversation", exact=True)
     for theme in ("light", "dark"):
         p.emulate_media(color_scheme=theme)
-        p.wait_for_timeout(200)
-        contrast = reason.evaluate(CONTRAST)
-        check(f"the reason reads well, {theme}", contrast >= 4.5, contrast)
         for width in WIDTHS:
             p.set_viewport_size({"width": width, "height": 900})
             p.wait_for_timeout(200)
-            if width <= 900:  # a window takes the whole room, and nothing of the editor stays above it
+            if width <= 900:
                 if talk.get_attribute("aria-pressed") == "false":
                     talk.click()
                 expect(p.get_by_role("region", name="Conversation")).to_be_visible()
-                check(f"the reason stays under the conversation, {theme} {width}", reason.evaluate(ON_TOP) is False)
+                check(f"the search bar stays under the conversation, {theme} {width}", bar.evaluate(ON_TOP) is False)
                 talk.click()
-            check(f"the reason is in sight, {theme} {width}", reason.evaluate(ON_TOP) is True)
-            box = reason.evaluate("(node) => { const r = node.getBoundingClientRect(); return [r.left, r.right, r.height, node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight]; }")
-            page = p.evaluate("document.documentElement.scrollWidth - innerWidth")
-            check(f"the reason fits, {theme} {width}", box[0] >= 0 and box[1] <= width and box[2] > 0 and box[3] <= 0 and box[4] <= 0 and page <= 0, box)
-            p.screenshot(path=f"{OUT}/restore-{theme}-{width}.png")
+            check(f"the search bar is in sight, {theme} {width}", bar.evaluate(ON_TOP) is True)
+            p.screenshot(path=OUT / f"restore-{theme}-{width}.png")
         p.set_viewport_size({"width": 1440, "height": 900})
         measured(p, f"the comparison, {theme}", ".editor:not([hidden])")
 
@@ -188,7 +178,7 @@ with sync_playwright() as pw:
             expect(cut).to_have_count(2)
             boxes = cut.evaluate_all("(all) => all.map((node) => { const r = node.getBoundingClientRect(), w = node.closest('.window-body').getBoundingClientRect(); return [r.left - w.left, w.right - r.right, r.height]; })")
             check(f"where the search stopped fits, {theme} {width}", len(boxes) == 2 and all(min(box) >= 0 and box[2] > 0 for box in boxes), boxes)
-            p.screenshot(path=f"{OUT}/search-{theme}-{width}.png")
+            p.screenshot(path=OUT / f"search-{theme}-{width}.png")
         p.set_viewport_size({"width": 1440, "height": 900})
         measured(p, f"the search, {theme}", ".window-body")
     check("no errors in the page", not broken, broken)
