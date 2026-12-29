@@ -131,16 +131,28 @@ class TaskSink:
     async def ask(self, tool: str, payload: dict[str, Any]) -> Decision:
         if _what(tool, payload) in self._granted:
             return Decision(True)
-        approval = await self._write(
-            Approval.objects.create, task_id=self.task_id, tool=tool, payload=payload
-        )
         future: asyncio.Future[Decision] = asyncio.get_running_loop().create_future()
-        self._waiting[approval.pk] = future
-        hub.publish({"type": "attention", "task": self.task_id})
+        written: list[int] = []
+
+        def write() -> Approval:
+            """Seen by the user only when an answer has where to go, and somebody waits for it."""
+            with transaction.atomic():
+                values = {"task_id": self.task_id, "tool": tool, "payload": payload}
+                approval = Approval.objects.create(**values)
+                if future.cancelled():
+                    raise WorkbenchError(_("This request is no longer active."))
+                written.append(approval.pk)
+                self._waiting[approval.pk] = future
+            return approval
+
         try:
+            approval = await self._write(write)
+            hub.publish({"type": "attention", "task": self.task_id})
             decision = await future
         finally:
-            self._waiting.pop(approval.pk, None)
+            future.cancel()
+            for pk in written:
+                self._waiting.pop(pk, None)
         if decision.allowed and decision.always:
             self._granted.add(_what(tool, payload))
         # Written before the agent goes on, so that its answer comes after.

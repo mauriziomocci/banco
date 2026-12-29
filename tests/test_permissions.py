@@ -1,9 +1,11 @@
 """What "for the whole turn" grants: the same thing again, and nothing after the turn."""
 
 import asyncio
+import threading
 from collections import deque
 
 import pytest
+from django.db import DatabaseError
 
 from workbench.models import Approval, Task
 from workbench.services import agent_tools
@@ -121,6 +123,65 @@ def test_no_tool_of_banco_is_asked_for_during_a_plan(task, name) -> None:
     options = ClaudeEngine()._options(manager._next_job(task.pk), sink, "", deque())
     runtime.run(options.can_use_tool(agent_tools.PREFIX + name, {}, None))
     assert not Approval.objects.exists()
+
+
+def test_a_request_can_be_answered_as_soon_as_it_is_seen(api, task, monkeypatch) -> None:
+    """It was shown first and awaited later: a quick answer was refused, and the agent stayed."""
+    write, seen = TaskSink._write, []
+
+    async def shown(self, operation, *args, **kwargs):
+        result = await write(self, operation, *args, **kwargs)
+        if isinstance(result, Approval):
+            url = f"/api/approvals/{result.pk}/"
+            answer = await asyncio.to_thread(api.post, url, {"allow": True}, format="json")
+            seen.append(answer.status_code)
+        return result
+
+    monkeypatch.setattr(TaskSink, "_write", shown)
+    asking = runtime.submit(TaskSink(task.pk, manager._waiting).ask("Bash", RUN))
+    try:
+        wait_for(lambda: seen)
+        assert seen == [204] and asking.result(5).allowed
+    finally:
+        asking.cancel()
+
+
+def test_a_request_that_cannot_be_written_leaves_nothing(task) -> None:
+    class Broken(dict):
+        def __setitem__(self, key, value) -> None:
+            super().__setitem__(key, value)
+            raise DatabaseError("the disk is full")
+
+    waiting = Broken()
+    with pytest.raises(DatabaseError):
+        runtime.run(TaskSink(task.pk, waiting).ask("Bash", RUN))
+    assert not waiting and not Approval.objects.exists()
+
+
+def test_a_request_written_after_the_stop_is_not_shown(task, monkeypatch) -> None:
+    """The database may be busy when the agent is stopped: nobody would hear the answer."""
+    writing, go_on, done = threading.Event(), threading.Event(), threading.Event()
+    create = Approval.objects.create
+
+    def slow(**values) -> Approval:
+        writing.set()
+        go_on.wait(20)
+        try:
+            return create(**values)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(Approval.objects, "create", slow)
+    waiting: dict = {}
+    asking = runtime.submit(TaskSink(task.pk, waiting).ask("Bash", RUN))
+    writing.wait(20)
+    asking.cancel()
+    runtime.run(asyncio.sleep(0))
+    go_on.set()
+    done.wait(20)
+    # The thread of the request writes and closes after this: the next write waits for it.
+    Task.objects.filter(pk=task.pk).update(title="Next")
+    assert not Approval.objects.exists() and not waiting
 
 
 def test_claude_code_is_given_no_rule_to_keep(api, task, fake_claude) -> None:
