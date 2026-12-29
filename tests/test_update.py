@@ -306,7 +306,9 @@ def test_a_signal_at_every_start_does_not_leave_banco_stopped(installed: Install
     installed.publish("two")
     (installed.home / "impatient").touch()
     command = [str(installed.root / "banco"), "update", str(installed.bundle)]
-    update = subprocess.run(command, env=installed.env, start_new_session=True, check=False)
+    update = subprocess.run(
+        command, env=installed.env, start_new_session=True, check=False, timeout=60
+    )
     assert (update.returncode, installed.head, installed.answer) == (1, old, "one")
     assert installed.banco("stop").stdout == "Banco stopped.\n"
 
