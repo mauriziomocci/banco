@@ -249,6 +249,7 @@ def git_window(page: Page, album: Album) -> None:
     commit("feat: refund a ticket that was not used")
     git("switch", "-q", "main")
     page.set_viewport_size({"width": 1440, "height": 900})
+    project_folder(page)
     menu(page, "Vista", "Nascondi tutte")
     menu(page, "Vista", "Git")
     line = page.locator(".log-rows button[data-row]", has_text="lower the price")
@@ -262,6 +263,7 @@ def git_window(page: Page, album: Album) -> None:
         page.keyboard.press("Escape")
     page.context.add_cookies([{"name": "banco_language", "value": "it", "url": URL}])
     page.reload()
+    git("branch", "-d", "feature/coupons")  # the warnings make one with this name
 
 
 def connection(page: Page, name: str = "Biglietti locale") -> None:
