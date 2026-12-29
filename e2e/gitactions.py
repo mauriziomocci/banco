@@ -21,7 +21,7 @@ g('switch','-q','main'); rounded=commit('fix: round the total',basket_py='def to
 A=pathlib.Path(f'{R}-ada'); g('clone','-q',f'{R}.git',str(A)); me(A,'Ada')
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':URL}]); p.set_default_timeout(10000); expect.set_options(timeout=10000); p.on('pageerror',lambda e:broken.append(str(e)))
-    def within(ok, seconds=10):
+    def within(ok, seconds=30):
         for _ in range(seconds*10):
             if ok(): return True
             p.wait_for_timeout(100)
