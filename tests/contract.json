@@ -1,0 +1,902 @@
+{
+ "fields": {
+  "AgentRunSerializer": {
+   "activity": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "can_stop": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "description": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "id": {
+    "kind": "BigIntegerField",
+    "read_only": true,
+    "required": false
+   },
+   "name": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   },
+   "status": {
+    "choices": [
+     "completed",
+     "failed",
+     "running",
+     "stopped"
+    ],
+    "kind": "ChoiceField",
+    "read_only": false,
+    "required": false
+   }
+  },
+  "ApprovalSerializer": {
+   "id": {
+    "kind": "BigIntegerField",
+    "read_only": true,
+    "required": false
+   },
+   "payload": {
+    "kind": "JSONField",
+    "read_only": false,
+    "required": false
+   },
+   "status": {
+    "choices": [
+     "allowed",
+     "denied",
+     "expired",
+     "pending"
+    ],
+    "kind": "ChoiceField",
+    "read_only": false,
+    "required": false
+   },
+   "tool": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   }
+  },
+  "CheckRunSerializer": {
+   "command": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   },
+   "exit_code": {
+    "kind": "IntegerField",
+    "read_only": false,
+    "required": false
+   },
+   "id": {
+    "kind": "BigIntegerField",
+    "read_only": true,
+    "required": false
+   },
+   "output": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "seconds": {
+    "kind": "FloatField",
+    "read_only": false,
+    "required": false
+   },
+   "status": {
+    "choices": [
+     "failed",
+     "passed",
+     "running"
+    ],
+    "kind": "ChoiceField",
+    "read_only": false,
+    "required": false
+   }
+  },
+  "CommentSerializer": {
+   "author": {
+    "kind": "CharField",
+    "read_only": true,
+    "required": false
+   },
+   "body": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   },
+   "id": {
+    "kind": "BigIntegerField",
+    "read_only": true,
+    "required": false
+   },
+   "line": {
+    "kind": "IntegerField",
+    "read_only": false,
+    "required": true
+   },
+   "line_text": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "path": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   },
+   "side": {
+    "choices": [
+     "new",
+     "old"
+    ],
+    "kind": "ChoiceField",
+    "read_only": false,
+    "required": false
+   },
+   "state": {
+    "choices": [
+     "draft",
+     "resolved",
+     "sent"
+    ],
+    "kind": "ChoiceField",
+    "read_only": true,
+    "required": false
+   }
+  },
+  "MessageSerializer": {
+   "author": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "checkpoint": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "created_at": {
+    "kind": "DateTimeField",
+    "read_only": true,
+    "required": false
+   },
+   "id": {
+    "kind": "BigIntegerField",
+    "read_only": true,
+    "required": false
+   },
+   "role": {
+    "choices": [
+     "assistant",
+     "system",
+     "tool",
+     "user"
+    ],
+    "kind": "ChoiceField",
+    "read_only": false,
+    "required": true
+   },
+   "text": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   }
+  },
+  "ProjectSerializer": {
+   "auto_checks": {
+    "kind": "BooleanField",
+    "read_only": false,
+    "required": false
+   },
+   "base_branch": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "checks": {
+    "kind": "ListField",
+    "read_only": false,
+    "required": false
+   },
+   "debug_attach": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "debug_remote_root": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "id": {
+    "kind": "BigIntegerField",
+    "read_only": true,
+    "required": false
+   },
+   "instructions": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "interpreter": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "interpreter_python": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "name": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "path": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   },
+   "run_configs": {
+    "kind": "ListSerializer",
+    "read_only": false,
+    "required": false
+   },
+   "setup_command": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   }
+  },
+  "ProviderSerializer": {
+   "api_key": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "base_url": {
+    "kind": "URLField",
+    "read_only": false,
+    "required": false
+   },
+   "context_tokens": {
+    "kind": "IntegerField",
+    "read_only": false,
+    "required": false
+   },
+   "has_key": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "id": {
+    "kind": "BigIntegerField",
+    "read_only": true,
+    "required": false
+   },
+   "is_default": {
+    "kind": "BooleanField",
+    "read_only": false,
+    "required": false
+   },
+   "kind": {
+    "choices": [
+     "anthropic",
+     "anthropic_compatible",
+     "openai",
+     "subscription"
+    ],
+    "kind": "ChoiceField",
+    "read_only": false,
+    "required": true
+   },
+   "model": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "name": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   }
+  },
+  "RunConfigSerializer": {
+   "command": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   },
+   "interpreter": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "name": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   },
+   "type": {
+    "choices": [
+     "python",
+     "shell"
+    ],
+    "kind": "ChoiceField",
+    "read_only": false,
+    "required": true
+   }
+  },
+  "TaskCreateSerializer": {
+   "model": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "parent": {
+    "kind": "PrimaryKeyRelatedField",
+    "read_only": false,
+    "required": false
+   },
+   "permission_mode": {
+    "choices": [
+     "acceptEdits",
+     "default",
+     "plan"
+    ],
+    "kind": "ChoiceField",
+    "read_only": false,
+    "required": false
+   },
+   "planning": {
+    "kind": "BooleanField",
+    "read_only": false,
+    "required": false
+   },
+   "project": {
+    "kind": "PrimaryKeyRelatedField",
+    "read_only": false,
+    "required": true
+   },
+   "prompt": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   },
+   "provider": {
+    "kind": "PrimaryKeyRelatedField",
+    "read_only": false,
+    "required": true
+   },
+   "team": {
+    "kind": "JSONField",
+    "read_only": false,
+    "required": false
+   },
+   "ticket": {
+    "kind": "JSONField",
+    "read_only": false,
+    "required": false
+   }
+  },
+  "TaskDetailSerializer": {
+   "agents": {
+    "kind": "ListSerializer",
+    "read_only": false,
+    "required": true
+   },
+   "approvals": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "archived": {
+    "kind": "BooleanField",
+    "read_only": false,
+    "required": false
+   },
+   "base_commit": {
+    "kind": "CharField",
+    "read_only": true,
+    "required": false
+   },
+   "branch": {
+    "kind": "CharField",
+    "read_only": true,
+    "required": false
+   },
+   "breakpoints": {
+    "kind": "JSONField",
+    "read_only": true,
+    "required": false
+   },
+   "checks": {
+    "kind": "ListSerializer",
+    "read_only": false,
+    "required": true
+   },
+   "comments": {
+    "kind": "ListSerializer",
+    "read_only": false,
+    "required": true
+   },
+   "commit_message": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "commit_sha": {
+    "kind": "CharField",
+    "read_only": true,
+    "required": false
+   },
+   "companions": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "effort": {
+    "choices": [
+     "high",
+     "low",
+     "max",
+     "medium",
+     "xhigh"
+    ],
+    "kind": "ChoiceField",
+    "read_only": false,
+    "required": false
+   },
+   "error": {
+    "kind": "CharField",
+    "read_only": true,
+    "required": false
+   },
+   "gate": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "gitlab": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "group": {
+    "kind": "CharField",
+    "read_only": true,
+    "required": false
+   },
+   "id": {
+    "kind": "BigIntegerField",
+    "read_only": true,
+    "required": false
+   },
+   "in_place": {
+    "kind": "BooleanField",
+    "read_only": true,
+    "required": false
+   },
+   "lead": {
+    "kind": "PrimaryKeyRelatedField",
+    "read_only": true,
+    "required": false
+   },
+   "leader": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "messages": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "model": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "parent": {
+    "kind": "PrimaryKeyRelatedField",
+    "read_only": true,
+    "required": false
+   },
+   "permission_mode": {
+    "choices": [
+     "acceptEdits",
+     "default",
+     "plan"
+    ],
+    "kind": "ChoiceField",
+    "read_only": false,
+    "required": false
+   },
+   "plan": {
+    "kind": "CharField",
+    "read_only": true,
+    "required": false
+   },
+   "plan_state": {
+    "choices": [
+     "approved",
+     "draft",
+     "writing"
+    ],
+    "kind": "ChoiceField",
+    "read_only": true,
+    "required": false
+   },
+   "project": {
+    "kind": "PrimaryKeyRelatedField",
+    "read_only": true,
+    "required": false
+   },
+   "provider": {
+    "kind": "PrimaryKeyRelatedField",
+    "read_only": false,
+    "required": true
+   },
+   "pushed_sha": {
+    "kind": "CharField",
+    "read_only": true,
+    "required": false
+   },
+   "queued": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "repository": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "request_url": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "reviewing": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "status": {
+    "choices": [
+     "failed",
+     "idle",
+     "queued",
+     "working"
+    ],
+    "kind": "ChoiceField",
+    "read_only": true,
+    "required": false
+   },
+   "team": {
+    "kind": "JSONField",
+    "read_only": false,
+    "required": false
+   },
+   "ticket": {
+    "kind": "JSONField",
+    "read_only": true,
+    "required": false
+   },
+   "title": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   },
+   "worktree": {
+    "kind": "CharField",
+    "read_only": true,
+    "required": false
+   }
+  },
+  "TaskListSerializer": {
+   "archived": {
+    "kind": "BooleanField",
+    "read_only": false,
+    "required": false
+   },
+   "group": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": false
+   },
+   "id": {
+    "kind": "BigIntegerField",
+    "read_only": true,
+    "required": false
+   },
+   "in_place": {
+    "kind": "BooleanField",
+    "read_only": false,
+    "required": false
+   },
+   "lead": {
+    "kind": "PrimaryKeyRelatedField",
+    "read_only": false,
+    "required": false
+   },
+   "parent": {
+    "kind": "PrimaryKeyRelatedField",
+    "read_only": false,
+    "required": false
+   },
+   "project": {
+    "kind": "PrimaryKeyRelatedField",
+    "read_only": false,
+    "required": true
+   },
+   "state": {
+    "kind": "SerializerMethodField",
+    "read_only": true,
+    "required": false
+   },
+   "title": {
+    "kind": "CharField",
+    "read_only": false,
+    "required": true
+   }
+  }
+ },
+ "routes": {
+  "approvals/<int:pk>/": [
+   "post"
+  ],
+  "auth/": [
+   "delete",
+   "get",
+   "post"
+  ],
+  "auth/signup/": [
+   "post"
+  ],
+  "projects/": [
+   "get",
+   "post"
+  ],
+  "projects/(?P<pk>[^/.]+)/": [
+   "delete",
+   "get",
+   "patch",
+   "put"
+  ],
+  "projects/(?P<pk>[^/.]+)/agents/": [
+   "get"
+  ],
+  "projects/(?P<pk>[^/.]+)/integrations/": [
+   "get",
+   "post"
+  ],
+  "projects/(?P<pk>[^/.]+)/interpreters/": [
+   "get"
+  ],
+  "projects/(?P<pk>[^/.]+)/open/": [
+   "post"
+  ],
+  "projects/folders/": [
+   "get"
+  ],
+  "projects/tickets/": [
+   "get"
+  ],
+  "providers/": [
+   "get",
+   "post"
+  ],
+  "providers/(?P<pk>[^/.]+)/": [
+   "delete",
+   "get",
+   "patch",
+   "put"
+  ],
+  "providers/(?P<pk>[^/.]+)/models/": [
+   "get"
+  ],
+  "system/": [
+   "get"
+  ],
+  "tasks/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/": [
+   "delete",
+   "get",
+   "patch",
+   "put"
+  ],
+  "tasks/(?P<pk>[^/.]+)/agents/(?P<run_id>\\d+)/stop/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/attempts/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/blame/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/breakpoints/": [
+   "put"
+  ],
+  "tasks/(?P<pk>[^/.]+)/broker/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/celery/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/checks/(?P<run_id>\\d+)/fix/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/checks/run/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/comments/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/comments/(?P<comment_id>\\d+)/": [
+   "delete",
+   "patch"
+  ],
+  "tasks/(?P<pk>[^/.]+)/comments/send/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/commit/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/complete/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/databases/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/debug/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/definition/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/diff/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/django/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/docker/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/evidence/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/evidence/(?P<item_id>\\d+)/": [
+   "delete",
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/file/": [
+   "get",
+   "put"
+  ],
+  "tasks/(?P<pk>[^/.]+)/files/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/format/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/git/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/history/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/hover/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/http/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/inspect/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/kubernetes/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/log/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/log/(?P<sha>[0-9a-f]{7,64})/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/map/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/media/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/merge-request/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/messages/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/messages/(?P<message_id>\\d+)/restore/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/migrations/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/open-ide/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/original/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/plan/": [
+   "get",
+   "post",
+   "put"
+  ],
+  "tasks/(?P<pk>[^/.]+)/push/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/refactor/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/releases/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/review/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/run-line/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/search/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/spec/": [
+   "get",
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/stop/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/ticket/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/uncommit/": [
+   "post"
+  ],
+  "tasks/(?P<pk>[^/.]+)/usages/": [
+   "get"
+  ],
+  "tasks/(?P<pk>[^/.]+)/word/": [
+   "post"
+  ]
+ }
+}
