@@ -1220,7 +1220,12 @@ def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, ca
     def look(ref="stash@{0}"):
         return api.get(f"{log}{api.get(log, {'ref': ref}).json()[0]['sha']}/")
 
+    # Its commit alone: the history of the branch is not read to find it.
+    assert len(api.get(log, {"ref": "stash@{0}"}).json()) == 1
+
     assert [file["path"] for file in look().json()["files"]] == ["old.txt", "new.txt"]
+    short = api.get(f"{log}{sh(repo, 'rev-parse', 'stash@{0}')[:7]}/").json()
+    assert [file["path"] for file in short["files"]] == ["old.txt", "new.txt"]
     assert [file["path"] for file in look("main").json()["files"]] == ["old.txt"]
     assert not (repo / "new.txt").exists()
     (repo / ".git/objects" / third[:2] / third[2:]).unlink()

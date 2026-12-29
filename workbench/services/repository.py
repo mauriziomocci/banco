@@ -564,6 +564,9 @@ def log(
         args += ["--branches", "--remotes", "--tags", "HEAD"]
     elif ref:
         args.append(valid_revision(task, ref))
+    if ref.startswith("stash@{"):
+        # Its commit alone: what comes after it is the history of the branch.
+        args.append("--no-walk")
     if path:
         safe_path(task.worktree, path)
         args.append("--follow")
@@ -605,7 +608,7 @@ def _new_files(task: Task, sha: str) -> list[str]:
     """The commit where git keeps the new files of a stash, when this is one that has them."""
     for line in core.git(task.worktree, "stash", "list", "--format=%H %P").splitlines():
         commit, *parents = line.split()
-        if commit == sha:
+        if commit.startswith(sha):
             return parents[2:]
     return []
 
