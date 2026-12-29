@@ -137,16 +137,16 @@ Right click in the editor, or use PyCharm's shortcuts. You always see a preview 
 
 When renaming, the certain occurrences are already ticked. Those in strings, templates and comments, or whose type is unknown, are listed apart for you to choose. For Java and other languages a rename only looks at the text.
 
-**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. A file that git ignores, as `.env`, is kept too when a branch, a merge or a pull brings another with its name: git writes over it without asking. Files over 1.5 MB and links are not kept. Deleted files are in the File menu.
+**Local history**, in the menu of a file, keeps for 60 days the version before each change made by Banco, even if never committed. A file that git ignores, as `.env`, is kept too when a branch, a merge or a pull brings another with its name: git writes over it without asking. Files over 1.5 MB and links are not kept. A version comes back byte by byte; one from before a turn is written by git, with the line ends that git gives to that file. Deleted files are in the File menu.
 
 ### Databases
 
 The **Database** window finds Django's connections by itself, and those to a Compose service go through its published port. You can add others.
 
-- Every connection is read-only until you turn on **Write**. If it looks like production you have to type its name.
-- What you change stays pending until you press **Save to database**. After 5 minutes it is undone. For this reason `BEGIN`, `COMMIT`, `COPY`, `ATTACH` and the like cannot be used here.
+- Every connection is read-only until you turn on **Write**. If it looks like production you have to type its name. The permission is for that database: a connection changed to lead elsewhere is read-only again.
+- What you change stays pending until you press **Save to database**. After 5 minutes it is undone; if you close the window before, the question is there when you open it again. For this reason `BEGIN`, `COMMIT`, `COPY`, `ATTACH` and the like cannot be used here.
 - Read-only stops what writes in the database, not the functions that act outside of it, such as `dblink` or `lo_export`. For a production database use a user that can only read.
-- Double click a cell to prepare its update query. **Diagram** draws the tables and their links.
+- Double click a cell to prepare its update query. A value too long to be shown whole does not go into one: write that change by hand. **Diagram** draws the tables and their links.
 - **To agent** sends the agent only the structure, never the data.
 
 ![The Database window](docs/database.png)
