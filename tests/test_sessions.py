@@ -220,6 +220,13 @@ def test_a_denied_command_is_written_whole(task) -> None:
     assert f"\n````\n{command}\n````\n" in task.messages.get().text
 
 
+def test_a_denied_expression_is_written_whole(task) -> None:
+    payload = {"expression": "x = 1\n__import__('os').system('ls')", "frame": 2}
+    runtime.run(TaskSink(task.pk, Refused()).ask("mcp__banco__debug_evaluate", payload))
+    told = task.messages.get().text
+    assert f"\n```\n{payload['expression']}\n```\n" in told and "frame 2" in told
+
+
 def test_a_command_given_as_a_list_is_written_too(task) -> None:
     """The arguments come from a model: a stop and a denial must not break on their shape."""
     payload = {"command": ["make", "deploy"]}

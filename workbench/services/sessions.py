@@ -197,6 +197,10 @@ def _quoted(approval: Approval) -> str:
     line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
     if command := approval.payload.get("command"):
         line = str(command)
+    if expression := approval.payload.get("expression"):
+        name, frame = line.partition(":")[0], approval.payload.get("frame")
+        place = f"{name}, frame {frame}" if frame else name
+        return f"{place}\n\n{handoff.fenced(str(expression))}"
     return handoff.fenced(line)
 
 

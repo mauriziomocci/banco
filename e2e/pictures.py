@@ -13,7 +13,7 @@ from pathlib import Path
 
 from measure import COVERED as UNDER
 from measure import CUT
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import Page, TimeoutError, expect, sync_playwright
 
 URL = "http://localhost:8799/"
 PROJECT = "/tmp/banco-e2e/ticketing-api"
@@ -360,18 +360,35 @@ def unsaved(page: Page, album: Album) -> None:
 
 def request(page: Page, album: Album) -> None:
     """The question arrives at each size: where the page stops is what is looked at."""
-    payload = {"command": "make deploy-staging", "description": "Deploy the branch to staging"}
-    asks = answering(approvals=[{"id": 9001, "tool": "Bash", "status": "pending", "payload": payload}])
+    lines = "\n".join(f"total_{n} = check({n}, 'a text that goes on')" for n in range(80))
+    command = {"command": "make deploy-staging", "description": "Deploy the branch to staging"}
     menu(page, "Vista", "Conversazione")
-    for width, height in [(1440, 900), *SHORT]:
-        page.set_viewport_size({"width": width, "height": height})
-        page.route(TASK, asks)
-        look(page)
-        expect(page.locator(".request")).to_be_visible()
-        album.everywhere("richiesta", [(width, height)])
-        page.unroute(TASK, asks)
-        look(page)
-        expect(page.locator(".request")).to_have_count(0)
+    for name, tool, payload in (
+        ("richiesta", "Bash", command),
+        ("richiesta-alta", "mcp__banco__debug_evaluate", {"expression": lines, "frame": 2}),
+    ):
+        asks = answering(approvals=[{"id": 9001, "tool": tool, "status": "pending", "payload": payload}])
+        for width, height in [(1440, 900), *SHORT]:
+            page.set_viewport_size({"width": width, "height": height})
+            page.route(TASK, asks)
+            look(page)
+            expect(page.locator(".request")).to_be_visible()
+            album.everywhere(name, [(width, height)])
+            page.unroute(TASK, asks)
+            look(page)
+            expect(page.locator(".request")).to_have_count(0)
+    page.route(TASK, asks)
+    look(page)
+    text = page.locator(".request pre")
+    text.focus()
+    page.keyboard.press("End")
+    try:
+        page.wait_for_function("(e) => e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 2", arg=text.element_handle())
+    except TimeoutError:
+        album.failed.append("richiesta-alta: the keyboard does not scroll the text")
+    page.unroute(TASK, asks)
+    look(page)
+    expect(page.locator(".request")).to_have_count(0)
 
 
 def database_form(page: Page, album: Album) -> None:

@@ -1,11 +1,14 @@
 """What "for the whole turn" grants: the same thing again, and nothing after the turn."""
 
 import asyncio
+from collections import deque
 
 import pytest
 
 from workbench.models import Approval, Task
+from workbench.services import agent_tools
 from workbench.services.engines.base import Decision
+from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.engines.openai import Toolbox
 from workbench.services.runtime import runtime
 from workbench.services.sessions import TaskSink, manager
@@ -101,6 +104,23 @@ def test_claude_asks_before_evaluating_in_the_debugger(api, task, fake_claude, m
     assert approval.payload == {"expression": "open('x', 'w')\n", "frame": 2}
     api.post(f"/api/approvals/{approval.pk}/", {"allow": False}, format="json")
     assert wait_for(lambda: task.messages.filter(text="Decision: deny").first())
+
+
+def test_claude_does_not_ask_what_a_plan_refuses(api, task, fake_claude) -> None:
+    """A yes would be useless: nothing runs until the plan is approved."""
+    Task.objects.filter(pk=task.pk).update(permission_mode="plan")
+    manager.send(task, "evaluate")
+    wait_for(lambda: Approval.objects.exists() or task.messages.filter(text__startswith="Decision"))
+    assert not Approval.objects.exists()
+
+
+@pytest.mark.parametrize("name", [item.name for item in agent_tools.TOOLS.values() if item.asks])
+def test_no_tool_of_banco_is_asked_for_during_a_plan(task, name) -> None:
+    Task.objects.filter(pk=task.pk).update(permission_mode="plan", queue=["x"])
+    sink = TaskSink(task.pk, Answers(always=False))
+    options = ClaudeEngine()._options(manager._next_job(task.pk), sink, "", deque())
+    runtime.run(options.can_use_tool(agent_tools.PREFIX + name, {}, None))
+    assert not Approval.objects.exists()
 
 
 def test_claude_code_is_given_no_rule_to_keep(api, task, fake_claude) -> None:

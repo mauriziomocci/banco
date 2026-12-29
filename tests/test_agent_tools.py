@@ -155,7 +155,7 @@ def test_limits(task) -> None:
 
 
 def test_a_tool_that_does_not_ask_was_chosen_so() -> None:
-    """Whoever adds one decides: what runs code, or sends something, asks."""
+    """The list is a choice made one tool at a time: whoever adds one has to make it too."""
     silent = {name for name in agent_tools.TOOLS if not agent_tools.needs_approval(name, {})}
     assert silent == {
         "debug_step",
