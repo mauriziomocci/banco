@@ -87,6 +87,7 @@ with sync_playwright() as pw:
     held=[]; p.route('**/api/tasks/*/files/',lambda route: held.append(route) if route.request.method=='GET' else route.continue_())
     row('prices.db').locator('button').click(); one.locator('text=Usa la versione di main').click(); expect(row('prices.db')).not_to_contain_text('da risolvere'); row('legacy.txt').locator('button').click(); one.locator('text=Elimina il file').click(); sure=p.locator('dialog .danger')
     check('the answer waits for what is not over', sure.is_disabled() and (R/'legacy.txt').exists());
+    said=p.locator('dialog [role=status]:not(.notice)'); check('why it waits is said where it is announced', said.all_inner_texts()==["Aspetto che finisca l'azione in corso."], said.all_inner_texts())
     ask=p.locator('dialog[open]').last; why="Aspetto che finisca l'azione in corso."
     check('a button that waits says why', why in ask.inner_text() and sure.get_attribute('aria-describedby') is not None, ask.inner_text())
     for theme in ('light','dark'):  # waiting is not gone: its words are read, at rest and under the pointer
@@ -104,5 +105,18 @@ with sync_playwright() as pw:
     check('the keyboard stays on the answer while it is done', sure.evaluate('(e) => document.activeElement === e') and sure.is_disabled() and len(acts)==1, (p.evaluate('document.activeElement.tagName'),len(acts))); [route.continue_() for route in acts]; p.unroute('**/api/tasks/**',hold); expect(band).to_contain_text('Tutto risolto.'); expect(p.locator('dialog')).to_have_count(0); left=p.locator('.notice[role=status]:visible > .grow').all_inner_texts(); check('what was refused is still said once the window is closed', any('non è partito' in text for text in left), left); more.click(); expect(band).to_have_count(0); check('the merge is made, with two parents and no marks', len(g('log','-1','--format=%P').split())==2 and '<<<<' not in g('show','HEAD:basket.py') and not (R/'legacy.txt').exists(), g('log','-1','--format=%P %s'))
     # In a rebase "ours" is the branch one goes to.
     g('switch','-q','feature/coupons'); g('switch','-qc','topic','HEAD~1'); (R/'basket.py').write_text(THEIRS.replace('discount','rebate')); g('commit','-qam','feat: rebates'); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(p.locator('.status .branch')).to_contain_text('topic'); g('rebase','feature/coupons',ok=False); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(band).to_contain_text('Rebase in corso'); row('basket.py').locator('button').click(); bars.first.wait_for(); check('in a rebase the names tell the truth', 'Già nel branch' in bars.nth(0).inner_text() and 'feat: rebates' in bars.nth(1).inner_text(), bars.all_inner_texts()); p.screenshot(path=OUT/'conflicts-rebase.png')
+    # A command of the keyboard can start something while the confirmation is already open: the line comes then, and nothing moves.
+    p.keyboard.press('ControlOrMeta+1') if not p.locator('.tree').count() else None; p.locator('.tree [role=treeitem]',has_text='basket.py').first.click(button='right'); p.locator('.menu [role=menuitem]',has_text='Elimina').click()
+    spot=lambda: [sure.bounding_box()[side] for side in ('x','y')]; still=lambda before: all(abs(now-then)<1 for now,then in zip(spot(),before))
+    for width in (1440,320):
+        p.set_viewport_size({'width':width,'height':900}); p.wait_for_timeout(300); runs=[]; p.route('**/api/tasks/*/run-line/',lambda route: runs.append(route))
+        check(f'{width}: nothing is said while nothing runs', said.all_inner_texts()==[''], said.all_inner_texts())
+        before=spot(); p.keyboard.press('Shift+F10'); expect(sure).to_have_attribute('aria-disabled','true'); p.wait_for_timeout(200)
+        check(f'{width}: a line that comes later is announced', said.all_inner_texts()==[why], (said.all_inner_texts(), ask.inner_text()))
+        check(f'{width}: the button stays in its place when the line comes', still(before), (before, spot()))
+        [route.fulfill(json={'text':'true'}) for route in runs]; expect(sure).to_have_attribute('aria-disabled','false'); p.wait_for_timeout(200)
+        check(f'{width}: and when it goes', still(before), (before, spot()))
+        p.unroute('**/api/tasks/*/run-line/')
+    p.keyboard.press('Escape'); p.set_viewport_size({'width':1440,'height':900})
     check('no error in the page', not broken, broken[:2]); b.close()
 print('failed:',failed); sys.exit(1 if failed else 0)

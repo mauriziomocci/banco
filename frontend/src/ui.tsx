@@ -76,8 +76,10 @@ export function Confirm({ title, text, action, busy = false, onYes, onClose }: {
   return (
     <Dialog title={title} onClose={onClose}>
       <p>{text}</p>
-      {waiting && <p className="muted" id={why}>{t("Waiting for the running action to finish.")}</p>}
-      <div className="row">{/* Not "disabled": that would take the keyboard away from it. */}<button className="danger" aria-disabled={busy} aria-describedby={waiting ? why : undefined} onClick={busy ? undefined : () => { setAsked(true); onYes(); }}>{action}</button></div>
+      <div className="row">
+        {/* Not "disabled": that would take the keyboard away from it. */}<button className="danger" aria-disabled={busy} aria-describedby={waiting ? why : undefined} onClick={busy ? undefined : () => { setAsked(true); onYes(); }}>{action}</button>
+        {/* Always there, to be announced when the words come; beside the button, so that it stays in its place. */}<span className="muted grow" role="status" id={why}>{waiting && t("Waiting for the running action to finish.")}</span>
+      </div>
     </Dialog>
   );
 }
