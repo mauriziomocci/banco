@@ -84,6 +84,21 @@ def test_paths_outside_the_worktree_are_refused(make_task, local, endpoint) -> N
     assert answers[2] == "Error: Unknown tool: nope"
 
 
+def test_wrong_arguments_do_not_end_the_turn(make_task, local, endpoint) -> None:
+    wrong = [
+        call("read_file", "a", path="shop/services.py", start="abc"),
+        call("list_files", "b", contains=5),
+        call("read_file", "c", path="\ud800"),
+        call("debug_evaluate", "d", expression=["x"]),
+    ]
+    endpoint.script = sequence(reply("", *wrong), reply("ok"))
+    task = make_task(provider=local)
+    manager.send(task, "go")
+    settled(task)
+    answers = [item["content"] for item in endpoint.requests[1]["messages"][-4:]]
+    assert [answer[:7] for answer in answers] == ["Error: "] * 4
+
+
 def test_plan_mode_changes_nothing(make_task, local, endpoint) -> None:
     endpoint.script = sequence(
         reply("", call("write_file", path="new.py", content="x")), reply("Plan: ...")

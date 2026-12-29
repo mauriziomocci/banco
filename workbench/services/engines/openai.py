@@ -10,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
+import jsonschema
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
@@ -129,6 +130,7 @@ TOOLS.append(
 )
 
 
+SCHEMAS = {item["function"]["name"]: item["function"]["parameters"] for item in TOOLS}
 READING = {"list_files", "search", "read_file"}
 
 
@@ -180,24 +182,24 @@ class Toolbox:
             "run_command": self.run_command,
             "ask_user": self.ask_user,
         }
-        if not allows(self.job.reach, name):
-            raise ToolError(f"Unknown tool: {name}")
-        if name in agent_tools.TOOLS:
-            return await self.banco_tool(name, arguments)
-        if name not in handlers:
+        if name not in SCHEMAS or not allows(self.job.reach, name):
             raise ToolError(f"Unknown tool: {name}")
         try:
+            jsonschema.validate(arguments, SCHEMAS[name])
+        except jsonschema.ValidationError as error:
+            raise ToolError(f"Wrong arguments: {error.json_path}: {error.message}") from error
+        if name in agent_tools.TOOLS:
+            return await self.banco_tool(name, arguments)
+        try:
             return await handlers[name](**arguments)
-        except TypeError as error:
-            raise ToolError(f"Wrong arguments: {error}") from error
         except OSError as error:
             raise ToolError(f"{type(error).__name__}: {error.strerror}") from error
         except WorkbenchError as error:
             raise ToolError(str(error)) from error
         except UnicodeDecodeError as error:
             raise ToolError("The file is not UTF-8 text.") from error
-        except UnicodeEncodeError as error:
-            raise ToolError("The arguments are not valid Unicode text.") from error
+        except (TypeError, ValueError) as error:
+            raise ToolError(f"Wrong arguments: {error}") from error
 
     async def banco_tool(self, name: str, arguments: dict[str, Any]) -> str:
         if agent_tools.needs_approval(name, arguments):
@@ -242,7 +244,7 @@ class Toolbox:
 
     async def read_file(self, path: str, start: int = 1, limit: int = 400) -> str:
         lines = self.path(path).read_text(errors="replace").splitlines()
-        first = max(int(start), 1)
+        first = max(int(start), 1)  # 3.0 is an integer too
         chosen = lines[first - 1 : first - 1 + int(limit)]
         body = "\n".join(f"{number}\t{line}" for number, line in enumerate(chosen, first))
         return f"{body}\n({len(lines)} lines in total)"
@@ -457,13 +459,15 @@ class OpenAIEngine(Engine):
                 arguments = json.loads(call["function"].get("arguments") or "{}")
                 if not isinstance(arguments, dict):
                     raise ToolError("Arguments must be a JSON object.")
+                # Half a character is valid JSON, and nothing here can save it.
+                json.dumps(arguments, ensure_ascii=False).encode()
                 if name == "delegate" and not agent:
                     return await self._delegate(client, job, sink, call["id"], arguments)
                 await sink.activity(describe_tool(name, arguments), agent, call_id)
                 return clip(await toolbox.execute(name, arguments))
             except json.JSONDecodeError as error:
                 return f"Error: invalid JSON arguments ({error})."
-            except ToolError as error:
+            except (ToolError, UnicodeEncodeError) as error:
                 return f"Error: {error}"
 
         delegated = {

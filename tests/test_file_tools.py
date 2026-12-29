@@ -140,7 +140,7 @@ def test_a_replaced_file_keeps_its_line_ends(task, file, before, after) -> None:
 )
 def test_a_text_that_cannot_be_written_leaves_the_file(task, file, name, arguments) -> None:
     person = Person()
-    with pytest.raises(ToolError, match="Unicode"):
+    with pytest.raises(ToolError, match="can't encode"):
         use(task, person, name, path="notes.txt", **arguments)
     assert file.read_text() == BEFORE and not person.asked
 
@@ -150,3 +150,31 @@ def test_a_file_that_is_not_text_is_not_edited(task, file) -> None:
     with pytest.raises(ToolError, match="not UTF-8"):
         use(task, Person(), "edit_file", path="notes.txt", old_text="two", new_text="2")
     assert file.read_bytes() == b"two \xff"
+
+
+# --- arguments that make no sense ----------------------------------------------------------------
+RIGHT = {"string": "x", "integer": 1, "number": 1, "array": [], "object": {}}
+FUNCTIONS = [item["function"] for item in TOOLS]
+WRONG = [
+    pytest.param(item, key, id=f"{item['name']}-{key}")
+    for item in FUNCTIONS
+    for key in item["parameters"]["properties"]
+]
+
+
+@pytest.mark.parametrize(("item", "key"), WRONG)
+def test_a_wrong_kind_of_argument_is_told_to_the_model(task, item, key) -> None:
+    """Every argument of every tool, and before the user is asked."""
+    kinds = {name: value["type"] for name, value in item["parameters"]["properties"].items()}
+    arguments = {name: RIGHT[kinds[name]] for name in item["parameters"].get("required", [])}
+    arguments[key] = 5 if kinds[key] == "string" else "abc"
+    person = Person()
+    with pytest.raises(ToolError, match="Wrong arguments"):
+        use(task, person, item["name"], **arguments)
+    assert not person.asked
+
+
+@pytest.mark.parametrize("arguments", [{}, {"path": "a\0b"}, {"path": "notes.txt", "colour": "x"}])
+def test_missing_impossible_and_unknown_arguments_are_told_too(task, file, arguments) -> None:
+    with pytest.raises(ToolError, match="Wrong arguments"):
+        use(task, Person(), "read_file", **arguments)
