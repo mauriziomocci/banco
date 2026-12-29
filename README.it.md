@@ -91,6 +91,26 @@ La finestra **Spec Kit** (Cmd/Ctrl + 4) guida un passo alla volta: specifica, ch
 
 ![I passi di Spec Kit](docs/speckit.png)
 
+### Backlog
+
+**La finestra Backlog mostra il lavoro del progetto in una sola bacheca, scritto a mano o nato da una specifica, e da ogni scheda può partire un agente.** Si apre con Cmd/Ctrl + 7, o con **Backlog** nella prima pagina di un progetto. Ha sei colonne: backlog, da fare, in corso, bloccate, da rivedere, fatte.
+
+![La bacheca di un progetto](docs/backlog.it.png)
+
+**Nuova voce** ne scrive una a mano: bastano una riga e Invio. Con un clic si apre la sua scheda, con la descrizione, la priorità, la colonna e i commenti; ciò che hai scritto e non ancora salvato resta, anche se chiudi la scheda.
+
+![La scheda di una voce scritta a mano](docs/backlog-card.it.png)
+
+Una scheda va in un'altra colonna, o su e giù nella sua, trascinandola, dal suo menu (il pulsante sulla scheda, il tasto destro o Maiusc + F10) e con Alt e le frecce. Su uno schermo tattile usa il pulsante sulla scheda. Mentre trascini, le colonne dove può andare hanno il bordo tratteggiato.
+
+**Fai fare all'agente** apre un nuovo task con il testo della voce e i suoi commenti già scritti: lo leggi, lo cambi se vuoi e lo avvii. La voce passa in corso e la sua scheda porta alla conversazione. Quando l'agente ha provato il suo lavoro sposta la voce in **Da rivedere**, e solo tu la segni come fatta. Se la rimandi in «Da fare», lo stesso pulsante la ridà alla stessa conversazione, con i commenti scritti nel frattempo. Per qualcosa di più grande, **Scrivi una specifica** nel menu della scheda avvia Spec Kit dallo stesso testo.
+
+Un'epica di Spec Kit, cioè una cartella di `specs/`, è una sola scheda finché le sue voci non sono in lavorazione; poi ogni voce ha la sua, con il numero, che cosa aspetta e se ha una prova. Una voce di una specifica va solo in «Da fare», «In corso» e «Fatte», e una che ne aspetta un'altra può solo essere segnata come fatta: le altre colonne dicono perché no. Quando un'epica è cambiata in un task e anche nella cartella del progetto, ogni scheda dice in quale copia sta.
+
+Anche la scheda di una voce di una specifica mostra i dettagli e le prove: ciò che ne cambia il testo, il posto o la spunta si scrive in `tasks.md`, e se nel frattempo il file è cambiato vedi i due testi prima di salvare di nuovo. Qui **Fai fare all'agente** dà la voce alla conversazione di quella copia; mentre l'agente lavora si possono scrivere solo i commenti. Se git lascia un conflitto in `tasks.md`, le voci si possono solo leggere finché non lo risolvi. Se Spec Kit riscrive le voci, una scheda il cui testo non c'è più aspetta di essere legata a una di quelle nuove, con i suoi commenti.
+
+La scheda di un'epica intera, e il nome dell'epica sopra ogni sua voce, aprono la pagina dell'epica: a che punto è, **Fai la prossima**, che dà la prima voce libera all'agente, e le sue sezioni nell'ordine del file. Da lì una sezione arriva in bacheca, una voce nuova si aggiunge in fondo, e due voci con lo stesso testo si distinguono. Quando l'epica è cambiata in più di una copia, scegli quale guardare.
+
 ### Prove
 
 La finestra **Prove** raccoglie comandi, richieste, schermate e punti di debug. A ognuna Banco associa la versione del codice: prima della modifica, attuale o superata. Il browser degli agenti raggiunge solo `localhost` e richiede Chrome, Chromium, Edge o Brave.
@@ -108,6 +128,7 @@ I file stanno a sinistra: doppio clic per aprire, tasto destro per creare, rinom
 | Maiusc + F10, Maiusc + F9 | Esegui, avvia il debug |
 | F8, F7, Maiusc + F8, F9 | Riga successiva, entra, esci, riprendi |
 | Cmd/Ctrl + K | Commit |
+| Cmd/Ctrl + 7 | Backlog |
 | Cmd/Ctrl + 9 | Cronologia git |
 | Cmd/Ctrl + W | Chiudi il file (nell'app) |
 | Alt + F12 | Terminale |
@@ -116,7 +137,7 @@ I file stanno a sinistra: doppio clic per aprire, tasto destro per creare, rinom
 
 Banco mostra le scorciatoie come sono sulla tua tastiera. Nel terminale, fuori dal Mac, Ctrl con una lettera resta alla shell: Ctrl + K lì taglia la riga.
 
-La striscia a sinistra ha le finestre che servono di più; i tre puntini in fondo aprono le altre: endpoint, database, Docker, Kubernetes, prove. Un file cambiato dall'ultimo commit ha la lettera di git accanto al nome: M, A o R.
+La striscia a sinistra ha le finestre che servono di più; i tre puntini in fondo aprono le altre: endpoint, backlog, database, Docker, Kubernetes, prove. Un file cambiato dall'ultimo commit ha la lettera di git accanto al nome: M, A o R.
 
 Tutto si raggiunge anche dai menu in alto, con la scorciatoia accanto. **Aiuto** le elenca.
 
