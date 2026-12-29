@@ -863,6 +863,7 @@ const fr: Record<Phrase, string> = {
   "View": "Affichage",
   "View outside the project": "Vue externe au projet",
   "Waiting for a free session": "En attente d'une session libre",
+  "Waiting for the running action to finish.": "En attente de la fin de l'action en cours.",
   "Waiting for you": "Vous attend",
   "Waiting for your answer": "Attend votre réponse",
   "What is needed and why, without talking about technology.": "Ce qu'il faut et pourquoi, sans parler de technologie.",

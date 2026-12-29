@@ -1,6 +1,6 @@
 import { type Language, LANGUAGES, choose, language, t } from "./i18n";
 import { Icon } from "./icons";
-import { Fragment, useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 /** What went wrong stays until it is closed, and so does what is said with "stays". */
 export const Notice = createContext<(text: string, bad?: boolean, stays?: boolean) => void>(() => {});
@@ -69,10 +69,17 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
 export function Confirm({ title, text, action, busy = false, onYes, onClose }: {
   title: string; text: string; action: string; /** For who stays open while the action runs. */ busy?: boolean; onYes: () => void; onClose: () => void;
 }) {
+  // Its own action is nothing to wait for: only one that was already running is.
+  const [asked, setAsked] = useState(false);
+  useEffect(() => { if (!busy) setAsked(false); }, [busy]);
+  const why = useId(), waiting = busy && !asked;
   return (
     <Dialog title={title} onClose={onClose}>
       <p>{text}</p>
-      <div className="row">{/* Not "disabled": that would take the keyboard away from it. */}<button className="danger" aria-disabled={busy} onClick={busy ? undefined : onYes}>{action}</button></div>
+      <div className="row">
+        {/* Not "disabled": that would take the keyboard away from it. */}<button className="danger" aria-disabled={busy} aria-describedby={waiting ? why : undefined} onClick={busy ? undefined : () => { setAsked(true); onYes(); }}>{action}</button>
+        {/* Always there, to be announced when the words come; beside the button, so that it stays in its place. */}<span className="muted grow" role="status" id={why}>{waiting && t("Waiting for the running action to finish.")}</span>
+      </div>
     </Dialog>
   );
 }
