@@ -8,7 +8,7 @@ import logging
 import os
 import signal
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -146,13 +146,29 @@ def _with_own_label(command: Sequence[str]) -> tuple[list[str], str]:
     return line.split("\0"), own if line != given else ""
 
 
+async def _born(birth: Coroutine[Any, Any, asyncio.subprocess.Process]) -> Any:
+    """Cancelled alone, asyncio would kill the program and leave what it had already started."""
+
+    def end_group(starting: asyncio.Task[asyncio.subprocess.Process]) -> None:
+        if not starting.cancelled() and not starting.exception():
+            kill_group(starting.result())
+
+    starting = asyncio.create_task(birth)
+    try:
+        return await asyncio.shield(starting)
+    except asyncio.CancelledError:
+        starting.add_done_callback(end_group)
+        raise
+
+
 async def start(command: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
     """Start a program in a group of its own, that ends with Banco at the latest.
 
     Left running it would keep its port, and nothing in the interface could stop it.
     """
     words, own = _with_own_label(command)
-    process = await asyncio.create_subprocess_exec(*words, start_new_session=True, **options)
+    birth = asyncio.create_subprocess_exec(*words, start_new_session=True, **options)
+    process = await _born(birth)
     for old in [old for old in _started if not _goes_on(old)]:
         del _started[old]
     _started[process] = own
