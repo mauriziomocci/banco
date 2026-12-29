@@ -91,8 +91,7 @@ revert() {
     if [ -d .venv.old ]; then rm -rf .venv; mv .venv.old .venv; fi
     if [ -f "$backup" ]; then rm -f "$data-wal" "$data-shm"; mv "$backup" "$data"; fi
   fi
-  # The server must not inherit deaf ears.
-  if (trap - HUP INT TERM; exec ./banco serve); then echo "banco: not updated. The previous version stays, and is running again." >&2
+  if ./banco serve; then echo "banco: not updated. The previous version stays, and is running again." >&2
   else echo "banco: not updated. The previous version stays: start it with ./banco" >&2; fi
   rm -rf .venv.old "$backup" "$lock"
   exit 1
@@ -249,10 +248,12 @@ case "${1:-start}" in
   open | serve)
     # In a session of its own: macOS ends whatever an application leaves in its process group.
     python - "$log" daphne -b "$host" -p "$port" config.asgi:application >"$pid_file" <<'PYTHON'
-import subprocess, sys
+import signal, subprocess, sys
+def listen():  # The way back of an update ignores the signals, and the server must not.
+    for name in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM): signal.signal(name, signal.SIG_DFL)
 with open(sys.argv[1], "wb") as log:
     print(subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                           start_new_session=True).pid)
+                           start_new_session=True, preexec_fn=listen).pid)
 PYTHON
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
       if running; then [ "$1" = serve ] || show; exit; fi
