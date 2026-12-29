@@ -43,6 +43,11 @@ const buffersOf = (id: number) => { if (!byTask.has(id)) byTask.set(id, new Map(
 export const forgetBuffers = (id: number) => { byTask.delete(id); };
 window.addEventListener("beforeunload", (event) => { if ([...byTask.values()].some((open) => [...open.values()].some(unsavedIn))) event.preventDefault(); });
 
+/** How each open task saves what it still has to save. */
+const savers = new Set<() => Promise<unknown>>();
+/** For who is about to leave: without a session the server refuses what comes later. */
+export const saveAll = () => Promise.all([...savers].map((save) => save()));
+
 /** A text still to save meets the disk: the same words are no conflict, whoever wrote them. */
 function meet(buffer: Buffer, source: SourceFile | ApiError | null) {
   if (!source || source instanceof ApiError) {
@@ -212,11 +217,17 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   const pending = tabs.map(pendingIn);
   const unsaved = inWords(PENDING.find((state) => pending.includes(state)));
   // Going to another task: what can be saved is saved now, the rest waits for the user to come back.
-  useEffect(() => () => buffers.current.forEach((buffer, path) => {
-    if (!unsavedIn(buffer)) return buffers.current.delete(path);
-    buffer.loaded = { text: buffer.text };  // what the next editor starts with
-    void flush(path);
-  }), []);
+  useEffect(() => {
+    const saveOpen = () => Promise.all([...buffers.current.keys()].map(flush));
+    savers.add(saveOpen);
+    return () => {
+      buffers.current.forEach((buffer, path) => {
+        if (unsavedIn(buffer)) buffer.loaded = { text: buffer.text };  // what the next editor starts with
+        else buffers.current.delete(path);
+      });
+      void saveOpen().finally(() => savers.delete(saveOpen));
+    };
+  }, []);
   return { buffers: buffers.current, files, tabs, active, pick: (path: string) => setFiles((old) => shown(old, path)), move: (path: string) => setFiles((old) => moved(old, path)), aside: (path: string) => setFiles((old) => beside(old, path)), open, close, retry: flush, unsavedAs, change, flush, resolve, rename, unsaved, toggleDiff: (path: string) => { const b = buffers.current.get(path); if (b) { b.diff = !b.diff; refresh(); } } };
 }
 

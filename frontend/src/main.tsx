@@ -5,18 +5,18 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Icon } from "./icons";
-import { type Commands, forgetBuffers, Ide } from "./ide";
+import { type Commands, forgetBuffers, Ide, saveAll } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
 import { TaskTree } from "./tree";
 import { submitKey } from "./review";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
-import { Confirm, Dialog, Field, LanguageField, Notice, useAction, useStored } from "./ui";
+import { Confirm, Dialog, Field, LanguageField, Notice, store, stored, useAction, useStored } from "./ui";
 
 const never = () => false;
 
 function useDark() {
-  const [choice, setChoice] = useState<string | null>(() => localStorage.getItem("banco-theme"));
+  const [choice, setChoice] = useState(() => stored("banco-theme"));
   const [system, setSystem] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
   useEffect(() => {
     const query = matchMedia("(prefers-color-scheme: dark)");
@@ -257,7 +257,7 @@ function App() {
     return () => window.removeEventListener("banco:logout", leave);
   }, [check]);
   if (!session) return null;
-  return session.authenticated ? <Workbench onLogout={() => void api("auth/", "DELETE").then(check)} /> : <Login session={session} onDone={() => void check()} />;
+  return session.authenticated ? <Workbench onLogout={() => void saveAll().then(() => api("auth/", "DELETE")).then(check)} /> : <Login session={session} onDone={() => void check()} />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);
