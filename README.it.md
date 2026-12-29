@@ -250,3 +250,15 @@ cd frontend && npm ci && npm run build
 ```
 
 Un solo processo ASGI: Django e DRF per l'API, un WebSocket per gli eventi e un event loop in background per ciò che dura più di una richiesta. Le regole stanno in `workbench/services/`. Le convenzioni sono in `CLAUDE.md`, le prove nel browser in `e2e/`. I motori degli agenti stanno in `workbench/services/engines/`, dietro l'interfaccia `Engine`. L'interfaccia compilata è in `workbench/web`: ricompilala quando cambi `frontend`. La compilazione scrive anche le licenze dei pacchetti da cui la pagina dipende, in `workbench/web/licenses.md`.
+
+## Licenza
+
+**Puoi usare, modificare e condividere Banco gratis, anche al lavoro: è sotto la [Mozilla Public License 2.0](LICENSE).** Se dai ad altri un Banco modificato, i file di Banco che hai cambiato restano aperti con la stessa licenza. Quello che scrivi con Banco è tuo e non c'entra con questa licenza.
+
+Copyright 2026 Maurizio Mocci. Per ogni file di Banco vale l'avviso ufficiale, che esiste solo in inglese:
+
+> This Source Code Form is subject to the terms of the Mozilla Public
+> License, v. 2.0. If a copy of the MPL was not distributed with this
+> file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Le parti fatte da altri tengono la loro licenza. Spec Kit, in `workbench/speckit`, è di GitHub, con [licenza MIT](workbench/speckit/LICENSE). I pacchetti da cui la pagina dipende sono in [`workbench/web/licenses.md`](workbench/web/licenses.md), ognuno con il suo testo. I pacchetti Python si installano dai loro autori, ognuno con la sua. Uno di questi, il Claude Agent SDK, porta con sé Claude Code, che non è open source: valgono le condizioni di Anthropic.

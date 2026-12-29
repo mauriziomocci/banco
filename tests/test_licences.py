@@ -1,8 +1,13 @@
-"""Banco gives its page away with the code of others inside: their licences ask to go with it."""
+"""Banco is under one licence, wherever it says it. It gives its page away with the code of others
+inside: their licences ask to go with it."""
 
+import hashlib
 import json
 import re
+import tomllib
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).parent.parent
 # ## @scope/name - 1.2.3 (MIT). A licence may have titles of its own, without a version.
@@ -16,6 +21,30 @@ INSIDE_PDF_JS = {
     "PDFJS_QCMS": "---\n\nMIT License\n\nPermission is hereby granted",  # it names no holder
     "QCMS": "Copyright (C) 1998-2007 Marti Maria",
 }
+
+# The text of the Mozilla Foundation, word for word: a changed one is another licence.
+MPL_2 = "d8d2562a7cb68ffdfe91fc66af1ed4a8a4e272aa4ab59bea7451ba34b9aba3d4"
+
+
+def test_the_text_of_the_licence_is_the_official_one() -> None:
+    assert hashlib.sha256((ROOT / "LICENSE").read_bytes()).hexdigest() == MPL_2
+
+
+def test_every_part_of_banco_names_the_same_licence() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    page = json.loads((ROOT / "frontend/package.json").read_text())
+    locked = json.loads((ROOT / "frontend/package-lock.json").read_text())["packages"][""]
+    app = json.loads((ROOT / "desktop/package.json").read_text())
+    assert [part.get("license") for part in (project, page, locked, app)] == ["MPL-2.0"] * 4
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.it.md"])
+def test_the_readme_gives_the_notice_that_the_licence_asks_for(name: str) -> None:
+    text = (ROOT / name).read_text()
+    assert "[Mozilla Public License 2.0](LICENSE)" in text
+    notice = (ROOT / "LICENSE").read_text().split("Exhibit A - Source Code Form License Notice")[1]
+    words = notice.split("If it is not possible")[0].strip("\n- ").split()
+    assert " ".join(words) in " ".join(text.replace("\n> ", " ").split())
 
 
 def written() -> dict[tuple[str, str], str]:

@@ -1,6 +1,7 @@
 {
   "name": "banco-web",
   "version": "1.0.0",
+  "license": "MPL-2.0",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && node phrases.mjs && vite build && node licences.mjs",

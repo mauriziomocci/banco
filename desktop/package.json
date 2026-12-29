@@ -2,6 +2,7 @@
   "name": "banco",
   "productName": "Banco",
   "version": "1.0.0",
+  "license": "MPL-2.0",
   "private": true,
   "main": "main.js"
 }
