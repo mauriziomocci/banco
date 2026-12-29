@@ -105,9 +105,9 @@ function useCommit(task: Task, { local, remote, switchTo }: Found, onNew: (from:
 }
 
 /** One stop of Tab for the list: the commit that is open, or the last one where the keyboard was. Going back to the list goes back there. */
-function useStop(rows: LogRow[] | null, row: LogRow | null, close: () => void) {
+function useStop(rows: LogRow[] | null, row: LogRow | null, /** The row of what is not committed is above them: its place has no hash. */ above: boolean, close: () => void) {
   const [last, setLast] = useState(""), list = useRef<HTMLUListElement>(null);
-  const at = row?.sha ?? last, stop = rows?.some((item) => item.sha === at) ? at : rows?.[0]?.sha;
+  const at = row?.sha ?? last, stop = rows?.some((item) => item.sha === at) ? at : above ? "" : rows?.[0]?.sha;
   const back = () => {
     flushSync(() => { setLast(at); close(); });
     list.current?.querySelector<HTMLElement>('[data-row][tabindex="0"]')?.focus();
@@ -124,7 +124,8 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   // It may be older than the rows read so far, when it comes from a line of code or the history was read again.
   const [row, setRow] = useState<LogRow | null>(null);
   useEffect(() => { if (chosen) { setRow(chosen); onTaken(); } }, [chosen]);
-  const { list, stop, setLast, back } = useStop(rows, row, () => setRow(null));
+  const unsaved = !!rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref);
+  const { list, stop, setLast, back } = useStop(rows, row, unsaved, () => setRow(null));
   // The branches have a column where there is room for one, and a menu elsewhere.
   const narrow = useNarrow(), columns = !narrow && tall && task.in_place;
   const view = { task, picked: path ? "" : ref, onPick: (name: string) => { onPath(""); setRow(null); setRef(name); } };
@@ -150,10 +151,10 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
       {problem && <Failure text={problem} onRetry={() => void load()} />}{branches.error && <Refusal text={branches.error} onStash={onStash} />}
       <div className="columns">
         {columns && <BranchColumn {...view} branches={branches} onNew={onNew} onStash={onStash} />}
-        <ul ref={list} className="log-rows" style={{ "--graph": `${room}px` } as CSSProperties} aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref) && <li className="mine"><button onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
+        <ul ref={list} className="log-rows" style={{ "--graph": `${room}px` } as CSSProperties} aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{unsaved && <li className="mine"><button data-door tabIndex={stop === "" ? 0 : -1} onFocus={() => setLast("")} onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
           {rows?.map((item, at) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) show(item)(event.clientX, event.clientY); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           {graph && <Lines cell={graph[at]} room={room} />}<span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} />{item.merge && <span className="said">{t("Merge commit")}</span>}<span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
-          {!rows && !problem && <li className="empty"><span role="status">{t("Reading the history…")}</span></li>}{rows && !rows.length && <li className="empty">{query ? <>{t("No commits with “{0}”", query)} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button onClick={older}>{t("More commits")}</button></li>}</ul>
+          {!rows && !problem && <li className="empty"><span role="status">{t("Reading the history…")}</span></li>}{rows && !rows.length && <li className="empty">{query ? <>{t("No commits with “{0}”", query)} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button data-door tabIndex={-1} onClick={(event) => { (event.currentTarget.parentElement!.previousElementSibling!.firstElementChild as HTMLElement).focus(); older(); }}>{t("More commits")}</button></li>}</ul>
         {row ? <Commit key={row.sha} task={task} row={row} path={path} busy={!!branches.busy} onActions={show(row)} onBack={back} onOpen={onOpen} /> : <div className="log-detail">{rows && rows.length > 0 && <p className="empty">{t("Select a commit to see what changes")}</p>}</div>}
       </div>
       {menu && items && <ContextMenu at={menu} items={items} onClose={() => setMenu(null)} />}{question}{branches.asks}
