@@ -170,6 +170,9 @@ Completion reads the packages installed on this machine, not those in the contai
 
 **Docker** starts the Compose services or the Dockerfile from the task's worktree, with state, ports, logs and a terminal. **Kubernetes** shows pods, deployments and services of the chosen context. You see the differences before applying a manifest, and if the context looks like production you have to type its name.
 
+If you run two Bancos on this machine, each with its own `BANCO_HOME`, a new task has a Docker name nobody else has. A task made before this version may share its name with one of the other Banco: Banco then leaves alone the services started from another folder, and says so.
+It cannot tell them apart when both Bancos opened the same folder, when a container was made by a version that did not label it, or for the volumes and images Compose leaves without a container. And the Database window looks first at the services you started yourself with `docker compose`, whatever their folder.
+
 ![Docker Compose services](docs/docker.png)
 
 ### 5. Review and commit

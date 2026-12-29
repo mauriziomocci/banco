@@ -170,6 +170,9 @@ Il completamento legge i pacchetti installati su questa macchina, non quelli nel
 
 **Docker** avvia i servizi Compose o il Dockerfile dal worktree del task, con stato, porte, log e terminale. **Kubernetes** mostra pod, deployment e servizi del contesto scelto. Prima di applicare un manifest vedi le differenze, e se il contesto sembra di produzione devi scriverne il nome.
 
+Se su questa macchina girano due Banco, ognuno con la sua `BANCO_HOME`, un task nuovo ha in Docker un nome che nessun altro ha. Un task creato prima di questa versione può avere lo stesso nome di uno dell'altro Banco: in quel caso Banco non tocca i servizi avviati da un'altra cartella, e lo dice.
+Non può distinguerli quando i due Banco hanno aperto la stessa cartella, quando un container è di una versione che non lo etichettava, e per i volumi e le immagini che Compose lascia senza container. Inoltre la finestra Database guarda prima i servizi che hai avviato tu con `docker compose`, qualunque sia la loro cartella.
+
 ![I servizi Docker Compose](docs/docker.png)
 
 ### 5. Rivedi e committa
