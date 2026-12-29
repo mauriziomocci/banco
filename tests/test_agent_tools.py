@@ -1,6 +1,8 @@
 """The tools Banco gives to agents: evidence, debugger, requests, browser, plan."""
 
 import os
+import socket
+import time
 from functools import partial
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -93,19 +95,27 @@ def test_the_agent_uses_the_real_debugger(task) -> None:
 
 
 def test_a_request_that_reaches_a_breakpoint(task) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as free:  # another suite may be running
+        port = free.getsockname()[1]
     Path(task.worktree, "server.py").write_text(
         "from http.server import *\nfrom socketserver import TCPServer\n"
         "class H(BaseHTTPRequestHandler):\n"
         "    def do_GET(self):\n"
         "        code = self.path.strip('/')\n"
         "        self.send_response(200); self.end_headers(); self.wfile.write(code.encode())\n"
-        "TCPServer(('127.0.0.1', 18473), H).serve_forever()\n"
+        f"TCPServer(('127.0.0.1', {port}), H).serve_forever()\n"
     )
     try:
         points = [{"path": "server.py", "line": 6}]
         started = call(task, "debug_start", program="server.py", breakpoints=points, wait=2)
         assert "running" in started.text
-        answer = call(task, "http_request", method="GET", url="http://localhost:18473/T1")
+        url = f"http://localhost:{port}/T1"
+        answer = call(task, "http_request", method="GET", url=url)
+        for _ in range(60):  # a busy machine takes its time to start the program
+            if "refused" not in answer.text:
+                break
+            time.sleep(0.5)
+            answer = call(task, "http_request", method="GET", url=url)
         assert "code = 'T1'" in answer.text and "still waiting" in answer.text
         answer = call(task, "debug_step", action="continue")
         assert "answered the request" in answer.text and "200 OK" in answer.text
