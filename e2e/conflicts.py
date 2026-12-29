@@ -87,12 +87,16 @@ with sync_playwright() as pw:
     held=[]; p.route('**/api/tasks/*/files/',lambda route: held.append(route) if route.request.method=='GET' else route.continue_())
     row('prices.db').locator('button').click(); one.locator('text=Usa la versione di main').click(); expect(row('prices.db')).not_to_contain_text('da risolvere'); row('legacy.txt').locator('button').click(); one.locator('text=Elimina il file').click(); sure=p.locator('dialog .danger')
     check('the answer waits for what is not over', sure.is_disabled() and (R/'legacy.txt').exists());
+    ask=p.locator('dialog[open]').last; why="Aspetto che finisca l'azione in corso."
+    check('a button that waits says why', why in ask.inner_text() and sure.get_attribute('aria-describedby') is not None, ask.inner_text())
     ink=sure.evaluate('(e) => getComputedStyle(e).color'); check('its words are still read', ink=='rgb(255, 255, 255)', ink)
     # A command of the keyboard is refused in the meantime: the page behind the window is not read, so it is said in the window.
     p.keyboard.press('Shift+F10'); p.wait_for_timeout(400); told=p.locator('dialog [role=status] .grow'); check('with a window open a refusal is said in it', told.all_inner_texts()==["L'ultimo comando non è partito: quello prima era ancora in corso. Se ti serve ancora, ripetilo."], (told.all_inner_texts(), p.locator('.notice').all_inner_texts()))
     [route.continue_() for route in held]; held.clear(); p.unroute('**/api/tasks/*/files/'); expect(sure).to_be_enabled()
+    check('and says no more once it can', why not in ask.inner_text(), ask.inner_text())
     # With the keyboard: the place is kept while the action runs, and a second Enter does nothing.
     acts=[]; hold=lambda route: acts.append(route) if route.request.method!='GET' else route.fallback(); p.route('**/api/tasks/**',hold); sure.focus(); p.keyboard.press('Enter'); p.wait_for_timeout(400); p.keyboard.press('Enter'); p.wait_for_timeout(200)
+    check('its own action is not one to wait for', why not in ask.inner_text(), ask.inner_text())
     p.keyboard.press('Shift+F10'); p.wait_for_timeout(200); check('the ring of the keyboard does not fade with the answer', sure.evaluate('(e) => getComputedStyle(e).opacity')=='1', sure.evaluate('(e) => getComputedStyle(e).opacity'))
     check('the keyboard stays on the answer while it is done', sure.evaluate('(e) => document.activeElement === e') and sure.is_disabled() and len(acts)==1, (p.evaluate('document.activeElement.tagName'),len(acts))); [route.continue_() for route in acts]; p.unroute('**/api/tasks/**',hold); expect(band).to_contain_text('Tutto risolto.'); expect(p.locator('dialog')).to_have_count(0); left=p.locator('.notice[role=status]:visible > .grow').all_inner_texts(); check('what was refused is still said once the window is closed', any('non è partito' in text for text in left), left); more.click(); expect(band).to_have_count(0); check('the merge is made, with two parents and no marks', len(g('log','-1','--format=%P').split())==2 and '<<<<' not in g('show','HEAD:basket.py') and not (R/'legacy.txt').exists(), g('log','-1','--format=%P %s'))
     # In a rebase "ours" is the branch one goes to.
