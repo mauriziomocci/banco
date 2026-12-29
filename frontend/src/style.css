@@ -195,7 +195,7 @@ form { display: flex; flex-direction: column; gap: 12px; } form.row { flex-direc
 @media (pointer: coarse) {
   /* Under 16 pixels a phone enlarges the page around the field. */
   input:not([type="checkbox"]), select, textarea { font-size: 16px; }
-  :is(.bar, .menubar, .stripe, .file-tabs, .window, .crumbs, dialog) :is(button, summary, select, input:not([type="checkbox"])) { min-width: 44px; min-height: 44px; }
+  :is(.bar, .menubar, .stripe, .file-tabs, .window, .crumbs, .status, dialog) :is(button, summary, select, input:not([type="checkbox"])) { min-width: 44px; min-height: 44px; }
   .bar, .menubar { flex-wrap: wrap; height: auto; overflow: visible; }
   .bar { gap: 4px 8px; padding: 4px; } .bar .grow { display: none; }
   .bar { position: relative; } .gear { position: static; margin: 0 0 0 auto; padding: 0; } .gear .menu { position: absolute; right: 8px; top: 100%; }
