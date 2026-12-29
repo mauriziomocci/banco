@@ -805,6 +805,7 @@ const it = {
   "There is nothing to change": "Non c'è niente da cambiare",
   "They are added to the project's CLAUDE.md.": "Si aggiungono al CLAUDE.md del progetto.",
   "They run in the task's worktree, with the project's virtualenv if there is one. With a containerized interpreter they run inside it, except docker, kubectl and git commands and those starting with host:": "Girano nel worktree del task, con il virtualenv del progetto se c'è. Con un interprete in container girano lì dentro, tranne i comandi docker, kubectl e git e quelli che iniziano con host:",
+  "This file is too long, or too different, to compare line by line. “Restore” is off: it would also take back lines you may want to keep.": "Questo file è troppo lungo, o troppo diverso, per confrontarlo riga per riga. «Ripristina» non è disponibile: riporterebbe indietro anche righe che forse vuoi tenere.",
   "This is the first start: choose what to sign in with.": "È il primo avvio: scegli con cosa entrare.",
   "This machine": "Questa macchina",
   "This task": "Questo task",

@@ -11,17 +11,17 @@ import { python } from "@codemirror/lang-python";
 import { sql } from "@codemirror/lang-sql";
 import { yaml } from "@codemirror/lang-yaml";
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
-import { unifiedMergeView } from "@codemirror/merge";
+import { getChunks, unifiedMergeView } from "@codemirror/merge";
 import { type Diagnostic, linter, lintGutter, nextDiagnostic } from "@codemirror/lint";
 import { gotoLine, openSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Range, Text } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, crosshairCursor, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection, showPanel } from "@codemirror/view";
 import { type MouseEvent as PageMouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Place, Refactoring } from "./refactor";
 import { type BlameLine, type Comment, api } from "./api";
 import { type Operation, conflictBoxes, toConflict } from "./boxes";
-import { PRECISION } from "./compare";
+import { PRECISION, gaveUp } from "./compare";
 import { readConflicts } from "./conflicts";
 import { codeColours } from "./highlight";
 import { MAC } from "./keys";
@@ -143,6 +143,23 @@ export function placeComment(comment: Comment, lines: string[]): number | null {
   return best;
 }
 
+const whyNoRestore = () => {
+  const dom = document.createElement("p");
+  dom.className = "notice";
+  dom.setAttribute("role", "status");
+  dom.textContent = t("This file is too long, or too different, to compare line by line. “Restore” is off: it would also take back lines you may want to keep.");
+  return { dom, top: true };
+};
+/** Whether a block may hold more than its changes. Then no "Restore" in the file, and the reason above it. */
+const unsafe = StateField.define<boolean>({
+  create: gaveUp,
+  update: (value, { startState, state }) => getChunks(startState)?.chunks === getChunks(state)?.chunks ? value : gaveUp(state),
+  provide: (field) => [
+    showPanel.from(field, (on) => on ? whyNoRestore : null),
+    EditorView.editorAttributes.from(field, (on): Record<string, string> => on ? { class: "no-restore" } : {}),
+  ],
+});
+
 const diffView = (original: string) => unifiedMergeView({
   original, gutter: true, highlightChanges: true, collapseUnchanged: { margin: 4, minSize: 8 }, diffConfig: PRECISION,
   mergeControls: (type, action) => {
@@ -212,7 +229,7 @@ export function Editor(props: Props) {
   const [draft, setDraft] = useState<{ line: number; text: string } | null>(null);
   const theme = (dark: boolean) => EditorView.theme({}, { dark });
   const diff = (original: string | null) => original === null ? [] : [
-    diffView(original),
+    diffView(original), unsafe,
     gutter({
       class: "note-gutter", lineMarker: () => plus, initialSpacer: () => plus,
       domEventHandlers: press((line, v) => setDraft({ line, text: v.state.doc.line(line).text })),

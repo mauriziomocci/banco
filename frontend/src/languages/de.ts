@@ -806,6 +806,7 @@ const de: Record<Phrase, string> = {
   "There is nothing to change": "Es gibt nichts zu ändern",
   "They are added to the project's CLAUDE.md.": "Sie ergänzen die CLAUDE.md des Projekts.",
   "They run in the task's worktree, with the project's virtualenv if there is one. With a containerized interpreter they run inside it, except docker, kubectl and git commands and those starting with host:": "Sie laufen im Worktree der Aufgabe, mit dem virtualenv des Projekts, falls vorhanden. Bei einem Interpreter im Container laufen sie darin, außer den Befehlen docker, kubectl und git und denen, die so beginnen: host:",
+  "This file is too long, or too different, to compare line by line. “Restore” is off: it would also take back lines you may want to keep.": "Diese Datei ist zu lang oder zu verschieden, um sie Zeile für Zeile zu vergleichen. „Wiederherstellen“ ist nicht verfügbar: Es würde auch Zeilen zurücksetzen, die du vielleicht behalten willst.",
   "This is the first start: choose what to sign in with.": "Erster Start: Lege fest, womit du dich anmeldest.",
   "This machine": "Dieser Rechner",
   "This task": "Diese Aufgabe",
