@@ -1,6 +1,6 @@
 """Takes and measures every window and dialog in both themes, at 200% and on a phone, and the editor at every width.
 
-AXE is the path of axe.min.js (npm pack axe-core). Pictures and measures.json go to the current folder.
+AXE is the path of axe.min.js (npm pack axe-core). Pictures and measures.json go to the current folder. Those of the manual are copied to docs/ by hand, after a look: `cp $E2E_OUT/git-*.png docs/` for the chapter on git.
 PARTS chooses some of the parts, as in PARTS=warnings: the entrance is always there.
 """
 

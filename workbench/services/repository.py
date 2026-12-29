@@ -367,7 +367,7 @@ def _interruptible(task: Task, *args: str) -> None:
 
 
 def _bring(task: Task, action: str, *args: str) -> None:
-    """Start or continue a cherry-pick or a revert.
+    """Start a cherry-pick, or go on with one or with a revert.
 
     Git stops halfway on a commit that changes nothing, and there is no going on: it is left out.
     Never one with something prepared: a hook may refuse it with the same words as git.
