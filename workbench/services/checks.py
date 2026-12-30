@@ -138,6 +138,8 @@ def ended(task_id: int) -> Iterator[None]:
 
     async def end() -> None:
         await asyncio.gather(*of_it(_starting), return_exceptions=True)
+        if task_id not in _leaving:  # It took too long, and who asked was told that the task stays.
+            return
         for work in (works := of_it(_working)):
             if not work.cancelling():  # Again it would stop what is ending the command.
                 work.cancel()
@@ -187,7 +189,8 @@ async def _execute(task: Task, project: Project, run_ids: list[int]) -> None:
         if task.pk not in _leaving:
             await _run_all(task, project, run_ids)
     finally:
-        await in_thread(CheckRun.objects.filter(pk__in=run_ids, tree="").delete)()
+        if (await in_thread(CheckRun.objects.filter(pk__in=run_ids, tree="").delete)())[0]:
+            hub.task_changed(task.pk)
 
 
 async def _run_all(task: Task, project: Project, run_ids: list[int]) -> None:

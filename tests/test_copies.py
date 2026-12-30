@@ -309,8 +309,36 @@ def test_checks_without_a_last_reading_do_not_stay_at_work(api, task, monkeypatc
     task.project.checks = ["true"]
     task.project.save()
     monkeypatch.setattr(checks.git, "snapshot", broken)
+    told = []
+    monkeypatch.setattr(checks.hub, "task_changed", told.append)
     checks.start(task)
     wait_for(lambda: not task.check_runs.exists())
+    # The start, the result, and that it is gone: the page reads again only when it is told.
+    wait_for(lambda: told == [task.pk] * 3, 5)
+
+
+def test_a_deletion_that_gave_up_does_not_cut_the_checks_of_a_task_that_stays(
+    task, begun, monkeypatch
+) -> None:
+    snapshot, entered, may_go = git.snapshot, Event(), Event()
+
+    def held(asked: Task) -> str:
+        entered.set()
+        may_go.wait(20)
+        return snapshot(asked)
+
+    monkeypatch.setattr(checks.git, "snapshot", held)
+    turn = runtime.submit(checks.run_after_turn(task.pk))
+    assert entered.wait(20)
+    with monkeypatch.context() as hurry:
+        hurry.setattr(checks.runtime, "run", lambda work: runtime.submit(work).result(0.2))
+        with pytest.raises(WorkbenchError, match="Still stopping"), checks.ended(task.pk):
+            pass
+    may_go.set()
+    turn.result(20)
+    wait_for(begun.exists)
+    time.sleep(0.5)
+    assert task.check_runs.filter(status="running").exists()
 
 
 def test_who_deletes_a_task_for_the_second_time_waits_too(task, monkeypatch) -> None:
