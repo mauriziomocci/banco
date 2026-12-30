@@ -89,6 +89,9 @@ def open_folder(project: Project) -> Task:
     )
 
 
+FOLLOWED = ("branch", "base_commit", "commit_sha", "pushed_sha")
+
+
 def sync(task: Task) -> None:
     """Follow the branch the folder is on, and in the user's one the commit: both change outside.
 
@@ -100,16 +103,18 @@ def sync(task: Task) -> None:
         return
     commit = head.stdout.strip()
     name = capture(["git", "symbolic-ref", "--short", "-q", "HEAD"], task.worktree).stdout.strip()
+    before = {field: getattr(task, field) for field in FOLLOWED}
     if task.in_place:
-        values = {"branch": name or f"HEAD {commit[:8]}", "base_commit": commit}
+        task.branch, task.base_commit = name or f"HEAD {commit[:8]}", commit
     else:
-        values = {"branch": name or task.branch}
-    if values["branch"] != task.branch:
-        values |= {"pushed_sha": ""} | ({"commit_sha": ""} if task.in_place else {})
-    if any(getattr(task, field) != value for field, value in values.items()):
-        Task.objects.filter(pk=task.pk).update(**values)
-        for field, value in values.items():
-            setattr(task, field, value)
+        task.branch = name or task.branch
+    if task.branch != before["branch"]:
+        # What was sent belongs to the branch: one that is taken again was sent already.
+        task.pushed_sha = core.last_sent(task)
+        task.commit_sha = "" if task.in_place else task.commit_sha
+    now = {field: getattr(task, field) for field in FOLLOWED}
+    if now != before:
+        Task.objects.filter(pk=task.pk).update(**now)
 
 
 def _git_folder(task: Task) -> Path:
@@ -191,7 +196,7 @@ def state(task: Task) -> dict[str, Any]:
     return {
         "operation": operation(task),
         "conflicts": conflicts(task),
-        "remote": bool(core.git(task.worktree, "remote").strip()),
+        "remote": core.has_remote(task),
         **upstream(task),
     }
 

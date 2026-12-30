@@ -369,6 +369,13 @@ def _is_in(task: Task, place: str) -> bool:
     return capture(command, task.worktree).returncode == 0
 
 
+def last_sent(task: Task) -> str:
+    """The last commit Banco sent from the branch of the task, or nothing."""
+    return capture(
+        ["git", "rev-parse", "--verify", "-q", _mark(task)], task.worktree
+    ).stdout.strip()
+
+
 def _mark(task: Task) -> str:
     """In one word: git has no room for "a" beside "a/b"."""
     return PUSHED + quote(task.branch, safe="")

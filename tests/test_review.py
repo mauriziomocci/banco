@@ -10,7 +10,7 @@ from django.test import Client
 from tests.conftest import run, wait_for
 from tests.test_sessions import settled
 from workbench.models import Project, Provider, Task
-from workbench.services import checks, git
+from workbench.services import checks, git, repository
 
 pytestmark = pytest.mark.django_db(transaction=True)
 FIX = "    if ticket.used:\n        return False\n    ticket.used = True\n"
@@ -217,6 +217,27 @@ def test_create_and_delete_a_task(api, project, subscription, repo, fake_claude)
     assert api.delete(f"/api/tasks/{pk}/").status_code == 204
     assert not Path(task.worktree).exists()
     assert "task/" not in run(repo, "git", "branch")
+
+
+@pytest.mark.parametrize("in_place", [False, True])
+def test_a_branch_left_and_taken_again_is_still_sent(api, task, repo, tmp_path, in_place) -> None:
+    """What was sent belongs to the branch: with it the link of the merge request comes back."""
+    run(tmp_path, "git", "init", "-q", "--bare", "remote.git")
+    run(repo, "git", "remote", "add", "origin", str(tmp_path / "remote.git"))
+    if in_place:
+        task = repository.open_folder(task.project)
+        run(repo, "git", "switch", "-qc", "feature")
+        run(repo, "git", "commit", "-q", "--allow-empty", "-m", "test: feature")
+    else:
+        committed(api, task)
+    url, folder, born = f"/api/tasks/{task.pk}/push/", task.worktree, detail(api, task)["branch"]
+    sent = api.post(url).json()["pushed_sha"]
+    assert sent
+    run(Path(folder), "git", "switch", "-qc", "aside")
+    assert detail(api, task)["pushed_sha"] == ""  # this one never left
+    run(Path(folder), "git", "switch", "-q", born)
+    back = detail(api, task)
+    assert (back["pushed_sha"], back["gate"]["can_push"]) == (sent, False)
 
 
 def test_deleting_a_task_takes_only_the_branch_made_for_it(api, task, repo) -> None:
