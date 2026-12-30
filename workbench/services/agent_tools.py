@@ -110,6 +110,9 @@ async def record_command(task: Task, command: str, title: str) -> Answer:
     return Answer(clip(body) + note)
 
 
+WHY_CUT = {"size": "too long, this is its beginning", "time": "the server had not finished"}
+
+
 async def http_request(
     task: Task,
     method: str,
@@ -127,7 +130,7 @@ async def http_request(
         answer = await in_thread(requests.send)(method, url, values, body)
         lines = [f"{method} {url}", *([body, ""] if body else [])]
         lines += [f"{answer['status']} {answer['reason']} ({answer['ms']} ms)", answer["body"]]
-        lines += ["(answer cut)"] if answer["cut"] else []
+        lines += [f"(answer cut: {WHY_CUT[answer['cut']]})"] if answer["cut"] else []
         content = "\n".join(lines)
         # An error status may be exactly what is wanted: only the reader can judge it.
         return clip(content) + await save(task, "http", title, clip(content, 60_000))

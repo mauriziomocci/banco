@@ -1,5 +1,6 @@
 """Requests of the HTTP client: how long an answer may take, and how much of it is read."""
 
+import asyncio
 import json
 import threading
 import time
@@ -12,7 +13,9 @@ import pytest
 
 from tests.conftest import serving
 from tests.test_agent_tools import call
+from workbench.models import Task
 from workbench.services import requests
+from workbench.services.runtime import runtime
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -145,12 +148,56 @@ def test_half_an_emoji_in_a_text_is_shown_as_its_escape(send, web) -> None:
     assert json.loads(answer.content)["body"] == r"so \ud83d"
 
 
-@pytest.mark.parametrize(("size", "said"), [(10, False), (500_001, True)])
-def test_the_agent_knows_that_an_answer_was_cut(task, web, size, said) -> None:
-    web.answer = whole(b"x" * size)
+def http_evidence(task: Task, web: SimpleNamespace) -> list[str]:
+    """What the agent reads, and what it leaves for the user."""
     answer = call(task, "http_request", method="GET", url=web.url, title="The list")
-    assert ("(answer cut)" in answer.text) is said
-    assert ("(answer cut)" in task.evidence.get().text) is said
+    return [answer.text, task.evidence.get().text]
+
+
+@pytest.mark.parametrize(
+    ("size", "said"), [(10, False), (500_001, "(answer cut: too long, this is its beginning)")]
+)
+def test_the_agent_knows_that_an_answer_was_too_long(task, web, size, said) -> None:
+    web.answer = whole(b"x" * size)
+    for text in http_evidence(task, web):
+        assert said in text if said else "answer cut" not in text
+
+
+def test_the_agent_knows_that_an_answer_was_interrupted(task, web, monkeypatch) -> None:
+    monkeypatch.setattr(requests, "SILENCE", 0.5)
+    web.answer = slow(b"so far", pause=1.5)
+    for text in http_evidence(task, web):
+        assert "so far\n(answer cut: the server had not finished)" in text
+
+
+def test_a_whole_json_is_laid_out(send, web) -> None:
+    web.answer = whole('{"città":["è"]}'.encode(), "application/json")
+    answer = send(web.url).json()
+    assert (answer["body"], answer["cut"]) == ('{\n  "città": [\n    "è"\n  ]\n}', "")
+
+
+def test_a_json_that_is_cut_is_shown_as_it_arrived(send, web, monkeypatch) -> None:
+    monkeypatch.setattr(requests, "READ", 1000)
+    web.answer = whole(json.dumps(["x"] * 500_000).encode(), "application/json")
+    answer = send(web.url).json()
+    assert answer["cut"] == "size"
+    assert answer["body"].startswith('["x", "x", ')
+
+
+# Never awaited is what is wanted here: the request does not start.
+@pytest.mark.filterwarnings("ignore:coroutine '_exchange' was never awaited")
+def test_a_request_given_up_by_a_stuck_loop_does_not_leave_later(send, web, monkeypatch) -> None:
+    left = []
+    web.answer = lambda handler: left.append(handler.path)
+    monkeypatch.setattr(requests, "TOTAL", 0.3)
+    monkeypatch.setattr(requests, "MARGIN", 0.2)
+
+    runtime.loop.call_soon_threadsafe(time.sleep, 1.5)
+    answer = send(web.url)
+    assert answer.status_code == 409
+    assert answer.json()["detail"] == "The server did not answer in time."
+    runtime.run(asyncio.sleep(0.5))
+    assert left == []
 
 
 def test_a_redirect_is_shown_and_not_followed(send, web) -> None:
@@ -167,7 +214,13 @@ def test_a_redirect_is_shown_and_not_followed(send, web) -> None:
 
 def test_a_long_answer_is_laid_out_away_from_the_loop(send, web, monkeypatch) -> None:
     """Terminals and agents live on the loop: they would wait for it."""
-    where = lambda *_args, **_more: threading.current_thread().name  # noqa: E731
+
+    def where(*_args: Any, **_more: Any) -> str:
+        return str(threading.get_ident())
+
+    async def loop() -> str:
+        return where()
+
     monkeypatch.setattr(requests, "_text", where)
     web.answer = whole(b"fine")
-    assert send(web.url).json()["body"] != "banco"
+    assert send(web.url).json()["body"] not in {"", runtime.run(loop())}

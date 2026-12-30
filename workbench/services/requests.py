@@ -16,6 +16,7 @@ from workbench.text import storable
 
 SILENCE = 30  # Seconds without a byte.
 TOTAL = 300  # Seconds in all: an answer that never ends would hold the window.
+MARGIN = 30  # Seconds more for the loop, to say that the time is over.
 READ = 5_000_000  # Bytes.
 SHOWN = 500_000  # Characters.
 
@@ -25,8 +26,11 @@ def send(method: str, url: str, headers: dict[str, str], body: str) -> dict[str,
     started = time.monotonic()
     try:
         content = body.encode() or None
-        exchange = _exchange(method, url, headers, content)
-        response, data, cut = runtime.run(exchange, timeout=TOTAL + 30)
+        work = runtime.submit(_exchange(method, url, headers, content))
+        response, data, cut = work.result(TOTAL + MARGIN)
+    except TimeoutError as error:  # The loop is stuck: the request must not leave later.
+        work.cancel()
+        raise WorkbenchError(_("The server did not answer in time.")) from error
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
         raise WorkbenchError(_("Request failed: {error}").format(error=error)) from error
     ms = round((time.monotonic() - started) * 1000)
@@ -54,15 +58,21 @@ async def _exchange(
             client,
             client.stream(method, url, headers=headers, content=content) as response,
         ):
-            async for chunk in response.aiter_bytes():
-                data += chunk
-                if len(data) > READ:
-                    return response, bytes(data), "size"
+            cut = await _read(response, data)
     except (TimeoutError, httpx.TimeoutException) as error:
         if response is None:
             raise WorkbenchError(_("The server did not answer in time.")) from error
-        return response, bytes(data), "time"
-    return response, bytes(data), ""
+        cut = "time"
+    return response, bytes(data), cut
+
+
+async def _read(response: httpx.Response, data: bytearray) -> str:
+    """Fills `data`, which keeps what arrived when the time ends."""
+    async for chunk in response.aiter_bytes():
+        data.extend(chunk)
+        if len(data) > READ:
+            return "size"
+    return ""
 
 
 def _text(response: httpx.Response, data: bytes, whole: bool) -> str:
