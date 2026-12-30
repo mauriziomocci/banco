@@ -359,8 +359,10 @@ def test_the_note_is_read_as_the_request_was(task) -> None:
     payload = {"note": "Perché \u202eno", "half": "\ud83d", "name": "bui\ufe0fld\u3164"}
     runtime.run(TaskSink(task.pk, Refused()).ask("mcp__servers__run", payload))
     told = task.messages.get().text
+    # Half an emoji is saved as its escape, a text like the others: the card reads the same.
+    assert Approval.objects.get().payload["half"] == "\\ud83d"
     assert (
-        '```\n{"note": "Perché \\u202eno", "half": "\\ud83d", "name": "bui\\ufe0fld\\u3164"}'
+        '```\n{"note": "Perché \\u202eno", "half": "\\\\ud83d", "name": "bui\\ufe0fld\\u3164"}'
         in told
     )
 
