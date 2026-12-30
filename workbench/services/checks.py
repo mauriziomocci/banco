@@ -1,12 +1,15 @@
 """Project checks: detection, execution, and whether a result still matches the code."""
 
+import asyncio
 import contextlib
 import json
 import re
 import time
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from django.conf import settings
 from django.db import transaction
@@ -101,6 +104,14 @@ def place_command(task: Task, command: str) -> list[str]:
     return Interpreter(task).shell(command)
 
 
+# Which task each run is for. A new one may start while the last takes its snapshot: two for a task.
+_working: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
+# Those that the end of a turn is about to start, in a thread: it reads the copy until its end.
+_starting: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
+# The tasks that are going away, once for each window that asked: none of their checks begins.
+_leaving: list[int] = []
+
+
 def start(task: Task) -> None:
     commands = task.project.checks
     if not commands:
@@ -118,11 +129,42 @@ def start(task: Task) -> None:
     runtime.spawn(_execute(task, task.project, [run.pk for run in runs]))
 
 
+@contextlib.contextmanager
+def ended(task_id: int) -> Iterator[None]:
+    """End the checks of a task that goes away, and let none begin meanwhile."""
+
+    def of_it(works: WeakKeyDictionary[Any, int]) -> list[Any]:
+        return [work for work, of in works.items() if of == task_id]
+
+    async def end() -> None:
+        await asyncio.gather(*of_it(_starting), return_exceptions=True)
+        if task_id not in _leaving:  # It took too long, and who asked was told that the task stays.
+            return
+        for work in (works := of_it(_working)):
+            if not work.cancelling():  # Again it would stop what is ending the command.
+                work.cancel()
+        await asyncio.gather(*works, return_exceptions=True)
+
+    _leaving.append(task_id)
+    try:
+        try:
+            runtime.run(end())
+        except TimeoutError as error:
+            raise WorkbenchError(
+                _("Still stopping: what the agent started takes long to end. Try again soon.")
+            ) from error
+        yield
+    finally:
+        _leaving.remove(task_id)
+
+
 async def run_after_turn(task_id: int) -> None:
     """Run the checks when the agent changed something and the project wants it."""
 
     def begin(pk: int) -> None:
         task = Task.objects.select_related("project", "lead").get(pk=pk)
+        if pk in _leaving:
+            return
         tree = git.snapshot(task)
         if not (task.project.auto_checks and task.project.checks) or tree == git.head(task)[1]:
             return
@@ -133,11 +175,26 @@ async def run_after_turn(task_id: int) -> None:
 
     companions = in_thread(lambda: list(Task.objects.filter(lead=task_id).values_list("pk")))
     for pk in [task_id, *(row[0] for row in await companions())]:
-        await in_thread(begin)(pk)
+        # Deleted meanwhile: nothing to check, and the turn went well.
+        with contextlib.suppress(Task.DoesNotExist):
+            work = asyncio.ensure_future(in_thread(begin)(pk))
+            _starting[work] = pk
+            await asyncio.shield(work)
 
 
 async def _execute(task: Task, project: Project, run_ids: list[int]) -> None:
-    env = project_env(project.path, {"PYTHONUNBUFFERED": "1", "NO_COLOR": "1"})
+    """Run the checks one after the other. Those that do not reach the end leave no result."""
+    _working[asyncio.current_task()] = task.pk
+    try:
+        if task.pk not in _leaving:
+            await _run_all(task, project, run_ids)
+    finally:
+        if (await in_thread(CheckRun.objects.filter(pk__in=run_ids, tree="").delete)())[0]:
+            hub.task_changed(task.pk)
+
+
+async def _run_all(task: Task, project: Project, run_ids: list[int]) -> None:
+    env = project_env(project.path, task.worktree, {"PYTHONUNBUFFERED": "1", "NO_COLOR": "1"})
     save = in_thread(lambda pk, **values: CheckRun.objects.filter(pk=pk).update(**values))
     commands = await in_thread(
         lambda: dict(CheckRun.objects.filter(pk__in=run_ids).values_list("pk", "command"))

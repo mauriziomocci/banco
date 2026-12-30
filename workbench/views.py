@@ -242,14 +242,15 @@ class ProviderViewSet(viewsets.ModelViewSet):
 def discard(task: Task) -> None:
     """Close a task. The project folder and its branches are never removed."""
     manager.stop(task.pk)
-    debugger.stop(task.pk)
-    terminals.close(task.pk)
-    type_servers.forget(task)
-    containers.forget(task)
-    git.remove_worktree(task)
-    tree.close_gap(task)
-    transcripts.forget(task.pk)
-    task.delete()
+    with checks.ended(task.pk):
+        debugger.stop(task.pk)
+        terminals.close(task.pk)
+        type_servers.forget(task)
+        containers.forget(task)
+        git.remove_worktree(task)
+        tree.close_gap(task)
+        transcripts.forget(task.pk)
+        task.delete()
 
 
 class ProjectViewSet(viewsets.ModelViewSet):
@@ -387,7 +388,7 @@ class TaskViewSet(
             result = capture(
                 ["/bin/sh", "-c", command],
                 task.worktree,
-                env=project_env(task.project.path),
+                env=project_env(task.project.path, task.worktree),
                 timeout=600,
             )
             if result.returncode:

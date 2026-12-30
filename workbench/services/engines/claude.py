@@ -271,7 +271,8 @@ class ClaudeEngine(Engine):
             raise EngineError(("\n".join(errors) or str(error))[-2000:]) from error
 
     def _options(self, job: Job, sink: Sink, resume: str, errors: deque[str]) -> ClaudeAgentOptions:
-        environment = project_env(job.project_path)
+        environment = project_env(job.project_path, job.worktree)
+        found = {name: environment[name] for name in ("PATH", "PYTHONPATH") if name in environment}
         preset = {
             "type": "preset",
             "preset": "claude_code",
@@ -284,7 +285,7 @@ class ClaudeEngine(Engine):
             "cwd": job.worktree,
             "model": job.model or None,
             "can_use_tool": partial(self._allowed, job, sink),
-            "env": {"PATH": environment["PATH"]} | credentials,
+            "env": found | credentials,
             "settings": json.dumps({"env": address}),
             "cli_path": settings.BANCO_CLAUDE_CLI,
             "stderr": errors.append,

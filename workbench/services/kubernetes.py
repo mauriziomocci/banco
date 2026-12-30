@@ -28,7 +28,7 @@ def checked(value: str, what: str) -> str:
 
 
 def kubectl(task: Task, *args: str, context: str, timeout: float = 30) -> str:
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     command = [
         "kubectl",
         "--context",
@@ -44,7 +44,7 @@ def kubectl(task: Task, *args: str, context: str, timeout: float = 30) -> str:
 
 
 def contexts(task: Task) -> dict[str, Any]:
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     if not shutil.which("kubectl", path=env["PATH"]):
         return {"available": False, "contexts": [], "current": "", "manifests": []}
     listed = capture(["kubectl", "config", "get-contexts", "-o", "name"], task.worktree, env=env)

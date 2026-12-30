@@ -246,7 +246,7 @@ docker compose up -d --build
 | `BANCO_SIGNUP` | first account only | `1` opens sign-up of other accounts from this machine, `0` closes it altogether |
 | `BANCO_CHECK_TIMEOUT` | `900` | Seconds allowed for each check |
 
-New worktrees receive the project's `.env` and `node_modules`, and commands use its `.venv`. For anything else, set a preparation command in the project settings.
+New worktrees receive the project's `.env` and `node_modules`, and commands use its `.venv`. If the project is installed there to be edited (`pip install -e`), a command run in the copy of a task imports the code of the copy, not that of the project folder; a package that the task deleted or renamed is still found in the project folder. With an interpreter in a container nothing changes. For anything else, set a preparation command in the project settings.
 
 ## Status
 

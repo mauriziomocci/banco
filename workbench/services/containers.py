@@ -52,7 +52,7 @@ class Containers:
         }
         if not shutil.which("docker"):
             return view | {"available": False, "error": _("Docker is not installed.")}
-        env = project_env(task.project.path)
+        env = project_env(task.project.path, task.worktree)
         ping = capture(
             ["docker", "version", "--format", "{{.Server.Version}}"], task.worktree, env=env
         )
@@ -116,7 +116,9 @@ class Containers:
         """Start what a button asks for. What is not ours is left alone, and the log says why."""
         if service.startswith("-"):
             raise WorkbenchError(_("Invalid service."))
-        env = project_env(task.project.path, {"BUILDKIT_PROGRESS": "plain", "NO_COLOR": "1"})
+        env = project_env(
+            task.project.path, task.worktree, {"BUILDKIT_PROGRESS": "plain", "NO_COLOR": "1"}
+        )
         steps = None
         if action in ON_SERVICES:
             steps = self._on_services(task, env, self._commands(task, action, service))
@@ -216,7 +218,7 @@ class Containers:
         logger.warning("Docker may still hold what %s built or ran: %s", name, reason)
 
     def _remove(self, task: Task) -> None:
-        env = project_env(task.project.path)
+        env = project_env(task.project.path, task.worktree)
         for line in self._leftovers(task, env):
             done = capture(line, task.worktree, env=env, timeout=2 * ownership.PATIENCE)
             if done.returncode:

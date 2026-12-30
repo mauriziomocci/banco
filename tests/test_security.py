@@ -162,7 +162,7 @@ def secrets(monkeypatch) -> None:
 
 
 def test_project_commands_do_not_see_the_secrets_of_banco(tmp_path, secrets) -> None:
-    assert SECRET not in project_env(str(tmp_path)).values()
+    assert SECRET not in project_env(str(tmp_path), str(tmp_path)).values()
 
 
 def _push(task) -> None:

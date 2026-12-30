@@ -1,5 +1,6 @@
 """Subprocess helpers shared by the services."""
 
+import ast
 import asyncio
 import atexit
 import codecs
@@ -7,10 +8,11 @@ import contextlib
 import hashlib
 import logging
 import os
+import re
 import signal
 import subprocess
 from asyncio.subprocess import Process
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -34,6 +36,7 @@ PRIVATE_VARIABLES = {
     "VIRTUAL_ENV",
     "PYTHONHOME",
 }
+FINDER_MAPPING = re.compile(r"^MAPPING[^=]*= *(\{.*\})$", re.MULTILINE)
 
 
 def public_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -51,8 +54,54 @@ def claude_env() -> dict[str, str]:
     return public_env(login)
 
 
-def project_env(project_path: str, extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Environment for project commands: the project's virtualenv first."""
+def site_packages(project_path: str) -> list[str]:
+    """The folders of the packages in the virtualenv of the project, if it has one."""
+    return [
+        str(folder)
+        for name in (".venv", "venv")
+        for folder in Path(project_path, name).glob("lib/python3*/site-packages")
+    ]
+
+
+def _edited_places(packages: str) -> Iterator[str]:
+    """The folders outside of the packages whose code is imported as if it were in there."""
+    for file in Path(packages).glob("*.pth"):
+        # An empty line is none, not the folder of the packages. What is no folder falls later.
+        yield from filter(None, file.read_text(errors="replace").splitlines())
+    # Setuptools names the packages in a program, when next to them there is more than them.
+    for file in Path(packages).glob("__editable___*_finder.py"):
+        written = FINDER_MAPPING.search(file.read_text(errors="replace"))
+        with contextlib.suppress(ValueError, SyntaxError):
+            named = ast.literal_eval(written[1]) if written else {}
+            yield from (os.path.dirname(place) for place in named.values())
+
+
+def _own_code(project_path: str, folder: str) -> list[str]:
+    """Where a copy of the project has the code that is installed to be edited.
+
+    Such an install names the folder of the project: from the copy, a check would import that one,
+    and be green without having tried what the task changed. These go before everything else, the
+    standard library included, where the install put them last.
+    """
+    project, copy = Path(project_path).resolve(), Path(folder).resolve()
+    if copy == project:
+        return []
+    places = [
+        Path(packages, name).resolve()
+        for packages in site_packages(project_path)
+        for name in _edited_places(packages)
+    ]
+    own = [copy / place.relative_to(project) for place in places if place.is_relative_to(project)]
+    return [str(place) for place in dict.fromkeys(own) if place.is_dir()]
+
+
+def project_env(
+    project_path: str, folder: str, extra: dict[str, str] | None = None
+) -> dict[str, str]:
+    """Environment for the commands of a project that run in this folder: its own, or a copy.
+
+    The project's virtualenv comes first, and imports the code of the folder.
+    """
     env = public_env()
     own = os.environ.get("VIRTUAL_ENV")
     paths = env.get("PATH", os.defpath).split(os.pathsep)
@@ -65,6 +114,9 @@ def project_env(project_path: str, extra: dict[str, str] | None = None) -> dict[
             paths.insert(0, str(virtualenv / "bin"))
             break
     env["PATH"] = os.pathsep.join(paths)
+    if own_code := _own_code(project_path, folder):
+        before = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = os.pathsep.join([*own_code, *([before] if before else [])])
     env["BANCO_PROJECT"] = project_path
     return env | (extra or {})
 

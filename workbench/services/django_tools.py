@@ -55,7 +55,7 @@ def inspect_project(task: Task) -> dict[str, Any]:
     root = Path(task.worktree).resolve()
     if not (root / "manage.py").is_file():
         return {"django": False, "endpoints": [], "commands": []}
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     interpreter = Interpreter(task)
     command = interpreter.wrap([interpreter.python(), "manage.py", "shell", "-c", SCRIPT])
     result = capture(command, root, env=env, timeout=120)

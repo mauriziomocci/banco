@@ -30,6 +30,7 @@ class Terminal:
         self._master, slave = pty.openpty()
         env = project_env(
             project_path,
+            cwd,
             {
                 "TERM": "xterm-256color",
                 "COLORTERM": "truecolor",

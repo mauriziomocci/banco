@@ -39,7 +39,7 @@ def available(project: Project) -> list[dict[str, str]]:
     """Interpreters to offer: local, then the services of the Compose file."""
     found = [{"id": LOCAL, "name": _("This machine")}]
     name = compose_file(project.path)
-    env = project_env(project.path)
+    env = project_env(project.path, project.path)
     if name and shutil.which("docker", path=env["PATH"]):
         command = ["docker", "compose", "-f", name, "config", "--services"]
         result = capture(command, project.path, env=env)
@@ -89,7 +89,7 @@ class Interpreter:
     def python(self) -> str:
         if self.is_container:
             return self.task.project.interpreter_python or "python"
-        env = project_env(self.task.project.path)
+        env = project_env(self.task.project.path, self.task.worktree)
         found = shutil.which("python", path=env["PATH"]) or shutil.which(
             "python3", path=env["PATH"]
         )
@@ -101,7 +101,7 @@ class Interpreter:
         """The command line that runs this command where the project lives."""
         if not self.is_container:
             return command
-        env = project_env(self.task.project.path)
+        env = project_env(self.task.project.path, self.task.worktree)
         if self.kind == "compose":  # a command there would reach the data of another Banco
             ownership.check_services(self.task, env)
         root = self.remote_root
@@ -142,7 +142,7 @@ class Interpreter:
         if self.kind != "compose":
             return []
         command = [*compose_command(self.task), "config", "--format", "json"]
-        env = project_env(self.task.project.path)
+        env = project_env(self.task.project.path, self.task.worktree)
         result = capture(command, self.task.worktree, env=env)
         if result.returncode:
             raise WorkbenchError(result.stderr.strip()[-1500:])

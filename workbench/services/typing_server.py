@@ -394,7 +394,7 @@ class TypeServers:
         async with self._starting:
             server = self._servers.get(task.worktree)
             if server is None or not server.alive:
-                env = project_env(task.project.path)
+                env = project_env(task.project.path, task.worktree)
                 names = (shutil.which(name, path=env["PATH"]) for name in ("python", "python3"))
                 python = next(filter(None, names), sys.executable)
                 server = TypeServer(task.worktree, python, env)
