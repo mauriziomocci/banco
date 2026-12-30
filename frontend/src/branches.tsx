@@ -81,15 +81,15 @@ export function StashDialog({ onClose, ...work }: Work & { onClose: () => void }
   );
 }
 
-/** `from` is the branch a new one was asked on, in the window of git. */
+/** `from` is the branch another window asks about: the one to merge, or the one a new branch starts from. */
 export function Branches({ about, from, onClose, ...work }: Work & { about: "branches" | "merge"; from: string | null; onClose: () => void }) {
   const { task } = work;
   const [filter, setFilter] = useState("");
-  const [picked, setPicked] = useState("");
-  const [creating, setCreating] = useState<string | null>(from);
+  const merging = about === "merge";
+  const [picked, setPicked] = useState(merging && from ? `local:${from}` : "");
+  const [creating, setCreating] = useState<string | null>(merging ? null : from);
   const [name, setName] = useState("");
   const create = (from: string) => { setCreating(from); setName(""); };
-  const merging = about === "merge";
   const branches = useBranches(work, onClose, create, merging);
   const { data, error, busy, go, actionsOf, asks } = branches;
   const match = (item: Branch) => item.name.toLowerCase().includes(filter.trim().toLowerCase());

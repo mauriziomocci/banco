@@ -109,9 +109,32 @@ with sync_playwright() as pw:
     said=pretend(status='working',gate={'ready':False,'checks':{'state':'stale','failed':0}}); check('while the agent works, its checks wait', said=="L'agente è al lavoro", said)
     button().click(); push=p.locator('.commit >> text="Push"'); expect(push).to_be_visible(); check('once committed there is nothing left to count', icon()==['',''], icon()); push.click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible()
     check('a push from a copy calls nothing uncommitted', 'Non committati' not in sent.inner_text() and g('ls-tree','--name-only',g('branch','--show-current',cwd=copy),'copy.txt',cwd=R/'r.git')=='copy.txt', sent.inner_text().replace('\n',' '))
+    # Where the work is, and the way to the window that merges it: the branch chosen, and the click left to the person.
+    commit=p.locator('.commit'); bridge=commit.get_by_role('button',name='Unisci…',exact=True); own=g('branch','--show-current',cwd=copy); empty=lambda: commit.locator('.empty').inner_text()
+    fold=commit.locator('details'); check('after the commit the files of the task are folded away', fold.count()==1 and fold.locator('summary').inner_text()=='File del task' and not fold.locator('.changes').is_visible())
+    if fold.count(): fold.locator('summary').click(); check('and one click shows them', 'copy.txt' in fold.locator('.changes').inner_text()); fold.locator('summary').click()
+    fresh(); check('once sent it does not say that main lacks it', empty()=='Il commit è nella copia del task.', empty()); look('sent')
+    (copy/'more.txt').write_text('new\n'); fresh(); expect(p.locator('#commit')).to_be_visible(); check('with something to commit the list is open and there is no merge', p.locator('.changes button',has_text='more.txt').is_visible() and bridge.count()==0)
+    p.fill('#commit','feat: add more'); p.get_by_role('button',name='Commit',exact=True).click(); expect(p.locator('.commit >> text=Annulla commit')).to_be_visible()
+    check('not sent, it says that main lacks it', empty()=='Il commit è nella copia del task. In main non c\'è ancora.', empty()); check('with a remote the filled button is Push', bridge.count()==1 and filled()==['Push'], filled()); look('where'); narrow('where')
+    g('remote','remove','origin'); fresh(); check('without one it is the merge', filled()==['Unisci…'], filled()); look('where-local'); g('remote','add','origin',str(R/'r.git'))
+    def gate(**values):  # the answer of the server, but for these values of the gate
+        def change(route): response=route.fetch(); body=response.json(); route.fulfill(response=response,json={**body,'request_url':values.get('url',body['request_url']),'gate':{**body['gate'],**{k:v for k,v in values.items() if k!='url'}}}) if route.request.method=='GET' else route.continue_()
+        p.unroute(detail); p.route(detail,change); fresh()
+    lines=lambda: commit.locator('.gates li').all_inner_texts()
+    gate(checks={'state':'missing','failed':0}); check('with checks to run there is no merge, and their line says why', bridge.count()==0 and lines()==['Verifiche da eseguire'], lines()); look('where-blocked')
+    if commit.locator('.gates button').count(): commit.locator('.gates button').click(); check('the line opens the checks', p.locator('.under header').first.inner_text().startswith('Verifiche')); p.locator('[aria-label="Nascondi Verifiche"]').click()
+    gate(open_comments=2); check('nor with comments open', bridge.count()==0 and lines()==['2 commenti aperti'], lines())
+    gate(url='https://example.com/new'); check('with a merge request to open, that is the way', bridge.count()==0 and commit.locator('a').inner_text()=='Apri la merge request')
+    p.unroute(detail); fresh(); before=g('rev-parse','HEAD'); g('switch','-qc','sviluppo'); origin=p.input_value('#task')
+    if bridge.count():
+        bridge.click(); box2=p.locator('dialog'); expect(box2.locator('h2')).to_have_text('Unisci in sviluppo'); picked=box2.locator('.branches li.open'); check('the window that merges has the branch of the task chosen', picked.locator('.name span').inner_text()==own and box2.locator('.primary').all_inner_texts()==['Unisci in sviluppo'] and box2.locator('#new-branch').count()==0, box2.locator('.primary').all_inner_texts()); look('bridge')
+        p.keyboard.press('Escape'); expect(box2).to_have_count(0); check('closing it merges nothing', g('rev-parse','HEAD')==before); p.reload(); expect(p.locator('.status .branch')).to_contain_text('sviluppo'); p.wait_for_timeout(500); check('and it does not come back by itself', box2.count()==0)
+        p.select_option('#task',value=origin); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); bridge.click(); box2.locator('.primary').click(); expect(box2).to_have_count(0); expect(news).to_contain_text('Unito in sviluppo.'); check('one more click merges it', (S/'more.txt').exists()); p.select_option('#task',value=origin); expect(bridge).to_be_visible()
+    else: check('there is a way to the window that merges', False)
     # Merged into the branch of the folder, whatever its name: Banco says so, and offers no way back that is not one.
     # The agent may have changed branch in the copy: merging the one of the task then leaves the last commit out, and git says yes.
-    own=g('branch','--show-current',cwd=copy); g('switch','-qc','altro',cwd=copy); (copy/'later.txt').write_text('new\n'); fresh(); expect(p.locator('.changes')).to_contain_text('later.txt'); p.fill('#commit','feat: add another'); p.get_by_role('button',name='Commit',exact=True).click(); undo=p.locator('.commit >> text=Annulla commit'); expect(undo).to_be_visible(); task=p.input_value('#task'); g('switch','-qc','sviluppo')
+    g('switch','-qc','altro',cwd=copy); (copy/'later.txt').write_text('new\n'); fresh(); expect(p.locator('.changes')).to_contain_text('later.txt'); p.fill('#commit','feat: add another'); p.get_by_role('button',name='Commit',exact=True).click(); undo=p.locator('.commit >> text=Annulla commit'); expect(undo).to_be_visible(); task=p.input_value('#task')
     p.select_option('#task',label='Cartella del progetto'); expect(p.locator('.status .branch')).to_contain_text('sviluppo')
     menu=lambda name: (p.click('.menubar >> text=Git'), p.locator('.menubar .menu button',has_text=name).click()); ask=lambda: (menu('Merge…'), p.locator('.branches .name',has_text=own).first.dblclick())
     def merge():

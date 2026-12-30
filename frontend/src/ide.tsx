@@ -268,6 +268,9 @@ export function Ide(props: Props) {
   return <TaskIde {...props} task={task} onRefresh={reload} />;
 }
 
+/** The branch a task sends to the window that merges, in the folder of the project. It dies with the page: a merge is never asked again by itself. */
+let handed: { folder: number; branch: string } | null = null;
+
 function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onNew, onProject, onProjectChange, onRefresh, menu, general, notice }: Props & { task: Task; onRefresh: () => Promise<void> }) {
   const { busy, run } = useAction();
   const say = useContext(Notice);
@@ -326,6 +329,15 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [dialog, setDialog] = useState<"deleted" | "branches" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "keys" | null>(null);
   // What another window proposes to a dialog: the branch a new one starts from, the command to run.
   const [asked, setAsked] = useState<string | null>(null);
+  useEffect(() => {
+    if (handed?.folder === task.id) { setAsked(handed.branch); setDialog("merge"); }
+    handed = null;
+  }, []);
+  const mergeInFolder = async () => {
+    const { id: folder } = await api<{ id: number }>(`projects/${project.id}/open/`, "POST");
+    handed = { folder, branch: task.branch };
+    onPick(folder);
+  };
   const [fileDialog, setFileDialog] = useState<{ action: FileAction; path: string; to: string } | null>(null);
   const handles = useRef(new Map<string, EditorHandle>());
   const working = task.status === "working" || task.status === "queued";
@@ -674,7 +686,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         <div className="center">
           <div hidden={tall} className={`upper ${alone ? "talking" : ""}`}>
             {left && <><div ref={leftSide} className="side" style={{ width: size.left }}>{left === "files" ? <Files title={leftTitle} onHide={() => setLeft(null)} name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} onAside={(path) => { open.aside(path); setWide(false); setTarget(null); }} /> : <Window title={leftTitle} onHide={() => setLeft(null)}>
-              {left === "commit" && <Commit task={task} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} />}
+              {left === "commit" && <Commit task={task} base={project.base_branch} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} onMerge={mergeInFolder} />}
               {left === "tasks" && tree}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
               {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest({ ...request, method, url: `${request.url.match(/^https?:\/\/[^/]+/)?.[0] ?? "http://localhost:8001"}${item.route}` }); setBottom("http"); }} />}

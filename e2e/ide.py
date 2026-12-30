@@ -91,7 +91,7 @@ with sync_playwright() as pw:
         # commit
         p.keyboard.press('ControlOrMeta+k'); p.click('.stripe [aria-label^=Verifiche]'); p.wait_for_timeout(1500)
         if p.locator('text=Esegui tutte').is_visible(): p.click('text=Esegui tutte')
-        expect(p.locator('.status')).to_contain_text('Tutte le verifiche superate',timeout=60000); p.locator('.commit > .primary').click(); expect(p.locator('.commit')).to_contain_text('Commit eseguito'); step('commit')
+        expect(p.locator('.status')).to_contain_text('Tutte le verifiche superate',timeout=60000); p.locator('.commit > .primary').click(); expect(p.locator('.commit')).to_contain_text('Il commit è nella copia del task.'); step('commit')
         # restore
         p.locator('.talk .user').first.hover(); p.locator('.talk >> text=Torna a prima').first.click(); p.click('dialog .danger'); expect(p.locator('.talk')).to_contain_text('riportati'); assert 'TicketAlreadyValidated' not in open(f).read(); expect(p.locator('.notice[role=status]')).to_contain_text('File ripristinati.'); step('restore')
         p.locator('.talk .system').last.hover(); p.locator('.talk >> text=Torna a prima').last.click(); p.click('dialog .danger'); expect(p.locator('.talk .system',has_text='riportati')).to_have_count(2); assert 'TicketAlreadyValidated' in open(f).read()

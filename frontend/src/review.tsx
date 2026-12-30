@@ -455,6 +455,9 @@ const named = (files: DiffFile[], phrase: (names: string) => string) => {
   return files.length ? ` ${phrase(files.length > 3 ? t("{0} and {1} more", names, files.length - 3) : names)}` : "";
 };
 
+/** Checks that stop nothing: all passed, or none to run. */
+const clear = ({ checks }: Task["gate"]) => checks.state === "passed" || checks.state === "none";
+
 /** Why there is no commit yet, one reason at a time. The server decides: this says it in words. */
 function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean, message: string) {
   if (unsaved) return unsaved;
@@ -462,15 +465,15 @@ function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean
     // In the folder of the project checks and comments warn: only an agent at work stops a commit.
     const idle = status !== "working" && status !== "queued";
     if (!in_place && idle && gate.open_comments) return gate.open_comments === 1 ? t("Resolve the open comment") : t("Resolve the {0} open comments", gate.open_comments);
-    if (!in_place && idle && !["passed", "none"].includes(gate.checks.state)) return t("The checks must pass first");
+    if (!in_place && idle && !clear(gate)) return t("The checks must pass first");
     return t("The agent is working");
   }
   if (!some) return t("Tick at least one file");
   return message.trim() ? "" : t("Write the message");
 }
 
-export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
-  task: Task; files: DiffFile[]; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void;
+export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks, onMerge }: {
+  task: Task; base: string; files: DiffFile[]; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
@@ -499,8 +502,14 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   // One answer for the two buttons and for the key.
   const missing = whyNot(task, unsaved, some, message);
   const committable = !busy && !missing;
+  // What is committed in a copy still has to reach the branch of the project.
+  const kept = !pick && gate.committed;
+  const checked = clear(gate);
+  const mergeable = kept && checked && !gate.open_comments && !task.request_url;
   // One filled button: the next step of what is ticked.
-  const next = drafts ? "comments" : gate.changed && some ? "commit" : "push";
+  const next = drafts ? "comments" : gate.changed && some ? "commit" : gate.can_push ? "push" : "merge";
+  const checksLine = <li className={checked ? "" : "warn"}><button className="link" onClick={onChecks}>{checkText(gate.checks)}</button></li>;
+  const commentsLine = <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? t("1 open comment") : t("{0} open comments", gate.open_comments) : t("No open comments")}</li>;
   const row = (file: DiffFile) => {
     const notes = task.comments.filter((c) => c.path === file.path && c.state !== "resolved").length;
     return (
@@ -510,14 +519,17 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
         {notes > 0 && <span className="badge">{notes}</span>}<Letter status={file.status} /><span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title={t("Discard changes")} aria-label={t("Discard changes to {0}", file.path)} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
     );
   };
+  const list = (
+    <ul className="changes">
+      {files.filter((file) => !added.includes(file)).map(row)}
+      {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("All new files ({0})", added.length)}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
+      {added.map(row)}
+      {!files.length && <li className="empty">{t("No changes")}</li>}
+    </ul>
+  );
   return (
     <div className="window-body commit">
-      <ul className="changes">
-        {files.filter((file) => !added.includes(file)).map(row)}
-        {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("All new files ({0})", added.length)}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
-        {added.map(row)}
-        {!files.length && <li className="empty">{t("No changes")}</li>}
-      </ul>
+      {kept && files.length ? <details><summary>{t("Files of the task")}</summary>{list}</details> : list}
       {drafts > 0 && <button className="primary" disabled={busy} onClick={() => call("comments/send")}>{drafts === 1 ? t("Send the comment to the agent") : t("Send {0} comments to the agent", drafts)}</button>}
       {gate.changed && <div className="row review">
         <select id="reviewer" aria-label={t("Reviewer")} value={chosen} onChange={(e) => setReviewer(Number(e.target.value))}>{providers.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}</select>
@@ -527,16 +539,19 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
         <textarea id="commit" className="mono" rows={5} aria-label={t("Commit message")} placeholder={t("Say what changes: the commit needs it")} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={submitKey(() => { if (committable) void commit(false); })} />
         {newer && <div className="row"><button title={newer} onClick={take}>{t("Use the proposed message")}</button></div>}
         <ul className="gates">
-          <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{checkText(gate.checks)}</button></li>
-          <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? t("1 open comment") : t("{0} open comments", gate.open_comments) : t("No open comments")}</li>
+          {checksLine}{commentsLine}
         </ul>
         <button className={next === "commit" ? "primary" : ""} title={t("Commit ({0})", keys("⌘↩"))} aria-describedby={missing ? "commit-why" : undefined} disabled={!committable} onClick={() => void commit(false)}>{t("Commit")}</button>
         {missing && <p id="commit-why" className={unsaved ? "warn" : "muted"}>{missing}</p>}
         {task.in_place && <div className="row"><button aria-describedby={missing ? "commit-why" : undefined} disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
           {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
-      </> : <p className="empty">{gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>}
+      </> : <>
+        <p className="empty">{kept ? <>{t("The commit is in the copy of the task.")}{gate.can_undo && ` ${t("It is not in {0} yet.", base)}`}</> : gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>
+        {kept && (!checked || gate.open_comments > 0) && <ul className="gates">{!checked && checksLine}{gate.open_comments > 0 && commentsLine}</ul>}
+      </>}
       <div className="row">
         {gate.can_push && <button className={next === "push" ? "primary" : ""} disabled={busy} onClick={() => call("push", undefined, t("Branch pushed to the remote.") + named(pick ? files : [], (names) => t("Not committed: {0}.", names)))}>{t("Push")}</button>}
+        {mergeable && <button className={next === "merge" ? "primary" : ""} disabled={busy} onClick={() => void run(onMerge)}>{t("Merge into…")}</button>}
         {gate.can_undo && <button disabled={busy} onClick={() => call("uncommit", undefined, t("Commit undone, changes kept."))}>{t("Undo commit")}</button>}
         {undoing && <Confirm title={t("Discard the changes?")} text={t("{0} goes back to how it was in the last commit. If it is a new file, it is deleted.", undoing)} action={t("Discard changes")} onClose={() => setUndoing("")}
           onYes={() => { const file = files.find((item) => item.path === undoing)!; setUndoing(""); void call("git", { action: "rollback", paths: [...new Set([file.path, file.old_path])] }); }} />}
