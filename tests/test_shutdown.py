@@ -257,7 +257,7 @@ import django
 django.setup()
 from workbench.services import shell
 for _ in range(3):
-    shell.private_folder("test")
+    shell.private_folder("banco-test-")
 os.chmod(os.environ["TMPDIR"], 0o500)
 began = time.monotonic()
 """
@@ -284,7 +284,7 @@ def test_the_folders_that_cannot_be_deleted_share_one_second(tmp_path) -> None:
 def test_a_folder_that_resisted_is_tried_again_when_banco_ends(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     monkeypatch.setattr(shell, "_private_folders", set())
-    folder = Path(shell.private_folder("test"))
+    folder = Path(shell.private_folder("banco-test-"))
     tmp_path.chmod(0o500)
     try:
         shell.delete(str(folder))

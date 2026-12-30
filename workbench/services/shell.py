@@ -346,9 +346,9 @@ def end(process: Process) -> None:
         _remove_containers(own)
 
 
-def private_folder(name: str) -> str:
+def private_folder(prefix: str) -> str:
     """A folder for one program, that writes in it until its end. `delete` takes it away."""
-    folder = tempfile.mkdtemp(prefix=f"banco-{name}-")
+    folder = tempfile.mkdtemp(prefix=prefix)
     _private_folders.add(folder)
     return folder
 

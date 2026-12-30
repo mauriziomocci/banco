@@ -92,7 +92,7 @@ class Page:
         self.problems: deque[str] = deque(maxlen=50)
 
     async def start(self) -> None:
-        self._profile = private_folder("browser")
+        self._profile = private_folder("banco-browser-")
         try:
             self._process = await start(
                 [
