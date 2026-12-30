@@ -25,6 +25,7 @@ from workbench.services.runtime import runtime
 MAX_FEATURES = 20_000
 MAX_BYTES = 200_000_000
 MAX_SECONDS = 300  # For a download, all of it.
+WAIT = 30  # Seconds, for each wait of a download.
 GEOMETRY = re.compile(r"(?:\w+\.)?(geometry|geography)")
 Feature = dict[str, Any]
 
@@ -216,6 +217,7 @@ def siri(data: bytes) -> list[dict[str, Any]]:
 
 def download(url: str) -> list[dict[str, Any]]:
     try:
+        # A little more than the limit inside, which must be the one to end the exchange.
         data, encoding = runtime.run(_fetch(url), timeout=MAX_SECONDS + 30)
     except (TimeoutError, httpx.TimeoutException) as error:
         raise WorkbenchError(_("The server did not answer in time.")) from error
@@ -237,7 +239,7 @@ async def _fetch(url: str) -> tuple[bytes, str]:
     data = bytearray()
     async with (
         asyncio.timeout(MAX_SECONDS),
-        httpx.AsyncClient(timeout=30, follow_redirects=True) as client,
+        httpx.AsyncClient(timeout=WAIT, follow_redirects=True) as client,
         client.stream("GET", url) as answer,
     ):
         answer.raise_for_status()

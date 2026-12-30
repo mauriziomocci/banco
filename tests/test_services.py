@@ -9,6 +9,7 @@ import time
 import zipfile
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -322,14 +323,16 @@ def test_gtfs_and_its_problems(task) -> None:
     assert stops["total"] == 1 and stops["problem_count"] == 4
 
 
+SIRI = (
+    '<s:Siri xmlns:s="http://www.siri.org.uk/siri"><s:VehicleActivity>'
+    "<s:MonitoredVehicleJourney><s:LineRef>7</s:LineRef><s:VehicleRef>B12</s:VehicleRef>"
+    "<s:VehicleLocation><s:Longitude>9.1</s:Longitude><s:Latitude>39.2</s:Latitude>"
+    "</s:VehicleLocation></s:MonitoredVehicleJourney></s:VehicleActivity></s:Siri>"
+)
+
+
 def test_siri_positions(task) -> None:
-    body = (
-        '<s:Siri xmlns:s="http://www.siri.org.uk/siri"><s:VehicleActivity>'
-        "<s:MonitoredVehicleJourney><s:LineRef>7</s:LineRef><s:VehicleRef>B12</s:VehicleRef>"
-        "<s:VehicleLocation><s:Longitude>9.1</s:Longitude><s:Latitude>39.2</s:Latitude>"
-        "</s:VehicleLocation></s:MonitoredVehicleJourney></s:VehicleActivity></s:Siri>"
-    )
-    Path(task.worktree, "vm.xml").write_text(body)
+    Path(task.worktree, "vm.xml").write_text(SIRI)
     bus = maps.read_file(task, "vm.xml")[0]["features"][0]
     assert bus["properties"] == {"name": "B12", "LineRef": "7"}
     bomb = '<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>'
@@ -388,13 +391,39 @@ def test_a_map_from_an_address_has_a_time(api, task, monkeypatch, slow) -> None:
 
         def log_message(self, *args: object) -> None: ...
 
-    monkeypatch.setattr(maps, "MAX_SECONDS", 0.5, raising=False)
+    monkeypatch.setattr(maps, "MAX_SECONDS", 0.5)
     with serving(Handler) as port:
         started = time.monotonic()
         body = {"url": f"http://127.0.0.1:{port}/"}
         refused = api.post(f"/api/tasks/{task.pk}/map/", body, format="json")
         assert refused.status_code == 409 and "in time" in refused.json()["detail"]
         assert time.monotonic() - started < 2
+
+
+def test_a_map_from_an_address_tells_how_it_went(api, task, monkeypatch) -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/silent":
+                time.sleep(1)
+                return
+            self.send_response(200 if self.path == "/siri" else 404)
+            self.end_headers()
+            self.wfile.write(SIRI.encode())
+
+        def log_message(self, *args: object) -> None: ...
+
+    def shown(address: str) -> Any:
+        return api.post(f"/api/tasks/{task.pk}/map/", {"url": address}, format="json")
+
+    monkeypatch.setattr(maps, "WAIT", 0.2)
+    with serving(Handler) as port:
+        bus = shown(f"http://127.0.0.1:{port}/siri").json()[0]["features"][0]
+        assert bus["properties"] == {"name": "B12", "LineRef": "7"}
+        silent, missing = (shown(f"http://127.0.0.1:{port}/{path}") for path in ("silent", "no"))
+    assert silent.status_code == 409 and "in time" in silent.json()["detail"]
+    assert missing.status_code == 409 and "404" in missing.json()["detail"]
+    wrong = shown("http://[::1")
+    assert wrong.status_code == 409 and "not responding" in wrong.json()["detail"]
 
 
 @pytest.mark.skipif(not POSTGRES, reason="needs PostGIS")
