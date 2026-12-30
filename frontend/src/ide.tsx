@@ -72,6 +72,8 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     news.current.set(path, began);
     return true;
   };
+  // With its differences or not: asked for before the file is read, and kept by whichever read lands.
+  const asDiff = useRef(new Map<string, boolean>());
   const say = useContext(Notice);
   const [files, setFiles] = useOpenFiles(task.id);
   const { tabs, active } = files;
@@ -90,13 +92,25 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   const read = (path: string) => api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`)
     .catch((error) => { if (error instanceof ApiError && error.status === 409) return error; throw error; });
 
-  const load = async (path: string, wantDiff?: boolean) => {
+  const put = (path: string, values: Partial<Buffer>) => {
+    const old = buffers.current.get(path), text = values.text ?? "";
+    const diff = asDiff.current.get(path) ?? (old !== undefined && old.diff && !old.deleted);
+    asDiff.current.delete(path);
+    buffers.current.set(path, { text, disk: text, loaded: { text }, original: "", diff, deleted: false, error: "", conflict: "", why: "", refused: "", uses: [], usedBy: [], ...values });
+  };
+
+  const forget = (path: string) => {
+    settle(path);
+    asDiff.current.delete(path);
+    buffers.current.delete(path);
+  };
+
+  const load = async (path: string) => {
     const began = ++count.current;
     const old = buffers.current.get(path);
     const change = latestFiles.current.find((item) => item.path === path);
-    const base = { text: "", disk: "", original: "", diff: wantDiff ?? (old ? old.diff && !old.deleted : false), deleted: false, error: "", conflict: "" as const, why: "", refused: "", uses: [] as string[], usedBy: [] as string[] };
     if (previewKind(path) === "media") {
-      buffers.current.set(path, { ...base, loaded: { text: "" } });
+      put(path, {});
       refresh();
       return;
     }
@@ -108,13 +122,13 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       const now = buffers.current.get(path);
       const links = source && !(source instanceof ApiError) ? { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by } : {};
       if (now && unsavedIn(now)) { Object.assign(now, links, { original }); meet(now, source); if (!now.conflict) schedule(path); }
-      else if (!source) buffers.current.set(path, { ...base, original, deleted: true, diff: true, loaded: { text: "" } });
+      else if (!source) put(path, { original, deleted: true, diff: true });
       else if (source instanceof ApiError) throw source;
       else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original });
-      else buffers.current.set(path, { ...base, ...links, original, disk: source.content, text: source.content, loaded: { text: source.content } });
+      else put(path, { ...links, original, text: source.content });
     } catch (error) {
       if (!landed(path, began) || unsavedIn(buffers.current.get(path))) return;
-      buffers.current.set(path, { ...base, loaded: { text: "" }, error: (error as Error).message });
+      put(path, { error: (error as Error).message });
     }
     refresh();
   };
@@ -163,10 +177,13 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     schedule(path);
     if (before !== unsavedIn(buffer) || previewKind(path)) refresh();
   };
+  /** A file not open yet is read by the effect that follows the tabs. */
   const open = useCallback((path: string, wantDiff?: boolean) => {
     setFiles((old) => shown(old, path));
     const buffer = buffers.current.get(path);
-    if (buffer && !buffer.error) { if (wantDiff !== undefined && !buffer.deleted) { buffer.diff = wantDiff; refresh(); } } else void load(path, wantDiff);
+    if (buffer && !buffer.error) { if (wantDiff !== undefined && !buffer.deleted) { buffer.diff = wantDiff; refresh(); } return; }
+    if (wantDiff !== undefined) asDiff.current.set(path, wantDiff);
+    if (buffer) void load(path);
   }, [task.id]);
   const close = async (path: string, keep = true) => {
     clearTimeout(timers.current.get(path));
@@ -177,8 +194,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       if (!buffer.conflict) say(t("{0} stays open: it is not saved yet.", path));
       return;
     }
-    settle(path);
-    buffers.current.delete(path);
+    forget(path);
     setFiles((old) => closed(old, path));
   };
   const resolve = async (path: string, mine: boolean) => {
@@ -195,8 +211,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     refresh();
   };
   const rename = (from: string, to: string) => {
-    settle(from);
-    buffers.current.delete(from);
+    forget(from);
     setFiles((old) => renamed(old, from, to));
   };
 
