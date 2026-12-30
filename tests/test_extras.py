@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import reply, run, serving, wait_for
-from tests.test_openai_engine import HalfAnEmoji, call, sequence
+from tests.test_openai_engine import SO, HalfAnEmoji, call, sequence
 from tests.test_sessions import settled
 from tests.test_tools import write
 from workbench.models import Task
@@ -37,6 +37,21 @@ def test_reviewer_leaves_draft_comments(api, task, local, endpoint) -> None:  # 
     assert "1 comment in the diff" in data["messages"][-1]["text"]
     prompt = endpoint.requests[0]["messages"][-1]["content"]
     assert "+def validate(ticket):" in prompt
+
+
+def test_a_comment_of_the_reviewer_quotes_the_line_of_the_editor(
+    api, task, local, endpoint
+) -> None:
+    """A form feed does not end a line, and a line past the end is the last one."""
+    write(task.worktree, {"odd.py": "# a\fb\nprice = 1\nprint(price)\n", "empty.py": ""})
+    items = [{"path": "odd.py", "line": line, "body": "x"} for line in (2, 99)]
+    items.append({"path": "empty.py", "line": 1, "body": "x"})
+    endpoint.script = sequence(reply(f"```review\n{json.dumps(items)}\n```"))
+    body = {"provider": local.pk}
+    assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").status_code == 200
+    wait_for(lambda: task.pk not in reviews.running)
+    quoted = list(task.comments.order_by("pk").values_list("line", "line_text"))
+    assert quoted == [(2, "price = 1"), (3, "print(price)"), (1, "")]
 
 
 def test_review_needs_changes(api, task, local) -> None:  # noqa: F811
@@ -171,6 +186,24 @@ def test_http_client(api, task, endpoint) -> None:  # noqa: F811
     assert answer["status"] == 200 and '"gemma"' in answer["body"]
     down = api.post(url, body | {"url": "http://127.0.0.1:9/"}, format="json")
     assert down.status_code == 409
+
+
+class Deep(HalfAnEmoji):
+    body = b"[" * 200_000 + b"]" * 200_000
+
+
+def test_the_http_client_shows_an_answer_too_deep_to_be_read(api, task) -> None:
+    with serving(Deep) as port:
+        body = {"method": "GET", "url": f"http://127.0.0.1:{port}/"}
+        answer = api.post(f"/api/tasks/{task.pk}/http/", body, format="json")
+    assert answer.status_code == 200 and answer.json()["body"] == Deep.body.decode()
+
+
+def test_the_user_saves_evidence_with_half_an_emoji(api, task) -> None:
+    body = json.dumps({"kind": "http", "title": "so \ud83d", "text": "so \ud83d"})
+    answer = api.post(f"/api/tasks/{task.pk}/evidence/", body, content_type="application/json")
+    assert answer.status_code == 200
+    assert [(row["title"], row["text"]) for row in answer.json()] == [(SO, SO)]
 
 
 def test_the_http_client_shows_half_an_emoji_as_it_was_sent(api, task) -> None:

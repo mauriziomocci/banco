@@ -1,6 +1,7 @@
 """Fixtures: a throwaway home, a real git repository, and stand-ins for the model endpoints."""
 
 import json
+import random
 import subprocess
 import threading
 import time
@@ -131,6 +132,12 @@ def make_task(project: Project, subscription: Provider) -> Callable[..., Task]:
 @pytest.fixture
 def task(make_task: Callable[..., Task]) -> Task:
     return make_task()
+
+
+@pytest.fixture
+def docker_task(make_task: Callable[..., Task]) -> Task:
+    """Names in Docker come from the number of a task: no Banco here ever gets to this one."""
+    return make_task(pk=random.randint(10**12, 10**13))
 
 
 @pytest.fixture

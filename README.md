@@ -93,7 +93,7 @@ The **Spec Kit** window (Cmd/Ctrl + 4) leads one step at a time: specify, clarif
 
 ### Evidence
 
-The **Evidence** window collects commands, requests, screenshots and debugger stops. Banco ties each one to a version of the code: before the change, current, or outdated. The agents' browser reaches only `localhost` and needs Chrome, Chromium, Edge or Brave.
+The **Evidence** window collects commands, requests, screenshots and debugger stops. Banco ties each one to a version of the code: before the change, current, or outdated. The agents' browser reaches only `localhost` and needs Chrome, Chromium, Edge or Brave. The agent asks before it runs a command, starts the debugger, evaluates an expression in the stopped program, sends a request that may change something or clicks in a page. With Claude Code, an `allow` rule in your settings, or in those of the project, may answer in your place: look at the `.claude` folder of a project that is not yours.
 
 ### 3. Write code
 
@@ -120,7 +120,7 @@ The strip on the left has the windows used most; the three dots at its bottom op
 
 Everything is also in the menus at the top, with its shortcut. **Help** lists them.
 
-Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next. For the types Banco takes from the Pyrefly configuration at the root of the project only the rules of the check: the preset, the kinds of error, the version of Python and the platform, how the types that are not written are worked out, what to do with functions without types, missing imports and ignored lines. If the Pyrefly of Banco does not know one of them, none counts. It does not read search paths, excluded files, sub-configurations and programs, nor the configurations of the folders below, and uses the virtual environment of the project: a file of the project must not start programs. For the same reason there are no types when the temporary folder of the system is inside the project.
+Problems are underlined while you type: Ruff and Pyrefly (type checking) for Python, the TypeScript compiler for JavaScript and TypeScript. Hover to find the fix, when there is one. **F2** goes to the next. For the types Banco takes from the Pyrefly configuration at the root of the project only the rules of the check: the preset, the kinds of error, the version of Python and the platform, how the types that are not written are worked out, what to do with functions without types, missing imports and ignored lines. If the Pyrefly of Banco does not know one of them, none counts. The types of Django are in a package of its own, `django-stubs`: when the environment of the project does not have it, Banco says nothing about what comes from Django, instead of taking the field of a model for a mistake. It does not read search paths, excluded files, sub-configurations and programs, nor the configurations of the folders below, and uses the virtual environment of the project: a file of the project must not start programs. For the same reason there are no types when the temporary folder of the system is inside the project.
 
 ### Refactoring
 
@@ -170,6 +170,17 @@ Completion reads the standard library and the packages in the `.venv` (or `venv`
 
 **Docker** starts the Compose services or the Dockerfile from the task's worktree, with state, ports, logs and a terminal. **Kubernetes** shows pods, deployments and services of the chosen context. You see the differences before applying a manifest, and if the context looks like production you have to type its name.
 
+If you run two Bancos on this machine, each with its own `BANCO_HOME`, a new task has a Docker name nobody else has. A task made before this version may share its name with one of the other Banco: Banco then leaves alone the services started from another folder, and says so.
+For such a task, this is not covered:
+
+- the same folder opened by both Bancos, and a container made by a version that did not label it;
+- the volumes and images Compose leaves without a container;
+- the other Banco when it is not updated yet: it touches the services of this one without asking;
+- the other Banco starting its services while `docker compose up` here is downloading images;
+- the commands you or an agent write by hand.
+
+For every task, the Database window looks first at the services you started yourself with `docker compose`, whatever their folder.
+
 ![Docker Compose services](docs/docker.png)
 
 ### 5. Review and commit
@@ -198,6 +209,8 @@ Manage them in **Model connections**. Each task can use a different one.
 **LM Studio:** start its local server, load a model that supports tool use with at least 32,000 tokens of context, then open Modelli, LM Studio, and pick the model.
 
 Banco's own engine has tools for files, search, commands, subagents, debugger, requests and browser. MCP servers and skills are available only with Claude Code, which also uses your `CLAUDE.md` files and permission settings.
+
+A project can bring its own settings for Claude Code: `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json`. They can run commands and start programs, so Banco shows them to you and uses them only after your yes. Claude Code also reads the `.mcp.json` of the folders above the project, and in a git worktree the local settings of its repository: Banco shows those too. A yes holds for the whole project until one of those files changes, a no for one conversation. After a no the agent still has the first 12,000 characters of `CLAUDE.md` and the agents of the project that are in its team, but not the skills of the project, its MCP servers, `.claude/rules` and `CLAUDE.local.md`. The settings cannot change the address of the connection you chose. After a yes their commands and servers run with your rights, like any program you start, and can read what you can read, your login too: say yes only to who you trust. A skill or a command that brings permissions or hooks of its own asks when the agent wants to use it; after your yes it asks nothing more.
 
 Banco ignores `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` from your shell, so a subscription never turns into pay-as-you-go by accident. Keys are stored in `~/.banco/keys.json`, readable only by you.
 

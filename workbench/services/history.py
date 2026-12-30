@@ -4,7 +4,6 @@ Banco keeps a copy whenever it overwrites or removes a file. For what an agent d
 already the restore points, one for each turn: here they show up as versions too.
 """
 
-import os
 import zlib
 from datetime import timedelta
 from pathlib import Path
@@ -17,7 +16,7 @@ from django.utils.translation import gettext_noop as noop
 from workbench.errors import WorkbenchError
 from workbench.models import FileVersion, Message, Task
 from workbench.services.modules import MAX_FILE_BYTES, own_path, read_file, safe_path
-from workbench.services.shell import capture, capture_bytes
+from workbench.services.shell import capture, capture_bytes, public_env
 
 KEEP_DAYS, KEEP_VERSIONS = 60, 150
 # Autosave writes every second: one version per minute of typing is enough.
@@ -122,7 +121,7 @@ def raw(task: Task, path: str, version: str) -> bytes:
         if blob := _blob(task, version[1:], path):
             # With the rules of then, as git writes the file. Line ends that git itself put in
             # order when it kept the file, for example a mix of the two, do not come back.
-            rules = os.environ | {"GIT_ATTR_SOURCE": version[1:]}
+            rules = public_env({"GIT_ATTR_SOURCE": version[1:]})
             command = ["git", "cat-file", "--filters", f"--path={path}", blob]
             result = capture_bytes(command, task.worktree, rules)
             if not result.returncode:

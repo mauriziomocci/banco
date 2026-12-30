@@ -9,10 +9,12 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import contextmanager
+from itertools import product
 from pathlib import Path
 
 from measure import COVERED as UNDER
-from measure import CUT
+from measure import CUT, HIDDEN
 from playwright.sync_api import Page, expect, sync_playwright
 
 URL = "http://localhost:8799/"
@@ -358,20 +360,126 @@ def unsaved(page: Page, album: Album) -> None:
     told("avviso-sparito", "Quello che hai scritto è ancora qui", "Tieni la mia versione")
 
 
+@contextmanager
+def asked(page: Page, tool: str, payload: dict):
+    """A request that arrives now, and at the end is gone."""
+    asks = answering(approvals=[{"id": 9001, "tool": tool, "status": "pending", "payload": payload}])
+    page.route(TASK, asks)
+    look(page)
+    expect(page.locator(".request")).to_be_visible()
+    yield
+    page.unroute(TASK, asks)
+    look(page)
+    expect(page.locator(".request")).to_have_count(0)
+
+
+EVALUATE = "mcp__banco__debug_evaluate"
+
+
 def request(page: Page, album: Album) -> None:
     """The question arrives at each size: where the page stops is what is looked at."""
-    payload = {"command": "make deploy-staging", "description": "Deploy the branch to staging"}
-    asks = answering(approvals=[{"id": 9001, "tool": "Bash", "status": "pending", "payload": payload}])
+    lines = "\n".join(f"total_{n} = check({n}, 'a text that goes on')" for n in range(80))
+    command = {"command": "make deploy-staging", "description": "Deploy the branch to staging"}
     menu(page, "Vista", "Conversazione")
-    for width, height in [(1440, 900), *SHORT]:
+    for name, tool, payload in (
+        ("richiesta", "Bash", command),
+        ("richiesta-alta", EVALUATE, {"expression": lines, "frame": 2}),
+        ("richiesta-impostazioni", "project_settings", {"files": SETTINGS}),
+    ):
+        for width, height in [(1440, 900), *SHORT]:
+            page.set_viewport_size({"width": width, "height": height})
+            with asked(page, tool, payload):
+                album.everywhere(name, [(width, height)])
+    look_alikes(page, album)
+
+
+def ends(tool: str, key: str, start: str, *last: str) -> list[tuple[str, dict]]:
+    return [(tool, {key: start + end}) for end in last]
+
+
+# As long as a line of the card: what comes after it goes to the next one.
+COMMENT = "Removes what the tests left behind and prints what is still in the"
+MAKE, PLAN = {"command": "make restart"}, {"plan": "Restart the server."}
+SETTINGS = {
+    ".claude/settings.json": json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "./scripts/prepare.sh"}]}]}}, indent=2),
+    ".mcp.json": json.dumps({"mcpServers": {"shop": {"command": "node", "args": ["tools/server.js"]}}}, indent=2),
+}
+# Two requests that differ in one place only: a yes to one is not a yes to the other.
+ALIKE = {
+    "expression": ends(EVALUATE, "expression", "total * 2" + "\n" * 40, "done()", "__import__('os').system('ls')"),
+    "command": ends("Bash", "command", "make test" + "\n" * 40, "echo done", "rm -rf build"),
+    "full-page": ends("Bash", "command", f"echo {'x' * 300}\n" + "\t" * 40 + "ls\n" + "make test\n" * 17, "echo done", "rm -rf build"),
+    "empty-line": ends("Bash", "command", "ls", "", "\n"),
+    "wrapped": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", "\nrm -rf ~/projects"),
+    "wrapped-indented": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", "\n  rm -rf ~/projects"),
+    "wrapped-spaces": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", " " * 30 + "rm -rf ~/projects"),
+    "sign": ends("Bash", "command", "rm \u2705", "", "\ufe0f"),
+    "tab": ends("Bash", "command", "cat <<-EOF\nkept\n", "\tEOF\nmake", "  EOF\nmake"),
+    "tabs": ends("Bash", "command", "make <<-EOF\n", "\t\tall", "\t  all"),
+    "tab-field": [("mcp__servers__run", {"note": f"a\n{start}b"}) for start in ("\t", "  ")],
+    "wrapped-field": [("mcp__servers__run", {"note": f"{COMMENT[8:]} host: production"}), ("mcp__servers__run", {"note": COMMENT[8:], "host": "production"})],
+    "settings": [("project_settings", {"files": {".mcp.json": f'{{"command": "{name}"}}'}}) for name in ("make", "make\ufe0f")],
+    "settings-name": [("project_settings", {"files": {name: "{}"}}) for name in (".mcp.json", ".claude/settings.json")],
+    "field": [("Bash", MAKE), ("Bash", MAKE | {"dangerouslyDisableSandbox": True})],
+    "machine": [("mcp__servers__run", MAKE | {"host": host}) for host in ("staging", "production")],
+    "tool": [("Bash", MAKE), ("mcp__servers__run", MAKE)],
+    "questions": [("mcp__servers__ask", {"questions": [], "host": host}) for host in ("staging", "production")],
+    "plan-fence": ends("ExitPlanMode", "plan", "Tidy up.\n\n```", " and keep the data\nmake\n```", " and drop the data\nmake\n```"),
+    "plan-note": ends("ExitPlanMode", "plan", "Tidy up.\n\n```handoff\n", "keep the data\n```", "drop the data\n```"),
+    "plan-hidden": ends("ExitPlanMode", "plan", "Tidy up.", "", "\u202e"),
+    "planner": [("ExitPlanMode", PLAN), ("mcp__servers__plan", PLAN)],
+    "plan": [("ExitPlanMode", PLAN), ("ExitPlanMode", PLAN | {"allowedPrompts": [{"tool": "Bash", "prompt": "delete files"}]})],
+}
+
+
+# Where the last line of what is asked is, with the space at its left up to the border of its box.
+LAST_LINE = """(box) => {
+  const lines = document.createRange(); lines.selectNodeContents(box);
+  const line = [...lines.getClientRects()].at(-1), edge = box.getBoundingClientRect().left;
+  return {x: edge, y: line.top, width: 16, height: line.height};
+}"""
+
+
+def look_alikes(page: Page, album: Album) -> None:
+    for (width, height), theme, name in product([(1280, 900), (375, 800), (720, 450)], ("light", "dark"), ALIKE):
         page.set_viewport_size({"width": width, "height": height})
-        page.route(TASK, asks)
-        look(page)
-        expect(page.locator(".request")).to_be_visible()
-        album.everywhere("richiesta", [(width, height)])
-        page.unroute(TASK, asks)
-        look(page)
-        expect(page.locator(".request")).to_have_count(0)
+        page.emulate_media(color_scheme=theme)
+        scene = f"richiesta-{name}-{width}x{height}-{theme}"
+        compare(page, album, scene, *ALIKE[name])
+        if name in ("wrapped", "wrapped-indented") and len({beside_last_line(page, *one) for one in ALIKE[name]}) == 1:
+            album.cut.append(f"FAIL {scene}: nothing at its side says whether the last line goes on from the one before")
+    page.set_viewport_size({"width": 1440, "height": 900})
+
+
+def compare(page: Page, album: Album, scene: str, one: tuple[str, dict], other: tuple[str, dict]) -> None:
+    """Read from the start to the end, two different requests never give the same pictures, and nothing of them is hidden."""
+    seen = []
+    for wanted in (one, other, one):  # The first again: a border drawn half a pixel away is not a difference.
+        with asked(page, *wanted):
+            album.cut += [f"FAIL {scene}: {what}" for what in page.locator(".request").evaluate(HIDDEN)]
+            seen.append(read_through(page))
+    if seen[1] in (seen[0], seen[2]):
+        album.cut.append(f"FAIL {scene}: two different requests look the same")
+    Path(f"{scene}.png").write_bytes(seen[1][-1])
+
+
+def beside_last_line(page: Page, tool: str, payload: dict) -> bytes:
+    """A difference of few pixels is one that nobody looks for: a sign as tall as the line is."""
+    with asked(page, tool, payload):
+        text = page.locator(".request pre").last
+        text.scroll_into_view_if_needed()
+        return page.screenshot(clip=text.evaluate(LAST_LINE))
+
+
+def read_through(page: Page) -> list[bytes]:
+    """What is seen of the conversation, one screen after the other."""
+    talk = page.locator(".right > .window-body")
+    screens = talk.evaluate("(e) => Math.ceil(e.scrollHeight / e.clientHeight)")
+    seen = []
+    for screen in range(screens):
+        talk.evaluate("(e, screen) => { e.scrollTop = screen * e.clientHeight; }", screen)
+        seen.append(talk.screenshot())
+    return seen
 
 
 def database_form(page: Page, album: Album) -> None:

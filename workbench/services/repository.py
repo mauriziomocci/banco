@@ -1,6 +1,5 @@
 """Everyday git on the project's own folder: branches, sync, merge, stash, history and blame."""
 
-import os
 import re
 import shlex
 from pathlib import Path
@@ -15,7 +14,7 @@ from workbench.models import Project, Provider, Task
 from workbench.services import git as core
 from workbench.services import history
 from workbench.services.modules import inside_git, own_path, safe_path
-from workbench.services.shell import capture
+from workbench.services.shell import capture, public_env
 
 FIELD, RECORD = "\x1f", "\x1e"
 SHA = re.compile(r"[0-9a-f]{7,64}")
@@ -61,7 +60,7 @@ HINTS = (
 
 def run(task: Task, *args: str, timeout: float = 60) -> str:
     """Run git without ever waiting for a password or an editor."""
-    env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"}
+    env = public_env({"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"})
     try:
         return core.git(task.worktree, *args, env=env, timeout=timeout)
     except WorkbenchError as error:
@@ -211,7 +210,7 @@ def branches(task: Task) -> dict[str, Any]:
         "refs/remotes",
     )
     local, remote = [], []
-    for line in raw.splitlines():
+    for line in filter(None, raw.split("\n")):
         ref, follows, track, date = line.split(FIELD)
         item = {"upstream": follows, "track": track, "date": date}
         if ref.startswith("refs/heads/"):
@@ -220,7 +219,7 @@ def branches(task: Task) -> dict[str, Any]:
             remote.append(item | {"name": ref.removeprefix("refs/remotes/")})
     stashes = []
     listed = core.git(task.worktree, "stash", "list", f"--format=%gd{FIELD}%gs{FIELD}%cI")
-    for line in listed.splitlines():
+    for line in filter(None, listed.split("\n")):
         ref, text, date = line.split(FIELD)
         stashes.append({"ref": ref, "text": text, "date": date})
     return {"current": task.branch, "local": local, "remote": remote, "stashes": stashes}

@@ -7,6 +7,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: workbench/services/ownership.py
+msgid "The container {name} belongs to another Banco on this machine."
+msgstr "Der Container {name} gehört zu einem anderen Banco auf diesem Rechner."
+
+#: workbench/services/ownership.py
+msgid "The services with the name {name} were started from {folder}, not from this task. Remove them from there, with “Stop all” or with docker compose down, or work in a new task: it has a name of its own."
+msgstr "Die Dienste mit dem Namen {name} wurden aus {folder} gestartet, nicht aus dieser Aufgabe. Entferne sie dort, mit „Alle stoppen“ oder mit docker compose down, oder arbeite in einer neuen Aufgabe: Sie hat einen eigenen Namen."
+
 #: workbench/services/containers.py
 msgid "\nExited with code {code}\n"
 msgstr "\nMit Code {code} beendet\n"
@@ -105,8 +113,8 @@ msgid "Banco was closed while the agent worked."
 msgstr "Banco wurde geschlossen, während der Agent arbeitete."
 
 #: workbench/services/engines/claude.py
-msgid "Before your message, your Claude Code settings (hooks) told the model:"
-msgstr "Vor deiner Nachricht haben deine Einstellungen von Claude Code (die Hooks) dem Modell gesagt:"
+msgid "Before your message, the hooks of Claude Code told the model:"
+msgstr "Vor deiner Nachricht haben die Hooks von Claude Code dem Modell gesagt:"
 
 #: workbench/services/history.py
 msgid "Before: {label}"
@@ -506,6 +514,10 @@ msgstr "Nicht ausgeführt, weil der Agent vor deiner Antwort gestoppt hat:"
 #: workbench/services/sessions.py
 msgid "Not run, because you denied it:"
 msgstr "Nicht ausgeführt, weil du es abgelehnt hast:"
+
+#: workbench/services/shell.py
+msgid "Nothing ran: the command has a null character, which you may not see, and the system would run only a part of it. Write it again by hand, without that character: a copy would bring it back."
+msgstr "Es wurde nichts ausgeführt: Der Befehl enthält ein Nullzeichen, das vielleicht nicht zu sehen ist, und das System würde nur einen Teil davon ausführen. Schreibe ihn von Hand neu, ohne dieses Zeichen: Eine Kopie brächte es zurück."
 
 #: workbench/services/migrations.py
 msgid "Nothing uses it."
@@ -1439,3 +1451,32 @@ msgstr "Du darfst diese Datei nicht schreiben: Prüfe ihre Berechtigungen und ve
 
 msgid "Cannot write it: {error}"
 msgstr "Kann nicht geschrieben werden: {error}"
+
+#: workbench/services/sessions.py
+msgid "This conversation goes on without the Claude Code settings of the project."
+msgstr "Diese Unterhaltung läuft ohne die Einstellungen des Projekts für Claude Code weiter."
+
+#: workbench/services/sessions.py
+msgid "A new conversation will ask you again."
+msgstr "Eine neue Unterhaltung fragt dich erneut."
+
+#: workbench/services/engines/claude.py
+#, python-brace-format
+msgid "{path} tells Claude what to run, and I cannot show it to you: {why}"
+msgstr "{path} sagt Claude, was ausgeführt werden soll, und ich kann es dir nicht zeigen: {why}"
+
+#: workbench/services/engines/claude.py
+msgid "it is longer than 64 KB. Shorten it or remove it, then send the message again."
+msgstr "Die Datei ist größer als 64 KB. Kürze oder entferne sie und sende die Nachricht dann erneut."
+
+#: workbench/services/engines/claude.py
+msgid "I cannot read it as a text. Fix it or remove it, then send the message again."
+msgstr "Ich kann die Datei nicht als Text lesen. Korrigiere oder entferne sie und sende die Nachricht dann erneut."
+
+#: workbench/services/sessions.py
+msgid "The conversations of this project use its Claude Code settings, until one of those files changes."
+msgstr "Die Unterhaltungen dieses Projekts verwenden seine Einstellungen für Claude Code, bis sich eine dieser Dateien ändert."
+
+#: workbench/services/sessions.py
+msgid "The agent stopped before you answered about the Claude Code settings of this project. At your next message I will ask you again."
+msgstr "Der Agent hat angehalten, bevor du die Frage zu den Einstellungen dieses Projekts für Claude Code beantwortet hast. Bei deiner nächsten Nachricht frage ich dich erneut."

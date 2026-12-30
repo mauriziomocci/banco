@@ -134,7 +134,9 @@ class WorkbenchConsumer(AsyncJsonWebsocketConsumer):
         )()
         if task is None:
             return
-        opened = runtime.submit(terminals.open(task.pk, name, task.worktree, task.project.path))
+        opened = runtime.submit(
+            terminals.open(task.pk, name, task.worktree, task.project.path, task.docker_name)
+        )
         try:
             data = (await asyncio.wrap_future(opened)).buffer.decode("latin-1")
         except WorkbenchError as error:

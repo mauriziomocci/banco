@@ -1,5 +1,5 @@
 """The Commit window: private files stay out, choices and message survive, a merge takes only what is its own."""
-import os, shutil, subprocess, sys
+import os, re, shutil, subprocess, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 R=Path('/tmp/gitdemo'); OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out')); S=R/'shop'
@@ -68,6 +68,21 @@ with sync_playwright() as pw:
     p.fill('#commit','merge: other'); p.get_by_role('button',name='Commit',exact=True).click(); expect(p.locator('.unfinished')).to_have_count(0)
     check('the merge takes its files and nothing else', g('show','HEAD:theirs.txt')=='theirs, corrected' and len(g('log','-1','--format=%P').split())==2 and sorted(g('status','--porcelain').split('\n'))==['?? notes.txt','M local.txt'], g('status','--porcelain').replace('\n',' '))
     fresh(); p.locator('.commit >> text="Push"').click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible(); check('a push says what it does not take', 'Non committati: local.txt, notes.txt.' in sent.inner_text(), sent.inner_text().replace('\n',' '))
+    # A file is read while others are read, seen in another way, or closed: how it was asked for is not lost, nor kept.
+    def held(kind):  # the reads of local.txt wait here until they are let go
+        waiting=[]; p.route(re.compile(rf'/{kind}/\?path=local\.txt'),lambda route: waiting.append(route)); return waiting
+    def release(waiting):  # the last asked for is the first to come
+        while waiting: waiting.pop().continue_(); p.wait_for_timeout(300)
+    row=p.locator('.changes button',has_text='local.txt'); view=p.get_by_role('button',name='Differenze',exact=True); shut=p.locator('[aria-label="Chiudi local.txt"]')
+    marked=lambda: comes(lambda: p.locator('.cm-changedLine').count()==1) and view.get_attribute('aria-pressed')=='true'; says=lambda word: comes(lambda: word in p.locator('.cm-content').inner_text())
+    originals=held('original'); row.click(); p.wait_for_timeout(700); times=len(originals); release(originals)
+    check('a file of the list opens with its differences', marked()); check('and is read once', times==1, times); look('differenze')
+    files=held('file'); put('local.txt','four\n'); fresh(); comes(lambda: files); view.click(); release(files)
+    check('a view chosen while the file is read again stays', says('four') and view.get_attribute('aria-pressed')=='false'); p.unroute(re.compile(r'/file/\?path=local\.txt'))
+    shut.click(); row.click(); comes(lambda: originals); put('local.txt','five\n'); fresh(); comes(lambda: len(originals)>1); times=len(originals); release(originals)
+    check('read more than once, it opens with its differences', times>1 and marked() and says('five'), times)
+    shut.click(); row.click(); comes(lambda: originals); shut.click(); release(originals); window('Progetto'); p.locator('.tree [role=treeitem]',has_text='local.txt').first.dblclick(); comes(lambda: originals); release(originals)
+    check('closed before it was read, it opens from the tree as it is', says('five') and view.get_attribute('aria-pressed')=='false'); p.unroute(re.compile(r'/original/\?path=local\.txt')); window('Commit')
     # In a copy everything is committed before the push: nothing stays out.
     p.evaluate("async () => { const { csrf } = await (await fetch('/api/auth/')).json(); await fetch('/api/projects/1/', { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ checks: [] }) }); }")
     p.click('#new-task'); p.fill('#prompt','Aggiungi un file'); p.click('text=Apri senza agente'); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); copy=Path(g('worktree','list','--porcelain').split('worktree ')[-1].split('\n')[0]); (copy/'copy.txt').write_text('new\n')

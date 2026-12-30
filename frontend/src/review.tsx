@@ -1,5 +1,5 @@
 import { language, t } from "./i18n";
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf, useResource } from "./api";
 import { FileIcon, Icon } from "./icons";
 import { keys } from "./keys";
@@ -55,25 +55,32 @@ const place = (task: Task) => task.in_place ? t("Works in the project folder, on
 /** `file_path` reads "file path", `WebFetch` reads "Web Fetch". */
 const words = (name: string) => name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
 
+/** What nobody sees in a text: a control, a special space, a sign that turns its direction, a character that says to ignore it. */
+const UNSEEN = /\p{C}|[^\P{Z} ]|\p{DI}|\u2800/u;
 /** JSON where also the characters that nobody sees are written out. */
-const exact = (value: unknown) => JSON.stringify(value).replace(/[^\P{C} ]|[^\P{Z} ]/gu, (hidden) => hidden.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+const exact = (value: unknown) => JSON.stringify(value).replace(new RegExp(UNSEEN, "gu"), (hidden) => hidden.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
 const isJson = (text: string) => { try { JSON.parse(text); return true; } catch { return false; } };
 /** Whether a text can stand without quotes: nothing hidden, and no other value reads the same. */
-const isPlain = (text: string) => !/^ | $|^$|[^\P{C}]|[^\P{Z} ]/u.test(text) && !isJson(text);
+const isPlain = (text: string) => !/^ | $|^$/.test(text) && !UNSEEN.test(text) && !isJson(text);
+/** Whether each line shows all that it holds. A tab is in sight only where a line starts, a space where it does not end. */
+const isClear = (text: string) => !text.split("\n").some((line) => line.endsWith(" ") || UNSEEN.test(line.replace(/^\t+(?=.)/, "")));
 
 /** One entry of what a tool receives. Two that differ never look the same: this is what the user grants. */
 function entry([key, value]: [string, unknown]): string {
   const name = /^\w+$/.test(key) ? key.replaceAll("_", " ") : exact(key);
   if (typeof value !== "string") return `${name}: ${exact(value)}`;
-  const lines = value.split("\n");
-  // The lines of a long text stay whole, and under their name. A tab is in sight only where a line starts, a space where it does not end.
-  if (lines.length > 1 && !lines.some((line) => / $|[^\P{C}]|[^\P{Z} ]/u.test(line.replace(/^\t+(?=.)/, "")))) return [`${name}:`, ...lines.map((line) => `    ${line}`)].join("\n");
+  // The lines of a long text stay whole, and under their name.
+  if (value.includes("\n") && isClear(value)) return [`${name}:`, ...value.split("\n").map((line) => `    ${line}`)].join("\n");
   return `${name}: ${isPlain(value) ? value : exact(value)}`;
 }
+
+/** A command stays as it was written while that shows all of it. One that is all between quotes would read as one written out. */
+const commandText = (command: string) => isClear(command) && !(command.startsWith('"') && isJson(command)) ? command : exact(command);
 
 /** What a tool that is not a command asks to do. Banco's engine names its own tools without the prefix. */
 function question(tool: string, payload: Approval["payload"]) {
   const name = tool.replace(/^mcp__banco__/, "");
+  if (name === "debug_evaluate") return t("May I evaluate this expression in the program under the debugger?");
   const [sentence, what] = name === "debug_start" ? [t("May I start the debugger on {0}?", "{0}"), String(payload.program)]
     : name === "http_request" ? [t("May I send this request to {0}?", "{0}"), String(payload.url).replace(/^\w+:\/\//, "").split(/[/?#]/)[0]]
     : [t("May I use the tool {0}?", "{0}"), words(name.replace(/^mcp__(.+?)__(.+)$/, "$2 ($1)"))];
@@ -81,34 +88,67 @@ function question(tool: string, payload: Approval["payload"]) {
   return <>{before}<code>{what.split("\n")[0]}</code>{after}</>;
 }
 
+const filled = (value: unknown): value is string => typeof value === "string" && value !== "";
+/** What a card says in words, and the fields that say it. The name of the tool decides, and not its fields:
+ * the one of somebody else may have a command too, that runs elsewhere. */
+function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode; told: string[]; text?: string; files?: [string, string][]; means?: string; why?: string; yes?: string; always?: string; no?: string } {
+  if (tool === "project_settings") {
+    return { title: t("Do you trust the Claude Code settings of this project?"), told: ["files"], files: Object.entries(payload.files as Record<string, string>),
+      means: t("These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project."),
+      yes: t("Use them"), no: t("Go on without them") };
+  }
+  if (tool === "ExitPlanMode" && filled(payload.plan)) {
+    // As it was written: a page would leave out what follows the start of a block of code. Without what nobody runs: the spaces that end a line, and the colours of a sign.
+    return { title: t("The plan is ready"), told: ["plan"], text: payload.plan.split("\n").map((line) => commandText(line.replace(/ +$|(?<=\p{Extended_Pictographic})\ufe0f/gu, ""))).join("\n"), yes: t("Approve and proceed") };
+  }
+  if (COMMAND.test(tool.replace(/^mcp__banco__/, "")) && filled(payload.command)) {
+    const command = { title: t("May I run this command?"), text: commandText(payload.command), always: t("Allow this command for the whole turn") };
+    return filled(payload.description) ? { ...command, told: ["command", "description"], why: payload.description } : { ...command, told: ["command"] };
+  }
+  // Claude Code asks for a skill only when it brings permissions or hooks of its own.
+  return { title: question(tool, payload), told: [], means: tool === "Skill" ? t("After your yes this skill can run commands and use tools without asking you again. Read its file first.") : undefined, always: CHANGE.test(tool) ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn") };
+}
+
+/** The text that a yes allows, one line at a time: what goes on under a line is further in, and does not read as the next one. */
+const Lines = ({ text }: { text: string }) => <pre>{text.split("\n").map((line, n) => <span key={n}>{line.split(/(\t)/).map((part, at) => part === "\t" ? <i key={at}>{part}</i> : part)}{!line && <br />}</span>)}</pre>;
+
+/** For so long a new card takes no click: the second of two was for the card before. */
+const JUST_CAME = 500;
+
 export function Request({ approval, task }: { approval: Approval; task: Task }) {
   const { busy, run } = useAction();
   const [reason, setReason] = useState("");
+  const [ready, setReady] = useState(false);
+  useEffect(() => { const timer = window.setTimeout(() => setReady(true), JUST_CAME); return () => clearTimeout(timer); }, []);
   const { payload, tool } = approval;
-  const decide = (body: object) => run(() => api(`approvals/${approval.id}/`, "POST", body));
+  const decide = async (body: object) => ready && run(() => api(`approvals/${approval.id}/`, "POST", body));
   const deny = () => decide({ allow: false, message: reason });
-  if (Array.isArray(payload.questions)) {
+  if (tool === "AskUserQuestion" && Array.isArray(payload.questions)) {
     return <section className="request"><h3>{t("A question for you")}</h3><Questions approval={approval} decide={decide} /></section>;
   }
-  const plan = typeof payload.plan === "string" ? payload.plan : "";
-  const command = typeof payload.command === "string" ? payload.command : "";
-  const file = CHANGE.test(tool);
-  const why = command && typeof payload.description === "string" ? payload.description : "";
+  const { title, told, text, files = [], means, why, yes = t("Allow"), always, no } = wordsOf(tool, payload);
+  // A yes allows all that the tool receives, also what the card does not say in words.
+  const rest = Object.entries(payload).filter(([key]) => !told.includes(key)).map(entry).join("\n");
+  // Where the agent can go on without a yes, that is the answer at hand.
+  const refuse = <button className={no && "primary"} disabled={busy} aria-disabled={!ready} onClick={deny}>{no ?? t("Deny")}</button>;
   return (
-    <section className="request">
-      <h3>{plan ? t("The plan is ready") : command ? t("May I run this command?") : question(tool, payload)}</h3>
+    <section className="request" aria-labelledby={`request-${approval.id}`}>
+      <h3 id={`request-${approval.id}`}>{title}</h3>
       <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>
-      {plan ? <Rich text={plan} /> : <pre>{command || Object.entries(payload).map(entry).join("\n")}</pre>}
+      {means && <p>{means}</p>}
+      {files.map(([name, written]) => <Fragment key={name}><h4>{commandText(name)}</h4><Lines text={written.split("\n").map(commandText).join("\n")} /></Fragment>)}
+      {text && <Lines text={text} />}
+      {rest && <Lines text={rest} />}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">
-        <button className="primary" disabled={busy} onClick={() => decide({ allow: true })}>
-          {plan ? t("Approve and proceed") : t("Allow")}
-        </button>
-        {!plan && <button disabled={busy} onClick={() => decide({ allow: true, always: true })}>{command ? t("Allow this command for the whole turn") : file ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn")}</button>}
-        <button disabled={busy} onClick={deny}>{t("Deny")}</button>
+        {no && refuse}
+        <button className={no ? undefined : "primary"} disabled={busy} aria-disabled={!ready} onClick={() => decide({ allow: true })}>{yes}</button>
+        {always && <button disabled={busy} aria-disabled={!ready} onClick={() => decide({ allow: true, always: true })}>{always}</button>}
+        {!no && refuse}
       </div>
-      <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If not: what to do instead")}
-        value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && reason.trim()) void deny(); }} />
+      {/* What goes on without them goes on as it was asked: there is nothing else to say. */}
+      {!no && <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If not: what to do instead")}
+        value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && reason.trim()) void deny(); }} />}
     </section>
   );
 }
@@ -182,24 +222,39 @@ function useShots(task: Task, groups: Message[][]) {
   };
 }
 
+/** What a request asks to allow starts under the line that says who waits. A request of files asks in its title, further up. */
+const ASKED = ":scope:has(> h4) > h3, :scope > p + *";
+/** How far down a request is read from: its start, or just enough further to see its buttons too, when they fit with the text that they allow. */
+function startOf(request: Element, view: DOMRect) {
+  const start = request.getBoundingClientRect().top - view.top - 4, text = request.querySelector(ASKED), buttons = request.querySelector(":scope > .row");
+  if (!text || !buttons) return start;
+  const end = buttons.getBoundingClientRect().bottom + 4;
+  return end - text.getBoundingClientRect().top > view.height ? start : Math.max(start, end - view.bottom);
+}
+
 /** The conversation follows whoever is at its end. Who reads above stays there, and is told that something came. */
 function useFollow(task: Task) {
   const talk = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const seen = useRef(0);
   const [fresh, setFresh] = useState(false);
+  const shown = useRef<Element>(undefined);
   const goDown = () => {
     const box = talk.current?.parentElement;
     if (!box) return;
+    const view = box.getBoundingClientRect(), asked = box.querySelector(".request") ?? undefined;
+    // Who has read a long request down to its buttons is not taken back to its start.
+    const read = asked && asked === shown.current && (asked.querySelector(ASKED) ?? asked).getBoundingClientRect().top < view.top;
+    shown.current = asked;
     box.scrollTop = box.scrollHeight;
     // What is asked is read from its start: the buttons alone do not say what they allow.
-    const asked = [...box.querySelectorAll(".request")].at(-1);
-    if (asked) box.scrollTop += Math.min(0, asked.getBoundingClientRect().top - box.getBoundingClientRect().top - 4);
+    if (asked && !read) box.scrollTop += Math.min(0, startOf(asked, view));
     setFresh(false);
   };
   useEffect(() => {
     const box = talk.current!.parentElement!;
-    const look = () => { atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40; if (atEnd.current) setFresh(false); };
+    // At the buttons of a request one is at the end: only the field for the reason is below.
+    const look = () => { shown.current = box.querySelector(".request") ?? undefined; atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; if (atEnd.current) setFresh(false); };
     box.addEventListener("scroll", look);
     return () => box.removeEventListener("scroll", look);
   }, []);
@@ -208,7 +263,7 @@ function useFollow(task: Task) {
     const mine = arrived.some((message) => message.role === "user");
     seen.current = task.messages.length;
     if (atEnd.current || mine) goDown(); else if (arrived.length || task.approvals.length) setFresh(true);
-  }, [task.messages.length, task.approvals.length]);
+  }, [task.messages.length, task.approvals[0]?.id]);
   useEffect(() => {
     const watch = new ResizeObserver(() => { if (atEnd.current) goDown(); });
     watch.observe(talk.current!);
@@ -256,6 +311,8 @@ export function Conversation({ task, files, onOpen, text, setText, aside, quick,
   };
   return (
     <>
+      {/* Always here: a reader of the screen hears only what changes in a place that it already knows. */}
+      <p className="said" role="status">{task.approvals.length > 0 && <span key={task.approvals[0].id}>{t("The agent waits for your answer.")}</span>}</p>
       {/* The box where one writes is out of what scrolls: nothing that has the focus can end under it. */}
       <div className="window-body" tabIndex={0} role="region" aria-label={t("Messages")}><div className="talk" ref={talk}>
       {!task.messages.length && <p className="start">{t("What shall we do?")}</p>}
@@ -267,7 +324,8 @@ export function Conversation({ task, files, onOpen, text, setText, aside, quick,
           {group[0].checkpoint && !working && <button className="link" onClick={() => setUndoing(group[0])}>{t("Restore to before")}</button>}
         </article>
       ))}
-      {task.approvals.map((approval) => <Request key={approval.id} approval={approval} task={task} />)}
+      {/* One at a time, as in the backlog: a yes is for what was read. */}
+      {task.approvals.slice(0, 1).map((approval) => <Request key={approval.id} approval={approval} task={task} />)}
       {task.error && <pre className="bad">{task.error}</pre>}
       {working && !task.approvals.length && (
         <p className="pulse"><i className="spin" />{task.status === "queued" ? t("Waiting for a free session") : t("Working")}

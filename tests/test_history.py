@@ -135,6 +135,21 @@ def test_a_version_that_git_cannot_rebuild_is_not_written(api, task, base) -> No
     assert Path(task.worktree, "a.big").read_text() == "mine"
 
 
+def test_the_filters_of_a_project_do_not_see_the_secrets_of_banco(
+    api, task, base, tmp_path, monkeypatch
+) -> None:
+    """They are programs of the project, and git starts them to rebuild a version."""
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "the login")
+    seen = tmp_path / "seen"
+    git.git(task.worktree, "config", "filter.look.smudge", f"env >> '{seen}'; cat")
+    write(task.worktree, {".gitattributes": "*.big filter=look\n", "a.big": "one"})
+    body = at_a_turn(task, "a.big")
+    write(task.worktree, {"a.big": "mine"})
+    assert api.post(f"{base}/history/", body, format="json").status_code == 200
+    assert Path(task.worktree, "a.big").read_text() == "one"
+    assert "PATH=" in seen.read_text() and "the login" not in seen.read_text()
+
+
 def test_a_link_and_a_folder_are_not_versions_of_a_file(api, task, base) -> None:
     """Git keeps the name a link leads to: written through the link, it ruined the other file."""
     write(task.worktree, {"real.txt": "precious", "was/inside.txt": "x"})

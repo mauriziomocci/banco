@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import re
+import unicodedata
 from typing import Any
 
 from django.conf import settings
@@ -29,6 +30,7 @@ from workbench.services.engines import engine_for
 from workbench.services.engines.base import (
     HANDOFF,
     PLANNING,
+    PROJECT_SETTINGS,
     RESTORED,
     Decision,
     Engine,
@@ -131,22 +133,40 @@ class TaskSink:
     async def ask(self, tool: str, payload: dict[str, Any]) -> Decision:
         if _what(tool, payload) in self._granted:
             return Decision(True)
-        approval = await self._write(
-            Approval.objects.create, task_id=self.task_id, tool=tool, payload=payload
-        )
+        if tool == PROJECT_SETTINGS:
+            before = await in_thread(_answered_before)(self.task_id, payload)
+            if before is not None:
+                return Decision(before)
         future: asyncio.Future[Decision] = asyncio.get_running_loop().create_future()
-        self._waiting[approval.pk] = future
-        hub.publish({"type": "attention", "task": self.task_id})
+        written: list[int] = []
+
+        def write() -> Approval:
+            """Seen by the user only when an answer has where to go, and somebody waits for it."""
+            with transaction.atomic():
+                values = {"task_id": self.task_id, "tool": tool, "payload": payload}
+                approval = Approval.objects.create(**values)
+                if future.cancelled():
+                    raise WorkbenchError(_("This request is no longer active."))
+                written.append(approval.pk)
+                self._waiting[approval.pk] = future
+            return approval
+
         try:
+            approval = await self._write(write)
+            hub.publish({"type": "attention", "task": self.task_id})
             decision = await future
         finally:
-            self._waiting.pop(approval.pk, None)
+            future.cancel()
+            for pk in written:
+                self._waiting.pop(pk, None)
         if decision.allowed and decision.always:
             self._granted.add(_what(tool, payload))
         # Written before the agent goes on, so that its answer comes after.
         if decision.answers:
             await self._write(_note_answers, approval, decision.answers)
-        elif not decision.allowed and "questions" not in payload:
+        elif tool == PROJECT_SETTINGS:
+            await self._write(_note_settings, approval, decision.allowed)
+        elif not decision.allowed and tool != QUESTIONS:
             await self._write(_note_denied, approval, decision.message)
         return decision
 
@@ -160,6 +180,9 @@ WRITERS = {
     "edit_file": "path",
 }
 COMMANDS = {"Bash", "run_command"}
+# The name says what a request is, and not its fields: a tool of somebody else may have the same.
+PLAN, QUESTIONS = "ExitPlanMode", "AskUserQuestion"
+UNANSWERED = (Approval.Status.PENDING, Approval.Status.EXPIRED)
 
 
 def _what(tool: str, payload: dict[str, Any]) -> str:
@@ -176,10 +199,50 @@ def _what(tool: str, payload: dict[str, Any]) -> str:
     return f"{tool} {json.dumps(same, sort_keys=True)}"
 
 
+def _answered_before(task_id: int, payload: dict[str, Any]) -> bool | None:
+    """What this conversation answered to the same files, or else a yes of its project.
+
+    A yes holds until the files change; a no is for one conversation, and stays there.
+    """
+    asked = Approval.objects.filter(
+        tool=PROJECT_SETTINGS, payload=payload, task__project__tasks=task_id
+    )
+    answers = asked.exclude(status__in=UNANSWERED).order_by("id").values_list("task_id", "status")
+    allowed = {task: status == Approval.Status.ALLOWED for task, status in answers}
+    return allowed.get(task_id, any(allowed.values()) or None)
+
+
+def _asking_the_same(approval: Approval) -> list[Approval]:
+    """The other conversations of the project that wait for an answer to the same files."""
+    return [
+        *Approval.objects.filter(
+            tool=approval.tool,
+            payload=approval.payload,
+            status=Approval.Status.PENDING,
+            task__project__tasks=approval.task_id,
+        )
+    ]
+
+
+def _note_settings(approval: Approval, allowed: bool) -> None:
+    parts = [
+        _("This conversation goes on without the Claude Code settings of the project."),
+        _("A new conversation will ask you again."),
+    ]
+    if allowed:
+        parts = [
+            _(
+                "The conversations of this project use its Claude Code settings, until one of "
+                "those files changes."
+            )
+        ]
+    _note(approval.task_id, parts)
+
+
 def _note_denied(approval: Approval, reason: str) -> None:
     """Among the operations of the turn, a command that was refused looks like one that ran."""
     parts = [_("Plan not approved.")]
-    if "plan" not in approval.payload:
+    if approval.tool != PLAN:
         parts = [_("Not run, because you denied it:"), _quoted(approval)]
     if reason.strip():
         parts.append(_("You told the agent: “{reason}”").format(reason=reason.strip()))
@@ -187,17 +250,51 @@ def _note_denied(approval: Approval, reason: str) -> None:
 
 
 def _note_answers(approval: Approval, answers: dict[str, str]) -> None:
-    """A decision of the user: without this only the engine would know it."""
-    pairs = [part for question, answer in answers.items() for part in (f"**{question}**", answer)]
-    _note(approval.task_id, [_("You answered:"), *pairs])
+    """A decision of the user: without this only the engine would know it.
+
+    The model wrote the question and the choices: outside a block they read as words of Banco.
+    """
+    blocks = [handoff.fenced(part) for pair in answers.items() for part in pair]
+    _note(approval.task_id, [_("You answered:"), *blocks])
+
+
+# Letters and signs that draw nothing. The page has the same list, in `UNSEEN` of review.tsx.
+BLANK = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f"
+    "\uffa0\U000e0100-\U000e01ef]"
+)
+
+
+def _in_sight(value: object) -> str:
+    """As JSON, with what nobody sees written out: a letter with an accent is not one of those."""
+
+    def hidden(char: str) -> bool:
+        return unicodedata.category(char)[0] in "CZ" or bool(BLANK.match(char))
+
+    return "".join(
+        json.dumps(char)[1:-1] if char != " " and hidden(char) else char
+        for char in json.dumps(value, ensure_ascii=False)
+    )
 
 
 def _quoted(approval: Approval) -> str:
-    """The whole command, or what the tool was going to touch, as a block of code."""
-    line = describe_tool(approval.tool, approval.payload, approval.task.worktree)
-    if command := approval.payload.get("command"):
-        line = str(command)
-    return handoff.fenced(line)
+    """The whole command, or what the tool was going to touch, in blocks of code.
+
+    The model wrote all of it, and outside a block it would read as words of Banco. An expression
+    has a block of its own, so that copying it takes nothing else.
+    """
+    payload, name = approval.payload, approval.tool.removeprefix(agent_tools.PREFIX)
+    if name == "debug_evaluate":
+        frame = payload.get("frame")
+        texts = [f"{name}, frame {frame}" if frame else name]
+        if expression := payload.get("expression"):
+            texts.append(str(expression))
+    elif name.startswith("mcp__"):
+        texts = [name, _in_sight(payload)]
+    else:
+        line = payload.get("command") or describe_tool(name, payload, approval.task.worktree)
+        texts = [str(line)]
+    return "\n\n".join(handoff.fenced(text) for text in texts)
 
 
 def _remembering(task: Task, prompt: str, rest: list[str]) -> tuple[str, list[dict[str, Any]]]:
@@ -219,6 +316,13 @@ def _drop_foreign_memory(task: Task) -> None:
         task.session_id = ""
     else:
         task.history = []
+
+
+def _told(task: Task, prompt: str) -> str:
+    """What may change between turns goes in the message: a resumed session keeps its first system
+    prompt. A command of Claude Code stays as it is: it works only as the first word."""
+    advice = "" if prompt.startswith("/") else Interpreter(task).advice()
+    return f"{advice}\n\n{prompt}" if advice else prompt
 
 
 def _restored_unheard(task: Task) -> bool:
@@ -248,7 +352,17 @@ def _expire(approvals: QuerySet[Approval]) -> None:
     """A stop, an error or a restart: nobody can answer these questions any more."""
     waiting = approvals.filter(status=Approval.Status.PENDING)
     for approval in waiting.select_related("task"):
-        if not approval.payload.keys() & {"plan", "questions"}:
+        if approval.tool == PROJECT_SETTINGS:
+            _note(
+                approval.task_id,
+                [
+                    _(
+                        "The agent stopped before you answered about the Claude Code settings of "
+                        "this project. At your next message I will ask you again."
+                    )
+                ],
+            )
+        elif approval.tool not in {PLAN, QUESTIONS}:
             why = _("Not run, because the agent stopped before your answer:")
             _note(approval.task_id, [why, _quoted(approval)])
     waiting.update(status=Approval.Status.EXPIRED)
@@ -305,28 +419,32 @@ class SessionManager:
         return bool(engine and runtime.run(engine.stop_agent(run.sdk_task_id)))
 
     def decide(self, approval: Approval, decision: Decision) -> None:
-        answered = Approval.objects.filter(pk=approval.pk)
-        status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
-
-        async def resolve() -> bool:
-            future = self._waiting.get(approval.pk)
-            if future is None or future.done():
-                return False
-            # Written before the agent goes on: a stop would call it a question nobody answered.
-            waiting = answered.filter(status=Approval.Status.PENDING)
-            if not await in_thread(waiting.update)(status=status):
-                return False
-            if future.done():  # The stop came meanwhile: the answer reached nobody.
-                await in_thread(answered.update)(status=Approval.Status.PENDING)
-                return False
-            future.set_result(decision)
-            return True
-
-        if not runtime.run(resolve()):
-            _expire(answered)
+        if not runtime.run(self._answer(approval.pk, decision)):
+            _expire(Approval.objects.filter(pk=approval.pk))
             hub.task_changed(approval.task_id)
             raise WorkbenchError(_("This request is no longer active."))
         hub.task_changed(approval.task_id)
+        if approval.tool == PROJECT_SETTINGS and decision.allowed:
+            for other in _asking_the_same(approval):
+                runtime.run(self._answer(other.pk, decision))
+                hub.task_changed(other.task_id)
+
+    async def _answer(self, pk: int, decision: Decision) -> bool:
+        """Whether the answer reached the agent."""
+        future = self._waiting.get(pk)
+        if future is None or future.done():
+            return False
+        # Written before the agent goes on: a stop would call it a question nobody answered.
+        answered = Approval.objects.filter(pk=pk)
+        status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
+        waiting = answered.filter(status=Approval.Status.PENDING)
+        if not await in_thread(waiting.update)(status=status):
+            return False
+        if future.done():  # The stop came meanwhile: the answer reached nobody.
+            await in_thread(answered.update)(status=Approval.Status.PENDING)
+            return False
+        future.set_result(decision)
+        return True
 
     def recover(self) -> None:
         """At startup: resume the interrupted turns, in the language last used here."""
@@ -418,8 +536,7 @@ class SessionManager:
         planning = task.plan_state in {Task.PlanState.WRITING, Task.PlanState.DRAFT}
         return Job(
             task_id=task.pk,
-            # In the message, not in the system prompt: a resumed session keeps its first one.
-            prompt=f"{PLANNING}\n{prompt}" if planning else prompt,
+            prompt=_told(task, f"{PLANNING}\n{prompt}" if planning else prompt),
             worktree=task.worktree,
             project_path=task.project.path,
             branch=task.branch,
@@ -434,9 +551,7 @@ class SessionManager:
             planning=planning,
             companions=list(task.companions.values_list("worktree", flat=True)),
             session_id=task.session_id,
-            instructions="\n\n".join(
-                filter(None, [task.project.instructions, Interpreter(task).advice()])
-            ),
+            instructions=task.project.instructions,
             history=history,
             team=[item for item in agents.available(task.project.path) if item.name in chosen],
         )

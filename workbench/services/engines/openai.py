@@ -5,18 +5,18 @@ import json
 import math
 import os
 import re
-from collections.abc import Awaitable, Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import httpx
-import jsonschema
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.services import agent_tools
+from workbench.services.agent_tools import ToolError
 from workbench.services.engines.base import (
     CHARS_PER_TOKEN,
     HANDOFF,
@@ -28,18 +28,16 @@ from workbench.services.engines.base import (
     Reach,
     Sink,
     describe_tool,
+    guide,
 )
-from workbench.services.modules import held, inside_git, replace
+from workbench.services.modules import LINE_END, held, inside_git, replace
 from workbench.services.runtime import in_thread
 from workbench.services.shell import capture, project_env, stream
+from workbench.text import storable
 
 MAX_STEPS = 80
 MAX_AGENT_STEPS = 40
 TOOL_OUTPUT_LIMIT = 16_000
-# As one group that is never tried again: the two halves of `\r\n` are not two ends.
-LINE_END = re.compile(r"(?>\r\n|\r|\n)")
-# A null cuts a command after the part that runs. Half a character cannot be saved.
-IMPOSSIBLE = re.compile("[\0\ud800-\udfff]")
 # No tool needs more than four levels, and the database cannot save a thousand.
 MAX_DEPTH = 20
 OMITTED = "[Old output removed to save context. Read it again if you need it.]"
@@ -146,10 +144,6 @@ def allows(reach: Reach, name: str) -> bool:
     return reach == Reach.ALL or (reach == Reach.READ and name in READING)
 
 
-class ToolError(Exception):
-    """Returned to the model as the result of the call."""
-
-
 class Toolbox:
     """Executes tool calls, confined to the worktree and subject to the user's approval."""
 
@@ -192,28 +186,21 @@ class Toolbox:
         }
         if name not in SCHEMAS or not allows(self.job.reach, name):
             raise ToolError(f"Unknown tool: {name}")
-        arguments = checked(arguments, SCHEMAS[name])
+        arguments = agent_tools.checked(arguments, SCHEMAS[name])
         if name in agent_tools.TOOLS:
             return await self.banco_tool(name, arguments)
         try:
             return await handlers[name](**arguments)
         except OSError as error:
             raise ToolError(f"{type(error).__name__}: {error.strerror}") from error
-        except WorkbenchError as error:
-            raise ToolError(str(error)) from error
         except UnicodeDecodeError as error:
             raise ToolError("The file is not UTF-8 text.") from error
 
     async def banco_tool(self, name: str, arguments: dict[str, Any]) -> str:
         if agent_tools.needs_approval(name, arguments):
             await self.allow(name, arguments, edits=False)
-        try:
-            answer = await agent_tools.call(
-                self.job.task_id, self.job.permission_mode, name, arguments
-            )
-        except WorkbenchError as error:
-            raise ToolError(str(error)) from error
-        return answer.text
+        mode = self.job.permission_mode
+        return (await agent_tools.call(self.job.task_id, mode, name, arguments)).text
 
     async def ask_user(self, question: str, options: list[str]) -> str:
         choices = [{"label": str(option)} for option in options]
@@ -296,44 +283,10 @@ def read_arguments(text: str) -> dict[str, Any]:
     for _depth in range(MAX_DEPTH):
         if any(isinstance(item, float) and not math.isfinite(item) for item in level):
             raise ToolError("Arguments hold a number that is not finite.")
-        level = [child for item in level for child in inside(item)]
+        level = [child for item in level for child in agent_tools.inside(item)]
     if level:
         raise ToolError(deep)
     return arguments
-
-
-def inside(value: Any) -> Iterable[Any]:
-    """What a value that was JSON holds, without the names."""
-    if isinstance(value, dict):
-        return value.values()
-    return value if isinstance(value, list) else ()
-
-
-def checked(arguments: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
-    """The arguments of a call, before anybody is asked. A null stands for one left out."""
-    given = {key: value for key, value in arguments.items() if value is not None}
-    for key, value in given.items():
-        if any(IMPOSSIBLE.search(text) for text in texts(value)):
-            raise ToolError(f"Wrong arguments: {key!r}: a text holds a null, or half a character.")
-    try:
-        jsonschema.validate(given, {**schema, "additionalProperties": False})
-    except jsonschema.ValidationError as error:
-        # The other messages repeat the whole value, that the model has already.
-        reason = f"expected {error.validator}: {error.validator_value}"
-        if error.validator in {"required", "additionalProperties"}:
-            reason = error.message
-        raise ToolError(f"Wrong arguments: {error.json_path}: {reason}") from error
-    return given
-
-
-def texts(value: Any) -> Iterator[str]:
-    """Every text inside a value that was JSON, names included."""
-    left = [value]
-    while left:
-        item = left.pop()
-        if isinstance(item, str):
-            yield item
-        left += [*(item if isinstance(item, dict) else ()), *inside(item)]
 
 
 def edited(content: bytes, old: str, new: str) -> bytes:
@@ -454,9 +407,8 @@ class OpenAIEngine(Engine):
         async with httpx.AsyncClient(headers=headers, timeout=timeout) as client:
             history = [*repair(job.history), {"role": "user", "content": job.prompt}]
             system = f"{RULES}\n\n{job.system_prompt}"
-            guide = Path(job.worktree) / "CLAUDE.md"
-            if job.reach == Reach.ALL and guide.is_file():
-                system += f"\n\nCLAUDE.md:\n{guide.read_text(errors='replace')[:12_000]}"
+            if job.reach == Reach.ALL:
+                system += await in_thread(guide)(job.worktree)
             return await self._loop(client, job, sink, system, history, MAX_STEPS)
 
     async def _loop(
@@ -553,11 +505,9 @@ class OpenAIEngine(Engine):
             arguments = read_arguments(call["function"].get("arguments", ""))
             if name == "delegate" and not agent:
                 return await self._delegate(client, job, sink, call["id"], arguments)
-            # The line comes before the check, and half a character cannot be saved here either.
-            line = describe_tool(name, arguments).encode(errors="replace").decode()
-            await sink.activity(line, agent, call_id)
+            await sink.activity(describe_tool(name, arguments), agent, call_id)
             return clip(await toolbox.execute(name, arguments))
-        except ToolError as error:
+        except WorkbenchError as error:
             return clip(f"Error: {error}")
 
     @staticmethod
@@ -580,7 +530,8 @@ class OpenAIEngine(Engine):
         call_id: str,
         arguments: dict[str, Any],
     ) -> str:
-        arguments = checked(arguments, self._delegate_tool(job.team)["function"]["parameters"])
+        schema = self._delegate_tool(job.team)["function"]["parameters"]
+        arguments = agent_tools.checked(arguments, schema)
         spec = next((item for item in job.team if item.name == arguments["agent"]), None)
         assignment = arguments["job"]
         if spec is None or not assignment:
@@ -649,8 +600,8 @@ class OpenAIEngine(Engine):
                 )
             )
         try:
-            return response.json()["choices"][0]["message"]
-        except (ValueError, KeyError, IndexError) as error:
+            return storable(response.json()["choices"][0]["message"])
+        except (ValueError, KeyError, IndexError, RecursionError) as error:
             raise EngineError(
                 _("Invalid response: {text}").format(text=response.text[:400])
             ) from error

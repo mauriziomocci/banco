@@ -24,7 +24,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Database, Task
-from workbench.services import vault
+from workbench.services import ownership, vault
 from workbench.services.interpreters import Interpreter, compose_file
 from workbench.services.modules import safe_path
 from workbench.services.shell import capture, project_env
@@ -106,8 +106,10 @@ def published(task: Task, host: str, port: int) -> tuple[str, int]:
         return host, port
     env = project_env(task.project.path)
     base = ["docker", "compose", "-f", name]
-    for project in ([], ["-p", f"banco-{task.pk}"]):
+    for project in ([], ["-p", task.docker_name]):
         command = [*base[:2], *project, *base[2:], "port", host, str(port)]
+        if project:
+            ownership.check_services(task, env)
         with suppress(WorkbenchError):
             output = capture(command, task.worktree, env=env).stdout.strip()
             if match := re.fullmatch(r"(\S+):(\d+)", output.splitlines()[0] if output else ""):
@@ -191,9 +193,11 @@ def _writes_or_forgets(task: Task, item: Target) -> bool:
 
 
 def target(task: Task, key: str) -> Target:
-    found = next((item for item in targets(task)[0] if item.key == key), None)
+    items, problem = targets(task)
+    found = next((item for item in items if item.key == key), None)
     if not found:
-        raise WorkbenchError(_("Connection not found."))
+        reason = problem if key.startswith("django:") else ""
+        raise WorkbenchError(reason or _("Connection not found."))
     return found
 
 

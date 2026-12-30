@@ -16,6 +16,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
+from workbench.services import ownership
 from workbench.services.shell import capture, container_flags, project_env
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
@@ -31,7 +32,7 @@ def compose_file(root: str) -> str:
 def compose_command(task: Task) -> list[str]:
     if not (name := compose_file(task.worktree)):
         raise WorkbenchError(_("There is no Docker Compose file in the worktree."))
-    return ["docker", "compose", "-p", f"banco-{task.pk}", "-f", name]
+    return ["docker", "compose", "-p", task.docker_name, "-f", name]
 
 
 def available(project: Project) -> list[dict[str, str]]:
@@ -100,6 +101,9 @@ class Interpreter:
         """The command line that runs this command where the project lives."""
         if not self.is_container:
             return command
+        env = project_env(self.task.project.path)
+        if self.kind == "compose":  # a command there would reach the data of another Banco
+            ownership.check_services(self.task, env)
         root = self.remote_root
         flags = ["--rm", "-w", root, "-v", f"{self.task.worktree}:{root}"]
         flags += container_flags()
@@ -156,13 +160,25 @@ class Interpreter:
         return remote
 
     def advice(self) -> str:
-        """Tell the agents how to run the project's code."""
+        """Tell the agents how to run the project's code.
+
+        A line is run where nobody asks whose the services are: where they may be of another
+        Banco, the agent gets the tool that asks at every command.
+        """
         if not self.is_container:
             return ""
+        place = (
+            "This project's Python and its dependencies live in a container, not on this machine."
+        )
+        if self.kind == "compose" and not self.task.docker_mark:
+            return (
+                f"{place} Run every command that needs them with the tool record_command, which "
+                "mounts this worktree there. Do not run docker compose yourself for this, also if "
+                "you were given a line for it before: it may reach the data of another project."
+            )
         prefix = shlex.join(self.wrap([self.python()]))
         return (
-            "This project's Python and its dependencies live in a container, not on this machine. "
-            f"To run Python there, with this worktree mounted, use:\n{prefix} <arguments>"
+            f"{place} To run Python there, with this worktree mounted, use:\n{prefix} <arguments>"
         )
 
 
@@ -183,9 +199,13 @@ def run_line(task: Task, config: dict[str, str]) -> str:
     command = config.get("command", "").strip()
     if not command:
         raise WorkbenchError(_("The configuration has no command."))
-    if config.get("type") == "shell":
-        if not interpreter.is_container:
-            return command.removeprefix(HOST_PREFIX).strip()
-        return shlex.join(interpreter.shell(command, options))
+    by_hand = config.get("type") == "shell"
+    if by_hand and not interpreter.is_container:
+        return command.removeprefix(HOST_PREFIX).strip()
     python = interpreter.python() if interpreter.is_container else "python"
-    return shlex.join(interpreter.wrap([python, *split_words(command)], options))
+    try:
+        if by_hand:
+            return shlex.join(interpreter.shell(command, options))
+        return shlex.join(interpreter.wrap([python, *split_words(command)], options))
+    except (ownership.NotOurs, ownership.DockerSilent) as error:
+        return shlex.join(["echo", str(error)])

@@ -93,7 +93,7 @@ La finestra **Spec Kit** (Cmd/Ctrl + 4) guida un passo alla volta: specifica, ch
 
 ### Prove
 
-La finestra **Prove** raccoglie comandi, richieste, schermate e punti di debug. A ognuna Banco associa la versione del codice: prima della modifica, attuale o superata. Il browser degli agenti raggiunge solo `localhost` e richiede Chrome, Chromium, Edge o Brave.
+La finestra **Prove** raccoglie comandi, richieste, schermate e punti di debug. A ognuna Banco associa la versione del codice: prima della modifica, attuale o superata. Il browser degli agenti raggiunge solo `localhost` e richiede Chrome, Chromium, Edge o Brave. L'agente chiede prima di eseguire un comando, avviare il debugger, valutare un'espressione nel programma fermo, inviare una richiesta che può cambiare qualcosa o fare clic in una pagina. Con Claude Code, una regola `allow` nelle tue impostazioni, o in quelle del progetto, può rispondere al posto tuo: guarda la cartella `.claude` di un progetto che non è tuo.
 
 ### 3. Scrivi codice
 
@@ -120,7 +120,7 @@ La striscia a sinistra ha le finestre che servono di più; i tre puntini in fond
 
 Tutto si raggiunge anche dai menu in alto, con la scorciatoia accanto. **Aiuto** le elenca.
 
-Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo. Per i tipi Banco prende dalla configurazione di Pyrefly nella radice del progetto solo le regole del controllo: il preset, i tipi di errore, la versione di Python e la piattaforma, come si ricavano i tipi non scritti, che cosa fare con le funzioni senza tipi, con gli import che mancano e con le righe da ignorare. Se il Pyrefly di Banco non ne conosce una, non ne vale nessuna. Non legge percorsi di ricerca, file esclusi, sotto-configurazioni e programmi, né le configurazioni delle cartelle interne, e usa l'ambiente virtuale del progetto: un file del progetto non deve avviare programmi. Per lo stesso motivo non ci sono tipi quando la cartella temporanea del sistema sta dentro il progetto.
+Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei tipi) per Python, il compilatore TypeScript per JavaScript e TypeScript. Passando sopra trovi la correzione, quando c'è. **F2** va al prossimo. Per i tipi Banco prende dalla configurazione di Pyrefly nella radice del progetto solo le regole del controllo: il preset, i tipi di errore, la versione di Python e la piattaforma, come si ricavano i tipi non scritti, che cosa fare con le funzioni senza tipi, con gli import che mancano e con le righe da ignorare. Se il Pyrefly di Banco non ne conosce una, non ne vale nessuna. I tipi di Django stanno in un pacchetto a parte, `django-stubs`: se l'ambiente del progetto non ce l'ha, Banco non dice niente di ciò che arriva da Django, invece di scambiare il campo di un modello per un errore. Non legge percorsi di ricerca, file esclusi, sotto-configurazioni e programmi, né le configurazioni delle cartelle interne, e usa l'ambiente virtuale del progetto: un file del progetto non deve avviare programmi. Per lo stesso motivo non ci sono tipi quando la cartella temporanea del sistema sta dentro il progetto.
 
 ### Refactoring
 
@@ -170,6 +170,17 @@ Il completamento legge la libreria standard e i pacchetti del `.venv` (o `venv`)
 
 **Docker** avvia i servizi Compose o il Dockerfile dal worktree del task, con stato, porte, log e terminale. **Kubernetes** mostra pod, deployment e servizi del contesto scelto. Prima di applicare un manifest vedi le differenze, e se il contesto sembra di produzione devi scriverne il nome.
 
+Se su questa macchina girano due Banco, ognuno con la sua `BANCO_HOME`, un task nuovo ha in Docker un nome che nessun altro ha. Un task creato prima di questa versione può avere lo stesso nome di uno dell'altro Banco: in quel caso Banco non tocca i servizi avviati da un'altra cartella, e lo dice.
+Per un task così restano scoperti:
+
+- la stessa cartella aperta dai due Banco, e un container creato da una versione che non lo etichettava;
+- i volumi e le immagini che Compose lascia senza container;
+- l'altro Banco, se non è ancora aggiornato: tocca i servizi di questo senza chiedere;
+- l'altro Banco che avvia i suoi servizi mentre qui `docker compose up` scarica le immagini;
+- i comandi che tu o un agente scrivete a mano.
+
+Per ogni task, la finestra Database guarda prima i servizi che hai avviato tu con `docker compose`, qualunque sia la loro cartella.
+
 ![I servizi Docker Compose](docs/docker.png)
 
 ### 5. Rivedi e committa
@@ -198,6 +209,8 @@ Si gestiscono da **Modelli**. Ogni task può usarne uno diverso.
 **LM Studio:** avvia il server locale, carica un modello che sappia usare gli strumenti con almeno 32.000 token di contesto, poi apri Modelli, LM Studio, e scegli il modello.
 
 Il motore di Banco ha strumenti per file, ricerca, comandi, subagenti, debugger, richieste e browser. Server MCP e skill ci sono solo con Claude Code, che usa anche i tuoi `CLAUDE.md` e i permessi già impostati.
+
+Un progetto può portare le sue impostazioni per Claude Code: `.claude/settings.json`, `.claude/settings.local.json` e `.mcp.json`. Possono eseguire comandi e avviare programmi, quindi Banco te le mostra e le usa solo dopo il tuo sì. Claude Code legge anche i `.mcp.json` delle cartelle sopra il progetto e, in un worktree di git, le impostazioni locali del suo repository: Banco mostra anche quelli. Il sì vale per tutto il progetto finché uno di quei file non cambia, il no per una sola conversazione. Dopo un no l'agente ha ancora i primi 12.000 caratteri di `CLAUDE.md` e gli agenti del progetto che stanno nella sua squadra, ma non le skill del progetto, i suoi server MCP, `.claude/rules` e `CLAUDE.local.md`. Le impostazioni non possono cambiare l'indirizzo della connessione che hai scelto. Dopo un sì i loro comandi e i loro server girano con i tuoi permessi, come qualunque programma che avvii, e possono leggere ciò che leggi tu, anche il tuo login: di' di sì solo a chi conosci. Una skill o un comando che porta permessi o hook suoi chiede quando l'agente vuole usarlo; dopo il tuo sì non chiede più niente.
 
 Banco ignora `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` e `ANTHROPIC_BASE_URL` della shell, così l'abbonamento non diventa un addebito a consumo per sbaglio. Le chiavi stanno in `~/.banco/keys.json`, leggibile solo da te.
 

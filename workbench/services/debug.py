@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import importlib.util
 import json
-import os
 import shutil
 import socket
 from collections import deque
@@ -16,10 +15,20 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
-from workbench.services import toolbox
+from workbench.services import shell, toolbox
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
-from workbench.services.shell import capture, kill_group, project_env, start, stream
+from workbench.services.shell import (
+    capture,
+    installation,
+    kill_group,
+    project_env,
+    public_env,
+    start,
+    stream,
+    whole,
+)
+from workbench.text import storable
 
 CONTAINER_PORT = 5678
 CONTAINER_DEBUGPY = "/opt/banco-debugpy"
@@ -92,7 +101,7 @@ class Channel:
     async def _message(reader: asyncio.StreamReader) -> dict[str, Any]:
         header = await reader.readuntil(b"\r\n\r\n")
         fields = dict(line.split(": ", 1) for line in header.decode().strip().split("\r\n"))
-        return json.loads(await reader.readexactly(int(fields["Content-Length"])))
+        return storable(json.loads(await reader.readexactly(int(fields["Content-Length"]))))
 
     def _dispatch(self, body: dict[str, Any]) -> None:
         if body["type"] == "response":
@@ -245,8 +254,8 @@ class DebugSession:
             self._end()
         if self.container:
             # Killing the docker client leaves the container alive.
-            env = os.environ.copy()
-            await stream(["docker", "rm", "-f", self.container], self.root, env, timeout=30)
+            remove = ["docker", "rm", "-f", self.container]
+            await stream(remove, self.root, public_env(), timeout=30)
         if self._process and self._process.returncode is None:
             kill_group(self._process)
         for job in tuple(self._jobs):
@@ -260,10 +269,12 @@ class DebugSession:
 
     # --- what the adapter says ---------------------------------------------------
     async def _pump_output(self, process: asyncio.subprocess.Process) -> None:
-        assert process.stdout
-        while data := await process.stdout.read(4096):
-            self.output.append(data.decode(errors="replace"))
+        def tell(text: str) -> None:
+            self.output.append(text)
             self._changed()
+
+        assert process.stdout
+        await shell.follow(process.stdout, tell)
         await process.wait()
 
     def _lost(self, channel: Channel) -> None:
@@ -572,6 +583,7 @@ class DebugManager:
 
     def start_other(self, task: Task, command: str, interpreter: str = "") -> None:
         """Node and Java programs, on this machine."""
+        whole([command])  # Before the session of now is closed, and an adapter starts the program.
         if Interpreter(task, interpreter).is_container and not command.startswith(HOST_PREFIX):
             raise WorkbenchError(
                 _(
@@ -600,6 +612,8 @@ class DebugManager:
             raise WorkbenchError(session.error) from error
 
     def start(self, task: Task, attach: bool, command: str = "", interpreter: str = "") -> None:
+        if not attach:
+            whole([command])  # Before the session of now is closed.
         self.stop(task.pk)
         project = task.project
         place = Interpreter(task, interpreter)
@@ -619,7 +633,7 @@ class DebugManager:
             port_number = free_port()
             env = project_env(project.path, {"PYTHONUNBUFFERED": "1"})
             if place.is_container:
-                session.container = f"banco-{task.pk}-debug"
+                session.container = f"{task.docker_name}-{installation()}-debug"
                 # One may be left over if Banco was killed during a session.
                 capture(["docker", "rm", "-f", session.container], task.worktree, env=env)
                 options = Options(
