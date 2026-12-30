@@ -7,6 +7,7 @@ import venv
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
+from threading import Event, Timer
 
 import pytest
 
@@ -14,8 +15,9 @@ from tests.conftest import reply, wait_for
 from tests.test_openai_engine import call, sequence
 from tests.test_review import check, detail
 from tests.test_sessions import settled
+from workbench.errors import WorkbenchError
 from workbench.models import Approval, Task
-from workbench.services import checks
+from workbench.services import checks, git
 from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.runtime import runtime
 from workbench.services.sessions import TaskSink, manager
@@ -147,6 +149,67 @@ def test_the_terminal_opens_on_the_copy(repo, task, installed, monkeypatch) -> N
     wait_for(lambda: b"COPY" in shell.buffer or b"PROJECT" in shell.buffer)
     assert b"COPY" in shell.buffer
     terminals.close(task.pk)
+
+
+@pytest.mark.parametrize(
+    ("program", "source"),
+    [
+        ({"command": "run.py"}, "import wares; print('from', wares.WHERE)"),
+        (
+            {"command": "node run.js", "type": "shell"},
+            f"const {{ execSync }} = require('child_process');\n"
+            f"console.log('from', execSync({WHERE!r}).toString());",
+        ),
+    ],
+)
+def test_the_debugger_runs_the_copy(api, task, installed, program, source) -> None:
+    if "type" in program and not shutil.which("node"):
+        pytest.skip("Node is not installed")
+    installed()
+    Path(task.worktree, program["command"].split()[-1]).write_text(source)
+    url = f"/api/tasks/{task.pk}/debug/"
+    started = api.post(url, {"action": "launch", **program}, "json")
+    assert started.status_code == 200, started.json()
+    ended = wait_for(lambda: (view := api.get(url).json())["state"] == "ended" and view, 45)
+    assert "from copy" in ended["output"]
+
+
+def test_checks_that_a_turn_was_starting_end_with_the_task(api, task, tmp_path, monkeypatch):
+    """They start in a thread, which goes on when the turn is stopped."""
+    entered, may_go = Event(), Event()
+    snapshot = git.snapshot
+
+    def slow(asked: Task) -> str:
+        entered.set()
+        may_go.wait(20)
+        return snapshot(asked)
+
+    begun = tmp_path / "begun"
+    task.project.checks = [f"echo $$ > {begun}; sleep 60"]
+    task.project.auto_checks = True
+    task.project.save()
+    Path(task.worktree, "a.txt").write_text("changed\n")
+    monkeypatch.setattr(checks.git, "snapshot", slow)
+    turn = runtime.submit(checks.run_after_turn(task.pk))
+    assert entered.wait(20)
+    turn.cancel()
+    Timer(0.5, may_go.set).start()
+    checks.stop(task.pk)
+    wait_for(lambda: task.check_runs.exists())
+    time.sleep(1)
+    if begun.exists():
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(begun.read_text()), 0)
+
+
+def test_checks_that_take_too_long_to_end_are_told(task, monkeypatch) -> None:
+    def late(work, *wait) -> None:
+        work.close()
+        raise TimeoutError
+
+    monkeypatch.setattr(checks.runtime, "run", late)
+    with pytest.raises(WorkbenchError, match="Still stopping"):
+        checks.stop(task.pk)
 
 
 def test_the_checks_end_with_their_task(api, make_task, tmp_path, monkeypatch, caplog) -> None:

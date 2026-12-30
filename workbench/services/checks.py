@@ -104,7 +104,9 @@ def place_command(task: Task, command: str) -> list[str]:
 
 
 # Which task each run is for. A new one may start while the last takes its snapshot: two for a task.
-_working: WeakKeyDictionary[asyncio.Task[Any], int] = WeakKeyDictionary()
+_working: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
+# Those that the end of a turn is about to start, in a thread: it goes on when the turn is stopped.
+_starting: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
 
 
 def start(task: Task) -> None:
@@ -127,11 +129,21 @@ def start(task: Task) -> None:
 def stop(task_id: int) -> None:
     """End the checks of a task that goes away: nobody would read their result."""
 
+    def of_it(works: WeakKeyDictionary[Any, int]) -> list[Any]:
+        return [work for work, of in works.items() if of == task_id]
+
     async def end() -> None:
-        ended = [work for work, of in _working.items() if of == task_id and work.cancel()]
+        await asyncio.gather(*of_it(_starting), return_exceptions=True)
+        for work in (ended := of_it(_working)):
+            work.cancel()
         await asyncio.gather(*ended, return_exceptions=True)
 
-    runtime.run(end())
+    try:
+        runtime.run(end())
+    except TimeoutError as error:
+        raise WorkbenchError(
+            _("Still stopping: what the agent started takes long to end. Try again soon.")
+        ) from error
 
 
 async def run_after_turn(task_id: int) -> None:
@@ -149,11 +161,13 @@ async def run_after_turn(task_id: int) -> None:
 
     companions = in_thread(lambda: list(Task.objects.filter(lead=task_id).values_list("pk")))
     for pk in [task_id, *(row[0] for row in await companions())]:
-        await in_thread(begin)(pk)
+        work = asyncio.ensure_future(in_thread(begin)(pk))
+        _starting[work] = pk
+        await asyncio.shield(work)
 
 
 async def _execute(task: Task, project: Project, run_ids: list[int]) -> None:
-    _working[asyncio.current_task()] = task.pk  # type: ignore[index]
+    _working[asyncio.current_task()] = task.pk
     env = project_env(project.path, task.worktree, {"PYTHONUNBUFFERED": "1", "NO_COLOR": "1"})
     save = in_thread(lambda pk, **values: CheckRun.objects.filter(pk=pk).update(**values))
     commands = await in_thread(

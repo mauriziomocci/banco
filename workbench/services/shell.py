@@ -80,7 +80,8 @@ def _own_code(project_path: str, folder: str) -> list[str]:
     """Where a copy of the project has the code that is installed to be edited.
 
     Such an install names the folder of the project: from the copy, a check would import that one,
-    and be green without having tried what the task changed.
+    and be green without having tried what the task changed. These go before everything else, the
+    standard library included, where the install put them last.
     """
     project, copy = Path(project_path).resolve(), Path(folder).resolve()
     if copy == project:
