@@ -425,7 +425,7 @@ const de: Record<Phrase, string> = {
   "May I evaluate this expression in the program under the debugger?": "Darf ich diesen Ausdruck im Programm unter dem Debugger auswerten?",
   "May I run this command?": "Darf ich diesen Befehl ausführen?",
   "Do you trust the Claude settings of this project?": "Vertraust du den Claude-Einstellungen dieses Projekts?",
-  "They can run commands and start programs on this computer without asking you. Use them only if you trust who wrote them. If they change, you are asked again.": "Sie können ohne Rückfrage Befehle ausführen und Programme auf diesem Computer starten. Verwende sie nur, wenn du dem vertraust, der sie geschrieben hat. Wenn sie sich ändern, wirst du erneut gefragt.",
+  "These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project.": "Diese Einstellungen können ohne Rückfrage Befehle auf diesem Computer ausführen. Wenn du sie verwendest, gelten sie für alle Unterhaltungen dieses Projekts, bis sich eine dieser Dateien ändert. Die Skripte, die sie starten, können sich ohne neue Frage ändern. Ohne sie fehlen dieser Unterhaltung die Skills und die MCP-Server des Projekts.",
   "Use them": "Verwenden",
   "Go on without them": "Ohne sie weitermachen",
   "May I send this request to {0}?": "Darf ich diese Anfrage an {0} senden?",

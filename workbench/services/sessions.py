@@ -164,6 +164,8 @@ class TaskSink:
         # Written before the agent goes on, so that its answer comes after.
         if decision.answers:
             await self._write(_note_answers, approval, decision.answers)
+        elif tool == PROJECT_SETTINGS:
+            await self._write(_note_settings, approval, decision.allowed)
         elif not decision.allowed and tool != QUESTIONS:
             await self._write(_note_denied, approval, decision.message)
         return decision
@@ -180,6 +182,7 @@ WRITERS = {
 COMMANDS = {"Bash", "run_command"}
 # The name says what a request is, and not its fields: a tool of somebody else may have the same.
 PLAN, QUESTIONS = "ExitPlanMode", "AskUserQuestion"
+UNANSWERED = (Approval.Status.PENDING, Approval.Status.EXPIRED)
 
 
 def _what(tool: str, payload: dict[str, Any]) -> str:
@@ -197,26 +200,48 @@ def _what(tool: str, payload: dict[str, Any]) -> str:
 
 
 def _answered_before(task_id: int, payload: dict[str, Any]) -> bool | None:
-    """A yes to the settings of a project holds until they change, a no for one conversation."""
+    """What this conversation answered to the same files, or else a yes of its project.
+
+    A yes holds until the files change; a no is for one conversation, and stays there.
+    """
     asked = Approval.objects.filter(tool=PROJECT_SETTINGS, task__project__tasks=task_id)
-    for approval in asked.order_by("-id"):
-        if approval.payload == payload:
-            if approval.status == Approval.Status.ALLOWED:
-                return True
-            if approval.status == Approval.Status.DENIED and approval.task_id == task_id:
-                return False
-    return None
+    allowed = {
+        approval.task_id: approval.status == Approval.Status.ALLOWED
+        for approval in asked.exclude(status__in=UNANSWERED).order_by("id")
+        if approval.payload == payload
+    }
+    return allowed.get(task_id, any(allowed.values()) or None)
+
+
+def _asking_the_same(approval: Approval) -> list[Approval]:
+    """The other conversations of the project that wait for an answer to the same files."""
+    waiting = Approval.objects.filter(
+        tool=approval.tool,
+        status=Approval.Status.PENDING,
+        task__project__tasks=approval.task_id,
+    )
+    return [other for other in waiting if other.payload == approval.payload]
+
+
+def _note_settings(approval: Approval, allowed: bool) -> None:
+    parts = [
+        _("This conversation goes on without the Claude settings of the project."),
+        _("A new conversation will ask you again."),
+    ]
+    if allowed:
+        parts = [
+            _(
+                "The conversations of this project use its Claude settings, until one of those "
+                "files changes."
+            )
+        ]
+    _note(approval.task_id, parts)
 
 
 def _note_denied(approval: Approval, reason: str) -> None:
     """Among the operations of the turn, a command that was refused looks like one that ran."""
     parts = [_("Plan not approved.")]
-    if approval.tool == PROJECT_SETTINGS:
-        parts = [
-            _("This conversation goes on without the Claude settings of the project."),
-            _("A new conversation will ask you again."),
-        ]
-    elif approval.tool != PLAN:
+    if approval.tool != PLAN:
         parts = [_("Not run, because you denied it:"), _quoted(approval)]
     if reason.strip():
         parts.append(_("You told the agent: “{reason}”").format(reason=reason.strip()))
@@ -319,7 +344,17 @@ def _expire(approvals: QuerySet[Approval]) -> None:
     """A stop, an error or a restart: nobody can answer these questions any more."""
     waiting = approvals.filter(status=Approval.Status.PENDING)
     for approval in waiting.select_related("task"):
-        if approval.tool not in {PLAN, QUESTIONS}:
+        if approval.tool == PROJECT_SETTINGS:
+            _note(
+                approval.task_id,
+                [
+                    _(
+                        "The agent stopped before you answered about the Claude settings of this "
+                        "project. At your next message I will ask you again."
+                    )
+                ],
+            )
+        elif approval.tool not in {PLAN, QUESTIONS}:
             why = _("Not run, because the agent stopped before your answer:")
             _note(approval.task_id, [why, _quoted(approval)])
     waiting.update(status=Approval.Status.EXPIRED)
@@ -376,28 +411,32 @@ class SessionManager:
         return bool(engine and runtime.run(engine.stop_agent(run.sdk_task_id)))
 
     def decide(self, approval: Approval, decision: Decision) -> None:
-        answered = Approval.objects.filter(pk=approval.pk)
-        status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
-
-        async def resolve() -> bool:
-            future = self._waiting.get(approval.pk)
-            if future is None or future.done():
-                return False
-            # Written before the agent goes on: a stop would call it a question nobody answered.
-            waiting = answered.filter(status=Approval.Status.PENDING)
-            if not await in_thread(waiting.update)(status=status):
-                return False
-            if future.done():  # The stop came meanwhile: the answer reached nobody.
-                await in_thread(answered.update)(status=Approval.Status.PENDING)
-                return False
-            future.set_result(decision)
-            return True
-
-        if not runtime.run(resolve()):
-            _expire(answered)
+        if not runtime.run(self._answer(approval.pk, decision)):
+            _expire(Approval.objects.filter(pk=approval.pk))
             hub.task_changed(approval.task_id)
             raise WorkbenchError(_("This request is no longer active."))
         hub.task_changed(approval.task_id)
+        if approval.tool == PROJECT_SETTINGS and decision.allowed:
+            for other in _asking_the_same(approval):
+                runtime.run(self._answer(other.pk, decision))
+                hub.task_changed(other.task_id)
+
+    async def _answer(self, pk: int, decision: Decision) -> bool:
+        """Whether the answer reached the agent."""
+        future = self._waiting.get(pk)
+        if future is None or future.done():
+            return False
+        # Written before the agent goes on: a stop would call it a question nobody answered.
+        answered = Approval.objects.filter(pk=pk)
+        status = Approval.Status.ALLOWED if decision.allowed else Approval.Status.DENIED
+        waiting = answered.filter(status=Approval.Status.PENDING)
+        if not await in_thread(waiting.update)(status=status):
+            return False
+        if future.done():  # The stop came meanwhile: the answer reached nobody.
+            await in_thread(answered.update)(status=Approval.Status.PENDING)
+            return False
+        future.set_result(decision)
+        return True
 
     def recover(self) -> None:
         """At startup: resume the interrupted turns, in the language last used here."""

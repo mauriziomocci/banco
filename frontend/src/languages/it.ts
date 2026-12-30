@@ -424,7 +424,7 @@ const it = {
   "May I evaluate this expression in the program under the debugger?": "Posso valutare questa espressione nel programma sotto debug?",
   "May I run this command?": "Posso eseguire questo comando?",
   "Do you trust the Claude settings of this project?": "Ti fidi delle impostazioni di Claude di questo progetto?",
-  "They can run commands and start programs on this computer without asking you. Use them only if you trust who wrote them. If they change, you are asked again.": "Possono eseguire comandi e avviare programmi su questo computer senza chiedertelo. Usale solo se ti fidi di chi le ha scritte. Se cambiano, te lo richiedo.",
+  "These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project.": "Queste impostazioni possono eseguire comandi su questo computer senza chiedertelo. Se le usi, valgono per tutte le conversazioni del progetto finché uno di questi file non cambia. Gli script che avviano possono cambiare senza che te lo chieda. Senza, in questa conversazione mancano le skill e i server MCP del progetto.",
   "Use them": "Usale",
   "Go on without them": "Continua senza",
   "May I send this request to {0}?": "Posso inviare questa richiesta a {0}?",

@@ -39,7 +39,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Provider
-from workbench.services import agent_tools
+from workbench.services import agent_tools, git
 from workbench.services.engines.base import (
     PROJECT_SETTINGS,
     Engine,
@@ -67,34 +67,44 @@ def _console_key(api_key: str) -> dict[str, str]:
 
 # What Claude Code obeys in a project without asking: these files run commands, start servers and
 # choose where the requests go. Its skills, its agents and its instructions are read, or asked for.
-LOCAL = ".claude/settings.local.json"
-OBEYED = (".claude/settings.json", LOCAL, ".mcp.json")
+LOCAL, SERVERS = ".claude/settings.local.json", ".mcp.json"
+OBEYED = (".claude/settings.json", LOCAL, SERVERS)
 LONGEST = 64 * 1024
 OFFICIAL = "https://api.anthropic.com"
 
 
 def project_settings(job: Job) -> dict[str, str]:
-    """Those files as they are written: a yes is for what was read."""
-    files = {name: Path(job.worktree, name) for name in OBEYED}
-    if not job.in_place:  # Claude Code reads this one also from the folder a worktree comes from.
-        local = Path(job.project_path, LOCAL)
-        files[str(local)] = local
-    return {name: _shown(path) for name, path in files.items() if path.exists()}
+    """Those files as they are written: a yes is for what was read.
+
+    Claude Code reads the servers of every folder above too, and in a worktree the local settings
+    of its repository. Git says which one it is: a folder may come from somebody else as a worktree.
+    A file is named as in the project when the project has no other with that name.
+    """
+    root = Path(job.worktree).resolve()
+    store = Path(git.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    places = [(name, root / name) for name in OBEYED]
+    places.append((LOCAL, store.parent / LOCAL))
+    places += [(str(path), path) for path in (folder / SERVERS for folder in root.parents)]
+    shown: dict[str, str] = {}
+    for name, path in places:
+        if path.exists() and shown.get(name) != (text := _shown(path)):
+            shown[str(path) if name in shown else name] = text
+    return shown
 
 
 def _shown(path: Path) -> str:
+    """All of it, or the reason why nothing starts."""
     try:
-        text = path.read_text() if path.stat().st_size <= LONGEST else None
+        if path.stat().st_size <= LONGEST:
+            return path.read_text()
+        why = _("it is longer than 64 KB. Shorten it or remove it, then send the message again.")
     except (OSError, UnicodeDecodeError):
-        text = None
-    if text is None:
-        raise EngineError(
-            _(
-                "{path} tells Claude what to run, and I cannot show it to you: it is too long, or "
-                "it is not a text. Fix it or remove it, then send the message again."
-            ).format(path=path)
+        why = _("I cannot read it as a text. Fix it or remove it, then send the message again.")
+    raise EngineError(
+        _("{path} tells Claude what to run, and I cannot show it to you: {why}").format(
+            path=path, why=why
         )
-    return text
+    )
 
 
 def provider_env(job: Job) -> dict[str, str]:

@@ -94,7 +94,7 @@ const filled = (value: unknown): value is string => typeof value === "string" &&
 function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode; told: string[]; text?: string; files?: [string, string][]; means?: string; why?: string; yes?: string; always?: string; no?: string } {
   if (tool === "project_settings") {
     return { title: t("Do you trust the Claude settings of this project?"), told: ["files"], files: Object.entries(payload.files as Record<string, string>),
-      means: t("They can run commands and start programs on this computer without asking you. Use them only if you trust who wrote them. If they change, you are asked again."),
+      means: t("These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project."),
       yes: t("Use them"), no: t("Go on without them") };
   }
   if (tool === "ExitPlanMode" && filled(payload.plan)) {
@@ -221,8 +221,8 @@ function useShots(task: Task, groups: Message[][]) {
   };
 }
 
-/** What a request asks to allow starts under the line that says who waits. */
-const ASKED = ":scope > p + *";
+/** What a request asks to allow starts under the line that says who waits. A request of files asks in its title, further up. */
+const ASKED = ":scope:has(> h4) > h3, :scope > p + *";
 /** How far down a request is read from: its start, or just enough further to see its buttons too, when they fit with the text that they allow. */
 function startOf(request: Element, view: DOMRect) {
   const start = request.getBoundingClientRect().top - view.top - 4, text = request.querySelector(ASKED), buttons = request.querySelector(":scope > .row");

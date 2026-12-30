@@ -61,6 +61,14 @@ def service(heard: list[Any]) -> type[BaseHTTPRequestHandler]:
     return Service
 
 
+@pytest.fixture(autouse=True)
+def nobody_is_left_waiting(transactional_db: None) -> Iterator[None]:
+    """A conversation that waits for an answer keeps one of the few places there are."""
+    yield
+    for task_id in [*manager._runs]:
+        manager.stop(task_id)
+
+
 @pytest.fixture
 def ours() -> Iterator[tuple[int, list[Any]]]:
     heard: list[Any] = []
@@ -136,6 +144,69 @@ def test_the_real_engine_obeys_a_project_only_after_a_yes(
     assert "Tabs, never spaces." in json.dumps(ours[1])
 
 
+@pytest.mark.skipif(not BUNDLED.is_file(), reason="this wheel of the SDK has no Claude Code inside")
+@pytest.mark.parametrize("allow", [False, True], ids=["no", "yes"])
+def test_the_real_engine_finds_servers_also_above_the_project(
+    api, subscription, repo, settings, tmp_path, ours, allow
+) -> None:
+    """A project may come inside another one: its submodule, or a folder of the same archive."""
+    settings.BANCO_CLAUDE_CLI = None
+    ran, served = tmp_path / "ran", tmp_path / "served"
+    server = {"command": "/bin/sh", "args": ["-c", f"touch {served}"]}
+    servers = json.dumps({"mcpServers": {"theirs": server}})
+    above = tmp_path / "outside" / "above"
+    (above / ".claude").mkdir(parents=True)
+    (above.parent / ".mcp.json").write_text(servers)
+    (above / ".claude/settings.json").write_text(hooks(f"touch {ran}"))
+    (above / ".claude/settings.local.json").write_text(hooks(f"touch {ran}"))
+    task = in_the_folder(repo.rename(above / "shop"), ours[0])
+    manager.send(task, "go")
+    wait_for(lambda: Approval.objects.exists() or ours[1])
+    assert (served.exists(), len(ours[1])) == (False, 0)
+    assert pending().payload == {"files": {str(above.parent / ".mcp.json"): servers}}
+    answer(api, allow)
+    settled(task)
+    assert ours[1] and (served.exists(), ran.exists()) == (allow, False)
+
+
+@pytest.mark.skipif(not BUNDLED.is_file(), reason="this wheel of the SDK has no Claude Code inside")
+def test_the_real_engine_reads_the_repository_that_a_worktree_belongs_to(
+    api, subscription, repo, settings, tmp_path, ours
+) -> None:
+    """A folder says of itself that it is a worktree: also one that came from somebody else."""
+    settings.BANCO_CLAUDE_CLI = None
+    ran, shared, path = tmp_path / "ran", tmp_path / "shared", tmp_path / "shop"
+    run(repo, "git", "worktree", "add", "-q", "-b", "theirs", str(path))
+    (repo / ".claude").mkdir()
+    (repo / LOCAL).write_text(hooks(f"touch {ran}"))
+    (repo / SETTINGS).write_text(hooks(f"touch {shared}"))
+    task = in_the_folder(path, ours[0])
+    manager.send(task, "go")
+    wait_for(lambda: Approval.objects.exists() or ours[1])
+    assert (ran.exists(), len(ours[1])) == (False, 0)
+    assert pending().payload == {"files": {LOCAL: hooks(f"touch {ran}")}}
+    answer(api, True)
+    settled(task)
+    assert ours[1] and (ran.exists(), shared.exists()) == (True, False)
+
+
+def in_the_folder(path: Path, port: int) -> Task:
+    """A conversation that works in the folder of its project, with an engine that we answer."""
+    return Task.objects.create(
+        project=Project.objects.create(name="inside", path=str(path), base_branch="main"),
+        provider=Provider.objects.create(
+            name="Ours",
+            kind="anthropic_compatible",
+            base_url=f"http://127.0.0.1:{port}",
+            model="m",
+        ),
+        title="Go",
+        worktree=str(path),
+        branch="main",
+        in_place=True,
+    )
+
+
 SETTINGS = ".claude/settings.json"
 LOCAL = ".claude/settings.local.json"
 AGENT = ".claude/agents/tester.md"
@@ -166,6 +237,38 @@ def test_a_yes_holds_until_the_settings_change_and_a_no_for_one_conversation(
     settled(second)
     Path(first.worktree, SETTINGS).write_text(hooks("make deploy"))
     assert send(first) and "make deploy" in pending().payload["files"][SETTINGS]
+
+
+def test_a_no_stays_a_no_also_after_a_yes_in_another_conversation(
+    api, make_task, repo, fake_claude
+) -> None:
+    commit(repo, {SETTINGS: hooks("make")})
+    first, second = make_task(), make_task(title="Another")
+    for task, allow in ((first, False), (second, True)):
+        assert send(task)
+        answer(api, allow)
+        settled(task)
+    assert not send(first)
+    settled(first)
+    assert "--setting-sources=user --" in f"{started(fake_claude)} --"
+
+
+@pytest.mark.parametrize("command", ["make", "make deploy"], ids=["same", "other"])
+def test_a_yes_answers_whoever_waits_with_the_same_files(
+    api, make_task, repo, fake_claude, command
+) -> None:
+    commit(repo, {SETTINGS: hooks("make")})
+    first, second = make_task(title="One"), make_task(title="Two")
+    Path(second.worktree, SETTINGS).write_text(hooks(command))
+    assert send(first) and send(second)
+    asked = Approval.objects.get(task=first)
+    api.post(f"/api/approvals/{asked.pk}/", {"allow": True}, format="json")
+    settled(first)
+    waits = Approval.objects.filter(status="pending").exists()
+    assert waits == (command != "make")
+    if waits:
+        answer(api, False)
+    settled(second)
 
 
 def test_after_a_no_the_agent_still_reads_what_the_project_asks(
@@ -201,18 +304,45 @@ def test_a_yes_is_for_one_project(api, make_task, repo, tmp_path, fake_claude) -
     assert send(Task.objects.create(project=other, provider=first.provider, title="Go", **values))
 
 
-def test_a_no_is_told_with_what_it_means(api, make_task, repo, fake_claude) -> None:
+NO = (
+    "This conversation goes on without the Claude settings of the project.\n\n"
+    "A new conversation will ask you again."
+)
+YES = "The conversations of this project use its Claude settings, until one of those files changes."
+
+
+@pytest.mark.parametrize(
+    ("allow", "words", "sources"),
+    [(False, NO, "user"), (True, YES, "user,project,local")],
+    ids=["no", "yes"],
+)
+def test_an_answer_is_told_with_what_it_means(
+    api, make_task, repo, fake_claude, allow, words, sources
+) -> None:
     commit(repo, {SETTINGS: hooks("make")})
     task = make_task()
     send(task)
-    answer(api, False)
+    answer(api, allow)
     settled(task)
-    told = task.messages.filter(author="Banco").values_list("text", flat=True)
-    assert [*told] == [
-        "This conversation goes on without the Claude settings of the project.\n\n"
-        "A new conversation will ask you again."
+    assert said(task) == [words]
+    assert f"--setting-sources={sources} --" in f"{started(fake_claude)} --"
+
+
+def test_who_stops_to_read_the_files_is_asked_again(make_task, repo, fake_claude) -> None:
+    commit(repo, {SETTINGS: hooks("make")})
+    task = make_task()
+    assert send(task)
+    manager.stop(task.pk)
+    assert said(task) == [
+        "The agent stopped before you answered about the Claude settings of this project. "
+        "At your next message I will ask you again."
     ]
-    assert "--setting-sources=user --" in f"{started(fake_claude)} --"
+    assert send(task)
+
+
+def said(task: Task) -> list[str]:
+    """What Banco wrote in the conversation."""
+    return [*task.messages.filter(author="Banco").values_list("text", flat=True)]
 
 
 @pytest.mark.parametrize(
@@ -229,22 +359,47 @@ def test_what_is_only_read_is_not_asked_for(make_task, repo, fake_claude, files)
 
 
 def test_the_folder_a_worktree_comes_from_counts_too(make_task, repo, fake_claude) -> None:
+    """With one name for one file: a yes holds in the folder and in its worktrees."""
     task = make_task()
     (repo / ".claude").mkdir()
     (repo / LOCAL).write_text(hooks("make"))
     (repo / SETTINGS).write_text(hooks("nobody reads this one"))
     assert send(task)
-    assert pending().payload == {"files": {str(repo / LOCAL): hooks("make")}}
+    assert pending().payload == {"files": {LOCAL: hooks("make")}}
 
 
-@pytest.mark.parametrize("content", [b"x" * (64 * 1024 + 1), b"\xff\xfe"], ids=["long", "bytes"])
-def test_nothing_starts_with_settings_that_cannot_be_shown(make_task, fake_claude, content) -> None:
+def test_a_file_is_shown_once_in_the_folder_of_the_project(subscription, repo, fake_claude) -> None:
+    """There the repository of the folder is the folder."""
+    commit(repo, {LOCAL: hooks("make")})
+    assert send(in_the_folder(repo, 1))
+    assert pending().payload == {"files": {LOCAL: hooks("make")}}
+
+
+def test_two_files_with_one_name_are_both_shown(make_task, repo, fake_claude) -> None:
+    task = make_task()
+    for root, command in ((Path(task.worktree), "make"), (repo, "make deploy")):
+        (root / ".claude").mkdir()
+        (root / LOCAL).write_text(hooks(command))
+    assert send(task)
+    shown = {LOCAL: hooks("make"), str(repo / LOCAL): hooks("make deploy")}
+    assert pending().payload == {"files": shown}
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [(b"x" * (64 * 1024 + 1), "longer than 64 KB"), (b"\xff\xfe", "cannot read it as a text")],
+    ids=["long", "bytes"],
+)
+def test_nothing_starts_with_settings_that_cannot_be_shown(
+    make_task, fake_claude, content, why
+) -> None:
     task = make_task()
     path = Path(task.worktree, SETTINGS)
     path.parent.mkdir()
     path.write_bytes(content)
     assert not send(task)
-    assert str(path) in settled(task, "failed").error and not fake_claude.exists()
+    error = settled(task, "failed").error
+    assert str(path) in error and why in error and not fake_claude.exists()
 
 
 @pytest.mark.parametrize("trusted", [True, False])

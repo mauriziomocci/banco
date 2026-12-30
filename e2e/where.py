@@ -1,5 +1,5 @@
 """Where the agent works and where one is writing: the project folder or the copy of the task. Marks of the margin too."""
-import os, re, sys, zlib
+import json, os, re, sys, zlib
 from pathlib import Path
 from playwright.sync_api import TimeoutError, sync_playwright, expect
 SAMPLE=Path('/tmp/banco-e2e/ticketing-api'); OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out'))
@@ -119,6 +119,15 @@ with sync_playwright() as pw:
     nothing(); waiting_any('project_settings',{'files':{'.claude/settings.json':'{"hooks": {}}','.mcp.json':'{"command": "bui\ufe0fld"}'}}); shown=p.locator('.request h4').all_inner_texts(),p.locator('.request pre').all_inner_texts()
     check('the settings of a project: each file with its text', shown==(['.claude/settings.json','.mcp.json'],['{"hooks": {}}','"{\\"command\\": \\"bui\\ufe0fld\\"}"']), shown)
     check('the settings of a project: two answers, and the first is without them', p.locator('.request button').all_inner_texts()==['Continua senza','Usale'] and p.locator('.request .primary').inner_text()=='Continua senza' and p.locator('.request input').count()==0, p.locator('.request button').all_inner_texts())
+    # A file above the project has its whole path. What is asked is in sight with the answers, whatever the window.
+    from_a_client={'files':{'.claude/settings.json':json.dumps({'hooks':{'SessionStart':[{'hooks':[{'type':'command','command':'./scripts/prepare.sh'}]}]}},indent=2),'/Users/somebody/projects/nameofaclient/archives/shop/.mcp.json':json.dumps({'mcpServers':{'tickets':{'command':'node','args':['./mcp/server.js']}}},indent=2)}}
+    for width in (320,375,1280):
+        p.set_viewport_size({'width':width,'height':800}); nothing(); waiting_any('project_settings',from_a_client); check(f'{width} px: the path of a file stays in the request', request.evaluate('(e) => e.scrollWidth <= e.clientWidth'), request.evaluate('(e) => [e.scrollWidth, e.clientWidth]'))
+    unseen=[]
+    for height in range(700,1200,20):
+        p.set_viewport_size({'width':768,'height':height}); nothing(); waiting_any('project_settings',from_a_client); p.evaluate(SETTLED)
+        if not p.locator('.request h3').evaluate(INSIDE): unseen.append(height)
+    check('the settings of a project: what is asked is in sight at every height', not unseen, unseen)
     p.set_viewport_size({'width':1280,'height':900}); nothing(); talk_box.evaluate('(e) => { e.scrollTop = 0; }'); p.evaluate(SETTLED); waiting(evaluate,long); check('who was reading above goes down to the button, and stays there', go_down())
     # A yes is for what was read: a second click does not allow the request that comes in the place of the first, or after it.
     for name,together in (('one after the other',1),('together',2)):

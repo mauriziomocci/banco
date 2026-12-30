@@ -1440,5 +1440,21 @@ msgstr "Une nouvelle conversation vous le demandera à nouveau."
 
 #: workbench/services/engines/claude.py
 #, python-brace-format
-msgid "{path} tells Claude what to run, and I cannot show it to you: it is too long, or it is not a text. Fix it or remove it, then send the message again."
-msgstr "{path} indique à Claude ce qu'il doit exécuter et je ne peux pas vous le montrer : il est trop long, ou ce n'est pas un texte. Corrigez-le ou supprimez-le, puis renvoyez le message."
+msgid "{path} tells Claude what to run, and I cannot show it to you: {why}"
+msgstr "{path} indique à Claude ce qu'il doit exécuter et je ne peux pas vous le montrer : {why}"
+
+#: workbench/services/engines/claude.py
+msgid "it is longer than 64 KB. Shorten it or remove it, then send the message again."
+msgstr "il dépasse 64 Ko. Raccourcissez-le ou supprimez-le, puis renvoyez le message."
+
+#: workbench/services/engines/claude.py
+msgid "I cannot read it as a text. Fix it or remove it, then send the message again."
+msgstr "je n'arrive pas à le lire comme un texte. Corrigez-le ou supprimez-le, puis renvoyez le message."
+
+#: workbench/services/sessions.py
+msgid "The conversations of this project use its Claude settings, until one of those files changes."
+msgstr "Les conversations de ce projet utilisent ses réglages de Claude, tant qu'aucun de ces fichiers ne change."
+
+#: workbench/services/sessions.py
+msgid "The agent stopped before you answered about the Claude settings of this project. At your next message I will ask you again."
+msgstr "L'agent s'est arrêté avant votre réponse sur les réglages de Claude de ce projet. À votre prochain message, je vous poserai à nouveau la question."
