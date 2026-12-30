@@ -249,11 +249,6 @@ class ClaudeEngine(Engine):
         self._guide = ""
 
     async def run(self, job: Job, sink: Sink) -> str:
-        if job.reach == Reach.ALL:
-            self._trusted = await self._agreed(job, sink)
-            if not self._trusted:
-                # Without the settings of the project Claude Code does not read this either.
-                self._guide = await in_thread(guide)(job.worktree)
         errors: deque[str] = deque(maxlen=20)
         try:
             return await self._turn(job, sink, job.session_id, errors)
@@ -372,6 +367,11 @@ class ClaudeEngine(Engine):
         }
 
     async def _turn(self, job: Job, sink: Sink, resume: str, errors: deque[str]) -> str:
+        """One start of Claude Code. It reads the files of the project each time: so does Banco."""
+        if job.reach == Reach.ALL:
+            self._trusted = await self._agreed(job, sink)
+            # Without the settings of the project Claude Code does not read this either.
+            self._guide = "" if self._trusted else await in_thread(guide)(job.worktree)
         client = ClaudeSDKClient(self._options(job, sink, resume, errors))
         self._client = client
         try:
