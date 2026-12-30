@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Icon } from "./icons";
-import { type Commands, forgetBuffers, Ide, saveAll } from "./ide";
+import { type Commands, forgetBuffers, forgetGone, Ide, saveAll, type Unsaved } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
 import { TaskTree } from "./tree";
 import { submitKey } from "./review";
@@ -173,6 +173,11 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     return () => clearInterval(timer);
   }, [notice]);
   useLive((event) => { if (event.type === "reconnected") setOnline(true); });
+  // What was typed in a task that is no more can never be saved: that is said as soon as it is known.
+  useEffect(() => {
+    const lost = tasks.data && forgetGone(tasks.data.map((item) => item.id));
+    if (lost) notify(t("The text you had not saved in {0} is lost: its task was deleted.", lost), true);
+  }, [tasks.data]);
 
   const list = projects.data ?? [];
   const selected = tasks.data?.find((item) => item.id === taskId);
@@ -196,7 +201,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       if (text) { const note = new Notification(titleOf(item), { body: text, tag: `task-${item.id}` }); note.onclick = () => { window.focus(); pick(item.id); }; }
     }
   }, [tasks.data]);
-  const pick = (id: number | null) => { setTaskId(id); store("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
+  const pick = (id: number | null) => { setTaskId(id); setFront(null); store("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
   // Like any IDE: opening a project shows its folder, on the branch it is on.
   const openFolder = async (id: number) => {
     pick(null);
@@ -207,6 +212,15 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     } catch (reason) { notify((reason as Error).message, true); }
   };
   const choose = (id: number) => { setProjectId(id); store("banco-project", String(id)); void openFolder(id); };
+  // Leaving would leave behind what is not saved: the file comes in front, and one is told why one stays.
+  const [front, setFront] = useState<Unsaved | null>(null);
+  const leave = async () => {
+    const left = await saveAll();
+    if (!left) return onLogout();
+    pick(left.task);
+    setFront(left);
+    notify(t("You are still signed in: {0} is not saved yet.", left.path), true);
+  };
   const close = () => setDialog(null);
   const startTask = (from?: TaskItem) => { setOrigin(from ?? null); setDialog("task"); };
   const held = useRef(false);
@@ -219,9 +233,9 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     <details className="related gear"><summary className="icon" title={t("Menu")} aria-label={t("Menu")}><Icon name="gear" /></summary><div className="menu" onClick={(e) => (e.currentTarget.parentElement as HTMLDetailsElement).removeAttribute("open")}>
       {project && <button onClick={() => setDialog("settings")}>{t("Project settings…")}</button>}<button onClick={() => setDialog("providers")}>{t("Model connections")}</button>
       {"Notification" in window && Notification.permission === "default" && <button onClick={() => void Notification.requestPermission()}>{t("Turn on notifications")}</button>}
-      <button onClick={toggle}>{dark ? t("Light theme") : t("Dark theme")}</button><button onClick={onLogout}>{t("Sign out")}</button>
+      <button onClick={toggle}>{dark ? t("Light theme") : t("Dark theme")}</button><button onClick={() => void leave()}>{t("Sign out")}</button>
       <span onClick={(e) => e.stopPropagation()}><LanguageField /></span></div></details>);
-  const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), models: () => setDialog("providers"), theme: toggle, logout: onLogout };
+  const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), models: () => setDialog("providers"), theme: toggle, logout: () => void leave() };
   const said = notice.text ? <div ref={shown} className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label={t("Close notice")} onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
   // A dialog takes its errors with it. What is not an error is about another command: the page says it too, for when the dialog is gone.
   const banner = <>{(!notice.over || !notice.bad) && said}{notice.over?.isConnected && createPortal(said, notice.over)}</>;
@@ -229,7 +243,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   return (
     <Notice.Provider value={notify}>
       {selected && project && providers.data
-        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine} tree={tree} waiting={waiting}
+        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} front={front} tasks={mine} tree={tree} waiting={waiting}
           onPick={pick} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu}</header>{banner}
           <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
@@ -258,7 +272,7 @@ function App() {
     return () => window.removeEventListener("banco:logout", leave);
   }, [check]);
   if (!session) return null;
-  return session.authenticated ? <Workbench onLogout={() => void saveAll().then(() => api("auth/", "DELETE")).then(check)} /> : <Login session={session} onDone={() => void check()} />;
+  return session.authenticated ? <Workbench onLogout={() => void api("auth/", "DELETE").then(check)} /> : <Login session={session} onDone={() => void check()} />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);
