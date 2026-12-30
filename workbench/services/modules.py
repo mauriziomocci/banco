@@ -13,7 +13,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.services.git import git
-from workbench.services.shell import capture
+from workbench.services.shell import capture, site_packages
 
 MAX_FILE_BYTES = 1_500_000
 # As one group that is never tried again: the two halves of `\r\n` are not two ends.
@@ -197,15 +197,6 @@ def search(root: str, text: str) -> list[dict[str, Any]]:
         if line.isdigit():
             found.append({"path": path, "line": int(line), "text": content[:300]})
     return found
-
-
-def site_packages(project_path: str) -> list[str]:
-    """The folders of the packages in the virtualenv of the project, if it has one."""
-    return [
-        str(folder)
-        for name in (".venv", "venv")
-        for folder in Path(project_path, name).glob("lib/python3*/site-packages")
-    ]
 
 
 def complete(

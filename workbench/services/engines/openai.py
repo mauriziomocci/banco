@@ -263,7 +263,7 @@ class Toolbox:
 
     async def run_command(self, command: str) -> str:
         await self.allow("run_command", {"command": command}, edits=False)
-        env = project_env(self.job.project_path)
+        env = project_env(self.job.project_path, self.job.worktree)
         code, output = await stream(command, self.root, env, timeout=600)
         return f"Exit code {code}\n{output}"
 

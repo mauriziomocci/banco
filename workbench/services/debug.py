@@ -690,7 +690,7 @@ def _launching(task: Task, place: Interpreter, session: DebugSession, command: s
     if not program:
         raise WorkbenchError(_("The configuration has no Python command."))
     port = free_port()
-    env = project_env(task.project.path, {"PYTHONUNBUFFERED": "1"})
+    env = project_env(task.project.path, task.worktree, {"PYTHONUNBUFFERED": "1"})
     if place.is_container:
         options = _in_container(task, session, port)
         # Run by path, so the PYTHONPATH of the image stays as it is.
@@ -761,7 +761,7 @@ class DebugManager:
                 )
             )
         session = session or new_session(task, words)
-        env = project_env(task.project.path)
+        env = project_env(task.project.path, task.worktree)
         self._open(session, lambda: (session.start(words, env, task.breakpoints), 90))
 
     def start(

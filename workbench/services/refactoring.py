@@ -40,9 +40,8 @@ from workbench.services.modules import (
     relocate,
     rename_file,
     safe_path,
-    site_packages,
 )
-from workbench.services.shell import capture, project_env
+from workbench.services.shell import capture, project_env, site_packages
 
 SCRIPTS = tuple(end for end in SCRIPT_SUFFIXES if end != ".vue")
 MAX_LOOSE = 400
@@ -247,7 +246,7 @@ class Python:
 # --- JavaScript and TypeScript -----------------------------------------------------------------
 def scripts(task: Task, action: str, path: str, start: int, end: int, data: Any) -> dict[str, Any]:
     root = str(Path(task.worktree).resolve())
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     node = shutil.which("node", path=env["PATH"])
     if not node:
         raise WorkbenchError(_("JavaScript and TypeScript require Node to be installed."))

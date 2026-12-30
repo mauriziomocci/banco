@@ -137,7 +137,7 @@ async def run_after_turn(task_id: int) -> None:
 
 
 async def _execute(task: Task, project: Project, run_ids: list[int]) -> None:
-    env = project_env(project.path, {"PYTHONUNBUFFERED": "1", "NO_COLOR": "1"})
+    env = project_env(project.path, task.worktree, {"PYTHONUNBUFFERED": "1", "NO_COLOR": "1"})
     save = in_thread(lambda pk, **values: CheckRun.objects.filter(pk=pk).update(**values))
     commands = await in_thread(
         lambda: dict(CheckRun.objects.filter(pk__in=run_ids).values_list("pk", "command"))

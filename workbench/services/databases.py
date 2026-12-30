@@ -81,7 +81,7 @@ def django_settings(task: Task) -> dict[str, dict[str, str]]:
         return known[1]
     place = Interpreter(task)
     command = place.wrap([place.python(), "manage.py", "shell", "-c", SETTINGS])
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     result = capture(command, task.worktree, env=env, timeout=120)
     line = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
     if not line:
@@ -98,7 +98,7 @@ def published(task: Task, host: str, port: int) -> tuple[str, int]:
     name = compose_file(task.worktree)
     if not name or host in {"", "localhost", "127.0.0.1"} or "." in host:
         return host, port
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     base = ["docker", "compose", "-f", name]
     for project in ([], ["-p", task.docker_name]):
         command = [*base[:2], *project, *base[2:], "port", host, str(port)]

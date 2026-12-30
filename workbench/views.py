@@ -387,7 +387,7 @@ class TaskViewSet(
             result = capture(
                 ["/bin/sh", "-c", command],
                 task.worktree,
-                env=project_env(task.project.path),
+                env=project_env(task.project.path, task.worktree),
                 timeout=600,
             )
             if result.returncode:

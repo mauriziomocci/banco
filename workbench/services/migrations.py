@@ -230,7 +230,7 @@ def pending(task: Task) -> dict[str, Any]:
         return {"django": False, "vendor": "", "items": []}
     interpreter = Interpreter(task)
     command = interpreter.wrap([interpreter.python(), "manage.py", "shell", "-c", SCRIPT])
-    result = capture(command, root, env=project_env(task.project.path), timeout=120)
+    result = capture(command, root, env=project_env(task.project.path, task.worktree), timeout=120)
     line = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
     if not line:
         detail = (result.stderr or result.stdout).strip()[-2000:]

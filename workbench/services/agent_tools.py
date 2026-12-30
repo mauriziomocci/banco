@@ -108,7 +108,7 @@ async def save(task: Task, kind: str, title: str, body: str, **values: Any) -> s
 
 # --- commands and requests -----------------------------------------------------------
 async def record_command(task: Task, command: str, title: str) -> Answer:
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     line = await in_thread(lambda: Interpreter(task).shell(command))()
     code, output = await stream(line, task.worktree, env, timeout=600)
     body = f"$ {command}\n{output}\n(exit code {code})"

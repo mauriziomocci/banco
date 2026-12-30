@@ -21,7 +21,7 @@ UNRESOLVED = {2307, 2792, 7016, 2688}
 
 def _ruff(task: Task) -> list[str]:
     """The project's own ruff when it has one: its version is the one the checks use."""
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     return [shutil.which("ruff", path=env["PATH"]) or str(Path(sys.executable).parent / "ruff")]
 
 
@@ -53,7 +53,7 @@ def _problem(
 def _python(task: Task, path: str, text: str) -> list[dict[str, Any]]:
     command = [*_ruff(task), "check", "--output-format", "json", "--stdin-filename", path]
     command += ["--no-cache", "--quiet", "--force-exclude", "-"]
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     result = capture(command, task.worktree, env=env, stdin=text, timeout=20)
     if result.returncode > 1 or not result.stdout.strip():
         return []
@@ -90,7 +90,7 @@ def _python(task: Task, path: str, text: str) -> list[dict[str, Any]]:
 def reformat(task: Task, path: str, text: str) -> str:
     """The same code in the project's style. The editor applies it, so it can be undone."""
     target = safe_path(task.worktree, path)
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     if path.endswith((".py", ".pyi")):
         command = [*_ruff(task), "format", "--stdin-filename", path, "-"]
     else:

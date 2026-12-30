@@ -114,7 +114,7 @@ def celery(task: Task, action: str, **values: Any) -> dict[str, Any]:
     module, name = found
     request = {"module": module, "name": name, "action": action, "id": "", "terminate": False}
     request |= {"django": (Path(task.worktree) / "manage.py").is_file(), **values}
-    env = project_env(task.project.path)
+    env = project_env(task.project.path, task.worktree)
     settings = ""
     if request["django"]:
         text = (Path(task.worktree) / "manage.py").read_text(errors="replace")

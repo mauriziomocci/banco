@@ -278,7 +278,7 @@ def test_the_debugger_covers_the_older_projects() -> None:
 
 def test_project_virtualenv_comes_first(tmp_path) -> None:
     (tmp_path / ".venv" / "bin").mkdir(parents=True)
-    env = project_env(str(tmp_path))
+    env = project_env(str(tmp_path), str(tmp_path))
     assert env["PATH"].split(":")[0] == str(tmp_path / ".venv" / "bin")
     assert "BANCO_SECRET_KEY" not in env and "DJANGO_SETTINGS_MODULE" not in env
 

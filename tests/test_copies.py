@@ -1,0 +1,146 @@
+"""What a task runs is the code of its own copy."""
+
+import shutil
+import venv
+from collections import deque
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import reply, wait_for
+from tests.test_openai_engine import call, sequence
+from tests.test_review import check
+from tests.test_sessions import settled
+from workbench.models import Approval, Task
+from workbench.services.engines.claude import ClaudeEngine
+from workbench.services.runtime import runtime
+from workbench.services.sessions import TaskSink, manager
+from workbench.services.shell import capture, project_env
+from workbench.services.terminal import terminals
+
+pytestmark = pytest.mark.django_db(transaction=True)
+# The one that setuptools writes, without what it does for namespaces.
+FINDER = """\
+from __future__ import annotations
+import sys
+from importlib.machinery import PathFinder
+MAPPING: dict[str, str] = {mapping!r}
+class _EditableFinder:
+    @classmethod
+    def find_spec(cls, fullname, _path=None, _target=None):
+        parent = MAPPING.get(fullname)
+        return PathFinder.find_spec(fullname, [parent.rpartition("/")[0]]) if parent else None
+def install():
+    sys.meta_path.append(_EditableFinder)
+"""
+WHERE = 'python -c "import wares; print(wares.WHERE)"'
+
+
+def by_path(packages: Path, source: Path) -> None:
+    """As uv, Hatch and Poetry do, and setuptools when the code is in a folder of its own."""
+    (packages / "_editable_impl_wares.pth").write_text(str(source))
+
+
+def by_finder(packages: Path, source: Path) -> None:
+    """As setuptools does when the code is next to pyproject.toml."""
+    name = "__editable___wares_1_0_finder"
+    (packages / f"{name}.py").write_text(FINDER.format(mapping={"wares": str(source / "wares")}))
+    (packages / "__editable__.wares-1.0.pth").write_text(f"import {name}; {name}.install()")
+
+
+def put(root: Path, folder: str, where: str) -> None:
+    (root / folder / "wares").mkdir(parents=True)
+    (root / folder / "wares" / "__init__.py").write_text(f"WHERE = {where!r}\n")
+
+
+@pytest.fixture(scope="module")
+def virtualenv(tmp_path_factory) -> Path:
+    folder = tmp_path_factory.mktemp("bare") / ".venv"
+    venv.create(folder, symlinks=True)
+    return folder
+
+
+@pytest.fixture
+def installed(repo, task, virtualenv) -> Callable[..., Path]:
+    """The project installed to be edited, with its code in a folder that the copy has too."""
+
+    def install(how: Callable[[Path, Path], None] = by_path, folder: str = "src") -> Path:
+        shutil.copytree(virtualenv, repo / ".venv", symlinks=True)
+        (packages,) = (repo / ".venv").glob("lib/python3*/site-packages")
+        how(packages, repo / folder)
+        put(repo, folder, "project")
+        put(Path(task.worktree), folder, "copy")
+        return packages
+
+    return install
+
+
+def imported(env: dict[str, str], cwd: Path) -> str:
+    return capture(["/bin/sh", "-c", WHERE], str(cwd), env=env).stdout.strip()
+
+
+@pytest.mark.parametrize(
+    ("how", "folder"), [(by_path, "src"), (by_path, "."), (by_finder, "."), (by_finder, "lib")]
+)
+def test_a_command_imports_the_code_of_the_copy(repo, task, installed, tmp_path, how, folder):
+    installed(how, folder)
+    # From another folder too: the one of a command is often not the first of the project.
+    assert imported(project_env(str(repo), task.worktree), tmp_path) == "copy"
+    assert imported(project_env(str(repo), str(repo)), tmp_path) == "project"
+
+
+def test_only_the_code_of_the_project_moves(repo, task, installed, monkeypatch, tmp_path):
+    packages = installed()
+    (tmp_path / "library").mkdir()
+    lines = [str(tmp_path / "library"), str(repo / "gone"), "# note", "", "import sys"]
+    (packages / "more.pth").write_text("\n".join(lines))
+    for name, mapping in (("broken", "{(}"), ("computed", "{'a': found()}")):
+        (packages / f"__editable___{name}_finder.py").write_text(f"MAPPING: dict = {mapping}\n")
+    # The copy may have a virtualenv too: its packages are not for the Python of the project.
+    Path(task.worktree, packages.relative_to(repo)).mkdir(parents=True)
+    places = {name: str(repo / "src" / name) for name in ("one", "two")}
+    (packages / "__editable___other_finder.py").write_text(f"MAPPING: dict = {places!r}\n")
+    monkeypatch.setenv("PYTHONPATH", "/mine")
+    env = project_env(str(repo), task.worktree)
+    assert env["PYTHONPATH"].split(":") == [str(Path(task.worktree, "src")), "/mine"]
+    assert project_env(str(repo), str(repo))["PYTHONPATH"] == "/mine"
+
+
+def test_a_green_check_has_tried_the_copy(api, task, installed) -> None:
+    installed()
+    task.project.checks = ["python -c \"import wares; assert wares.WHERE == 'copy'\""]
+    task.project.save()
+    assert check(api, task)["gate"]["checks"]["state"] == "passed"
+
+
+def test_claude_code_runs_the_copy(task, installed) -> None:
+    installed()
+    Task.objects.filter(pk=task.pk).update(queue=["x"])
+    options = ClaudeEngine()._options(
+        manager._next_job(task.pk), TaskSink(task.pk, {}), "", deque()
+    )
+    assert imported(options.env, Path("/")) == "copy"
+
+
+def test_the_agent_of_banco_runs_the_copy(api, task, local, endpoint, installed) -> None:
+    installed()
+    Task.objects.filter(pk=task.pk).update(provider=local)
+    endpoint.script = sequence(reply("", call("run_command", command=WHERE)), reply("ok"))
+    task.refresh_from_db()
+    manager.send(task, "go")
+    approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+    api.post(f"/api/approvals/{approval.pk}/", {"allow": True}, format="json")
+    settled(task)
+    assert endpoint.requests[-1]["messages"][-1]["content"] == "Exit code 0\ncopy\n"
+
+
+def test_the_terminal_opens_on_the_copy(repo, task, installed, monkeypatch) -> None:
+    installed()
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    place = (task.pk, "one", task.worktree, str(repo), "")
+    shell = runtime.run(terminals.open(*place))
+    runtime.run(shell.write(f"cd / && {WHERE} | tr a-z A-Z\n".encode()))
+    wait_for(lambda: b"COPY" in shell.buffer or b"PROJECT" in shell.buffer)
+    assert b"COPY" in shell.buffer
+    terminals.close(task.pk)
