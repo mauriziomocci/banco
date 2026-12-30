@@ -13,7 +13,7 @@ from tests.conftest import reply, wait_for
 from tests.test_openai_engine import call, sequence
 from tests.test_sessions import settled
 from workbench.errors import WorkbenchError
-from workbench.models import Approval, Task
+from workbench.models import Approval, Project, Task
 from workbench.services import agent_tools, debug, sessions, shell, toolbox
 from workbench.services.debug import DebugSession, NodeSession, debugger
 from workbench.services.runtime import runtime
@@ -359,3 +359,42 @@ def test_a_stop_that_takes_too_long_is_said(api, task, monkeypatch) -> None:
     runtime.loop.call_soon_threadsafe(done.set)
     assert (answer.status_code, answer.json()["detail"][:14]) == (409, "Still stopping")
     settled(task)
+
+
+def test_two_starts_make_the_link_to_the_debugger_together(settings, tmp_path, monkeypatch) -> None:
+    settings.BANCO_HOME = tmp_path
+    link, make = tmp_path / "debugpy" / "debugpy", Path.symlink_to
+
+    def after_another(path, target) -> None:
+        if not link.is_symlink():
+            make(link, target)
+        make(path, target)
+
+    monkeypatch.setattr(Path, "symlink_to", after_another)
+    assert debug.bundled_debugpy() == str(link.parent)
+    assert link.resolve() == debug.debugpy_package() and list(link.parent.iterdir()) == [link]
+
+
+def test_a_port_that_is_not_of_a_debugger_is_said(task) -> None:
+    """An HTTP server, for example: the start ends, and the person reads why."""
+
+    async def answer(_reader, writer) -> None:
+        writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+        await writer.drain()
+
+    server = runtime.run(asyncio.start_server(answer, "127.0.0.1", 0))
+    port = server.sockets[0].getsockname()[1]
+    Project.objects.update(debug_attach=f"127.0.0.1:{port}")
+    try:
+        with pytest.raises(WorkbenchError, match=f"No debugger listening on 127.0.0.1:{port}"):
+            debugger.start(Task.objects.get(pk=task.pk), True)
+    finally:
+        runtime.loop.call_soon_threadsafe(server.close)
+    assert debugger.view(task.pk)["state"] == "ended"
+
+
+def test_a_port_that_does_not_exist_is_refused(task) -> None:
+    Project.objects.update(debug_attach="127.0.0.1:99999")
+    with pytest.raises(WorkbenchError, match="Invalid debugger address"):
+        debugger.start(Task.objects.get(pk=task.pk), True)
+    assert debugger.view(task.pk)["state"] == "ended"

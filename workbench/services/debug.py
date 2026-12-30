@@ -11,6 +11,7 @@ from collections import deque
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from django.conf import settings
 from django.utils.translation import gettext as _
@@ -215,7 +216,7 @@ class DebugSession:
                 self.channels.append(channel)
                 self.current = self.current or channel
                 return channel
-            except (OSError, asyncio.IncompleteReadError, TimeoutError) as error:
+            except (OSError, EOFError, TimeoutError, ValueError) as error:
                 if self._process and self._process.returncode is not None:
                     raise WorkbenchError(
                         _("The program exited immediately:\n") + "".join(self.output)[-1500:]
@@ -586,8 +587,9 @@ def bundled_debugpy() -> str:
     folder.mkdir(exist_ok=True)
     source, link = debugpy_package(), folder / "debugpy"
     if not link.exists() or link.resolve() != source:
-        link.unlink(missing_ok=True)
-        link.symlink_to(source)
+        fresh = folder / uuid4().hex  # Put in its place at once: two starts may both get here.
+        fresh.symlink_to(source)
+        fresh.replace(link)
     return str(folder)
 
 
@@ -599,7 +601,7 @@ def new_session(task: Task, words: list[str]) -> DebugSession:
 
 def _attaching(task: Task, session: DebugSession) -> Opening:
     host, _colon, port = task.project.debug_attach.rpartition(":")
-    if not (host and port.isdigit()):
+    if not (host and port.isdigit() and int(port) < 65536):
         raise WorkbenchError(_("Invalid debugger address: use host:port."))
     return session.attach(host, int(port), task.breakpoints), 40
 
