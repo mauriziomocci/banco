@@ -28,7 +28,9 @@ def add(project: Project, author: AbstractBaseUser, values: dict[str, Any]) -> W
 
 def change(item: WorkItem, values: dict[str, Any]) -> WorkItem:
     """Write these values and no other: an agent may be changing the state in the meantime."""
-    if values.get("epic") or values.get("key"):
+    if any(
+        values.get(name, getattr(item, name)) != getattr(item, name) for name in ("epic", "key")
+    ):
         raise WorkbenchError(_("An item written by hand is not in a specification."))
     fields = {name: value for name, value in values.items() if name != "after"}
     for name, value in fields.items():

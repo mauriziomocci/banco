@@ -159,6 +159,17 @@ def test_an_item_of_a_specification_is_refused_and_not_taken_for_one_by_hand(
     assert (titles(project), told) == (["Export"], [])
 
 
+@pytest.mark.parametrize("said", [{"epic": ""}, {"epic": "", "key": "", "title": "Export"}])
+def test_the_card_of_a_line_does_not_become_an_item_by_hand(
+    api, project, board, told, said
+) -> None:
+    card = project.work_items.create(**CARD)
+    refused = api.patch(f"{board}{card.pk}/", said, format="json")
+    assert refused.status_code == 409
+    assert project.work_items.filter(**CARD, title="").exists()
+    assert told == []
+
+
 def test_an_item_is_written_back_as_it_was_read(api, project, board) -> None:
     read = api.post(board, {"title": "Export", "epic": "", "key": ""}, format="json")
     assert read.status_code == 201
@@ -436,11 +447,13 @@ def test_the_item_of_a_conversation_at_work_can_still_be_written(
     api, project, board, task, at_work
 ) -> None:
     held = project.work_items.create(title="Export", task=task, state="doing")
+    project.work_items.create(title="Import")
     Task.objects.filter(pk=task.pk).update(doing=held)
+    assert titles(project) == ["Import", "Export"]
     url = f"{board}{held.pk}/"
     for values in ({"title": "Export sales"}, {"state": "doing"}, {"after": None}):
         assert api.patch(url, values, format="json").status_code == 200
-    assert in_hands(task) == held
+    assert (titles(project), in_hands(task)) == (["Export sales", "Import"], held)
 
 
 def test_with_nothing_in_its_hands_a_conversation_takes_an_item_during_its_checks(
