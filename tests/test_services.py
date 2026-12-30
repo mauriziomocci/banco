@@ -72,10 +72,22 @@ def test_tokens_stay_with_their_host(api, project) -> None:
         assert api.post(url, body | {"url": wrong}, format="json").status_code == 409
 
 
-def test_a_ticket_becomes_a_task_and_gets_an_answer(api, project, subscription, service) -> None:
+@pytest.fixture
+def ticketed(project, subscription, service) -> Task:
+    """A task born from a ticket of the fake Jira."""
     integrations.save(
         project, {"kind": "jira", "url": service.url, "user": "me@x.it", "token": "t"}
     )
+    return Task.objects.create(
+        project=project,
+        provider=subscription,
+        title="x",
+        ticket={"key": "POL-1"},
+        **git.create_worktree(project, "x", "aa"),
+    )
+
+
+def test_a_ticket_becomes_a_task_and_gets_an_answer(api, ticketed, service) -> None:
     fields = {
         "summary": "Doppia validazione",
         "status": {"name": "To Do"},
@@ -94,20 +106,41 @@ def test_a_ticket_becomes_a_task_and_gets_an_answer(api, project, subscription, 
     assert api.get("/api/projects/tickets/?text=").json()[0]["key"] == "POL-1"
     issue = api.get("/api/projects/tickets/?key=pol-1").json()
     assert issue["description"] == "## Problema\n- uno\n  - due\n```python\nx = 1\n```\n`a`"
-    task = Task.objects.create(
-        project=project,
-        provider=subscription,
-        title="x",
-        ticket={"key": "POL-1"},
-        **git.create_worktree(project, "x", "aa"),
-    )
     body = {"text": "## Fatto\n- **uno** `b`\n[mr](https://g.it/1)", "transition": "5"}
-    assert api.post(f"/api/tasks/{task.pk}/ticket/", body, format="json").status_code == 204
+    assert api.post(f"/api/tasks/{ticketed.pk}/ticket/", body, format="json").status_code == 204
     sent = [row[2] for row in service.seen if row[0] == "POST"]
-    assert sent[0]["body"] == "h2. Fatto\n* *uno* {{b}}\n[mr|https://g.it/1]"
-    assert sent[1] == {"transition": {"id": "5"}}
+    assert sent[0] == {"transition": {"id": "5"}}
+    assert sent[1]["body"] == "h2. Fatto\n* *uno* {{b}}\n[mr|https://g.it/1]"
     with pytest.raises(WorkbenchError, match="Invalid"):
         jira.issue("../x")
+
+
+def test_a_move_that_fails_leaves_no_comment(api, ticketed, service) -> None:
+    refused = {"errorMessages": [], "errors": {"resolution": "Resolution is required."}}
+    service.answers = {
+        ("POST", "/comment"): (201, {"id": "1"}),
+        ("POST", "/transitions"): (400, refused),
+    }
+    url, body = f"/api/tasks/{ticketed.pk}/ticket/", {"text": "Done", "transition": "5"}
+    failed = api.post(url, body, format="json")
+    assert failed.status_code == 409 and "Resolution is required." in failed.json()["detail"]
+    service.answers["POST", "/transitions"] = (204, None)
+    assert api.post(url, body, format="json").status_code == 204
+    sent = [path for _, path, _, _ in service.seen]
+    assert len([path for path in sent if path.endswith("/comment")]) == 1
+
+
+def test_a_comment_that_fails_after_the_move_says_so(api, ticketed, service) -> None:
+    service.answers = {
+        ("POST", "/comment"): (400, {"errorMessages": ["Too long."]}),
+        ("POST", "/transitions"): (204, None),
+    }
+    url = f"/api/tasks/{ticketed.pk}/ticket/"
+    detail = api.post(url, {"text": "Done", "transition": "5"}, format="json").json()["detail"]
+    assert "was moved" in detail and "Too long." in detail
+    # Nothing was moved here: only the reason.
+    detail = api.post(url, {"text": "Done"}, format="json").json()["detail"]
+    assert "was moved" not in detail and "Too long." in detail
 
 
 def test_merge_request(task, service) -> None:

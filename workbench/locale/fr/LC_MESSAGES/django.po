@@ -996,6 +996,10 @@ msgstr "La tâche ne peut pas être approuvée : contrôlez les vérifications 
 msgid "The task is already running."
 msgstr "La tâche est déjà en cours."
 
+#: workbench/services/jira.py
+msgid "The ticket was moved, send only the comment again: {error}"
+msgstr "Le ticket a été déplacé, renvoyez uniquement le commentaire : {error}"
+
 #: workbench/services/databases.py
 msgid "The transaction is no longer open: after 5 minutes it is rolled back automatically."
 msgstr "La transaction n'est plus ouverte : après 5 minutes, elle est annulée automatiquement."
