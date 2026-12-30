@@ -113,8 +113,9 @@ def sync(task: Task) -> None:
         task.pushed_sha = core.last_sent(task)
         task.commit_sha = "" if task.in_place else task.commit_sha
     now = {field: getattr(task, field) for field in FOLLOWED}
-    if now != before:
-        Task.objects.filter(pk=task.pk).update(**now)
+    # Only what changed: a commit made since the task was read has written the rest.
+    if changed := {field: value for field, value in now.items() if value != before[field]}:
+        Task.objects.filter(pk=task.pk).update(**changed)
 
 
 def _git_folder(task: Task) -> Path:
