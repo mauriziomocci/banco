@@ -280,13 +280,14 @@ def test_the_note_writes_out_what_the_card_writes_out() -> None:
     page = Path(__file__).parents[1] / "frontend/src/review.tsx"
     unseen = re.search(r"^const UNSEEN = (/.+/u);$", page.read_text(), re.MULTILINE)[1]
     script = f"""const all = Array.from({{ length: 0x110000 }}, (_, code) => code);
-    console.log(JSON.stringify(all.filter((code) => {unseen}.test(String.fromCodePoint(code)))))"""
+    const those = (kind) => all.filter((code) => kind.test(String.fromCodePoint(code)));
+    console.log(JSON.stringify([those({unseen}), those(/\\p{{Cn}}/u)]))"""
     ran = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
-    card = set(json.loads(ran.stdout))
+    card, new = map(set, json.loads(ran.stdout))
     note = {code for code in range(0x110000) if chr(code) not in _in_sight(chr(code))}
-    # A character that only one of the two versions of Unicode knows is left out.
-    known = {code for code in card ^ note if unicodedata.category(chr(code)) != "Cn"}
-    assert not known
+    # The two may know different versions of Unicode: a character new to either is left out.
+    new |= {code for code in card ^ note if unicodedata.category(chr(code)) == "Cn"}
+    assert not (card ^ note) - new
 
 
 def test_an_expression_that_was_not_given_is_not_quoted(task) -> None:
