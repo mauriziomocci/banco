@@ -12,7 +12,7 @@ from tests.test_sessions import settled
 from workbench.errors import WorkbenchError
 from workbench.models import Approval, Evidence
 from workbench.services import agent_tools, shell
-from workbench.services.debug import debugger
+from workbench.services.debug import DebugSession, debugger
 from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import runtime
 from workbench.services.sessions import manager
@@ -55,12 +55,23 @@ def test_a_check_with_a_null_fails_and_says_why(api, task) -> None:
     assert run["status"] == "failed" and REFUSED in run["output"]
 
 
-@pytest.mark.parametrize("command", ["prog.py A\0 B", "node prog.js A\0 B"])
-def test_the_debugger_refuses_it_too(task, command) -> None:
+@pytest.mark.parametrize(
+    "begin",
+    [
+        lambda task: debugger.start(task, False, "prog.py A\0 B"),
+        lambda task: debugger.start_other(task, "node prog.js A\0 B"),
+    ],
+    ids=["python", "node"],
+)
+def test_the_debugger_refuses_it_too_and_what_runs_goes_on(task, begin) -> None:
     Path(task.worktree, "prog.py").write_text("print('A')\n")
-    begin = debugger.start_other if command.startswith("node") else debugger.start
+    session = DebugSession(task.pk, task.worktree)
+    session.state = "running"
+    debugger._sessions[task.pk] = session
     with pytest.raises(WorkbenchError, match=REFUSED):
-        begin(task, *([] if command.startswith("node") else [False]), command)
+        begin(task)
+    assert debugger.view(task.pk)["state"] == "running"
+    del debugger._sessions[task.pk]
 
 
 def test_a_command_for_a_container_is_refused_before_docker(task, tmp_path, monkeypatch) -> None:
@@ -75,23 +86,22 @@ def test_a_command_for_a_container_is_refused_before_docker(task, tmp_path, monk
 
 
 @pytest.mark.parametrize(
-    "wrong",
+    ("wrong", "why"),
     [
-        call("run_command", command=LINE),
-        call("search", pattern="A\0B"),
-        call("search", pattern="x", path="A\0B"),
-        call("read_file", path="A\0B"),
-        call("read_file", path="shop/services.py", start="first"),
+        (call("run_command", command=LINE), "'command': a text holds a null"),
+        (call("search", pattern="A\0B"), "'pattern': a text holds a null"),
+        (call("search", pattern="x", path="A\0B"), "'path': a text holds a null"),
+        (call("read_file", path="A\0B"), "'path': a text holds a null"),
+        (call("read_file", path="shop/services.py", start="first"), "$.start"),
     ],
     ids=["command", "pattern", "place", "path", "number"],
 )
-def test_the_own_engine_hears_why_and_goes_on(make_task, local, endpoint, wrong) -> None:
+def test_the_own_engine_hears_why_and_goes_on(make_task, local, endpoint, wrong, why) -> None:
     endpoint.script = sequence(reply("", wrong), reply("I write it again."))
     task = make_task(provider=local)
     manager.send(task, "go")
     settled(task)
-    answer = endpoint.requests[1]["messages"][-1]["content"]
-    assert answer.startswith("Error: ") and ("a null" in answer or "$.start" in answer)
+    assert why in endpoint.requests[1]["messages"][-1]["content"]
     assert not Approval.objects.filter(task=task).exists()  # refused before the card
 
 

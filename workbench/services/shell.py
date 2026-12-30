@@ -53,7 +53,7 @@ def project_env(project_path: str, extra: dict[str, str] | None = None) -> dict[
 
 def whole(command: Sequence[str]) -> Sequence[str]:
     """What runs is what was shown and approved: the system cuts a word at a null character."""
-    if any("\0" in str(word) for word in command):
+    if any("\0" in word for word in command):
         raise WorkbenchError(
             _(
                 "Nothing ran: the command has a null character, which you may not see, and "

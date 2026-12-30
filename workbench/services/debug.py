@@ -572,6 +572,7 @@ class DebugManager:
 
     def start_other(self, task: Task, command: str, interpreter: str = "") -> None:
         """Node and Java programs, on this machine."""
+        whole([command])  # Before the session of now is closed, and an adapter starts the program.
         if Interpreter(task, interpreter).is_container and not command.startswith(HOST_PREFIX):
             raise WorkbenchError(
                 _(
@@ -580,8 +581,7 @@ class DebugManager:
                 )
             )
         self.stop(task.pk)
-        # Its adapter starts the program, not Banco: checked here.
-        words = whole(split_words(command.removeprefix(HOST_PREFIX).strip()))
+        words = split_words(command.removeprefix(HOST_PREFIX).strip())
         kinds = {"node": NodeSession, "java": JavaSession}
         kind = kinds.get(language(words))
         if kind is None:
@@ -601,6 +601,7 @@ class DebugManager:
             raise WorkbenchError(session.error) from error
 
     def start(self, task: Task, attach: bool, command: str = "", interpreter: str = "") -> None:
+        whole([command])  # Before the session of now is closed.
         self.stop(task.pk)
         project = task.project
         place = Interpreter(task, interpreter)
