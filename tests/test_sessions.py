@@ -3,7 +3,10 @@
 import asyncio
 import json
 import re
+import shutil
+import subprocess
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +22,14 @@ from workbench.services.engines.base import Decision, EngineError
 from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.handoff import RESUME
 from workbench.services.runtime import runtime
-from workbench.services.sessions import WRITERS, TaskSink, extract_commit, manager, restore
+from workbench.services.sessions import (
+    WRITERS,
+    TaskSink,
+    _in_sight,
+    extract_commit,
+    manager,
+    restore,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -262,6 +272,21 @@ def test_the_note_is_read_as_the_request_was(task) -> None:
         '```\n{"note": "Perché \\u202eno", "half": "\\ud83d", "name": "bui\\ufe0fld\\u3164"}'
         in told
     )
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is not installed")
+def test_the_note_writes_out_what_the_card_writes_out() -> None:
+    """Two lists in two languages, held against each other one character at a time."""
+    page = Path(__file__).parents[1] / "frontend/src/review.tsx"
+    unseen = re.search(r"^const UNSEEN = (/.+/u);$", page.read_text(), re.MULTILINE)[1]
+    script = f"""const all = Array.from({{ length: 0x110000 }}, (_, code) => code);
+    console.log(JSON.stringify(all.filter((code) => {unseen}.test(String.fromCodePoint(code)))))"""
+    ran = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    card = set(json.loads(ran.stdout))
+    note = {code for code in range(0x110000) if chr(code) not in _in_sight(chr(code))}
+    # A character that only one of the two versions of Unicode knows is left out.
+    known = {code for code in card ^ note if unicodedata.category(chr(code)) != "Cn"}
+    assert not known
 
 
 def test_an_expression_that_was_not_given_is_not_quoted(task) -> None:

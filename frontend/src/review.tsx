@@ -104,7 +104,7 @@ function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode
 }
 
 /** The text that a yes allows, one line at a time: what goes on under a line is further in, and does not read as the next one. */
-const Lines = ({ text }: { text: string }) => <pre>{text.split("\n").map((line, n) => <span key={n}>{line || <br />}</span>)}</pre>;
+const Lines = ({ text }: { text: string }) => <pre>{text.split("\n").map((line, n) => <span key={n}>{line.split(/(\t)/).map((part, at) => part === "\t" ? <i key={at}>{part}</i> : part)}{!line && <br />}</span>)}</pre>;
 
 /** For so long a new card takes no click: the second of two was for the card before. */
 const JUST_CAME = 500;
