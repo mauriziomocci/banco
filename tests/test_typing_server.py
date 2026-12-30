@@ -387,7 +387,7 @@ def test_what_the_project_says_of_its_imports_still_counts(project) -> None:
     root = Path(project.worktree)
     (root / ".venv").symlink_to(sys.prefix)
     (root / "pyrefly.toml").write_text('replace-imports-with-any = ["desk"]\n')
-    assert not missing(project)
+    assert lines(project, 'import desk\n\ndesk.refund()\n"three" - 1\n') == [4]
 
 
 def test_the_types_of_django_are_used_when_they_are_there(project) -> None:
