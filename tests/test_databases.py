@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from workbench.models import Database, Integration
+from workbench.models import Database, Integration, Project
 from workbench.services import databases, integrations, vault
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -310,9 +310,14 @@ def test_a_removed_project_leaves_no_secret(do, api, project, task) -> None:
     assert [vault.get(owner) for owner in owners] == ["", ""]
 
 
-def test_a_token_of_every_project_stays_when_one_is_removed(api, project, task) -> None:
-    shared = Integration.objects.create(kind="jira", url="https://jira.example", project=None)
-    vault.put(integrations.vault_key(shared), "t0ken")
+def test_the_secrets_of_the_others_stay_when_a_project_is_removed(api, project, task) -> None:
+    other = Project.objects.create(name="other", path="/other")
+    base = Database.objects.create(project=other, name="A", engine="postgres")
+    local = Integration.objects.create(project=other, kind="rabbitmq", url="http://localhost:1")
+    shared = Integration.objects.create(project=None, kind="jira", url="https://jira.example")
+    owners = [databases.vault_key(base), *map(integrations.vault_key, [local, shared])]
+    for owner in owners:
+        vault.put(owner, "kept")
     api.delete(f"/api/tasks/{task.pk}/")
     assert api.delete(f"/api/projects/{project.pk}/").status_code == 204
-    assert vault.get(integrations.vault_key(shared)) == "t0ken"
+    assert [vault.get(owner) for owner in owners] == ["kept"] * 3

@@ -105,6 +105,8 @@ def write_file(root: str, relative: str, content: str, expected: str) -> None:
             "the last save: undo or rewrite what you added since then, then try again."
         )
         raise WorkbenchError(text) from error
+    if len(written) > MAX_FILE_BYTES:  # Once written, the editor could not open it again.
+        raise WorkbenchError(_("The text was not saved: it is too large. Make it shorter."))
     if not replace(safe_path(root, relative), written, shown):
         raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
 

@@ -313,3 +313,15 @@ async def test_a_file_the_editor_opens_can_be_saved(
     url = f"/api/tasks/{task.pk}/file/"
     answer = await async_client.put(url, data=body, content_type="application/json")
     assert answer.status_code == 200
+
+
+def test_a_text_too_large_for_the_editor_is_refused_before_it_is_written(api, task) -> None:
+    """Written and then refused, the file could no longer be saved, not even shorter."""
+    path, before = Path(task.worktree) / "large.json", "a" * MAX_FILE_BYTES
+    path.write_text(before)
+    url, body = f"/api/tasks/{task.pk}/file/", {"path": "large.json", "expected": before}
+    answer = api.put(url, body | {"content": before + "a"}, format="json")
+    assert answer.status_code == 409
+    assert "not saved: it is too large" in answer.json()["detail"]
+    assert path.read_text() == before
+    assert api.put(url, body | {"content": "short"}, format="json").status_code == 200
