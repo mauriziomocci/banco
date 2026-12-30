@@ -3,6 +3,8 @@
 import inspect
 import re
 import subprocess
+from hashlib import sha1
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -793,6 +795,16 @@ def test_history_and_blame(api, repo, folder) -> None:
     assert (lines[0]["sha"], lines[1]["author"]) == ("", "Dev")
 
 
+def test_all_the_branches_come_with_the_commits_that_only_a_tag_reaches(api, repo, folder) -> None:
+    run(repo, "git", "switch", "-q", "--detach")
+    add(repo, "old.txt", "old\n", "feat: released and left")
+    run(repo, "git", "tag", "v1.0.0")
+    run(repo, "git", "switch", "-q", "main")
+    log = f"/api/tasks/{folder.pk}/log/"
+    assert [row["refs"] for row in api.get(log, {"ref": "*"}).json()] == [["tag: v1.0.0"], ["main"]]
+    assert [row["refs"] for row in api.get(log).json()] == [["main"]]
+
+
 def test_task_worktrees_keep_their_branch(api, task) -> None:
     body = {"action": "switch", "name": "main"}
     assert api.post(f"/api/tasks/{task.pk}/git/", body, format="json").status_code == 409
@@ -1072,3 +1084,206 @@ def test_a_character_that_only_python_takes_for_a_line_end_hides_no_branch(
     assert found.status_code == 200
     assert "one\u2028two" in [item["name"] for item in found.json()["local"]]
     assert [item["text"] for item in found.json()["stashes"]] == [f"On main: a{odd}b"]
+
+
+@pytest.mark.parametrize("action", ["cherry-pick", "revert"])
+def test_resolving_with_what_is_here_closes_the_operation(
+    repo, folder, call, detail, action
+) -> None:
+    """Git stops again when nothing is left to bring: there would be no going on."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "a.txt", "theirs\n", "feat: theirs")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "a.txt", "two\n", "feat: two")
+    add(repo, "a.txt", "ours\n", "feat: ours")
+    before = sh(repo, "rev-parse", "HEAD")
+    commit = "other" if action == "cherry-pick" else "HEAD~1"
+    assert call(action, name=commit)["repository"]["conflicts"] == ["a.txt"]
+    (repo / "a.txt").write_text("ours\n")
+    (repo / "mine.txt").write_text("mine")
+    assert "nothing to bring" in str(call("continue", 409))
+    assert detail()["repository"]["operation"] == ""
+    assert (sh(repo, "rev-parse", "HEAD"), (repo / "a.txt").read_text()) == (before, "ours\n")
+    assert sh(repo, "status", "--porcelain") == "?? mine.txt"
+
+
+def test_an_empty_commit_does_not_stop_the_ones_after_it(repo, folder, call, detail) -> None:
+    """More than one at a time is asked for in the terminal, and continued here."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "a.txt", "theirs\n", "feat: theirs")
+    add(repo, "b.txt", "b\n", "feat: b")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "a.txt", "ours\n", "feat: ours")
+    subprocess.run(["git", "cherry-pick", "other~2..other"], cwd=repo, capture_output=True)
+    assert detail()["repository"]["conflicts"] == ["a.txt"]
+    (repo / "a.txt").write_text("ours\n")
+    call("continue", 409)
+    assert (sh(repo, "log", "-1", "--format=%s"), (repo / "b.txt").exists()) == ("feat: b", True)
+    assert detail()["repository"]["operation"] == ""
+
+
+def test_empty_commits_in_a_row_are_all_left_out(repo, folder, call, detail) -> None:
+    add(repo, "a.txt", "one\n", "feat: one")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "a.txt", "theirs\n", "feat: theirs")
+    add(repo, "b.txt", "b\n", "feat: b")
+    add(repo, "c.txt", "c\n", "feat: c")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "a.txt", "ours\n", "feat: ours")
+    add(repo, "b.txt", "b\n", "feat: b, here already")
+    subprocess.run(["git", "cherry-pick", "other~3..other"], cwd=repo, capture_output=True)
+    (repo / "a.txt").write_text("ours\n")
+    assert "nothing to bring" in str(call("continue", 409))
+    assert sh(repo, "log", "-1", "--format=%s") == "feat: c"
+    assert detail()["repository"]["operation"] == ""
+
+
+def test_a_commit_that_brings_nothing_leaves_a_rebase_as_it_is(repo, folder, call, detail) -> None:
+    """A rebase that waits is another operation: the cherry-pick alone is given up."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    add(repo, "b.txt", "two\n", "feat: two")
+    stop = ["git", "rebase", "-q", "-x", "test -e go.txt", "HEAD~1"]
+    subprocess.run(stop, cwd=repo, capture_output=True)
+    assert detail()["repository"]["operation"] == "rebase"
+    assert "nothing to bring" in str(call("cherry-pick", 409, name="HEAD~1"))
+    assert not (repo / ".git/CHERRY_PICK_HEAD").exists()
+    (repo / "go.txt").write_text("go")
+    assert call("continue")["repository"]["operation"] == ""
+
+
+def test_an_empty_commit_is_left_out_also_when_the_next_one_conflicts(
+    repo, folder, call, detail
+) -> None:
+    """What was left out is told, and the page shows the new conflict: it can be resolved."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    add(repo, "b.txt", "one\n", "feat: b")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "a.txt", "theirs\n", "feat: theirs")
+    add(repo, "b.txt", "theirs\n", "feat: theirs too")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "a.txt", "ours\n", "feat: ours")
+    add(repo, "b.txt", "ours\n", "feat: ours too")
+    subprocess.run(["git", "cherry-pick", "other~2..other"], cwd=repo, capture_output=True)
+    (repo / "a.txt").write_text("ours\n")
+    assert "nothing to bring" in str(call("continue", 409))
+    state = detail()["repository"]
+    assert (state["operation"], state["conflicts"]) == ("cherry-pick", ["b.txt"])
+    (repo / "b.txt").write_text("both\n")
+    assert call("continue")["repository"]["operation"] == ""
+    assert sh(repo, "log", "-1", "--format=%s") == "feat: theirs too"
+
+
+@pytest.mark.parametrize("said", ["nothing to commit", str(repository.NOTHING)])
+@pytest.mark.parametrize("action", ["cherry-pick", "rebase"])
+def test_a_hook_that_refuses_leaves_out_no_commit(repo, folder, call, detail, action, said) -> None:
+    """What a hook writes may look like the words of git: the commit is still to be made."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "a.txt", "theirs\n", "feat: theirs")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "a.txt", "ours\n", "feat: ours")
+    call(action, name="other")
+    (repo / "a.txt").write_text("both\n")
+    hook = repo / ".git/hooks/prepare-commit-msg"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\necho '{said}' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    call("continue", 409)
+    assert detail()["repository"]["operation"] == action
+    assert (repo / "a.txt").read_text() == "both\n"
+
+
+@pytest.mark.parametrize("changed", ["", "mine.txt", "pytest.ini"])
+@pytest.mark.parametrize("action", ["cherry-pick", "revert"])
+def test_a_commit_that_brings_nothing_leaves_nothing_halfway(
+    repo, folder, call, detail, action, changed
+) -> None:
+    """Git has other words when a file it knows is changed too."""
+    add(repo, "pytest.ini", "[pytest]\n", "test: ini")
+    add(repo, "a.txt", "one", "feat: one")
+    made = sh(repo, "rev-parse", "HEAD")
+    if action == "revert":
+        run(repo, "git", "revert", "--no-edit", made)
+    before = sh(repo, "rev-parse", "HEAD")
+    if changed:
+        (repo / changed).write_text("mine")
+    assert "nothing to bring" in str(call(action, 409, name=made))
+    assert detail()["repository"]["operation"] == ""
+    assert sh(repo, "rev-parse", "HEAD") == before
+    assert not changed or (repo / changed).read_text() == "mine"
+
+
+def test_a_check_that_fails_in_a_rebase_is_not_passed_over(repo, folder, call, detail) -> None:
+    """Asked for in the terminal. What it writes may look like the words of git."""
+    add(repo, "a.txt", "one", "feat: one")
+    add(repo, "b.txt", "two", "feat: two")
+    check = ["git", "rebase", "-q", "-x", "echo nothing to commit; exit 1", "HEAD~2"]
+    subprocess.run(check, cwd=repo, capture_output=True)
+    call("continue", 409)
+    assert detail()["repository"]["operation"] == "rebase"
+
+
+def test_a_commit_is_found_by_its_hash(api, repo, folder) -> None:
+    add(repo, "a.txt", "one", "feat: one")
+    made, start = sh(repo, "rev-parse", "HEAD"), sh(repo, "rev-parse", "HEAD~1")
+    add(repo, "b.txt", "two", f"revert: what {made[:8]} did")
+
+    def find(**data):
+        return [row["sha"] for row in api.get(f"/api/tasks/{folder.pk}/log/", data).json()]
+
+    assert find(text=made) == find(text=made[:10].upper()) == [made]
+    # On any branch, and once: there is no second page.
+    run(repo, "git", "branch", "old", start)
+    assert find(text=made, ref="old") == [made]
+    assert find(text=made, skip=100) == []
+    # In the history of a file too, when the commit is there.
+    assert (find(text=made, path="a.txt"), find(text=made, path="b.txt")) == ([made], [])
+
+
+def commit_called(repo, pattern: str) -> str:
+    """A commit on top of the others whose hash starts like this: only its second changes."""
+    tree, parent = sh(repo, "rev-parse", "HEAD^{tree}"), sh(repo, "rev-parse", "HEAD")
+    for second in count(1_700_000_000):
+        who = f"Dev One <dev@example.com> {second} +0000"
+        text = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n\ntest: made\n"
+        if re.match(pattern, sha1(f"commit {len(text)}\0{text}".encode()).hexdigest()):
+            break
+    write = ["git", "hash-object", "-t", "commit", "-w", "--stdin"]
+    made = subprocess.check_output(write, cwd=repo, input=text, text=True).strip()
+    run(repo, "git", "reset", "-q", "--hard", made)
+    return made
+
+
+def test_a_hash_may_have_no_digit(api, repo, folder) -> None:
+    made = commit_called(repo, "[a-f]{7}")
+    rows = api.get(f"/api/tasks/{folder.pk}/log/", {"text": made[:7]}).json()
+    assert [row["sha"] for row in rows] == [made]
+
+
+def test_a_short_number_is_searched_in_the_messages(api, repo, folder) -> None:
+    """A year or a ticket may be how a hash starts: it must not hide who has it in the message."""
+    made = commit_called(repo, r"\d{6}")
+    number = made[:6]
+    add(repo, "a.txt", "one", f"fix: ticket {number}")
+    ticket = sh(repo, "rev-parse", "HEAD")
+
+    def find(text):
+        rows = api.get(f"/api/tasks/{folder.pk}/log/", {"text": text}).json()
+        return [row["sha"] for row in rows]
+
+    assert find(number[:4]) == find(number) == [ticket]
+    assert find(made[:7]) == [made]
+
+
+def test_a_word_that_is_no_hash_is_searched_in_the_messages(api, repo, folder) -> None:
+    add(repo, "a.txt", "one", "feat: added c0ffee1 to the menu")
+    made = sh(repo, "rev-parse", "HEAD")
+    # A branch may be called like a hash, and a short word may be made of its letters.
+    run(repo, "git", "branch", "added", "HEAD~1")
+    run(repo, "git", "branch", "c0ffee1", "HEAD~1")
+    for text in ("added", "c0ffee1", "menu"):
+        rows = api.get(f"/api/tasks/{folder.pk}/log/", {"text": text}).json()
+        assert [row["sha"] for row in rows] == [made], text
+    assert api.get(f"/api/tasks/{folder.pk}/log/", {"text": "0" * 40}).json() == []

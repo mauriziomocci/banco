@@ -707,6 +707,10 @@ msgid "The branch goes to another remote: open the merge request from the page o
 msgstr "El branch va a otro remoto: abre la merge request desde la página de GitLab."
 
 #: workbench/services/repository.py
+msgid "What this commit changes is already here: there is nothing to bring"
+msgstr "Lo que cambia este commit ya está aquí: no hay nada que traer"
+
+#: workbench/services/repository.py
 msgid "The branch has commits that are not in the current one"
 msgstr "El branch tiene commits que no están en el actual"
 
