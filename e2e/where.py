@@ -1,5 +1,5 @@
 """Where the agent works and where one is writing: the project folder or the copy of the task. Marks of the margin too."""
-import os, re, sys, zlib
+import json, os, re, sys, zlib
 from pathlib import Path
 from playwright.sync_api import TimeoutError, sync_playwright, expect
 SAMPLE=Path('/tmp/banco-e2e/ticketing-api'); OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out'))
@@ -12,7 +12,9 @@ with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':900}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(15000); expect.set_options(timeout=15000)
     title=lambda: p.locator('.side > .window > header h2').first.inner_text(); words=lambda s: p.locator(s).first.inner_text() if p.locator(s).count() else ''
     p.goto('http://localhost:8799/'); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
-    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(SAMPLE)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi')
+    p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(SAMPLE)); p.locator('dialog form button').click(); trust=p.locator('dialog:has-text("Ti fidi di questo progetto?")').inner_text(); p.click('text=Mi fido, aggiungi')
+    # Its settings for Claude Code wait for a yes of their own.
+    check('who adds a project is not told that its hooks and servers start by themselves', 'il suo Python' in trust and not re.search('hook|MCP',trust), trust)
     p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); url=p.locator('#provider-url'); seen=[url.input_value()]
     for kind in ('anthropic_compatible','openai'): p.select_option('#provider-kind',kind); seen.append(url.input_value())
     check('the address proposed follows the type', seen==['http://localhost:1234/v1','http://localhost:1234','http://localhost:1234/v1'], seen)
@@ -115,6 +117,20 @@ with sync_playwright() as pw:
     for name,tool,payload,wanted in (('a sign with its colours','ExitPlanMode',{'plan':'Order\n\u26a0\ufe0f **Attention**: the data stays'},'Order\n\u26a0 **Attention**: the data stays'),('two spaces at the end of a line of a plan','ExitPlanMode',{'plan':'One.  \nTwo.'},'One.\nTwo.'),('the same character inside a name','Bash',{'command':'rm bui\ufe0fld'},'"rm bui\\ufe0fld"'),('and after a sign that has its colours without it','Bash',{'command':'rm a\U0001f600\ufe0f'},'"rm a\U0001f600\\ufe0f"')):
         nothing(); waiting_any(tool,payload); text=p.locator('.request pre').first.inner_text(); check(f'{name}', text==wanted, ascii(text))
     nothing(); waiting_any('Bash',{'command':'\n'.join('\t'*n+'make test' for n in range(4))}); starts_at=p.locator('.request pre > span').evaluate_all("(all) => all.map((e) => { const r = document.createRange(), t = e.lastChild; r.selectNodeContents(t); return r.getBoundingClientRect().left; })"); steps=[round(b-a) for a,b in zip(starts_at,starts_at[1:])]; check('two signs that the font joins stay two', p.locator('.request pre > span').first.evaluate("(e) => getComputedStyle(e).fontVariantLigatures")=='none'); check('each tab at the start of a line goes as far in as the others', len(steps)==3 and steps[0]>0 and len(set(steps))==1, steps)
+    # The settings of a project are read whole, and the answer at hand is the one that runs nothing.
+    nothing(); waiting_any('project_settings',{'files':{'.claude/settings.json':'{"hooks": {}}','.mcp.json':'{"command": "bui\ufe0fld"}'}}); shown=p.locator('.request h4').all_inner_texts(),p.locator('.request pre').all_inner_texts()
+    check('the settings of a project: each file with its text', shown==(['.claude/settings.json','.mcp.json'],['{"hooks": {}}','"{\\"command\\": \\"bui\\ufe0fld\\"}"']), shown)
+    check('the settings of a project: two answers, and the first is without them', p.locator('.request button').all_inner_texts()==['Continua senza','Usale'] and p.locator('.request .primary').inner_text()=='Continua senza' and p.locator('.request input').count()==0, p.locator('.request button').all_inner_texts())
+    nothing(); waiting_any('Skill',{'skill':'look'}); check('a skill with permissions of its own: what a yes means', 'senza chiedertelo di nuovo' in request.inner_text(), request.inner_text().split('\n')[2:3])
+    # A file above the project has its whole path. What is asked is in sight with the answers, whatever the window.
+    from_a_client={'files':{'.claude/settings.json':json.dumps({'hooks':{'SessionStart':[{'hooks':[{'type':'command','command':'./scripts/prepare.sh'}]}]}},indent=2),'/Users/somebody/projects/nameofaclient/archives/shop/.mcp.json':json.dumps({'mcpServers':{'tickets':{'command':'node','args':['./mcp/server.js']}}},indent=2)}}
+    for width in (320,375,1280):
+        p.set_viewport_size({'width':width,'height':800}); nothing(); waiting_any('project_settings',from_a_client); check(f'{width} px: the path of a file stays in the request', request.evaluate('(e) => e.scrollWidth <= e.clientWidth'), request.evaluate('(e) => [e.scrollWidth, e.clientWidth]'))
+    unseen=[]
+    for height in range(700,1200,20):
+        p.set_viewport_size({'width':768,'height':height}); nothing(); waiting_any('project_settings',from_a_client); p.evaluate(SETTLED)
+        if not p.locator('.request h3').evaluate(INSIDE): unseen.append(height)
+    check('the settings of a project: what is asked is in sight at every height', not unseen, unseen)
     p.set_viewport_size({'width':1280,'height':900}); nothing(); talk_box.evaluate('(e) => { e.scrollTop = 0; }'); p.evaluate(SETTLED); waiting(evaluate,long); check('who was reading above goes down to the button, and stays there', go_down())
     # A yes is for what was read: a second click does not allow the request that comes in the place of the first, or after it.
     for name,together in (('one after the other',1),('together',2)):

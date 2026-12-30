@@ -113,8 +113,8 @@ msgid "Banco was closed while the agent worked."
 msgstr "Banco a été fermé pendant que l'agent travaillait."
 
 #: workbench/services/engines/claude.py
-msgid "Before your message, your Claude Code settings (hooks) told the model:"
-msgstr "Avant votre message, vos réglages de Claude Code (les hooks) ont dit au modèle :"
+msgid "Before your message, the hooks of Claude Code told the model:"
+msgstr "Avant votre message, les hooks de Claude Code ont dit au modèle :"
 
 #: workbench/services/history.py
 msgid "Before: {label}"
@@ -1445,3 +1445,32 @@ msgstr "Vous n'avez pas le droit d'écrire ce fichier : vérifiez ses permission
 
 msgid "Cannot write it: {error}"
 msgstr "Impossible de l'écrire : {error}"
+
+#: workbench/services/sessions.py
+msgid "This conversation goes on without the Claude Code settings of the project."
+msgstr "Cette conversation continue sans les réglages de Claude Code du projet."
+
+#: workbench/services/sessions.py
+msgid "A new conversation will ask you again."
+msgstr "Une nouvelle conversation vous le demandera à nouveau."
+
+#: workbench/services/engines/claude.py
+#, python-brace-format
+msgid "{path} tells Claude what to run, and I cannot show it to you: {why}"
+msgstr "{path} indique à Claude ce qu'il doit exécuter et je ne peux pas vous le montrer : {why}"
+
+#: workbench/services/engines/claude.py
+msgid "it is longer than 64 KB. Shorten it or remove it, then send the message again."
+msgstr "il dépasse 64 Ko. Raccourcissez-le ou supprimez-le, puis renvoyez le message."
+
+#: workbench/services/engines/claude.py
+msgid "I cannot read it as a text. Fix it or remove it, then send the message again."
+msgstr "je n'arrive pas à le lire comme un texte. Corrigez-le ou supprimez-le, puis renvoyez le message."
+
+#: workbench/services/sessions.py
+msgid "The conversations of this project use its Claude Code settings, until one of those files changes."
+msgstr "Les conversations de ce projet utilisent ses réglages de Claude Code, tant qu'aucun de ces fichiers ne change."
+
+#: workbench/services/sessions.py
+msgid "The agent stopped before you answered about the Claude Code settings of this project. At your next message I will ask you again."
+msgstr "L'agent s'est arrêté avant votre réponse sur les réglages de Claude Code de ce projet. À votre prochain message, je vous poserai à nouveau la question."

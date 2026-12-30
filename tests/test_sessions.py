@@ -166,7 +166,7 @@ def test_what_the_hooks_of_the_user_told_the_model_is_said(task, fake_claude) ->
     settled(task)
     [note] = task.messages.filter(role="system")
     title, *told = note.text.split("\n\n")
-    assert title == "Before your message, your Claude Code settings (hooks) told the model:"
+    assert title == "Before your message, the hooks of Claude Code told the model:"
     assert told == ["> Say first what broke. " + "x" * 177 + "…", "> Plain <b>words</b>"]
     assert note.author == "Banco"
     assert list(task.messages.values_list("role", flat=True))[:2] == ["user", "system"]
@@ -285,9 +285,9 @@ def test_the_note_writes_out_what_the_card_writes_out() -> None:
     ran = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
     card, new = map(set, json.loads(ran.stdout))
     note = {code for code in range(0x110000) if chr(code) not in _in_sight(chr(code))}
-    # The two may know different versions of Unicode: a character new to either is left out.
-    new |= {code for code in card ^ note if unicodedata.category(chr(code)) == "Cn"}
-    assert not (card ^ note) - new
+    # The two may know different versions of Unicode: a character new to one of them is left out.
+    ours = {code for code in range(0x110000) if unicodedata.category(chr(code)) == "Cn"}
+    assert not (card ^ note) - (new ^ ours)
 
 
 def test_an_expression_that_was_not_given_is_not_quoted(task) -> None:

@@ -86,12 +86,12 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
     }
   };
   useEffect(() => { void open(last, true); }, []);
-  // From here on Banco runs what it finds in the folder: its Python, its checks, its start commands, its hooks.
+  // From here on Banco runs what it finds in the folder: its Python, its checks, its start commands.
   const [asked, setAsked] = useState("");
   const add = (path: string) => void run(async () => onDone((await api<Project>("projects/", "POST", { path })).id), t("Project added."));
   const found = listing?.folders.filter((item) => item.name.toLowerCase().includes(filter.trim().toLowerCase())) ?? [];
   const parts = listing?.path.split("/").filter(Boolean) ?? [];
-  if (asked) return <Confirm title={t("Do you trust this project?")} text={t("Banco runs what it finds in {0}: its Python, the checks, the start commands. With Claude Code, the hooks and the MCP servers of the project start by themselves too. If you don't know who wrote it, inspect it outside Banco first.", asked)} action={t("I trust it, add")} onYes={() => { setAsked(""); add(asked); }} onClose={() => setAsked("")} />;
+  if (asked) return <Confirm title={t("Do you trust this project?")} text={t("Banco runs what it finds in {0}: its Python, the checks, the start commands. If you don't know who wrote it, inspect it outside Banco first.", asked)} action={t("I trust it, add")} onYes={() => { setAsked(""); add(asked); }} onClose={() => setAsked("")} />;
   return (
     <Dialog title={t("Add project")} onClose={onClose}>
       <div className="row"><p className="muted grow">{t("Open folders down to your git repository and press Add.")}</p>

@@ -384,6 +384,7 @@ def request(page: Page, album: Album) -> None:
     for name, tool, payload in (
         ("richiesta", "Bash", command),
         ("richiesta-alta", EVALUATE, {"expression": lines, "frame": 2}),
+        ("richiesta-impostazioni", "project_settings", {"files": SETTINGS}),
     ):
         for width, height in [(1440, 900), *SHORT]:
             page.set_viewport_size({"width": width, "height": height})
@@ -399,6 +400,10 @@ def ends(tool: str, key: str, start: str, *last: str) -> list[tuple[str, dict]]:
 # As long as a line of the card: what comes after it goes to the next one.
 COMMENT = "Removes what the tests left behind and prints what is still in the"
 MAKE, PLAN = {"command": "make restart"}, {"plan": "Restart the server."}
+SETTINGS = {
+    ".claude/settings.json": json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "./scripts/prepare.sh"}]}]}}, indent=2),
+    ".mcp.json": json.dumps({"mcpServers": {"shop": {"command": "node", "args": ["tools/server.js"]}}}, indent=2),
+}
 # Two requests that differ in one place only: a yes to one is not a yes to the other.
 ALIKE = {
     "expression": ends(EVALUATE, "expression", "total * 2" + "\n" * 40, "done()", "__import__('os').system('ls')"),
@@ -413,6 +418,8 @@ ALIKE = {
     "tabs": ends("Bash", "command", "make <<-EOF\n", "\t\tall", "\t  all"),
     "tab-field": [("mcp__servers__run", {"note": f"a\n{start}b"}) for start in ("\t", "  ")],
     "wrapped-field": [("mcp__servers__run", {"note": f"{COMMENT[8:]} host: production"}), ("mcp__servers__run", {"note": COMMENT[8:], "host": "production"})],
+    "settings": [("project_settings", {"files": {".mcp.json": f'{{"command": "{name}"}}'}}) for name in ("make", "make\ufe0f")],
+    "settings-name": [("project_settings", {"files": {name: "{}"}}) for name in (".mcp.json", ".claude/settings.json")],
     "field": [("Bash", MAKE), ("Bash", MAKE | {"dangerouslyDisableSandbox": True})],
     "machine": [("mcp__servers__run", MAKE | {"host": host}) for host in ("staging", "production")],
     "tool": [("Bash", MAKE), ("mcp__servers__run", MAKE)],

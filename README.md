@@ -210,6 +210,8 @@ Manage them in **Model connections**. Each task can use a different one.
 
 Banco's own engine has tools for files, search, commands, subagents, debugger, requests and browser. MCP servers and skills are available only with Claude Code, which also uses your `CLAUDE.md` files and permission settings.
 
+A project can bring its own settings for Claude Code: `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json`. They can run commands and start programs, so Banco shows them to you and uses them only after your yes. Claude Code also reads the `.mcp.json` of the folders above the project, and in a git worktree the local settings of its repository: Banco shows those too. A yes holds for the whole project until one of those files changes, a no for one conversation. After a no the agent still has the first 12,000 characters of `CLAUDE.md` and the agents of the project that are in its team, but not the skills of the project, its MCP servers, `.claude/rules` and `CLAUDE.local.md`. The settings cannot change the address of the connection you chose. After a yes their commands and servers run with your rights, like any program you start, and can read what you can read, your login too: say yes only to who you trust. A skill or a command that brings permissions or hooks of its own asks when the agent wants to use it; after your yes it asks nothing more.
+
 Banco ignores `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` from your shell, so a subscription never turns into pay-as-you-go by accident. Keys are stored in `~/.banco/keys.json`, readable only by you.
 
 ## Run it on a server
