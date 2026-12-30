@@ -139,10 +139,13 @@ class Python:
     def run(self, action: str, path: str, start: int, end: int, data: dict[str, Any]) -> Any:
         try:
             return self._run(action, path, start, end, data)
-        except (RopeError, RecursionError) as error:
+        except RopeError as error:
             raise WorkbenchError(
                 _("This cannot be done here: {error}").format(error=error)
             ) from error
+        except RecursionError as error:
+            text = _("Banco cannot follow this code well enough to change it: nothing was changed.")
+            raise WorkbenchError(text) from error
         except SyntaxError as error:
             raise WorkbenchError(
                 _("The Python code cannot be parsed: {error}").format(error=error)
@@ -605,7 +608,8 @@ def move_file(task: Task, path: str, target: str) -> None:
     elif path.endswith(SCRIPTS):
         edits = script_edits(root, scripts(task, "move_file", path, 0, 0, {"to": target}))
     if not edits:
-        return rename_file(root, path, target)
+        rename_file(root, path, target)
+        return
     stamps = {edit.path: fingerprint(root, edit.path) for edit in edits}
     apply(task, [asdict(edit) for edit in edits], stamps | {MOVE + path: target})
 

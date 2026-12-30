@@ -292,6 +292,26 @@ def test_undo_takes_a_renamed_file_back_with_its_imports(api, code, do) -> None:
     assert read(code, "shop/models.py") == MODELS and read(code, "shop/views.py") == VIEWS
 
 
+def test_undo_after_a_file_nobody_imports_was_renamed(api, code, do, at) -> None:
+    """That rename has no imports to take back: what is undone is the refactoring before it."""
+
+    def move(path: str, to: str) -> None:
+        body = {"action": "rename", "path": path, "to": to, "imports": True}
+        assert api.post(f"/api/tasks/{code.pk}/files/", body, format="json").status_code == 200
+
+    do(**sure(do(action="rename", name="dear", **at("shop/models.py", "cheap(ticket"))))
+    changed = read(code, "shop/models.py")
+    assert changed != MODELS
+    move("shop/views.py", "shop/pages.py")
+    assert "changed afterwards" in do(409, action="undo")["detail"]
+    assert read(code, "shop/models.py") == changed
+    move("shop/pages.py", "shop/views.py")
+    move("shop/other.py", "shop/spare.py")
+    do(action="undo")
+    assert read(code, "shop/models.py") == MODELS and read(code, "shop/views.py") == VIEWS
+    assert Path(code.worktree, "shop/spare.py").exists()
+
+
 def test_renaming_a_module_from_the_code_renames_its_file(code, do, at) -> None:
     """Imports that name a file which is not there stop the program."""
     old, new = (Path(code.worktree, "shop", name) for name in ("models.py", "entities.py"))
@@ -437,7 +457,7 @@ def test_what_rope_cannot_follow_is_not_called_bad_code(code, do, at) -> None:
     line = "from .parts.wheel import turn\n"
     write(code.worktree, {"shop/parts/wheel.py": "", "shop/views.py": line})
     said = do(409, action="rename", name="bits", **at("shop/views.py", "parts.wheel"))["detail"]
-    assert said.startswith("This cannot be done here")
+    assert said.startswith("Banco cannot follow this code")
 
 
 def test_a_module_that_is_missing_is_not_looked_for_elsewhere(code, do, at) -> None:

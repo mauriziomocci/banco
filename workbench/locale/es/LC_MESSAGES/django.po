@@ -1057,6 +1057,10 @@ msgid "This branch is already open in a task or in another worktree"
 msgstr "Este branch ya está abierto en una tarea o en otro worktree"
 
 #: workbench/services/refactoring.py
+msgid "Banco cannot follow this code well enough to change it: nothing was changed."
+msgstr "Banco no puede seguir este código lo bastante bien para modificarlo: no se ha cambiado nada."
+
+#: workbench/services/refactoring.py
 msgid "This cannot be done here: {error}"
 msgstr "No se puede hacer aquí: {error}"
 
