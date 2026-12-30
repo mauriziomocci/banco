@@ -333,3 +333,10 @@ def test_every_phrase_of_the_server_has_its_translation(language: str) -> None:
         translated = catalogue[phrase]
         assert sorted(fields.findall(translated)) == sorted(fields.findall(phrase)), phrase
         assert translated.strip(), phrase
+
+
+def test_in_german_a_conversation_has_one_name() -> None:
+    """Who reads "Gespräch" and then "Unterhaltung" looks for two things."""
+    page = (SOURCE.parent / "frontend/src/languages/de.ts").read_text()
+    server = (SOURCE / "locale/de/LC_MESSAGES/django.po").read_text()
+    assert [line for line in (page + server).splitlines() if "Gespräch" in line] == []
