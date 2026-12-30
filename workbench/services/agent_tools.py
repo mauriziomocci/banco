@@ -19,7 +19,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
 from workbench.services import django_tools, evidence
 from workbench.services.browser import Page
-from workbench.services.debug import STEPS, DebugSession, debugger, language
+from workbench.services.debug import STEPS, DebugSession, debugger, language, new_session
 from workbench.services.integrations import is_local
 from workbench.services.interpreters import Interpreter, split_words
 from workbench.services.runtime import hub, in_thread
@@ -196,10 +196,6 @@ async def debug_outcome(space: Workspace, seconds: float) -> str:
 async def debug_start(
     task: Task, program: str, breakpoints: list[dict[str, Any]], wait: float = 20
 ) -> Answer:
-    current = debugger.view(task.pk)["state"]
-    space = workspace(task.pk)
-    if current in {"starting", "running", "stopped"} and space.debug is None:
-        raise WorkbenchError("The user is debugging right now: ask them to stop first.")
     points: dict[str, list[int]] = {}
     root = Path(task.worktree).resolve()
     for item in breakpoints:
@@ -209,11 +205,16 @@ async def debug_start(
         points.setdefault(str(path.relative_to(root)), []).append(int(item["line"]))
     # Only for this session: the breakpoints of the user stay as they are.
     task.breakpoints = points
-    if language(split_words(program)):
-        await in_thread(debugger.start_other)(task, program)
+    space, words = workspace(task.pk), split_words(program)
+    await end_debugger(space)
+    if debugger.view(task.pk)["state"] not in {"off", "ended"}:
+        raise WorkbenchError("The user is debugging right now: ask them to stop first.")
+    # Kept before it starts: a stop closes this one, and never what the task has by then.
+    space.debug = new_session(task, words)
+    if language(words):
+        await in_thread(debugger.start_other)(task, program, session=space.debug)
     else:
-        await in_thread(debugger.start)(task, False, program)
-    space.debug = debugger.active(task.pk)
+        await in_thread(debugger.start)(task, False, program, session=space.debug)
     return Answer(await debug_outcome(space, min(max(wait, 1), 120)))
 
 
@@ -241,15 +242,20 @@ async def debug_evidence(task: Task, title: str) -> Answer:
     return Answer((await save(task, "debug", title, describe(stopped(task)))).strip())
 
 
+async def end_debugger(space: Workspace) -> None:
+    while session := space.debug:
+        await session.close()
+        if space.debug is session:  # Meanwhile another request may have started one.
+            space.debug = None
+
+
 async def debug_stop(task: Task) -> Answer:
     space = workspace(task.pk)
     if space.request:
         space.request.cancel()
         space.request = None
-    if space.debug:
-        await space.debug.close()
-        space.debug = None
-        hub.publish({"type": "debug", "task": task.pk})
+    await end_debugger(space)
+    hub.publish({"type": "debug", "task": task.pk})
     return Answer("Stopped.")
 
 
@@ -483,9 +489,8 @@ async def release(task_id: int) -> None:
         return
     if space.request:
         space.request.cancel()
-    if space.debug:
-        with contextlib.suppress(Exception):
-            await space.debug.close()
+    with contextlib.suppress(Exception):
+        await end_debugger(space)
     if space.page:
         with contextlib.suppress(Exception):
             await space.page.close()

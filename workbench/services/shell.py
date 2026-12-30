@@ -9,7 +9,8 @@ import logging
 import os
 import signal
 import subprocess
-from collections.abc import Callable, Sequence
+from asyncio.subprocess import Process
+from collections.abc import Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -114,12 +115,12 @@ def capture(
         ) from error
 
 
-def kill_group(process: asyncio.subprocess.Process) -> None:
+def kill_group(process: Process) -> None:
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGKILL)
 
 
-_started: dict[asyncio.subprocess.Process, str] = {}
+_started: dict[Process, str] = {}
 _sweeping = False
 
 
@@ -167,7 +168,7 @@ def _remove_containers(label: str) -> None:
         logger.warning("Containers with the label %s may still be running: %s", label, error)
 
 
-def _goes_on(process: asyncio.subprocess.Process) -> bool:
+def _goes_on(process: Process) -> bool:
     """Whether it runs, or is over but left something behind in its group."""
     if process.returncode is None:
         return True
@@ -192,24 +193,44 @@ def _with_own_label(command: Sequence[str]) -> tuple[list[str], str]:
     return words, own if words != list(command) else ""
 
 
+async def _born(birth: Coroutine[Any, Any, Process]) -> Process:
+    """Cancelled alone, asyncio would kill the program and leave what it had already started."""
+
+    def end_whole(starting: asyncio.Task[Process]) -> None:
+        if not starting.cancelled() and not starting.exception():
+            # In a thread: it may wait for Docker.
+            asyncio.get_running_loop().run_in_executor(None, end, starting.result())
+
+    starting = asyncio.create_task(birth)
+    try:
+        return await asyncio.shield(starting)
+    except asyncio.CancelledError:
+        starting.add_done_callback(end_whole)
+        raise
+
+
 async def start(
     command: Sequence[str], *, env: dict[str, str] | None = None, **options: Any
-) -> asyncio.subprocess.Process:
+) -> Process:
     """Start a program in a group of its own, that ends with Banco at the latest.
 
     Left running it would keep its port, and nothing in the interface could stop it.
     """
     words, own = _with_own_label(whole(command))
-    process = await asyncio.create_subprocess_exec(
-        *words, start_new_session=True, env=public_env() if env is None else env, **options
-    )
-    for old in [old for old in _started if not _goes_on(old)]:
-        del _started[old]
-    _started[process] = own
-    return process
+
+    async def birth() -> Process:
+        process = await asyncio.create_subprocess_exec(
+            *words, start_new_session=True, env=public_env() if env is None else env, **options
+        )
+        for old in [old for old in _started if not _goes_on(old)]:
+            del _started[old]
+        _started[process] = own
+        return process
+
+    return await _born(birth())
 
 
-def end(process: asyncio.subprocess.Process) -> None:
+def end(process: Process) -> None:
     """Kill a program and its container: without its client, that one would go on."""
     kill_group(process)
     if own := _started.get(process):

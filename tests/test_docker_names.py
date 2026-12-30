@@ -101,7 +101,7 @@ def test_two_bancos_debug_in_two_containers(task, tmp_path, monkeypatch, setting
         settings.BANCO_HOME = tmp_path / home
         with pytest.raises(WorkbenchError):
             debugger.start(task, attach=False, command="job.py", interpreter="image:shop")
-    removed = set(re.findall(r"^rm -f (\S+-debug)$", log.read_text(), re.M))
+    removed = set(re.findall(r"^rm -f (\S+-debug)-\w+$", log.read_text(), re.M))
     assert len(removed) == 2
 
 
