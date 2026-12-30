@@ -51,6 +51,19 @@ def project_env(project_path: str, extra: dict[str, str] | None = None) -> dict[
     return env | (extra or {})
 
 
+def whole(command: Sequence[str]) -> Sequence[str]:
+    """What runs is what was shown and approved: the system cuts a word at a null character."""
+    if any("\0" in str(word) for word in command):
+        raise WorkbenchError(
+            _(
+                "Nothing ran: the command has a null character, which you may not see, and "
+                "the system would run only a part of it. Write it again by hand, without that "
+                "character: a copy would bring it back."
+            )
+        )
+    return command
+
+
 def capture(
     args: Sequence[str],
     cwd: str | Path,
@@ -61,7 +74,7 @@ def capture(
 ) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
-            args,
+            whole(args),
             cwd=cwd,
             env=env,
             timeout=timeout,
@@ -138,12 +151,13 @@ def _goes_on(process: asyncio.subprocess.Process) -> bool:
 def _with_own_label(command: Sequence[str]) -> tuple[list[str], str]:
     """Tell apart the containers of this command, also inside a line written by an agent."""
     own = f"banco.run={uuid4().hex}"
-    given = line = "\0".join(command)
-    # The flag and its value are two words of a command, or two in a text.
-    for space in "\0 ":
-        flag = space.join(container_flags())
-        line = line.replace(flag, space.join([flag, "--label", own]))
-    return line.split("\0"), own if line != given else ""
+    flag, value = container_flags()
+    text, words = f"{flag} {value}", []
+    for word in command:
+        # The flag and its value are two words of a command, or two in a text.
+        label = [flag, own] if [*words[-1:], word] == [flag, value] else []
+        words += [word.replace(text, f"{text} {flag} {own}"), *label]
+    return words, own if words != list(command) else ""
 
 
 async def start(command: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
@@ -151,7 +165,7 @@ async def start(command: Sequence[str], **options: Any) -> asyncio.subprocess.Pr
 
     Left running it would keep its port, and nothing in the interface could stop it.
     """
-    words, own = _with_own_label(command)
+    words, own = _with_own_label(whole(command))
     process = await asyncio.create_subprocess_exec(*words, start_new_session=True, **options)
     for old in [old for old in _started if not _goes_on(old)]:
         del _started[old]

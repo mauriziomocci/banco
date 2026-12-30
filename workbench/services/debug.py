@@ -19,7 +19,7 @@ from workbench.models import Task
 from workbench.services import toolbox
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
-from workbench.services.shell import capture, kill_group, project_env, start, stream
+from workbench.services.shell import capture, kill_group, project_env, start, stream, whole
 
 CONTAINER_PORT = 5678
 CONTAINER_DEBUGPY = "/opt/banco-debugpy"
@@ -580,7 +580,8 @@ class DebugManager:
                 )
             )
         self.stop(task.pk)
-        words = split_words(command.removeprefix(HOST_PREFIX).strip())
+        # Its adapter starts the program, not Banco: checked here.
+        words = whole(split_words(command.removeprefix(HOST_PREFIX).strip()))
         kinds = {"node": NodeSession, "java": JavaSession}
         kind = kinds.get(language(words))
         if kind is None:
