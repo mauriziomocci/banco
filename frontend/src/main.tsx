@@ -153,6 +153,13 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
   );
 }
 
+/** How many wait, for the icon. The title of the browser tab calls from elsewhere, where the open conversation is not seen either. */
+function useWaiting(tasks: TaskItem[], open?: number) {
+  const calling = waitingTasks(tasks).length;
+  useEffect(() => { document.title = calling ? `(${calling}) Banco` : "Banco"; }, [calling]);
+  return waitingTasks(tasks, open).length;
+}
+
 function Workbench({ onLogout }: { onLogout: () => void }) {
   const { dark, toggle } = useDark();
   const [notice, setNotice] = useState<{ text: string; bad: boolean; stays?: boolean; over?: Element }>({ text: "", bad: false });
@@ -186,10 +193,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const target = (dialog === "task" && origin && list.find((item) => item.id === origin.project)) || project;
   const agents = useResource<AgentSpec[]>(target ? `projects/${target.id}/agents/` : null, never);
   const mine = tasks.data?.filter((item) => item.project === project?.id) ?? [];
-  const waiting = waitingTasks(tasks.data ?? [], selected?.id).length;
-  // The title of the browser tab calls from elsewhere: there the conversation left open is not seen either.
-  const calling = waitingTasks(tasks.data ?? []).length;
-  useEffect(() => { document.title = calling ? `(${calling}) Banco` : "Banco"; }, [calling]);
+  const waiting = useWaiting(tasks.data ?? [], selected?.id);
   const before = useRef<Map<number, string> | null>(null);
   useEffect(() => {
     if (!tasks.data) return;
