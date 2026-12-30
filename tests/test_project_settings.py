@@ -13,6 +13,7 @@ import claude_agent_sdk
 import pytest
 
 from workbench.models import Approval, Project, Provider, Task
+from workbench.services import handoff
 from workbench.services.engines.base import PROJECT_SETTINGS, Reach
 from workbench.services.engines.claude import LONGEST, ClaudeEngine
 from workbench.services.runtime import runtime
@@ -490,6 +491,32 @@ def test_two_files_with_one_name_are_both_shown(make_task, repo, fake_claude) ->
     assert send(task)
     shown = {LOCAL: hooks("make"), str(repo / LOCAL): hooks("make deploy")}
     assert pending().payload == {"files": shown}
+
+
+@pytest.mark.parametrize("allow", [True, False], ids=["yes", "no"])
+def test_a_second_start_reads_the_files_again(
+    api, make_task, fake_claude, monkeypatch, allow
+) -> None:
+    """When the saved conversation is gone Claude Code starts twice, and it reads them twice."""
+    task = make_task(session_id="gone")
+    path = Path(task.worktree, SETTINGS)
+    path.parent.mkdir()
+    path.write_text(hooks("make"))
+    lost = handoff.lost
+
+    def change(task_id: int) -> str:
+        path.write_text(hooks("make deploy"))
+        return lost(task_id)
+
+    monkeypatch.setattr(handoff, "lost", change)
+    assert send(task)
+    answer(api, True)
+    wait_for(lambda: Approval.objects.count() == 2 or task.pk not in manager._runs)
+    assert Approval.objects.count() == 2 and len(fake_claude.read_text().splitlines()) == 1
+    answer(api, allow)
+    settled(task)
+    sources = "user,project,local" if allow else "user"
+    assert f"--setting-sources={sources} --" in f"{started(fake_claude)} --"
 
 
 def test_a_file_taken_away_under_the_question_asks_nothing_more(
