@@ -235,8 +235,10 @@ class Slow:
 
     def __init__(self) -> None:
         self.done, self.closed, self.state = asyncio.Event(), [], "running"
+        self.asked = False
 
     async def close(self) -> None:
+        self.asked = True
         await self.done.wait()
         self.closed.append("debugger")
 
@@ -263,6 +265,29 @@ def test_a_second_stop_waits_for_the_first(api, task, monkeypatch) -> None:
     runtime.loop.call_soon_threadsafe(slow.done.set)
     settled(task)
     assert slow.closed == ["debugger", "page"] and kept == [task.pk]
+
+
+def test_a_start_given_up_while_it_waits_does_not_take_the_place(task) -> None:
+    """It waits for the debugger before to close, and meanwhile the person starts another."""
+    before, of_the_person = Slow(), DebugSession(task.pk, task.worktree)
+    debugger._sessions[task.pk] = before
+    given_up = debug.new_session(task, ["prog.py"])
+    failures: list[Exception] = []
+
+    def start() -> None:
+        try:
+            debugger.start(task, False, "prog.py", session=given_up)
+        except WorkbenchError as error:
+            failures.append(error)
+
+    starting = threading.Thread(target=start)
+    starting.start()
+    wait_for(lambda: before.asked)
+    runtime.run(given_up.close())
+    debugger._sessions[task.pk] = of_the_person
+    runtime.loop.call_soon_threadsafe(before.done.set)
+    starting.join(10)
+    assert debugger._sessions[task.pk] is of_the_person and "has ended" in str(failures)
 
 
 def test_a_debugger_that_takes_too_long_to_close_is_said(api, task, monkeypatch) -> None:

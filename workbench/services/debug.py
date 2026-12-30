@@ -151,7 +151,7 @@ class DebugSession:
         self._process: asyncio.subprocess.Process | None = None
         self._jobs: set[asyncio.Task[Any]] = set()
         self._opening: asyncio.Task[None] | None = None
-        self._closing = False
+        self.given_up = False
 
     # --- state ---------------------------------------------------------------
     def view(self) -> dict[str, Any]:
@@ -176,12 +176,12 @@ class DebugSession:
     async def begin(self, opening: Coroutine[Any, Any, None]) -> None:
         """Open the session. Closing it meanwhile gives the opening up: it may last minutes."""
         self._opening = asyncio.create_task(opening)
-        if self._closing:
+        if self.given_up:
             self._opening.cancel()
         try:
             await self._opening
         except asyncio.CancelledError:
-            if not self._closing:
+            if not self.given_up:
                 raise
             raise WorkbenchError(_("The debug session has ended.")) from None
 
@@ -256,7 +256,7 @@ class DebugSession:
         self._changed()
 
     async def close(self) -> None:
-        self._closing = True
+        self.given_up = True
         if self._opening and not self._opening.done():
             self._opening.cancel()
             await asyncio.wait({self._opening}, timeout=5)
@@ -706,6 +706,8 @@ class DebugManager:
     def _open(self, session: DebugSession, prepare: Callable[[], Opening]) -> None:
         """Open a session in the place of the one before. What goes wrong stays written in it."""
         self.stop(session.task_id)
+        if session.given_up:  # Meanwhile the task may have another, which is not to be replaced.
+            raise WorkbenchError(_("The debug session has ended."))
         self._sessions[session.task_id] = session
         try:
             opening, patience = prepare()
