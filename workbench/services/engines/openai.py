@@ -28,6 +28,7 @@ from workbench.services.engines.base import (
     Sink,
     describe_tool,
 )
+from workbench.services.evidence import storable
 from workbench.services.modules import LINE_END, held, inside_git, replace
 from workbench.services.runtime import in_thread
 from workbench.services.shell import capture, project_env, stream
@@ -507,9 +508,7 @@ class OpenAIEngine(Engine):
             arguments = read_arguments(call["function"].get("arguments", ""))
             if name == "delegate" and not agent:
                 return await self._delegate(client, job, sink, call["id"], arguments)
-            # The line comes before the check, and half a character cannot be saved here either.
-            line = describe_tool(name, arguments).encode(errors="replace").decode()
-            await sink.activity(line, agent, call_id)
+            await sink.activity(describe_tool(name, arguments), agent, call_id)
             return clip(await toolbox.execute(name, arguments))
         except WorkbenchError as error:
             return clip(f"Error: {error}")
@@ -604,7 +603,7 @@ class OpenAIEngine(Engine):
                 )
             )
         try:
-            return response.json()["choices"][0]["message"]
+            return storable(response.json()["choices"][0]["message"])
         except (ValueError, KeyError, IndexError) as error:
             raise EngineError(
                 _("Invalid response: {text}").format(text=response.text[:400])

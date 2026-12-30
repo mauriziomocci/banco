@@ -17,6 +17,7 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services import shell, toolbox
+from workbench.services.evidence import storable
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
 from workbench.services.shell import (
@@ -100,7 +101,7 @@ class Channel:
     async def _message(reader: asyncio.StreamReader) -> dict[str, Any]:
         header = await reader.readuntil(b"\r\n\r\n")
         fields = dict(line.split(": ", 1) for line in header.decode().strip().split("\r\n"))
-        return json.loads(await reader.readexactly(int(fields["Content-Length"])))
+        return storable(json.loads(await reader.readexactly(int(fields["Content-Length"]))))
 
     def _dispatch(self, body: dict[str, Any]) -> None:
         if body["type"] == "response":

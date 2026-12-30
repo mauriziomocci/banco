@@ -94,7 +94,7 @@ async def load(task_id: int) -> Task:
 async def save(task: Task, kind: str, title: str, body: str, **values: Any) -> str:
     if not title:
         return ""
-    await in_thread(evidence.record)(task, kind, title, evidence.storable(body), **values)
+    await in_thread(evidence.record)(task, kind, title, body, **values)
     return "\n\n[Saved as evidence]"
 
 

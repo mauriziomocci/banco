@@ -13,12 +13,17 @@ LIMIT = 200_000
 MAX_ITEMS = 200
 
 
-def storable(text: str) -> str:
-    """Half an emoji can be in what a program says, and not in a database or in a request.
+def storable(value: Any) -> Any:
+    """A text, or every text of a JSON value, that a database and a request can hold.
 
-    It becomes its escape, \\ud83d: a question mark would be something that nobody said.
+    Half an emoji can be in what a program or a model says. It becomes its escape, \\ud83d: a
+    question mark would be something that nobody said.
     """
-    return text.encode(errors="backslashreplace").decode()
+    if isinstance(value, str):
+        return value.encode(errors="backslashreplace").decode()
+    if isinstance(value, dict):
+        return {storable(key): storable(item) for key, item in value.items()}
+    return [storable(item) for item in value] if isinstance(value, list) else value
 
 
 def record(
@@ -38,8 +43,8 @@ def record(
     item = Evidence.objects.create(
         task=task,
         kind=kind,
-        title=title.strip()[:200] or Evidence.Kind(kind).label,
-        text=text[:LIMIT],
+        title=storable(title).strip()[:200] or Evidence.Kind(kind).label,
+        text=storable(text)[:LIMIT],
         passed=passed,
         image=image,
         author=author,

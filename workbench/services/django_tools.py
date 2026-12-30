@@ -80,7 +80,7 @@ def send_request(method: str, url: str, headers: dict[str, str], body: str) -> d
         raise WorkbenchError(_("Request failed: {error}").format(error=error)) from error
     text = response.text[:500_000]
     if "json" in response.headers.get("content-type", ""):
-        with contextlib.suppress(ValueError):
+        with contextlib.suppress(ValueError, RecursionError):
             text = storable(json.dumps(response.json(), indent=2, ensure_ascii=False))[:500_000]
     return {
         "status": response.status_code,

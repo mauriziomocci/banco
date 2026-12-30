@@ -96,6 +96,32 @@ def test_a_null_of_claude_stands_for_an_argument_left_out(task, fake_claude, mon
     assert answer == {"behavior": "allow", "updatedInput": {"url": "http://localhost"}}
 
 
+@pytest.mark.parametrize("plan_state", ["", "writing"], ids=["turn", "plan"])
+def test_half_an_emoji_of_claude_does_not_end_the_turn(
+    api, make_task, fake_claude, plan_state
+) -> None:
+    """Its text, its operations, its agents, its plan, and the card that waits for the user."""
+    task = make_task(plan_state=plan_state)
+    manager.send(task, "half")
+    approval = wait_for(lambda: Approval.objects.filter(task=task).first() or not manager._runs)
+    assert approval is not True, Task.objects.get(pk=task.pk).error
+    shown = api.get(f"/api/tasks/{task.pk}/")
+    assert shown.status_code == 200 and r"echo so \\ud83d" in shown.content.decode()
+    api.post(f"/api/approvals/{approval.pk}/", {"allow": True}, format="json")
+    settled(task)
+    half = r"so \ud83d"
+    texts = list(task.messages.exclude(role="user").values_list("text", flat=True))
+    assert f"Bash: echo {half}" in texts and half in texts
+    assert task.agent_runs.get().description == half
+    assert task.plan == (half if plan_state else "")
+
+
+def test_a_turn_that_breaks_with_half_an_emoji_is_closed(make_task, fake_claude) -> None:
+    task = make_task()
+    manager.send(task, "breaks")
+    assert settled(task, "failed").error == r"so \ud83d"
+
+
 def test_second_turn_resumes_the_same_session(task, fake_claude: Path) -> None:
     manager.send(task, "Fix the bug")
     settled(task)
