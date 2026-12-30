@@ -21,5 +21,7 @@ with sync_playwright() as pw:
         p.keyboard.type('exit\n')
         (p.click('[aria-label="Altre finestre"]'), p.click('.menu [role=menuitem]:has-text("Docker")')); p.click('text=Ferma tutto'); expect(p.locator('.under li',has_text='worker')).to_contain_text('Non creato')
         p.click('.stripe [aria-label^=Verifiche]'); p.click('text=Esegui tutte'); p.wait_for_timeout(1000); expect(p.locator('.status')).not_to_contain_text('in corso',timeout=90000); p.screenshot(path='c-checks.png'); print(p.locator('.under').inner_text()[:600])
+        # The checks start again the services they need: the walkthrough leaves none on.
+        (p.click('[aria-label="Altre finestre"]'), p.click('.menu [role=menuitem]:has-text("Docker")')); expect(p.locator('.under li',has_text='worker')).not_to_contain_text('Non creato'); p.click('text=Ferma tutto'); expect(p.locator('.under li',has_text='worker')).to_contain_text('Non creato'); print('nothing left on')
     except Exception as e: p.screenshot(path='c-ERR.png'); print('FAIL',str(e)[:900])
     print(errs)
