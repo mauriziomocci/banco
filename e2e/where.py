@@ -121,6 +121,13 @@ with sync_playwright() as pw:
     nothing(); waiting_any('project_settings',{'files':{'.claude/settings.json':'{"hooks": {}}','.mcp.json':'{"command": "bui\ufe0fld"}'}}); shown=p.locator('.request h4').all_inner_texts(),p.locator('.request pre').all_inner_texts()
     check('the settings of a project: each file with its text', shown==(['.claude/settings.json','.mcp.json'],['{"hooks": {}}','"{\\"command\\": \\"bui\\ufe0fld\\"}"']), shown)
     check('the settings of a project: two answers, and the first is without them', p.locator('.request button').all_inner_texts()==['Continua senza','Usale'] and p.locator('.request .primary').inner_text()=='Continua senza' and p.locator('.request input').count()==0, p.locator('.request button').all_inner_texts())
+    # A file with the permissions of months. Going on without it takes no reading, and a yes comes after the last line.
+    p.set_viewport_size({'width':1280,'height':900}); nothing(); waiting_any('project_settings',{'files':{'.claude/settings.local.json':'\n'.join(f'"Bash(make step-{n})",' for n in range(1000))}}); p.evaluate(SETTLED); at_hand=[]
+    for place in ('0','e.scrollHeight / 2','e.scrollHeight'):
+        talk_box.evaluate(f'(e) => {{ e.scrollTop = {place}; }}'); p.evaluate(SETTLED); at_hand.append([p.locator('.request button',has_text=name).evaluate(INSIDE) for name in ('Continua senza','Usale')])
+    talk_box.evaluate('(e) => { e.scrollTop = 0; }')
+    for theme in ('light','dark'): p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'where-long-settings-{theme}.png')
+    check('settings of a thousand lines: the answer without them is always in sight, the yes only at the end', at_hand==[[True,False],[True,False],[True,True]], at_hand)
     nothing(); waiting_any('Skill',{'skill':'look'}); check('a skill with permissions of its own: what a yes means', 'senza chiedertelo di nuovo' in request.inner_text(), request.inner_text().split('\n')[2:3])
     # A file above the project has its whole path. What is asked is in sight with the answers, whatever the window.
     from_a_client={'files':{'.claude/settings.json':json.dumps({'hooks':{'SessionStart':[{'hooks':[{'type':'command','command':'./scripts/prepare.sh'}]}]}},indent=2),'/Users/somebody/projects/nameofaclient/archives/shop/.mcp.json':json.dumps({'mcpServers':{'tickets':{'command':'node','args':['./mcp/server.js']}}},indent=2)}}

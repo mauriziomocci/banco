@@ -14,7 +14,7 @@ import pytest
 
 from workbench.models import Approval, Project, Provider, Task
 from workbench.services.engines.base import PROJECT_SETTINGS, Reach
-from workbench.services.engines.claude import ClaudeEngine
+from workbench.services.engines.claude import LONGEST, ClaudeEngine
 from workbench.services.runtime import runtime
 from workbench.services.sessions import TaskSink, manager
 
@@ -492,18 +492,74 @@ def test_two_files_with_one_name_are_both_shown(make_task, repo, fake_claude) ->
     assert pending().payload == {"files": shown}
 
 
-@pytest.mark.parametrize(
-    ("content", "why"),
-    [(b"x" * (64 * 1024 + 1), "longer than 64 KB"), (b"\xff\xfe", "cannot read it as a text")],
-    ids=["long", "bytes"],
-)
-def test_nothing_starts_with_settings_that_cannot_be_shown(
-    make_task, fake_claude, content, why
+def test_a_file_taken_away_under_the_question_asks_nothing_more(
+    api, make_task, fake_claude
 ) -> None:
     task = make_task()
     path = Path(task.worktree, SETTINGS)
     path.parent.mkdir()
-    path.write_bytes(content)
+    path.write_text(hooks("make"))
+    assert send(task)
+    path.unlink()
+    answer(api, True)
+    settled(task)
+    assert Approval.objects.count() == 1 and fake_claude.exists()
+
+
+# Claude Code adds a line at each «always allow»: in some months they make a file of 160 KB.
+MONTHS = {"permissions": {"allow": [f"Bash(make step-{n} {'x' * 130})" for n in range(1046)]}}
+
+
+@pytest.mark.parametrize("written", [json.dumps(MONTHS, indent=2), "x" * LONGEST])
+def test_a_long_file_is_shown_whole(make_task, fake_claude, written) -> None:
+    task = make_task()
+    path = Path(task.worktree, LOCAL)
+    path.parent.mkdir()
+    path.write_text(written)
+    assert send(task) and pending().payload["files"] == {LOCAL: written}
+
+
+@pytest.mark.parametrize("allow", [True, False], ids=["yes", "no"])
+def test_a_file_that_changes_under_the_question_is_asked_for_again(
+    api, make_task, fake_claude, allow
+) -> None:
+    """A yes is for what was read, and Claude Code reads the files after it."""
+    task = make_task()
+    path = Path(task.worktree, SETTINGS)
+    path.parent.mkdir()
+    path.write_text(hooks("make"))
+    assert send(task)
+    path.write_text(hooks("make deploy"))
+    answer(api, True)
+    wait_for(lambda: Approval.objects.count() == 2 or task.pk not in manager._runs)
+    assert Approval.objects.count() == 2 and not fake_claude.exists()
+    assert pending().payload == {"files": {SETTINGS: hooks("make deploy")}}
+    answer(api, allow)
+    settled(task)
+    sources = "user,project,local" if allow else "user"
+    assert f"--setting-sources={sources} --" in f"{started(fake_claude)} --"
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        (b"x" * (LONGEST + 1), "longer than 1 MB"),
+        (b"\xff\xfe", "cannot read it as a text"),
+        (None, "cannot read it as a text"),
+    ],
+    ids=["long", "bytes", "folder"],
+)
+def test_nothing_starts_with_settings_that_cannot_be_shown(
+    make_task, fake_claude, content, why
+) -> None:
+    """Nor goes on without them: they also say what is forbidden to the agent."""
+    task = make_task()
+    path = Path(task.worktree, SETTINGS)
+    if content is None:
+        path.mkdir(parents=True)
+    else:
+        path.parent.mkdir()
+        path.write_bytes(content)
     assert not send(task)
     error = settled(task, "failed").error
     assert str(path) in error and why in error and not fake_claude.exists()

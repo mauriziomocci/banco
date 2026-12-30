@@ -1472,8 +1472,8 @@ msgid "{path} tells Claude what to run, and I cannot show it to you: {why}"
 msgstr "{path} indique à Claude ce qu'il doit exécuter et je ne peux pas vous le montrer : {why}"
 
 #: workbench/services/engines/claude.py
-msgid "it is longer than 64 KB. Shorten it or remove it, then send the message again."
-msgstr "il dépasse 64 Ko. Raccourcissez-le ou supprimez-le, puis renvoyez le message."
+msgid "it is longer than 1 MB. Shorten it or remove it, then send the message again."
+msgstr "il dépasse 1 Mo. Raccourcissez-le ou supprimez-le, puis renvoyez le message."
 
 #: workbench/services/engines/claude.py
 msgid "I cannot read it as a text. Fix it or remove it, then send the message again."

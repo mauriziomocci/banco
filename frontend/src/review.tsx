@@ -94,7 +94,7 @@ const filled = (value: unknown): value is string => typeof value === "string" &&
 function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode; told: string[]; text?: string; files?: [string, string][]; means?: string; why?: string; yes?: string; always?: string; no?: string } {
   if (tool === "project_settings") {
     return { title: t("Do you trust the Claude Code settings of this project?"), told: ["files"], files: Object.entries(payload.files as Record<string, string>),
-      means: t("These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project."),
+      means: t("These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project, and what they forbid to the agent is not forbidden."),
       yes: t("Use them"), no: t("Go on without them") };
   }
   if (tool === "ExitPlanMode" && filled(payload.plan)) {
@@ -140,8 +140,9 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
       {text && <Lines text={text} />}
       {rest && <Lines text={rest} />}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
+      {/* Going on without them takes no reading: it stays in sight, and the yes comes after the last line. */}
+      {no && <div className="at-hand">{refuse}</div>}
       <div className="row">
-        {no && refuse}
         <button className={no ? undefined : "primary"} disabled={busy} aria-disabled={!ready} onClick={() => decide({ allow: true })}>{yes}</button>
         {always && <button disabled={busy} aria-disabled={!ready} onClick={() => decide({ allow: true, always: true })}>{always}</button>}
         {!no && refuse}
