@@ -19,7 +19,15 @@ from workbench.models import Task
 from workbench.services import toolbox
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
-from workbench.services.shell import capture, kill_group, project_env, start, stream, whole
+from workbench.services.shell import (
+    capture,
+    installation,
+    kill_group,
+    project_env,
+    start,
+    stream,
+    whole,
+)
 
 CONTAINER_PORT = 5678
 CONTAINER_DEBUGPY = "/opt/banco-debugpy"
@@ -622,7 +630,7 @@ class DebugManager:
             port_number = free_port()
             env = project_env(project.path, {"PYTHONUNBUFFERED": "1"})
             if place.is_container:
-                session.container = f"banco-{task.pk}-debug"
+                session.container = f"{task.docker_name}-{installation()}-debug"
                 # One may be left over if Banco was killed during a session.
                 capture(["docker", "rm", "-f", session.container], task.worktree, env=env)
                 options = Options(

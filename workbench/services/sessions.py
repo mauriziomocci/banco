@@ -270,6 +270,13 @@ def _drop_foreign_memory(task: Task) -> None:
         task.history = []
 
 
+def _told(task: Task, prompt: str) -> str:
+    """What may change between turns goes in the message: a resumed session keeps its first system
+    prompt. A command of Claude Code stays as it is: it works only as the first word."""
+    advice = "" if prompt.startswith("/") else Interpreter(task).advice()
+    return f"{advice}\n\n{prompt}" if advice else prompt
+
+
 def _restored_unheard(task: Task) -> bool:
     """Whether the files went back and the agent has done nothing since: it does not know."""
     told = Q(role=Message.Role.SYSTEM) & ~Q(checkpoint="")
@@ -467,8 +474,7 @@ class SessionManager:
         planning = task.plan_state in {Task.PlanState.WRITING, Task.PlanState.DRAFT}
         return Job(
             task_id=task.pk,
-            # In the message, not in the system prompt: a resumed session keeps its first one.
-            prompt=f"{PLANNING}\n{prompt}" if planning else prompt,
+            prompt=_told(task, f"{PLANNING}\n{prompt}" if planning else prompt),
             worktree=task.worktree,
             project_path=task.project.path,
             branch=task.branch,
@@ -483,9 +489,7 @@ class SessionManager:
             planning=planning,
             companions=list(task.companions.values_list("worktree", flat=True)),
             session_id=task.session_id,
-            instructions="\n\n".join(
-                filter(None, [task.project.instructions, Interpreter(task).advice()])
-            ),
+            instructions=task.project.instructions,
             history=history,
             team=[item for item in agents.available(task.project.path) if item.name in chosen],
         )

@@ -7,6 +7,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: workbench/services/ownership.py
+msgid "The container {name} belongs to another Banco on this machine."
+msgstr "El contenedor {name} pertenece a otro Banco en esta máquina."
+
+#: workbench/services/ownership.py
+msgid "The services with the name {name} were started from {folder}, not from this task. Remove them from there, with “Stop all” or with docker compose down, or work in a new task: it has a name of its own."
+msgstr "Los servicios con el nombre {name} se iniciaron desde {folder}, no desde esta tarea. Elimínalos desde allí, con «Detener todo» o con docker compose down, o trabaja en una tarea nueva: tiene su propio nombre."
+
 #: workbench/services/containers.py
 msgid "\nExited with code {code}\n"
 msgstr "\nHa salido con el código {code}\n"

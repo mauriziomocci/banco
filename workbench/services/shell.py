@@ -115,10 +115,23 @@ def sweep_at_exit() -> None:
     _sweeping = True
 
 
+def installation() -> str:
+    """Tells this Banco from the others on the machine, which number their tasks from one too."""
+    return hashlib.sha256(str(settings.BANCO_HOME).encode()).hexdigest()[:12]
+
+
 def container_flags() -> list[str]:
     """What every `docker run` of Banco carries, so that its container can be found again."""
-    home = hashlib.sha256(str(settings.BANCO_HOME).encode()).hexdigest()[:12]
-    return ["--label", f"banco.server={home}"]
+    return ["--label", f"banco.server={installation()}"]
+
+
+# On the images built by Banco. Their containers inherit it: with the label of `container_flags`
+# they would all be removed when Banco ends.
+IMAGE_LABEL = "banco.image"
+
+
+def image_label() -> str:
+    return f"{IMAGE_LABEL}={installation()}"
 
 
 def _remove_containers(label: str) -> None:

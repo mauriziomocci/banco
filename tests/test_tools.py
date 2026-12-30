@@ -19,6 +19,7 @@ from packaging.specifiers import SpecifierSet
 from tests.conftest import wait_for
 from workbench.consumers import WorkbenchConsumer
 from workbench.services import modules
+from workbench.services.containers import containers
 from workbench.services.debug import debugger
 from workbench.services.shell import project_env
 
@@ -305,6 +306,19 @@ async def test_terminal_survives_a_closed_tab(task, browser) -> None:
     await second.disconnect()
 
 
+async def test_the_terminal_knows_the_name_of_the_task_in_docker(task, browser) -> None:
+    """The button of the Docker window opens a shell in a service with it."""
+    socket, shell = live(browser), {"task": task.pk, "name": "1"}
+    assert (await socket.connect())[0]
+    await socket.send_json_to(shell | {"type": "terminal.open"})
+    await socket.send_json_to(shell | {"type": "terminal.input", "data": "echo [$BANCO_DOCKER]\n"})
+    seen = ""
+    while f"[{task.docker_name}]" not in seen:
+        seen += (await socket.receive_json_from(timeout=30)).get("data", "")
+    await socket.send_json_to(shell | {"type": "terminal.close"})
+    await socket.disconnect()
+
+
 async def test_several_terminals_are_independent(task, browser) -> None:
     socket = live(browser)
     assert (await socket.connect())[0]
@@ -407,7 +421,8 @@ docker_ready = (
 
 
 @pytest.mark.skipif(not docker_ready, reason="Docker is not running")
-def test_compose_and_dockerfile_run_for_real(api, task) -> None:
+def test_compose_and_dockerfile_run_for_real(api, docker_task) -> None:
+    task = docker_task
     write(
         task.worktree,
         {
@@ -440,5 +455,10 @@ def test_compose_and_dockerfile_run_for_real(api, task) -> None:
         act("stop_container")
         view(lambda item: item["container"] is None)
     finally:
-        act("down")
-        view(lambda item: item["services"][0]["state"] == "absent")
+        try:
+            act("down")
+            view(lambda item: item["services"][0]["state"] == "absent")
+        finally:
+            containers.forget(task)
+    left = ["docker", "images", "-q", "--filter", f"reference={task.docker_name}*"]
+    assert not subprocess.run(left, capture_output=True, check=True).stdout

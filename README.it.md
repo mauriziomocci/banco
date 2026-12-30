@@ -170,6 +170,17 @@ Il completamento legge la libreria standard e i pacchetti del `.venv` (o `venv`)
 
 **Docker** avvia i servizi Compose o il Dockerfile dal worktree del task, con stato, porte, log e terminale. **Kubernetes** mostra pod, deployment e servizi del contesto scelto. Prima di applicare un manifest vedi le differenze, e se il contesto sembra di produzione devi scriverne il nome.
 
+Se su questa macchina girano due Banco, ognuno con la sua `BANCO_HOME`, un task nuovo ha in Docker un nome che nessun altro ha. Un task creato prima di questa versione può avere lo stesso nome di uno dell'altro Banco: in quel caso Banco non tocca i servizi avviati da un'altra cartella, e lo dice.
+Per un task così restano scoperti:
+
+- la stessa cartella aperta dai due Banco, e un container creato da una versione che non lo etichettava;
+- i volumi e le immagini che Compose lascia senza container;
+- l'altro Banco, se non è ancora aggiornato: tocca i servizi di questo senza chiedere;
+- l'altro Banco che avvia i suoi servizi mentre qui `docker compose up` scarica le immagini;
+- i comandi che tu o un agente scrivete a mano.
+
+Per ogni task, la finestra Database guarda prima i servizi che hai avviato tu con `docker compose`, qualunque sia la loro cartella.
+
 ![I servizi Docker Compose](docs/docker.png)
 
 ### 5. Rivedi e committa
