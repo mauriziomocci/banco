@@ -96,6 +96,23 @@ def test_a_comment_of_the_reviewer_quotes_the_change_it_read(api, task, local, e
     assert list(task.comments.values_list("line", "line_text")) == [(2, "total = price * 2")]
 
 
+def test_a_comment_on_a_file_the_reviewer_did_not_read_is_left_out(
+    api, task, local, endpoint
+) -> None:  # noqa: F811
+    write(task.worktree, {"price.py": "price = 1\n"})
+    found = [{"path": name, "line": 1, "body": name} for name in ("later.py", "price.py")]
+
+    def answer(_body):
+        write(task.worktree, {"later.py": "x = 1\n"})  # written while the reviewer reads
+        return reply(f"```review\n{json.dumps(found)}\n```")
+
+    endpoint.script = answer
+    body = {"provider": local.pk}
+    assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").status_code == 200
+    wait_for(lambda: task.pk not in reviews.running)
+    assert list(task.comments.values_list("path", flat=True)) == ["price.py"]
+
+
 def test_review_needs_changes(api, task, local) -> None:  # noqa: F811
     response = api.post(f"/api/tasks/{task.pk}/review/", {"provider": local.pk}, format="json")
     assert response.status_code == 409

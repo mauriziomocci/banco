@@ -2,6 +2,7 @@
 
 import inspect
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -490,6 +491,84 @@ def test_a_pull_that_merges_makes_the_commit_the_settings_ask_for(call, repo, re
     run(remote, "git", "push", "-q")
     call("pull", mode="merge")
     assert len(sh(repo, "log", "-1", "--format=%p").split()) == 2
+
+
+def graph(root) -> list[str]:
+    """The history by its shape: for each commit, how many parents and its subject."""
+    lines = sh(root, "log", "--topo-order", "--format=%p|%s").splitlines()
+    return [f"{len(line.split('|')[0].split())} {line.split('|')[1][:12]}" for line in lines]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["behind", "diverged"])
+@pytest.mark.parametrize(
+    "written",
+    [
+        "",
+        "pull.ff=false",
+        "pull.ff=no",
+        "pull.ff=off",
+        "pull.ff=0",
+        "pull.ff=",
+        "pull.ff=true merge.ff=false",
+        "pull.ff=only",
+        "pull.ff=only merge.ff=only",
+        "merge.ff=false",
+    ],
+)
+def test_a_pull_by_merge_ends_as_the_pull_of_git_does(
+    call, repo, remote, tmp_path, written, moved
+) -> None:
+    add(remote, "b.txt", "b", "feat: b")
+    run(remote, "git", "push", "-q")
+    if moved:
+        add(repo, "c.txt", "c", "feat: c")
+    for setting in written.split():
+        sh(repo, "config", *setting.split("=", 1))
+    twin = tmp_path / "twin"
+    shutil.copytree(repo, twin)
+    sh(twin, "pull", "-q", "--no-edit", "--no-rebase")
+    call("pull", mode="merge")
+    assert graph(repo) == graph(twin)
+
+
+def test_a_pull_refuses_a_setting_that_git_refuses(call, repo, remote) -> None:
+    sh(repo, "config", "pull.ff", "olny")
+    assert "olny" in str(call("pull", 409, mode="merge"))
+
+
+@pytest.mark.parametrize("mode", ["merge", "rebase"])
+def test_a_pull_with_no_tracking_branch_takes_what_came_and_keeps_the_ignored(
+    api, call, folder, repo, remote, mode
+) -> None:
+    sh(repo, "config", "remote.origin.fetch", "+refs/heads/none/*:refs/remotes/origin/none/*")
+    (remote / ".env").write_text("KEY=theirs\n")
+    sh(remote, "add", "-f", ".env")
+    sh(remote, "commit", "-qm", "chore: add the settings")
+    sh(remote, "push", "-q")
+    add(repo, "c.txt", "c", "feat: c")
+    (repo / ".env").write_text("KEY=mine\n")
+    call("pull", mode=mode)
+    assert (repo / ".env").read_text() == "KEY=theirs\n"
+    path = f"/api/tasks/{folder.pk}/history/?path=.env"
+    kept = [version for version in api.get(path).json() if version["id"] != "current"]
+    assert [history.content(folder, ".env", version["id"]) for version in kept] == ["KEY=mine\n"]
+
+
+def test_a_pull_by_rebase_names_no_commit_where_a_branch_is_tracked(
+    call, repo, remote, monkeypatch
+) -> None:
+    """Named a commit, `git rebase` no longer drops what was taken away upstream (git-rebase,
+    --fork-point). The command is checked: the effect needs a remote with a rewritten history."""
+    said = []
+    real = repository.run
+    monkeypatch.setattr(
+        repository, "run", lambda task, *args, **how: said.append(args) or real(task, *args, **how)
+    )
+    add(remote, "b.txt", "b", "feat: b")
+    run(remote, "git", "push", "-q")
+    add(repo, "c.txt", "c", "feat: c")
+    call("pull", mode="rebase")
+    assert ("rebase",) in said
 
 
 @pytest.fixture
