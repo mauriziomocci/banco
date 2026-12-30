@@ -100,7 +100,8 @@ input:not([type="checkbox"]), select, textarea { width: 100%; min-height: 28px; 
 .rich .file { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
  .handoff { font-size: 13px; color: var(--mute); } .handoff pre { max-height: 60vh; color: var(--ink); }
 /* What the user grants is read whole: only the conversation scrolls, and the buttons come after the last line, also when it is empty. */
-.request pre > span { display: block; padding-left: calc(2ch + 8px); border-left: 1px solid var(--field); text-indent: -2ch; } /* Where a line ends, the rule at its side does too. */ .request pre > span + span { margin-top: 3px; }
+/* A line that goes on has a rule at its side: one that starts here never does, however far in it is written. A space at the end of a line takes its place, and does not go out of sight. */
+.request pre > span { display: block; position: relative; padding-left: 2ch; text-indent: -2ch; white-space: break-spaces; } .request pre > span::before { content: ""; position: absolute; left: 3px; top: 1lh; bottom: 0; border-left: 2px solid var(--field); }
 .request { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--warn); border-radius: var(--radius-box); background: var(--bg); } .request h3 { font-size: inherit; font-weight: 600; } .request > pre { padding: 8px; } .request fieldset { display: flex; flex-direction: column; gap: 6px; }
 /* Room for a long request: four lines, then it grows with the text, up to half of the window. */
 .composer .box { display: flex; flex-direction: column; border: 1px solid var(--field); border-radius: var(--radius-box); background: var(--bg); } .composer .box { overflow: hidden; } .composer .box:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); } .composer .box > .row { justify-content: flex-end; padding: 0 8px 8px; font-size: 13px; }

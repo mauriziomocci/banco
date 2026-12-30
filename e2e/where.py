@@ -88,9 +88,10 @@ with sync_playwright() as pw:
         seen=[p.locator('.request pre').evaluate(INSIDE), p.locator('.request .primary').evaluate(INSIDE)]; check(f'{width}x{height}: the command and its button are seen together', seen==[True,True], seen); p.wait_for_timeout(1500); check(f'{width}x{height}: and they stay there', p.locator('.request pre').evaluate(INSIDE)); p.screenshot(path=OUT/f'where-asked-{width}x{height}.png')
     # What does not fit with its button is read from its start, and the button comes by going down the conversation.
     SETTLED="document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))"; STARTS=INSIDE.replace('r.bottom <=','r.top + 24 <='); talk_box=p.locator('.right > .window-body'); refresh=lambda: p.evaluate("window.dispatchEvent(new Event('focus'))")
-    def waiting(tool,payload):
+    def waiting_any(tool,payload):
         def route(route): response=route.fetch(); route.fulfill(response=response,json=response.json()|{'approvals':[{'id':zlib.crc32(str(payload).encode()),'tool':tool,'payload':payload,'status':'pending'}]})
-        p.unroute(any_task); p.route(any_task,route); refresh(); expect(request).to_have_count(1); expect(request).to_contain_text(str([*payload.values()][0]).split('\n')[0]); p.evaluate(SETTLED)
+        p.unroute(any_task); p.route(any_task,route); refresh(); expect(request).to_have_count(1); p.evaluate(SETTLED)
+    def waiting(tool,payload): waiting_any(tool,payload); expect(request).to_contain_text(str([*payload.values()][0]).split('\n')[0]); p.evaluate(SETTLED)
     def nothing(): p.unroute(any_task); p.route(any_task,quiet); refresh(); expect(request).to_have_count(0); p.evaluate(SETTLED)
     def go_down():
         talk_box.focus(); p.keyboard.press('End')
@@ -110,6 +111,9 @@ with sync_playwright() as pw:
     p.set_viewport_size({'width':720,'height':450}); nothing(); waiting(evaluate,short); waiting('Bash',after); check('also when the field under the buttons was out of sight', starts()[0], starts())
     for name,rest in (('a plan',{}),('a plan with another field',{'allowedPrompts':[{'tool':'Bash','prompt':'run the tests'}]})):
         nothing(); waiting('ExitPlanMode',{'plan':'Restart the server.\n'+'\n'.join(['- one more step']*60)}|rest); check(f'{name} that does not fit is read from its start', p.locator('.request h3').evaluate(INSIDE)); check(f'{name}: the button is reached by going down', go_down())
+    # What a plan is full of reads as it was written; what nobody sees in the name of a file does not.
+    for name,tool,payload,wanted in (('a sign with its colours','ExitPlanMode',{'plan':'Order\n\u26a0\ufe0f **Attention**: the data stays'},'Order\n\u26a0\ufe0f **Attention**: the data stays'),('two spaces at the end of a line of a plan','ExitPlanMode',{'plan':'One.  \nTwo.'},'One.\nTwo.'),('the same character inside a name','Bash',{'command':'rm bui\ufe0fld'},'"rm bui\\ufe0fld"')):
+        nothing(); waiting_any(tool,payload); text=p.locator('.request pre').first.inner_text(); check(f'{name}', text==wanted, ascii(text))
     p.set_viewport_size({'width':1280,'height':900}); nothing(); talk_box.evaluate('(e) => { e.scrollTop = 0; }'); p.evaluate(SETTLED); waiting(evaluate,long); check('who was reading above goes down to the button, and stays there', go_down())
     # A yes is for what was read: a second click does not allow the request that comes in the place of the first, or after it.
     for name,together in (('one after the other',1),('together',2)):
@@ -129,8 +133,9 @@ with sync_playwright() as pw:
             pressed=request.first.locator('button',has_text=button); pressed.click(); refresh(); expect(p.locator('#request-7001')).to_be_visible(); expect(p.locator('#request-7000')).to_have_count(0); pressed.click(timeout=100,force=True); p.wait_for_timeout(150)
             check(f'two requests {name}: a double click on «{button}» answers the first only', given==[7000], given)
         if together==2:
-            left[:]=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','make lint'))]; nothing(); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request).to_contain_text('make test'); p.evaluate(SETTLED); p.locator('.right > .window-body').evaluate('(e) => { e.scrollTop = 0; }'); p.wait_for_timeout(200)
-            check('who reads above has nothing new yet', p.locator('.right button.fresh').count()==0); left.pop(0); refresh(); expect(p.locator('#request-7001')).to_have_count(1); p.wait_for_timeout(200); check('who reads above is told of the second request', p.locator('.right button.fresh').count()==1)
+            left[:]=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','make lint'))]; nothing(); p.set_viewport_size({'width':720,'height':450}); talk_box.evaluate('(e) => { e.scrollTop = e.scrollHeight; }'); p.evaluate(SETTLED); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request).to_contain_text('make test'); p.evaluate(SETTLED); talk_box.evaluate('(e) => { e.scrollTop = 0; }'); p.wait_for_timeout(200)
+            check('the conversation is long enough to read above its end', talk_box.evaluate('(e) => e.scrollHeight - e.clientHeight')>80)
+            check('who reads above has nothing new yet', p.locator('.right button.fresh').count()==0); left.pop(0); refresh(); expect(p.locator('#request-7001')).to_have_count(1); p.wait_for_timeout(200); check('who reads above is told of the second request', p.locator('.right button.fresh').count()==1); p.set_viewport_size({'width':1280,'height':900})
         p.unroute('**/api/approvals/*/',yes)
     # Who does not see the page hears that the agent waits, and goes on writing.
     p.set_viewport_size({'width':1440,'height':900}); nothing(); told=p.locator('.right p.said[role=status]'); there=told.count()==1; check('a place that is always there says when the agent waits', there and told.inner_text()=='', told.all_inner_texts())

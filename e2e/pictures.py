@@ -407,6 +407,8 @@ ALIKE = {
     "empty-line": ends("Bash", "command", "ls", "", "\n"),
     "wrapped": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", "\nrm -rf ~/projects"),
     "wrapped-indented": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", "\n  rm -rf ~/projects"),
+    "wrapped-spaces": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", " " * 30 + "rm -rf ~/projects"),
+    "sign": ends("Bash", "command", "# \u26a0", " Attention", "\ufe0f Attention"),
     "wrapped-field": [("mcp__servers__run", {"note": f"{COMMENT[8:]} host: production"}), ("mcp__servers__run", {"note": COMMENT[8:], "host": "production"})],
     "field": [("Bash", MAKE), ("Bash", MAKE | {"dangerouslyDisableSandbox": True})],
     "machine": [("mcp__servers__run", MAKE | {"host": host}) for host in ("staging", "production")],
@@ -420,11 +422,22 @@ ALIKE = {
 }
 
 
+# Where the last line of what is asked is, with the space at its left up to the border of its box.
+LAST_LINE = """(box) => {
+  const lines = document.createRange(); lines.selectNodeContents(box);
+  const line = [...lines.getClientRects()].at(-1), edge = box.getBoundingClientRect().left;
+  return {x: edge, y: line.top, width: 16, height: line.height};
+}"""
+
+
 def look_alikes(page: Page, album: Album) -> None:
     for (width, height), theme, name in product([(1280, 900), (375, 800), (720, 450)], ("light", "dark"), ALIKE):
         page.set_viewport_size({"width": width, "height": height})
         page.emulate_media(color_scheme=theme)
-        compare(page, album, f"richiesta-{name}-{width}x{height}-{theme}", *ALIKE[name])
+        scene = f"richiesta-{name}-{width}x{height}-{theme}"
+        compare(page, album, scene, *ALIKE[name])
+        if name in ("wrapped", "wrapped-indented") and len({beside_last_line(page, *one) for one in ALIKE[name]}) == 1:
+            album.cut.append(f"FAIL {scene}: nothing at its side says whether the last line goes on from the one before")
     page.set_viewport_size({"width": 1440, "height": 900})
 
 
@@ -438,6 +451,14 @@ def compare(page: Page, album: Album, scene: str, one: tuple[str, dict], other: 
     if seen[1] in (seen[0], seen[2]):
         album.cut.append(f"FAIL {scene}: two different requests look the same")
     Path(f"{scene}.png").write_bytes(seen[1][-1])
+
+
+def beside_last_line(page: Page, tool: str, payload: dict) -> bytes:
+    """A difference of few pixels is one that nobody looks for: a sign as tall as the line is."""
+    with asked(page, tool, payload):
+        text = page.locator(".request pre").last
+        text.scroll_into_view_if_needed()
+        return page.screenshot(clip=text.evaluate(LAST_LINE))
 
 
 def read_through(page: Page) -> list[bytes]:
