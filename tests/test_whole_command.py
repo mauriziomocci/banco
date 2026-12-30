@@ -63,15 +63,19 @@ def test_a_check_with_a_null_fails_and_says_why(api, task) -> None:
     ],
     ids=["python", "node"],
 )
-def test_the_debugger_refuses_it_too_and_what_runs_goes_on(task, begin) -> None:
-    Path(task.worktree, "prog.py").write_text("print('A')\n")
+def test_the_debugger_refuses_it_too_and_what_runs_goes_on(task, begin, monkeypatch) -> None:
     session = DebugSession(task.pk, task.worktree)
     session.state = "running"
-    debugger._sessions[task.pk] = session
+    monkeypatch.setitem(debugger._sessions, task.pk, session)
     with pytest.raises(WorkbenchError, match=REFUSED):
         begin(task)
     assert debugger.view(task.pk)["state"] == "running"
-    del debugger._sessions[task.pk]
+
+
+def test_who_joins_a_program_runs_no_command(task) -> None:
+    """The command of the page may come with the request, and nobody reads it."""
+    with pytest.raises(WorkbenchError, match="Invalid debugger address"):
+        debugger.start(task, True, "prog.py A\0 B")
 
 
 def test_a_command_for_a_container_is_refused_before_docker(task, tmp_path, monkeypatch) -> None:

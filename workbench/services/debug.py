@@ -601,7 +601,8 @@ class DebugManager:
             raise WorkbenchError(session.error) from error
 
     def start(self, task: Task, attach: bool, command: str = "", interpreter: str = "") -> None:
-        whole([command])  # Before the session of now is closed.
+        if not attach:
+            whole([command])  # Before the session of now is closed.
         self.stop(task.pk)
         project = task.project
         place = Interpreter(task, interpreter)
