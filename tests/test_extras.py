@@ -67,6 +67,21 @@ def test_the_reviewer_reads_the_last_requests_of_the_user(api, task, local, endp
     assert re.findall(r"Richiesta (\d\d)\.", prompt) == [f"{number:02}" for number in range(3, 13)]
 
 
+def test_a_comment_of_the_reviewer_quotes_the_change_it_read(api, task, local, endpoint) -> None:  # noqa: F811
+    """The agent may write on while the reviewer reads: the numbers belong to what was read."""
+    write(task.worktree, {"price.py": "price = 1\ntotal = price * 2\n"})
+
+    def answer(_body):
+        write(task.worktree, {"price.py": "import tax\n\n\nprice = 1\ntotal = price * 2\n"})
+        return reply('```review\n[{"path": "price.py", "line": 2, "body": "x"}]\n```')
+
+    endpoint.script = answer
+    body = {"provider": local.pk}
+    assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").status_code == 200
+    wait_for(lambda: task.pk not in reviews.running)
+    assert list(task.comments.values_list("line", "line_text")) == [(2, "total = price * 2")]
+
+
 def test_review_needs_changes(api, task, local) -> None:  # noqa: F811
     response = api.post(f"/api/tasks/{task.pk}/review/", {"provider": local.pk}, format="json")
     assert response.status_code == 409
