@@ -21,7 +21,7 @@ from workbench.errors import WorkbenchError
 from workbench.services import git, repository
 from workbench.services.agent_tools import ToolError
 from workbench.services.engines.openai import Toolbox
-from workbench.services.modules import safe_path
+from workbench.services.modules import MAX_FILE_BYTES, safe_path
 from workbench.services.runtime import runtime
 from workbench.services.shell import capture, project_env, start
 from workbench.views import can_sign_up
@@ -297,3 +297,16 @@ def test_a_file_that_cannot_be_written_says_why(api, task) -> None:
     answer = api.put(f"/api/tasks/{task.pk}/file/", body, format="json")
     assert answer.status_code == 409
     assert "check its permissions, then try again" in answer.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_file_the_editor_opens_can_be_saved(async_client, task, django_user_model) -> None:
+    """The request carries the text twice, and JSON writes each quote with two characters."""
+    user = await sync_to_async(django_user_model.objects.create_user)("dev", password="x")
+    await sync_to_async(async_client.force_login)(user)
+    content = '"\n' * (MAX_FILE_BYTES // 2 - 1)
+    (Path(task.worktree) / "large.json").write_text(content)
+    body = {"path": "large.json", "content": content + "\n", "expected": content}
+    url = f"/api/tasks/{task.pk}/file/"
+    answer = await async_client.put(url, data=body, content_type="application/json")
+    assert answer.status_code == 200

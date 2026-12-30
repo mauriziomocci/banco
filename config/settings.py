@@ -126,6 +126,9 @@ STATIC_ROOT.mkdir(exist_ok=True)
 STATICFILES_DIRS = [path for path in [BASE_DIR / "workbench" / "web"] if path.exists()]
 WHITENOISE_USE_FINDERS = True
 
+# Saving a file of 1.5 MB sends its text twice, and JSON escapes it: Django stops at 2.5 MB.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10_000_000
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
