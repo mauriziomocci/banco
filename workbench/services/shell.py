@@ -2,6 +2,7 @@
 
 import asyncio
 import atexit
+import codecs
 import contextlib
 import hashlib
 import logging
@@ -204,6 +205,22 @@ def _end_started() -> None:
         _remove_containers(container_flags()[1])
 
 
+async def follow(output: asyncio.StreamReader, tell: Callable[[str], None]) -> None:
+    """Tell what a program writes, as text.
+
+    It comes in blocks that may end inside a character: the rest is in the next one. What is left
+    half when the program ends, or is stopped, is told too.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    try:
+        while data := await output.read(8192):
+            if text := decoder.decode(data):
+                tell(text)
+    finally:
+        if rest := decoder.decode(b"", final=True):
+            tell(rest)
+
+
 async def stream(
     command: str | Sequence[str],
     cwd: str | Path,
@@ -226,13 +243,14 @@ async def stream(
     chunks = ""
 
     async def pump() -> None:
-        nonlocal chunks
-        assert process.stdout is not None
-        while data := await process.stdout.read(8192):
-            text = data.decode(errors="replace")
+        def tell(text: str) -> None:
+            nonlocal chunks
             chunks = (chunks + text)[-limit:]
             if on_output:
                 on_output(text)
+
+        assert process.stdout is not None
+        await follow(process.stdout, tell)
         await process.wait()
 
     try:
