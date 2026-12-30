@@ -87,7 +87,7 @@ The conversation is on the right, and its edge can be dragged: a double click gi
 
 ### Backlog
 
-The **Backlog** window (Cmd/Ctrl + 7) keeps what is still to be done in a project, in six columns, from “Backlog” to “Done”. **New item** needs one line. A click on a card opens it: there you correct its text, choose its column and its priority, or delete it. The search looks in titles and descriptions. Before you open a folder, the same board is one button away on the page of the project.
+The **Backlog** window (Cmd/Ctrl + 7) keeps what is still to be done in a project, in six columns, from “Backlog” to “Done”. **New item** needs one line. A click on a card opens it: there you correct its text, choose its column and its priority, or delete it. To move a card, drag it with the mouse, press Alt and an arrow, or choose from its menu: the three dots, or the right button. The search looks in titles and descriptions. Before you open a folder, the same board is one button away on the page of the project.
 
 ### Spec Kit
 

@@ -87,7 +87,7 @@ La conversazione sta a destra e il suo bordo si trascina: con un doppio clic rip
 
 ### Backlog
 
-La finestra **Backlog** (Cmd/Ctrl + 7) tiene quello che resta da fare in un progetto, in sei colonne, da «Backlog» a «Fatte». Per una **Nuova voce** basta una riga. Con un clic su una scheda la apri: lì correggi il testo, scegli la colonna e la priorità, oppure la elimini. La ricerca guarda nei titoli e nelle descrizioni. Prima di aprire una cartella, la stessa bacheca si apre con un pulsante dalla pagina del progetto.
+La finestra **Backlog** (Cmd/Ctrl + 7) tiene quello che resta da fare in un progetto, in sei colonne, da «Backlog» a «Fatte». Per una **Nuova voce** basta una riga. Con un clic su una scheda la apri: lì correggi il testo, scegli la colonna e la priorità, oppure la elimini. Per spostare una scheda la trascini con il mouse, premi Alt e una freccia, oppure scegli dal suo menu: i tre punti, o il tasto destro. La ricerca guarda nei titoli e nelle descrizioni. Prima di aprire una cartella, la stessa bacheca si apre con un pulsante dalla pagina del progetto.
 
 ### Spec Kit
 
