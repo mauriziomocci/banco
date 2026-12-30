@@ -89,7 +89,7 @@ from workbench.services.engines.openai import list_models
 from workbench.services.review import reviews
 from workbench.services.runtime import hub, runtime
 from workbench.services.sessions import check_effort, comments_prompt, manager, restore
-from workbench.services.shell import capture, project_env
+from workbench.services.shell import capture, claude_env, project_env, public_env
 from workbench.services.terminal import terminals
 from workbench.services.typing_server import type_servers
 
@@ -181,7 +181,12 @@ class SystemView(APIView):
     def get(self, request: Request) -> Response:
         account: dict[str, Any] = {"logged_in": False}
         try:
-            result = capture([claude_cli(), "auth", "status"], settings.BANCO_HOME, timeout=20)
+            result = capture(
+                [claude_cli(), "auth", "status"],
+                settings.BANCO_HOME,
+                env=claude_env(),
+                timeout=20,
+            )
             data = json.loads(result.stdout)
             account = {
                 "logged_in": bool(data.get("loggedIn")),
@@ -929,6 +934,7 @@ class TaskViewSet(
         try:
             subprocess.Popen(
                 [*shlex.split(command), self.get_object().worktree],
+                env=public_env(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,

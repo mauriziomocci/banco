@@ -1,6 +1,9 @@
 """Who can come in and what a project can reach. The defences of the databases are in their file."""
 
+import ast
+import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -13,14 +16,18 @@ from django.core.cache import cache
 from django.db import connection
 from django.test import Client
 
+from tests.conftest import wait_for
 from workbench.errors import WorkbenchError
+from workbench.services import git, repository
 from workbench.services.engines.openai import Toolbox, ToolError
 from workbench.services.modules import safe_path
-from workbench.services.shell import project_env
+from workbench.services.runtime import runtime
+from workbench.services.shell import capture, project_env, start
 from workbench.views import can_sign_up
 
 pytestmark = pytest.mark.django_db(transaction=True)
 SIGN_UP = "/api/auth/signup/"
+SECRET = "only-for-banco"
 ACCOUNT = {"username": "other", "password": "correct-horse-9"}
 
 
@@ -147,10 +154,137 @@ def test_the_folder_of_git_is_closed_however_it_is_written(task, path) -> None:
         box.path(path)
 
 
-def test_project_commands_do_not_see_the_secrets_of_banco(tmp_path, monkeypatch) -> None:
+@pytest.fixture
+def secrets(monkeypatch) -> None:
     for name in ("BANCO_USER", "BANCO_PASSWORD", "BANCO_SECRET_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
-        monkeypatch.setenv(name, "private")
-    assert "private" not in project_env(str(tmp_path)).values()
+        monkeypatch.setenv(name, SECRET)
+
+
+def test_project_commands_do_not_see_the_secrets_of_banco(tmp_path, secrets) -> None:
+    assert SECRET not in project_env(str(tmp_path)).values()
+
+
+def _push(task) -> None:
+    subprocess.run(["git", "init", "-q", "--bare", "../remote"], cwd=task.worktree, check=True)
+    git.git(task.worktree, "remote", "add", "origin", "../remote")
+    git.push(task)
+
+
+@pytest.mark.parametrize(
+    ("hook", "act"),
+    [
+        ("pre-commit", lambda task: git.commit(task, "Read", ["shop/services.py"])),
+        ("pre-push", _push),
+        ("post-checkout", lambda task: repository.run(task, "checkout", "-q", "-b", "other")),
+        ("post-index-change", git.snapshot),
+        ("reference-transaction", git.checkpoint),
+        ("post-checkout", lambda task: git.git(task.worktree, "checkout", "-q", "-b", "other")),
+    ],
+    ids=["commit", "push", "window", "snapshot", "checkpoint", "git"],
+)
+def test_the_hooks_of_a_project_do_not_see_the_secrets_of_banco(
+    task, tmp_path, secrets, hook, act
+) -> None:
+    """They are programs of the project, and git starts them for Banco too."""
+    seen, hooks = tmp_path / "seen", tmp_path / "hooks"
+    hooks.mkdir()
+    Path(hooks, hook).write_text(f"#!/bin/sh\nenv >> {seen}\n")
+    Path(hooks, hook).chmod(0o755)
+    Path(task.worktree, "shop/services.py").write_text("changed = True\n")
+    git.git(task.worktree, "config", "core.hooksPath", str(hooks))
+    act(task)
+    assert "PATH=" in seen.read_text()
+    assert SECRET not in seen.read_text()
+
+
+def test_a_program_started_without_an_environment_does_not_see_the_secrets(
+    tmp_path, secrets
+) -> None:
+    read = capture(["env"], tmp_path).stdout
+    assert "PATH=" in read and SECRET not in read
+
+    async def begin() -> str:
+        process = await start(["env"], stdout=subprocess.PIPE)
+        return (await process.communicate())[0].decode()
+
+    begun = runtime.run(begin())
+    assert "PATH=" in begun and SECRET not in begun
+
+
+def test_the_server_forgets_its_secrets_once_it_has_read_them(tmp_path) -> None:
+    """Claude Code gets the environment of the server, and so do the commands of its agent."""
+    mine = {"BANCO_USER": SECRET, "BANCO_PASSWORD": SECRET, "BANCO_SECRET_KEY": SECRET}
+    # The login of Claude Code goes with it, and the folder of our own python is still to be read.
+    kept = {"CLAUDE_CODE_OAUTH_TOKEN": "its own", "VIRTUAL_ENV": "/ours"}
+    look = (
+        "import json, os, config.asgi; from django.conf import settings; "
+        "print(json.dumps([settings.SECRET_KEY, dict(os.environ)]))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", look],
+        cwd=configuration.BASE_DIR,
+        env={"PATH": os.environ["PATH"], "BANCO_HOME": str(tmp_path)} | mine | kept,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    key, left = json.loads(done.stdout.splitlines()[-1])
+    assert key == SECRET and kept.items() <= left.items()
+    # With ours the `manage.py` of a project would load the settings of Banco.
+    assert "DJANGO_SETTINGS_MODULE" not in left and SECRET not in left.values()
+
+
+def test_the_ide_does_not_see_the_secrets(api, task, tmp_path, secrets, settings) -> None:
+    program, seen = tmp_path / "ide", tmp_path / "seen"
+    program.write_text(f"#!/bin/sh\nenv > {seen}.part && mv {seen}.part {seen}\n")
+    program.chmod(0o755)
+    settings.BANCO_IDE_COMMAND = str(program)
+    assert api.post(f"/api/tasks/{task.pk}/open-ide/").status_code == 204
+    wait_for(seen.exists)
+    assert "PATH=" in seen.read_text() and SECRET not in seen.read_text()
+
+
+def test_claude_code_finds_its_own_token_and_no_other_secret(
+    api, tmp_path, secrets, settings
+) -> None:
+    program = tmp_path / "claude"
+    program.write_text(
+        "#!/bin/sh\n"
+        '[ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -z "$BANCO_PASSWORD" ] || exit 1\n'
+        "echo '{\"loggedIn\": true}'\n"
+    )
+    program.chmod(0o755)
+    settings.BANCO_CLAUDE_CLI = str(program)
+    assert api.get("/api/system/").json()["claude"]["logged_in"]
+
+
+def test_nobody_hands_over_the_whole_environment() -> None:
+    whole = re.compile(r"os\.environ(\.copy\(|\)?\s*\||[,)}]| if )")
+    sources = Path(configuration.BASE_DIR, "workbench").rglob("*.py")
+    found = [
+        f"{source.name}: {line.strip()}"
+        for source in sources
+        for line in source.read_text().splitlines()
+        if whole.search(line)
+    ]
+    assert found == []
+
+
+def test_every_program_is_started_with_an_environment_of_its_own() -> None:
+    """Without one it gets that of the server, whole."""
+    starts = {
+        *(f"subprocess.{name}" for name in ("run", "Popen", "call", "check_call", "check_output")),
+        *(f"asyncio.create_subprocess_{name}" for name in ("exec", "shell")),
+    }
+    found = [
+        f"{source.name}:{node.lineno}"
+        for source in Path(configuration.BASE_DIR, "workbench").rglob("*.py")
+        for node in ast.walk(ast.parse(source.read_text()))
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) in starts
+        and "env" not in {keyword.arg for keyword in node.keywords}
+    ]
+    assert found == []
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes everywhere")
