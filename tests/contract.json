@@ -2,31 +2,42 @@
  "fields": {
   "AgentRunSerializer": {
    "activity": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "can_stop": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "description": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "id": {
+    "allow_null": false,
     "kind": "BigIntegerField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "name": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "status": {
+    "allow_null": false,
     "choices": [
      "completed",
      "failed",
@@ -35,21 +46,27 @@
     ],
     "kind": "ChoiceField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    }
   },
   "ApprovalSerializer": {
    "id": {
+    "allow_null": false,
     "kind": "BigIntegerField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "payload": {
+    "allow_null": false,
     "kind": "JSONField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "status": {
+    "allow_null": false,
     "choices": [
      "allowed",
      "denied",
@@ -58,41 +75,55 @@
     ],
     "kind": "ChoiceField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "tool": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    }
   },
   "CheckRunSerializer": {
    "command": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "exit_code": {
+    "allow_null": true,
     "kind": "IntegerField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "id": {
+    "allow_null": false,
     "kind": "BigIntegerField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "output": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "seconds": {
+    "allow_null": false,
     "kind": "FloatField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "status": {
+    "allow_null": false,
     "choices": [
      "failed",
      "passed",
@@ -100,50 +131,66 @@
     ],
     "kind": "ChoiceField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    }
   },
   "CommentSerializer": {
    "author": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "body": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "id": {
+    "allow_null": false,
     "kind": "BigIntegerField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "line": {
+    "allow_null": false,
     "kind": "IntegerField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "line_text": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "path": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "side": {
+    "allow_null": false,
     "choices": [
      "new",
      "old"
     ],
     "kind": "ChoiceField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "state": {
+    "allow_null": false,
     "choices": [
      "draft",
      "resolved",
@@ -151,31 +198,41 @@
     ],
     "kind": "ChoiceField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    }
   },
   "MessageSerializer": {
    "author": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "checkpoint": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "created_at": {
+    "allow_null": false,
     "kind": "DateTimeField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "id": {
+    "allow_null": false,
     "kind": "BigIntegerField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "role": {
+    "allow_null": false,
     "choices": [
      "assistant",
      "system",
@@ -184,113 +241,169 @@
     ],
     "kind": "ChoiceField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "text": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    }
   },
   "ProjectSerializer": {
    "auto_checks": {
+    "allow_null": false,
     "kind": "BooleanField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "base_branch": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "checks": {
+    "allow_null": false,
+    "child": {
+     "allow_null": false,
+     "kind": "CharField",
+     "read_only": false,
+     "required": true,
+     "write_only": false
+    },
     "kind": "ListField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "debug_attach": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "debug_remote_root": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "id": {
+    "allow_null": false,
     "kind": "BigIntegerField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "instructions": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "interpreter": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "interpreter_python": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "name": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "path": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "run_configs": {
+    "allow_null": false,
+    "child": {
+     "allow_null": false,
+     "kind": "RunConfigSerializer",
+     "read_only": false,
+     "required": false,
+     "write_only": false
+    },
     "kind": "ListSerializer",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "setup_command": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    }
   },
   "ProviderSerializer": {
    "api_key": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": true
    },
    "base_url": {
+    "allow_null": false,
     "kind": "URLField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "context_tokens": {
+    "allow_null": false,
     "kind": "IntegerField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "has_key": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "id": {
+    "allow_null": false,
     "kind": "BigIntegerField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "is_default": {
+    "allow_null": false,
     "kind": "BooleanField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "kind": {
+    "allow_null": false,
     "choices": [
      "anthropic",
      "anthropic_compatible",
@@ -299,57 +412,75 @@
     ],
     "kind": "ChoiceField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "model": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "name": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    }
   },
   "RunConfigSerializer": {
    "command": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "interpreter": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "name": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "type": {
+    "allow_null": false,
     "choices": [
      "python",
      "shell"
     ],
     "kind": "ChoiceField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    }
   },
   "TaskCreateSerializer": {
    "model": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "parent": {
+    "allow_null": true,
     "kind": "PrimaryKeyRelatedField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "permission_mode": {
+    "allow_null": false,
     "choices": [
      "acceptEdits",
      "default",
@@ -357,96 +488,153 @@
     ],
     "kind": "ChoiceField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "planning": {
+    "allow_null": false,
     "kind": "BooleanField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "project": {
+    "allow_null": false,
     "kind": "PrimaryKeyRelatedField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "prompt": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "provider": {
+    "allow_null": false,
     "kind": "PrimaryKeyRelatedField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "team": {
+    "allow_null": false,
     "kind": "JSONField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "ticket": {
+    "allow_null": false,
     "kind": "JSONField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    }
   },
   "TaskDetailSerializer": {
    "agents": {
+    "allow_null": false,
+    "child": {
+     "allow_null": false,
+     "kind": "AgentRunSerializer",
+     "read_only": false,
+     "required": true,
+     "write_only": false
+    },
     "kind": "ListSerializer",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "approvals": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "archived": {
+    "allow_null": false,
     "kind": "BooleanField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "base_commit": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "branch": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "breakpoints": {
+    "allow_null": false,
     "kind": "JSONField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "checks": {
+    "allow_null": false,
+    "child": {
+     "allow_null": false,
+     "kind": "CheckRunSerializer",
+     "read_only": false,
+     "required": true,
+     "write_only": false
+    },
     "kind": "ListSerializer",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "comments": {
+    "allow_null": false,
+    "child": {
+     "allow_null": false,
+     "kind": "CommentSerializer",
+     "read_only": false,
+     "required": true,
+     "write_only": false
+    },
     "kind": "ListSerializer",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "commit_message": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "commit_sha": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "companions": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "effort": {
+    "allow_null": false,
     "choices": [
      "high",
      "low",
@@ -456,64 +644,88 @@
     ],
     "kind": "ChoiceField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "error": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "gate": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "gitlab": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "group": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "id": {
+    "allow_null": false,
     "kind": "BigIntegerField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "in_place": {
+    "allow_null": false,
     "kind": "BooleanField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "lead": {
+    "allow_null": true,
     "kind": "PrimaryKeyRelatedField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "leader": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "messages": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "model": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "parent": {
+    "allow_null": true,
     "kind": "PrimaryKeyRelatedField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "permission_mode": {
+    "allow_null": false,
     "choices": [
      "acceptEdits",
      "default",
@@ -521,14 +733,18 @@
     ],
     "kind": "ChoiceField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "plan": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "plan_state": {
+    "allow_null": false,
     "choices": [
      "approved",
      "draft",
@@ -536,44 +752,60 @@
     ],
     "kind": "ChoiceField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "project": {
+    "allow_null": false,
     "kind": "PrimaryKeyRelatedField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "provider": {
+    "allow_null": false,
     "kind": "PrimaryKeyRelatedField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "pushed_sha": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "queued": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "repository": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "request_url": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "reviewing": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "status": {
+    "allow_null": false,
     "choices": [
      "failed",
      "idle",
@@ -582,74 +814,101 @@
     ],
     "kind": "ChoiceField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "team": {
+    "allow_null": false,
     "kind": "JSONField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "ticket": {
+    "allow_null": false,
     "kind": "JSONField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "title": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "worktree": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    }
   },
   "TaskListSerializer": {
    "archived": {
+    "allow_null": false,
     "kind": "BooleanField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "group": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "id": {
+    "allow_null": false,
     "kind": "BigIntegerField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "in_place": {
+    "allow_null": false,
     "kind": "BooleanField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "lead": {
+    "allow_null": true,
     "kind": "PrimaryKeyRelatedField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "parent": {
+    "allow_null": true,
     "kind": "PrimaryKeyRelatedField",
     "read_only": false,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "project": {
+    "allow_null": false,
     "kind": "PrimaryKeyRelatedField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    },
    "state": {
+    "allow_null": false,
     "kind": "SerializerMethodField",
     "read_only": true,
-    "required": false
+    "required": false,
+    "write_only": false
    },
    "title": {
+    "allow_null": false,
     "kind": "CharField",
     "read_only": false,
-    "required": true
+    "required": true,
+    "write_only": false
    }
   }
  },

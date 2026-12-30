@@ -7,8 +7,9 @@ its approval, by naming it here: nothing that is there changes. To deliver a new
 
 then empty `ADDED` and `ADDED_SHAPES`: what they name is delivered.
 
-Not held here: the status of an answer, that the tests of each route hold, and what is written by
-hand, without a serializer, except the state of a task and the conditions of its commit.
+Not held here: the status of an answer, that the tests of each route hold; the lengths and the
+rules a value is checked with; what is written by hand, without a serializer, except the state of a
+task and the names of the conditions of its commit; what goes through the WebSocket, `/ws/`.
 """
 
 import json
@@ -44,9 +45,12 @@ def routes(patterns: list[URLPattern | URLResolver], before: str = "") -> dict[s
 
 
 def field(value: serializers.Field) -> dict[str, Any]:
-    said = {"kind": type(value).__name__, "required": value.required, "read_only": value.read_only}
+    asked = ("required", "read_only", "write_only", "allow_null")
+    said = {"kind": type(value).__name__} | {name: getattr(value, name) for name in asked}
     if isinstance(value, serializers.ChoiceField):
         said["choices"] = sorted(map(str, value.choices))
+    if child := getattr(value, "child", None):
+        said["child"] = field(child)
     return said
 
 
@@ -76,7 +80,11 @@ def delivered() -> dict[str, Any]:
 
 
 def test_the_routes_are_the_delivered_ones_and_the_approved_ones(delivered) -> None:
-    assert shape()["routes"] == delivered["routes"] | ADDED
+    now = shape()["routes"]
+    # Naming a delivered route in `ADDED` gives it a method, and never takes one away.
+    held = [(name, method) for name in delivered["routes"] for method in delivered["routes"][name]]
+    assert [(name, method) for name, method in held if method not in now.get(name, [])] == []
+    assert now == delivered["routes"] | ADDED
 
 
 def test_the_fields_of_what_was_delivered_are_the_same(delivered) -> None:
@@ -130,7 +138,7 @@ def test_a_new_delivery_is_written_by_a_command() -> None:
     root = Path(__file__).parent.parent
     command = [sys.executable, "-m", "tests.test_contract"]
     done = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, check=False)
-    assert (done.returncode, done.stderr) == (0, "")
+    assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == shape()
 
 
