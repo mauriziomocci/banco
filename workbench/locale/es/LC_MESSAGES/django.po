@@ -1057,6 +1057,10 @@ msgid "This branch is already open in a task or in another worktree"
 msgstr "Este branch ya está abierto en una tarea o en otro worktree"
 
 #: workbench/services/refactoring.py
+msgid "Banco cannot follow this code well enough to change it: nothing was changed."
+msgstr "Banco no puede seguir este código lo bastante bien para modificarlo: no se ha cambiado nada."
+
+#: workbench/services/refactoring.py
 msgid "This cannot be done here: {error}"
 msgstr "No se puede hacer aquí: {error}"
 
@@ -1474,3 +1478,7 @@ msgstr "Las conversaciones de este proyecto usan sus ajustes de Claude Code hast
 #: workbench/services/sessions.py
 msgid "The agent stopped before you answered about the Claude Code settings of this project. At your next message I will ask you again."
 msgstr "El agente se detuvo antes de tu respuesta sobre los ajustes de Claude Code de este proyecto. En tu próximo mensaje te lo preguntaré otra vez."
+
+#: workbench/services/refactoring.py
+msgid "When you apply, {old} becomes {new}."
+msgstr "Al aplicar, {old} pasa a ser {new}."

@@ -162,6 +162,7 @@ def test_files_can_be_created_renamed_and_deleted(api, task) -> None:
     renamed = act(action="rename", path="shop/new/a.py", to="shop/b.py").json()
     assert "shop/b.py" in renamed and "shop/new/a.py" not in renamed
     assert act(action="rename", path="shop/b.py", to="shop/models.py").status_code == 409
+    assert act(action="rename", path="shop", to="store").status_code == 409  # a folder
     assert "shop/b.py" not in act(action="delete", path="shop/b.py").json()
     for path in ("../out.py", ".git/hooks/x", "", "shop"):
         assert act(action="create", path=path).status_code == 409

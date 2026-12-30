@@ -124,7 +124,7 @@ Gli errori compaiono sottolineati mentre scrivi: Ruff e Pyrefly (controllo dei t
 
 ### Refactoring
 
-Tasto destro nell'editor, oppure le scorciatoie di PyCharm. Vedi sempre un'anteprima e scegli cosa cambiare. **Annulla l'ultimo refactoring** riporta tutto com'era.
+Tasto destro nell'editor, oppure le scorciatoie di PyCharm. Vedi sempre un'anteprima e scegli cosa cambiare. **Annulla l'ultimo refactoring** riporta tutto com'era. Rinominando dal codice un modulo o un pacchetto Python cambia nome anche il suo file o la sua cartella.
 
 | Scorciatoia | Azione |
 | --- | --- |

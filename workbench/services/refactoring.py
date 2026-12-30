@@ -9,6 +9,7 @@ import difflib
 import hashlib
 import json
 import keyword
+import os
 import re
 import shutil
 from collections import defaultdict
@@ -21,6 +22,8 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_noop as noop
 from rope.base.exceptions import RopeError
 from rope.base.project import Project as RopeProject
+from rope.base.pynames import ImportedModule, ImportedName
+from rope.base.pyobjects import AbstractModule
 from rope.refactor import inline, move, rename
 from rope.refactor.extract import ExtractMethod, ExtractVariable
 from rope.refactor.importutils import ImportOrganizer
@@ -32,7 +35,9 @@ from workbench.services.git import git, parse_diff
 from workbench.services.modules import (
     SCRIPT_SUFFIXES,
     list_files,
+    movable,
     read_file,
+    relocate,
     rename_file,
     safe_path,
     site_packages,
@@ -41,6 +46,8 @@ from workbench.services.shell import capture, project_env
 
 SCRIPTS = tuple(end for end in SCRIPT_SUFFIXES if end != ".vue")
 MAX_LOOSE = 400
+# Before a key of the stamps: not a file that was read, but one that the apply has to rename.
+MOVE = "move:"
 
 
 @dataclass(frozen=True)
@@ -136,7 +143,10 @@ class Python:
             raise WorkbenchError(
                 _("This cannot be done here: {error}").format(error=error)
             ) from error
-        except (SyntaxError, RecursionError) as error:
+        except RecursionError as error:
+            text = _("Banco cannot follow this code well enough to change it: nothing was changed.")
+            raise WorkbenchError(text) from error
+        except SyntaxError as error:
             raise WorkbenchError(
                 _("The Python code cannot be parsed: {error}").format(error=error)
             ) from error
@@ -148,9 +158,10 @@ class Python:
         name, everywhere = str(data.get("name", "")), self._all()
         match action:
             case "rename":
-                changes = rename.Rename(project, resource, start).get_changes(
-                    name, in_hierarchy=True, resources=everywhere
-                )
+                renaming = rename.Rename(project, resource, start)
+                changes = renaming.get_changes(name, in_hierarchy=True, resources=everywhere)
+                # The words are those of rope, the file or folder to rename is decided here.
+                return self._edits(changes)[0], self._module_move(renaming, name)
             case "extract_variable":
                 changes = ExtractVariable(project, resource, start, end).get_changes(name)
             case "extract_function":
@@ -174,6 +185,37 @@ class Python:
             case _:
                 raise WorkbenchError(_("This operation is not available for Python."))
         return self._edits(changes)
+
+    def _named(self, renaming: Any) -> Any:
+        """The file or folder of the module that the word names, or None."""
+        pyname = renaming.old_pyname
+        # Only an import names a module: a variable that holds one has a name of its own.
+        if not isinstance(pyname, ImportedModule | ImportedName):
+            return None
+        found = pyname.get_object()
+        if isinstance(found, AbstractModule):
+            return found.get_resource()
+        if not isinstance(pyname, ImportedModule) or pyname.level:
+            return None
+        # A folder without __init__.py is a package to Python; rope takes it for a source folder,
+        # and does not look for modules in the root, where Python is started.
+        return self.project.find_relative_module(pyname.module_name, self.project.root, 1)
+
+    def _module_move(self, renaming: Any, name: str) -> list[dict[str, str]]:
+        """The file or folder that a rename takes with it: the one of the module so called.
+
+        Rope also moves a module when only an alias of it is renamed, puts a folder inside the
+        one that already has the new name, and leaves where it is one without __init__.py.
+        """
+        resource = self._named(renaming)
+        if resource is None:
+            return []
+        old, inside = Path(resource.path), f"{resource.path}/"
+        ours = any(path == resource.path or path.startswith(inside) for path in self.paths)
+        if not ours or (old.name if resource.is_folder() else old.stem) != renaming.old_name:
+            return []
+        new = old.with_name(name if resource.is_folder() else name + old.suffix)
+        return [{"from": resource.path, "to": new.as_posix()}]
 
     def _move_file(self, resource: Any, path: str, target: str) -> Any:
         """Edits for the modules that import a file about to be renamed or moved."""
@@ -302,7 +344,10 @@ def loose(root: str, word: str, name: str, known: set[tuple[str, int]]) -> list[
     return edits[:MAX_LOOSE]
 
 
-def rename_edits(task: Task, path: str, start: int, end: int, data: Any) -> list[Edit]:
+def rename_edits(
+    task: Task, path: str, start: int, end: int, data: Any
+) -> tuple[list[Edit], list[dict[str, str]]]:
+    """The words to change, and the files or folders to rename: a module is both."""
     root = str(Path(task.worktree).resolve())
     name = valid_name(str(data.get("name", "")).strip())
     source = normalized(root, path)
@@ -311,9 +356,10 @@ def rename_edits(task: Task, path: str, start: int, end: int, data: Any) -> list
     if word == name:
         raise WorkbenchError(_("The name has not changed."))
     sure: list[Edit] = []
+    moves: list[dict[str, str]] = []
     if path.endswith(".py"):
         python = Python(task)
-        changes = python.run("rename", path, first, last, {"name": name})[0]
+        changes, moves = python.run("rename", path, first, last, {"name": name})
         by_path = defaultdict(list)
         for edit in changes:
             by_path[edit.path].append(edit)
@@ -322,7 +368,7 @@ def rename_edits(task: Task, path: str, start: int, end: int, data: Any) -> list
             sure += renamed_words(changed, old, applied(old, edits), word, name)
     elif path.endswith(SCRIPTS):
         sure = script_edits(root, scripts(task, "rename", path, first, last, {"name": name}))
-    return sure + loose(root, word, name, {(edit.path, edit.start) for edit in sure})
+    return sure + loose(root, word, name, {(edit.path, edit.start) for edit in sure}), moves
 
 
 def applied(text: str, edits: list[Edit]) -> str:
@@ -350,8 +396,9 @@ def preview(task: Task, action: str, path: str, data: dict[str, Any]) -> dict[st
         if start >= end:
             raise WorkbenchError(_("Select the code to extract first."))
     notes: list[str] = []
+    moves: list[dict[str, str]] = []
     if action == "rename":
-        edits = rename_edits(task, path, start, end, data)
+        edits, moves = rename_edits(task, path, start, end, data)
     elif action == "signature":
         if not path.endswith(".py"):
             raise WorkbenchError(_("Changing the signature is currently possible only in Python."))
@@ -375,10 +422,15 @@ def preview(task: Task, action: str, path: str, data: dict[str, Any]) -> dict[st
     return {
         "action": action,
         "edits": rows,
-        "stamps": {name: fingerprint(root, name) for name in changed},
-        "notes": notes[:100],
+        "stamps": {name: fingerprint(root, name) for name in changed}
+        | {MOVE + move["from"]: move["to"] for move in moves},
+        "notes": [*map(move_note, moves), *notes][:100],
         "files": diff(root, [edit for edit in edits if edit.sure]) if action != "rename" else [],
     }
+
+
+def move_note(move: dict[str, str]) -> str:
+    return _("When you apply, {old} becomes {new}.").format(old=move["from"], new=move["to"])
 
 
 def diff(root: str, edits: list[Edit]) -> list[dict[str, Any]]:
@@ -393,8 +445,32 @@ def diff(root: str, edits: list[Edit]) -> list[dict[str, Any]]:
     return parse_diff("\n".join(raw))
 
 
-# What the last refactoring of each task changed, to take it back.
-_last: dict[int, dict[str, tuple[bytes, str]]] = {}
+# What the last refactoring of each task changed and renamed, to take it back.
+_last: dict[int, tuple[dict[str, tuple[bytes, str]], dict[str, str]]] = {}
+
+
+def moved(path: str, moves: dict[str, str]) -> str:
+    """Where a path is once the files and folders of `moves` have been renamed."""
+    for old, new in moves.items():
+        if path == old or path.startswith(f"{old}/"):
+            return new + path[len(old) :]
+    return path
+
+
+def writable(path: Path) -> Path:
+    """Asked of every file before the first is touched: a refusal half way leaves half a change."""
+    if not os.access(path, os.W_OK):
+        text = _("You may not write this file: check its permissions, then try again.")
+        raise WorkbenchError(text)
+    return path
+
+
+def put(root: str, renames: list[tuple[Path, Path]], files: dict[str, bytes], moves: dict) -> None:
+    """The renames first, which the disk may refuse; then the files, where they are after them."""
+    for source, destination in renames:
+        relocate(source, destination)
+    for path, content in files.items():
+        safe_path(root, moved(path, moves)).write_bytes(content)
 
 
 def apply(task: Task, edits: list[dict[str, Any]], stamps: dict[str, str]) -> int:
@@ -406,7 +482,10 @@ def apply(task: Task, edits: list[dict[str, Any]], stamps: dict[str, str]) -> in
         by_path[edit.path].append(edit)
     if not by_path:
         raise WorkbenchError(_("Select at least one change."))
-    written: dict[Path, bytes] = {}
+    moves = {key.removeprefix(MOVE): str(to) for key, to in stamps.items() if key.startswith(MOVE)}
+    # Before anything is written: imports of a file that did not move stop the program.
+    renames = [movable(root, old, new) for old, new in moves.items()]
+    written: dict[str, bytes] = {}
     before: dict[str, bytes] = {}
     for path, group in by_path.items():
         target = safe_path(root, path)
@@ -414,15 +493,15 @@ def apply(task: Task, edits: list[dict[str, Any]], stamps: dict[str, str]) -> in
             raise WorkbenchError(
                 _("{path} changed after the preview: run it again.").format(path=path)
             )
-        before[path] = target.read_bytes()
+        before[path] = writable(target).read_bytes()
         text = applied(normalized(root, path), group)
         windows = b"\r\n" in before[path]
-        written[target] = (text.replace("\n", "\r\n") if windows else text).encode()
+        written[path] = (text.replace("\n", "\r\n") if windows else text).encode()
     for path in before:
         history.remember(task, path, noop("refactoring"))
-    for target, content in written.items():
-        target.write_bytes(content)
-    _last[task.pk] = {path: (old, fingerprint(root, path)) for path, old in before.items()}
+    put(root, renames, written, moves)
+    after = {path: (old, fingerprint(root, moved(path, moves))) for path, old in before.items()}
+    _last[task.pk] = after, moves
     return len(written)
 
 
@@ -431,14 +510,22 @@ def undo(task: Task) -> int:
     last = _last.get(task.pk)
     if not last:
         raise WorkbenchError(_("There is no refactoring to undo."))
-    if changed := [path for path, (old, stamp) in last.items() if fingerprint(root, path) != stamp]:
+    files, moves = last
+    if changed := [
+        path
+        for path, (_old, stamp) in files.items()
+        if fingerprint(root, moved(path, moves)) != stamp
+    ]:
         raise WorkbenchError(
             _("Cannot undo: {files} changed afterwards.").format(files=", ".join(changed))
         )
-    for path, (old, _stamp) in last.items():
-        safe_path(root, path).write_bytes(old)
+    renames = [movable(root, new, old) for old, new in moves.items()]
+    for path in files:
+        writable(safe_path(root, moved(path, moves)))
+    # Back under the old names, so the files are written there and not at their new places.
+    put(root, renames, {path: old for path, (old, _stamp) in files.items()}, {})
     del _last[task.pk]
-    return len(last)
+    return len(files)
 
 
 def parameters(task: Task, path: str, data: dict[str, Any]) -> list[str]:
@@ -515,19 +602,16 @@ def references(root: str, path: str, source: str, start: int) -> list[tuple[str,
 def move_file(task: Task, path: str, target: str) -> None:
     """Rename or move a file, and correct the modules that import it."""
     root = str(Path(task.worktree).resolve())
-    if safe_path(root, target).exists():
-        raise WorkbenchError(_("A file with that name already exists."))
     edits: list[Edit] = []
     if path.endswith(".py"):
         edits = Python(task).run("move_file", path, 0, 0, {"to": target})[0]
     elif path.endswith(SCRIPTS):
         edits = script_edits(root, scripts(task, "move_file", path, 0, 0, {"to": target}))
-    if edits:
-        stamps = {edit.path: fingerprint(root, edit.path) for edit in edits}
-        apply(task, [asdict(edit) for edit in edits], stamps)
-    rename_file(root, path, target)
-    # The file has moved: taking back only the imports would break them.
-    _last.pop(task.pk, None)
+    if not edits:
+        rename_file(root, path, target)
+        return
+    stamps = {edit.path: fingerprint(root, edit.path) for edit in edits}
+    apply(task, [asdict(edit) for edit in edits], stamps | {MOVE + path: target})
 
 
 def usages(task: Task, path: str, line: int, column: int) -> dict[str, Any]:
