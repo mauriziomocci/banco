@@ -24,9 +24,11 @@ export function startFrom(providers: Provider[], last: Last) {
   return { provider: found?.id, model: kept ? last.model : "" };
 }
 
-/** Another connection than the author's: the one that reviewed last, or the first. */
-export function reviewerFor(providers: Provider[], author: number, last: number) {
-  const others = able(providers).filter((item) => item.id !== author);
+/** The one picked now, the author too, while it can answer. Else another than the author: the last one, or the first. */
+export function reviewerFor(providers: Provider[], author: number, last: number, picked = 0) {
+  const ready = able(providers);
+  if (ready.some((item) => item.id === picked)) return picked;
+  const others = ready.filter((item) => item.id !== author);
   const found = others.find((item) => item.id === last) ?? others[0];
   return found?.id ?? author;
 }

@@ -16,9 +16,9 @@ STUDIO = {"id": 3, "kind": "openai", "is_default": False, "has_key": False}
 
 
 def ask(expression: str, *values: object, source: Path = SOURCE) -> object:
-    """Asks a module of the page, read by node: `m` is the module, `a`, `b`, `c` the values."""
+    """Asks a module of the page, read by node: `m` is the module, `a` to `d` the values."""
     code = f"""import * as m from {json.dumps(source.as_uri())};
-const [a, b, c] = {json.dumps(values)};
+const [a, b, c, d] = {json.dumps(values)};
 console.log(JSON.stringify({expression}));"""
     command = ["node", "--no-warnings", "--input-type=module", "-e", code]
     done = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
@@ -97,3 +97,19 @@ def test_with_nothing_connected_the_default_one_is_still_there_to_choose() -> No
 )
 def test_the_review_starts_from_who_reviewed_last(logged_in, author, last, expected) -> None:
     assert ask("m.reviewerFor(a, b, c)", seen(logged_in), author, last) == expected
+
+
+@pytest.mark.parametrize(
+    ("logged_in", "picked", "expected"),
+    [
+        # The author, picked on purpose.
+        (True, 3, 3),
+        # It has no key any more, or it is no longer there: not what "Request review" may send.
+        (True, 2, 1),
+        (True, 9, 1),
+        (False, 1, 3),
+    ],
+    ids=["author", "key gone", "removed", "logged out"],
+)
+def test_who_was_picked_holds_while_it_can_answer(logged_in, picked, expected) -> None:
+    assert ask("m.reviewerFor(a, b, c, d)", seen(logged_in), 3, 0, picked) == expected

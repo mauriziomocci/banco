@@ -457,7 +457,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const { busy, run } = useAction();
   const { gate } = task;
   const [last, setLast] = useStored("banco-reviewer", 0);
-  // Who is picked here holds, the author too: only what comes from memory avoids them.
+  // Who is picked here is kept apart: only what comes from memory avoids the author.
   const [picked, setPicked] = useState(0);
   const [amend, setAmend] = useState(false);
   const [undoing, setUndoing] = useState("");
@@ -477,7 +477,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
   const working = task.status === "working" || task.status === "queued";
   const drafts = task.comments.filter((c) => c.state === "draft").length;
-  const chosen = picked || reviewerFor(providers, task.provider, last);
+  const chosen = reviewerFor(providers, task.provider, last, picked);
   const some = chosenFiles.length > 0 || !!operation;
   // One answer for the two buttons and for the key.
   const committable = !busy && !unsaved && gate.ready && !!message.trim() && some;
