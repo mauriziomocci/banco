@@ -7,7 +7,6 @@ import venv
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
-from threading import Event, Timer
 
 import pytest
 
@@ -174,32 +173,78 @@ def test_the_debugger_runs_the_copy(api, task, installed, program, source) -> No
     assert "from copy" in ended["output"]
 
 
-def test_checks_that_a_turn_was_starting_end_with_the_task(api, task, tmp_path, monkeypatch):
-    """They start in a thread, which goes on when the turn is stopped."""
-    entered, may_go = Event(), Event()
-    snapshot = git.snapshot
+@pytest.fixture
+def leaving(api, task, monkeypatch) -> Callable[..., int]:
+    """Delete the task, and do something in the moment in which its folder goes away."""
 
-    def slow(asked: Task) -> str:
-        entered.set()
-        may_go.wait(20)
-        return snapshot(asked)
+    def delete(meanwhile: Callable[[], None], error: Exception | None = None) -> int:
+        remove = git.remove_worktree
 
-    begun = tmp_path / "begun"
-    task.project.checks = [f"echo $$ > {begun}; sleep 60"]
+        def slow(asked: Task) -> None:
+            meanwhile()
+            time.sleep(0.5)  # enough for a program to begin
+            if error:
+                raise error
+            remove(asked)
+
+        monkeypatch.setattr("workbench.views.git.remove_worktree", slow)
+        return api.delete(f"/api/tasks/{task.pk}/").status_code
+
+    return delete
+
+
+@pytest.fixture
+def begun(task, tmp_path) -> Path:
+    """Written by the check of the project when it begins."""
+    task.project.checks = [f"echo $$ > {tmp_path}/begun; sleep 60"]
     task.project.auto_checks = True
     task.project.save()
     Path(task.worktree, "a.txt").write_text("changed\n")
-    monkeypatch.setattr(checks.git, "snapshot", slow)
-    turn = runtime.submit(checks.run_after_turn(task.pk))
-    assert entered.wait(20)
-    turn.cancel()
-    Timer(0.5, may_go.set).start()
-    checks.stop(task.pk)
-    wait_for(lambda: task.check_runs.exists())
-    time.sleep(1)
-    if begun.exists():
-        with pytest.raises(ProcessLookupError):
-            os.kill(int(begun.read_text()), 0)
+    return tmp_path / "begun"
+
+
+def test_no_checks_begin_while_the_task_goes_away(api, task, leaving, begun, caplog) -> None:
+    """A click on «Run» from another window."""
+    ran = []
+    url = f"/api/tasks/{task.pk}/checks/run/"
+    assert leaving(lambda: ran.append(api.post(url).status_code)) == 204
+    assert ran == [200] and not begun.exists() and not caplog.records
+
+
+def test_the_checks_of_a_companion_do_not_begin_while_it_goes_away(
+    task, make_task, leaving, begun, monkeypatch, caplog
+) -> None:
+    """The turn is of the lead: nobody stops it when the companion is deleted."""
+    snapshot, looked = git.snapshot, []
+    monkeypatch.setattr(checks.git, "snapshot", lambda of: looked.append(of.pk) or snapshot(of))
+    lead = make_task(title="Lead")
+    Task.objects.filter(pk=task.pk).update(lead=lead)
+    turn = lambda: runtime.run(checks.run_after_turn(lead.pk))  # noqa: E731
+    assert leaving(turn) == 204
+    assert looked == [lead.pk]  # git would fail in a folder that goes away, and the turn with it
+    assert not begun.exists() and not caplog.records
+
+
+def test_a_companion_deleted_meanwhile_does_not_fail_the_turn(task, make_task, monkeypatch):
+    lead = make_task(title="Lead")
+    Task.objects.filter(pk=task.pk).update(lead=lead)
+    snapshot = git.snapshot
+
+    def then_delete(asked: Task) -> str:
+        Task.objects.filter(pk=task.pk).delete()
+        return snapshot(asked)
+
+    monkeypatch.setattr(checks.git, "snapshot", then_delete)
+    runtime.run(checks.run_after_turn(lead.pk))
+
+
+def test_a_task_that_could_not_be_deleted_can_run_its_checks_again(api, task, leaving, begun):
+    api.post(f"/api/tasks/{task.pk}/checks/run/")
+    wait_for(begun.exists)
+    assert leaving(lambda: None, WorkbenchError("The folder is in use.")) == 409
+    begun.unlink()
+    assert api.post(f"/api/tasks/{task.pk}/checks/run/").status_code == 200
+    wait_for(begun.exists)
 
 
 def test_checks_that_take_too_long_to_end_are_told(task, monkeypatch) -> None:
@@ -208,8 +253,8 @@ def test_checks_that_take_too_long_to_end_are_told(task, monkeypatch) -> None:
         raise TimeoutError
 
     monkeypatch.setattr(checks.runtime, "run", late)
-    with pytest.raises(WorkbenchError, match="Still stopping"):
-        checks.stop(task.pk)
+    with pytest.raises(WorkbenchError, match="Still stopping"), checks.ended(task.pk):
+        pass
 
 
 def test_the_checks_end_with_their_task(api, make_task, tmp_path, monkeypatch, caplog) -> None:
@@ -232,7 +277,8 @@ def test_the_checks_end_with_their_task(api, make_task, tmp_path, monkeypatch, c
     assert detail(api, other)["gate"]["checks"]["state"] == "running"
     # Also when they take their time: the folder goes only after them.
     monkeypatch.setattr("workbench.services.shell.end", slow)
-    checks.stop(other.pk)
+    with checks.ended(other.pk):
+        pass
     with pytest.raises(ProcessLookupError):
         os.kill(pids[other.pk], 0)
     assert not caplog.records
