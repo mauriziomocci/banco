@@ -11,8 +11,17 @@ MARK = ROOT / "assets" / "banco.svg"
 
 
 def shapes(drawing: str) -> list[str]:
-    """What is drawn and in which colours, whatever the quotes."""
-    return re.findall(r"\b(?:d|fill|stroke)=[\"']([^\"']+)", drawing)
+    """What is drawn, how thick and in which colours, whatever the quotes."""
+    return re.findall(r"\b(?:d|fill|stroke|stroke-width|stop-color)=[\"']([^\"']+)", drawing)
+
+
+def test_the_mark_is_only_white_grey_and_black() -> None:
+    painted = re.findall(r'\b(?:fill|stroke|stop-color)="([^"]+)"', MARK.read_text())
+    colours = [value for value in painted if value != "none" and not value.startswith("url(")]
+    assert colours
+    for colour in colours:
+        channels = bytes.fromhex(colour.removeprefix("#"))
+        assert max(channels) - min(channels) <= 4, f"{colour} is not neutral"
 
 
 @pytest.mark.parametrize("page", ["frontend/index.html", "workbench/web/index.html"])
@@ -23,15 +32,17 @@ def test_the_tab_shows_the_mark(page: str) -> None:
     assert shapes(unquote(icon[1])) == shapes(MARK.read_text())
 
 
-def test_the_application_has_an_icon_for_every_size() -> None:
+def test_the_application_has_the_sizes_that_macos_shows_clean() -> None:
     content = (ROOT / "assets" / "Banco.icns").read_bytes()
     kinds, position = set(), 8
     while position < len(content):
         kinds.add(content[position : position + 4].decode())
         position += int.from_bytes(content[position + 4 : position + 8])
-    # 16, 32, 128, 256 and 512 points, each also at double density.
-    # Without the small ones macOS shrinks a large one.
-    assert {"ic04", "ic05", "ic07", "ic08", "ic09", "ic10", "ic11", "ic12", "ic13", "ic14"} <= kinds
+    # 128, 256 and 512 points, each also at double density, and 16 and 32 only at double density.
+    assert {"ic07", "ic08", "ic09", "ic10", "ic11", "ic12", "ic13", "ic14"} <= kinds
+    # With 16 or 32 pixels at single density, macOS 27 closes the icon in a grey tile of its own.
+    # Without them it shrinks a large one, and the tile is ours.
+    assert not {"ic04", "ic05"} & kinds
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.it.md"])
