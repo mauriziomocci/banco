@@ -331,6 +331,34 @@ def test_renaming_a_folder_without_init_renames_it_too(code, do, at) -> None:
     assert "from store.models import" in read(code, "store/views.py")
 
 
+@pytest.mark.parametrize(("locked", "mode"), [("shop", 0o555), ("shop/views.py", 0o444)])
+def test_what_the_disk_refuses_leaves_a_rename_not_started(code, do, at, locked, mode) -> None:
+    """Half of it would leave imports and files that no longer agree."""
+    found = do(action="rename", name="entities", **at("shop/views.py", "models import"))
+    path = Path(code.worktree, locked)
+    before = path.stat().st_mode
+    path.chmod(mode)
+    try:
+        do(409, action="apply", edits=found["edits"], stamps=found["stamps"])
+    finally:
+        path.chmod(before)
+    assert read(code, "shop/views.py") == VIEWS and read(code, "shop/models.py") == MODELS
+    assert not Path(code.worktree, "shop/entities.py").exists()
+
+
+def test_an_undo_the_disk_refuses_takes_nothing_back(code, do, at) -> None:
+    found = do(action="rename", name="entities", **at("shop/views.py", "models import"))
+    do(action="apply", edits=found["edits"], stamps=found["stamps"])
+    views = Path(code.worktree, "shop/views.py")
+    views.chmod(0o444)
+    try:
+        do(409, action="undo")
+    finally:
+        views.chmod(0o644)
+    assert Path(code.worktree, "shop/entities.py").exists()
+    assert not Path(code.worktree, "shop/models.py").exists()
+
+
 def test_usages(api, code, at) -> None:
     place = at("shop/models.py", "cheap(ticket")
     data = api.get(f"/api/tasks/{code.pk}/usages/", place).json()

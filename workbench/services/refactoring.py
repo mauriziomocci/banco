@@ -9,6 +9,7 @@ import difflib
 import hashlib
 import json
 import keyword
+import os
 import re
 import shutil
 from collections import defaultdict
@@ -453,6 +454,26 @@ def moved(path: str, moves: dict[str, str]) -> str:
     return path
 
 
+def writable(path: Path) -> Path:
+    """Asked of every file before the first is touched: a refusal half way leaves half a change."""
+    if not os.access(path, os.W_OK):
+        text = _("You may not write this file: check its permissions, then try again.")
+        raise WorkbenchError(text)
+    return path
+
+
+def put(root: str, renames: list[tuple[Path, Path]], files: dict[str, bytes], moves: dict) -> None:
+    """The renames first, which the disk may refuse; then the files, where they are after them."""
+    for source, destination in renames:
+        try:
+            source.rename(destination)
+        except OSError as error:
+            text = _("Cannot write it: {error}").format(error=error.strerror)
+            raise WorkbenchError(text) from error
+    for path, content in files.items():
+        safe_path(root, moved(path, moves)).write_bytes(content)
+
+
 def apply(task: Task, edits: list[dict[str, Any]], stamps: dict[str, str]) -> int:
     """Write the chosen edits, all or none, if no file changed since the preview."""
     root = str(Path(task.worktree).resolve())
@@ -465,7 +486,7 @@ def apply(task: Task, edits: list[dict[str, Any]], stamps: dict[str, str]) -> in
     moves = {key.removeprefix(MOVE): str(to) for key, to in stamps.items() if key.startswith(MOVE)}
     # Before anything is written: imports of a file that did not move stop the program.
     renames = [movable(root, old, new) for old, new in moves.items()]
-    written: dict[Path, bytes] = {}
+    written: dict[str, bytes] = {}
     before: dict[str, bytes] = {}
     for path, group in by_path.items():
         target = safe_path(root, path)
@@ -473,16 +494,13 @@ def apply(task: Task, edits: list[dict[str, Any]], stamps: dict[str, str]) -> in
             raise WorkbenchError(
                 _("{path} changed after the preview: run it again.").format(path=path)
             )
-        before[path] = target.read_bytes()
+        before[path] = writable(target).read_bytes()
         text = applied(normalized(root, path), group)
         windows = b"\r\n" in before[path]
-        written[target] = (text.replace("\n", "\r\n") if windows else text).encode()
+        written[path] = (text.replace("\n", "\r\n") if windows else text).encode()
     for path in before:
         history.remember(task, path, noop("refactoring"))
-    for target, content in written.items():
-        target.write_bytes(content)
-    for source, destination in renames:
-        source.rename(destination)
+    put(root, renames, written, moves)
     after = {path: (old, fingerprint(root, moved(path, moves))) for path, old in before.items()}
     _last[task.pk] = after, moves
     return len(written)
@@ -502,10 +520,11 @@ def undo(task: Task) -> int:
         raise WorkbenchError(
             _("Cannot undo: {files} changed afterwards.").format(files=", ".join(changed))
         )
-    for source, destination in [movable(root, new, old) for old, new in moves.items()]:
-        source.rename(destination)
-    for path, (old, _stamp) in files.items():
-        safe_path(root, path).write_bytes(old)
+    renames = [movable(root, new, old) for old, new in moves.items()]
+    for path in files:
+        writable(safe_path(root, moved(path, moves)))
+    # Back under the old names, so the files are written there and not at their new places.
+    put(root, renames, {path: old for path, (old, _stamp) in files.items()}, {})
     del _last[task.pk]
     return len(files)
 
