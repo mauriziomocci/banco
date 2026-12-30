@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -301,6 +302,40 @@ def test_siri_positions(task) -> None:
     Path(task.worktree, "vm.xml").write_text(bomb)
     with pytest.raises(WorkbenchError, match="cannot be read"):
         maps.read_file(task, "vm.xml")
+
+
+def test_a_map_from_an_address_has_a_limit(api, task, monkeypatch) -> None:
+    place = {"type": "Point", "coordinates": [9.1, 39.2]}
+    stop = {"type": "Feature", "geometry": place, "properties": {"name": "Città"}}
+    whole = json.dumps(stop, ensure_ascii=False).encode("latin-1")
+    left = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=latin-1")
+            self.end_headers()
+            self.wfile.write(whole)
+            try:
+                while self.path == "/endless":
+                    self.wfile.write(b" " * 1000)
+            except OSError:
+                left.set()
+
+        def log_message(self, *args: object) -> None: ...
+
+    url = f"/api/tasks/{task.pk}/map/"
+    with serving(Handler) as port:
+        monkeypatch.setattr(maps, "MAX_BYTES", len(whole))
+        shown = api.post(url, {"url": f"http://127.0.0.1:{port}/whole"}, format="json")
+        assert shown.json()[0]["features"] == [stop]
+        monkeypatch.setattr(maps, "MAX_BYTES", len(whole) - 1)
+        refused = api.post(url, {"url": f"http://127.0.0.1:{port}/whole"}, format="json")
+        assert refused.status_code == 409 and "too large" in refused.json()["detail"]
+        monkeypatch.setattr(maps, "MAX_BYTES", 100_000)
+        refused = api.post(url, {"url": f"http://127.0.0.1:{port}/endless"}, format="json")
+        assert refused.status_code == 409 and "too large" in refused.json()["detail"]
+        assert left.wait(5)  # the connection is closed, not left to run
 
 
 @pytest.mark.skipif(not POSTGRES, reason="needs PostGIS")

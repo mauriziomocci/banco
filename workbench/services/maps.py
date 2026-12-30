@@ -212,16 +212,25 @@ def siri(data: bytes) -> list[dict[str, Any]]:
 
 
 def download(url: str) -> list[dict[str, Any]]:
+    """The same limit as a file: an answer without an end must not fill the memory."""
+    data = bytearray()
     try:
-        with httpx.Client(timeout=30, follow_redirects=True) as client:
-            answer = client.get(url).raise_for_status()
+        with (
+            httpx.Client(timeout=30, follow_redirects=True) as client,
+            client.stream("GET", url) as answer,
+        ):
+            answer.raise_for_status()
+            for chunk in answer.iter_bytes():
+                data += chunk
+                if len(data) > MAX_BYTES:
+                    raise WorkbenchError(_("The file is too large for the map."))
     except (httpx.HTTPError, httpx.InvalidURL) as error:
         raise WorkbenchError(
             _("The service is not responding: {error}").format(error=error)
         ) from error
-    if answer.content.lstrip()[:1] in {b"{", b"["}:
-        return geojson(answer.text, "GeoJSON")
-    return siri(answer.content)
+    if data.lstrip().startswith((b"{", b"[")):
+        return geojson(data.decode(answer.encoding or "utf-8", "replace"), "GeoJSON")
+    return siri(bytes(data))
 
 
 # --- PostGIS ----------------------------------------------------------------------------------
