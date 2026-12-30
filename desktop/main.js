@@ -18,10 +18,10 @@ function banco(command) {
     const child = spawn(settings.launcher, [command], { env: { ...process.env, ...settings.env }, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     const keep = (data) => { output = (output + data).slice(-3000); };
-    child.stdout.on("data", keep);
-    child.stderr.on("data", keep);
+    // A character may be cut by the end of a block: each stream waits for its other half.
+    for (const stream of [child.stdout, child.stderr]) { stream.setEncoding("utf8"); stream.on("data", keep); }
     child.on("error", (error) => resolve({ ok: false, output: error.message }));
-    child.on("exit", (code) => resolve({ ok: code === 0, output }));
+    child.on("close", (code) => resolve({ ok: code === 0, output }));
   });
 }
 

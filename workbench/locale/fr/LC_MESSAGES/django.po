@@ -7,6 +7,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#: workbench/services/ownership.py
+msgid "The container {name} belongs to another Banco on this machine."
+msgstr "Le conteneur {name} appartient à un autre Banco sur cette machine."
+
+#: workbench/services/ownership.py
+msgid "The services with the name {name} were started from {folder}, not from this task. Remove them from there, with “Stop all” or with docker compose down, or work in a new task: it has a name of its own."
+msgstr "Les services du nom de {name} ont été démarrés depuis {folder}, pas depuis cette tâche. Supprimez-les depuis là, avec « Tout arrêter » ou avec docker compose down, ou travaillez dans une nouvelle tâche : elle a son propre nom."
+
 #: workbench/services/containers.py
 msgid "\nExited with code {code}\n"
 msgstr "\nTerminé avec le code {code}\n"
@@ -105,8 +113,8 @@ msgid "Banco was closed while the agent worked."
 msgstr "Banco a été fermé pendant que l'agent travaillait."
 
 #: workbench/services/engines/claude.py
-msgid "Before your message, your Claude Code settings (hooks) told the model:"
-msgstr "Avant votre message, vos réglages de Claude Code (les hooks) ont dit au modèle :"
+msgid "Before your message, the hooks of Claude Code told the model:"
+msgstr "Avant votre message, les hooks de Claude Code ont dit au modèle :"
 
 #: workbench/services/history.py
 msgid "Before: {label}"
@@ -506,6 +514,10 @@ msgstr "Non exécuté, car l'agent s'est arrêté avant votre réponse :"
 msgid "Not run, because you denied it:"
 msgstr "Non exécuté, car vous l'avez refusé :"
 
+#: workbench/services/shell.py
+msgid "Nothing ran: the command has a null character, which you may not see, and the system would run only a part of it. Write it again by hand, without that character: a copy would bring it back."
+msgstr "Rien n'a été lancé : la commande contient un caractère nul, peut-être invisible, et le système n'en exécuterait qu'une partie. Réécrivez-la à la main, sans ce caractère : une copie le ramènerait."
+
 #: workbench/services/migrations.py
 msgid "Nothing uses it."
 msgstr "Personne ne l'utilise."
@@ -665,6 +677,10 @@ msgstr "L'IDE ne peut être ouvert que depuis la machine où Banco s'exécute."
 #: workbench/services/refactoring.py
 msgid "The Python code cannot be parsed: {error}"
 msgstr "Impossible d'analyser le code Python : {error}"
+
+#: workbench/services/modules.py
+msgid "The text has a damaged character, which you may not see. It came in after the last save: undo or rewrite what you added since then, then try again."
+msgstr "Le texte contient un caractère endommagé, peut-être invisible. Il est arrivé après le dernier enregistrement : annulez ou réécrivez ce que vous avez ajouté depuis, puis réessayez."
 
 #: workbench/services/maps.py
 msgid "The XML file cannot be read: {error}"
@@ -1429,3 +1445,32 @@ msgstr "Vous n'avez pas le droit d'écrire ce fichier : vérifiez ses permission
 
 msgid "Cannot write it: {error}"
 msgstr "Impossible de l'écrire : {error}"
+
+#: workbench/services/sessions.py
+msgid "This conversation goes on without the Claude Code settings of the project."
+msgstr "Cette conversation continue sans les réglages de Claude Code du projet."
+
+#: workbench/services/sessions.py
+msgid "A new conversation will ask you again."
+msgstr "Une nouvelle conversation vous le demandera à nouveau."
+
+#: workbench/services/engines/claude.py
+#, python-brace-format
+msgid "{path} tells Claude what to run, and I cannot show it to you: {why}"
+msgstr "{path} indique à Claude ce qu'il doit exécuter et je ne peux pas vous le montrer : {why}"
+
+#: workbench/services/engines/claude.py
+msgid "it is longer than 64 KB. Shorten it or remove it, then send the message again."
+msgstr "il dépasse 64 Ko. Raccourcissez-le ou supprimez-le, puis renvoyez le message."
+
+#: workbench/services/engines/claude.py
+msgid "I cannot read it as a text. Fix it or remove it, then send the message again."
+msgstr "je n'arrive pas à le lire comme un texte. Corrigez-le ou supprimez-le, puis renvoyez le message."
+
+#: workbench/services/sessions.py
+msgid "The conversations of this project use its Claude Code settings, until one of those files changes."
+msgstr "Les conversations de ce projet utilisent ses réglages de Claude Code, tant qu'aucun de ces fichiers ne change."
+
+#: workbench/services/sessions.py
+msgid "The agent stopped before you answered about the Claude Code settings of this project. At your next message I will ask you again."
+msgstr "L'agent s'est arrêté avant votre réponse sur les réglages de Claude Code de ce projet. À votre prochain message, je vous poserai à nouveau la question."

@@ -89,9 +89,10 @@ from workbench.services.engines.openai import list_models
 from workbench.services.review import reviews
 from workbench.services.runtime import hub, runtime
 from workbench.services.sessions import check_effort, manager, restore
-from workbench.services.shell import capture, project_env
+from workbench.services.shell import capture, claude_env, project_env, public_env
 from workbench.services.terminal import terminals
 from workbench.services.typing_server import type_servers
+from workbench.text import storable
 
 
 @method_decorator(ensure_csrf_cookie, name="dispatch")
@@ -181,7 +182,12 @@ class SystemView(APIView):
     def get(self, request: Request) -> Response:
         account: dict[str, Any] = {"logged_in": False}
         try:
-            result = capture([claude_cli(), "auth", "status"], settings.BANCO_HOME, timeout=20)
+            result = capture(
+                [claude_cli(), "auth", "status"],
+                settings.BANCO_HOME,
+                env=claude_env(),
+                timeout=20,
+            )
             data = json.loads(result.stdout)
             account = {
                 "logged_in": bool(data.get("loggedIn")),
@@ -924,6 +930,7 @@ class TaskViewSet(
         try:
             subprocess.Popen(
                 [*shlex.split(command), self.get_object().worktree],
+                env=public_env(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
@@ -1022,13 +1029,14 @@ class TaskViewSet(
 class ApprovalView(APIView):
     def post(self, request: Request, pk: int) -> Response:
         approval = get_object_or_404(Approval, pk=pk, status=Approval.Status.PENDING)
-        answers = request.data.get("answers")
+        data = storable(request.data)  # the reason and the answers go to the model too
+        answers = data.get("answers")
         manager.decide(
             approval,
             Decision(
-                allowed=request.data.get("allow") is True,
-                always=request.data.get("always") is True,
-                message=str(request.data.get("message", "")),
+                allowed=data.get("allow") is True,
+                always=data.get("always") is True,
+                message=str(data.get("message", "")),
                 answers=answers if isinstance(answers, dict) else None,
             ),
         )

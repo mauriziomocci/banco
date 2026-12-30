@@ -5,6 +5,7 @@ import socket
 from functools import partial
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -141,6 +142,40 @@ def test_the_agent_looks_at_a_page(task, site, settings) -> None:
         runtime.run(agent_tools.release(task.pk))
 
 
+@pytest.mark.parametrize("odd", ["\f", "\x1c", "\u2028"])
+def test_the_debugger_points_at_the_line_where_the_program_is(tmp_path, odd) -> None:
+    Path(tmp_path, "prog.py").write_text(f"# a{odd}b\nprice = 1\nprint(price)\n")
+    frame = {"id": 1, "name": "main", "path": "prog.py", "file": "prog.py", "line": 2}
+    session = SimpleNamespace(
+        state="stopped", reason="", output=[], root=tmp_path, frames=[frame], variables=[]
+    )
+    told = agent_tools.describe(session)
+    assert f"   1\t# a{odd}b\n-> 2\tprice = 1\n   3\tprint(price)\n\nVariables" in told
+
+
+@pytest.mark.parametrize("defect", [TypeError, KeyError, ValueError])
+def test_a_defect_of_banco_is_not_told_as_a_mistake_of_the_agent(task, monkeypatch, defect) -> None:
+    async def broken(*_: object) -> None:
+        raise defect("ours")
+
+    monkeypatch.setattr(agent_tools, "stopped", lambda _: SimpleNamespace(step=broken))
+    with pytest.raises(defect, match="ours"):
+        call(task, "debug_step", action="next")
+
+
+def test_an_address_that_cannot_be_read_is_refused(task) -> None:
+    with pytest.raises(WorkbenchError, match="Only requests to localhost"):
+        call(task, "http_request", method="GET", url="http://[localhost")
+
+
+@pytest.mark.parametrize(
+    "url", ["file://localhost/etc/hosts", "http://localhost.example", "http://[localhost"]
+)
+def test_only_a_web_page_of_this_machine_is_opened(url) -> None:
+    with pytest.raises(WorkbenchError, match="Only pages on localhost"):
+        browser.local_url(url)
+
+
 def test_limits(task) -> None:
     with pytest.raises(WorkbenchError, match="localhost"):
         call(task, "http_request", method="GET", url="http://169.254.169.254/latest")
@@ -152,6 +187,19 @@ def test_limits(task) -> None:
     needs = agent_tools.needs_approval
     assert not needs("http_request", {"method": "get"}) and needs("http_request", {"method": "PUT"})
     assert needs("debug_start", {}) and not needs("debug_step", {})
+
+
+def test_a_tool_that_does_not_ask_was_chosen_so() -> None:
+    """The list is a choice made one tool at a time: whoever adds one has to make it too."""
+    silent = {name for name in agent_tools.TOOLS if not agent_tools.needs_approval(name, {})}
+    assert silent == {
+        "debug_step",
+        "debug_evidence",
+        "debug_stop",
+        "browser_open",
+        "browser_fill",
+        "save_plan",
+    }
 
 
 def test_plan_first_then_work(api, subscription, project, monkeypatch) -> None:

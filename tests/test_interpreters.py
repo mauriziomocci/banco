@@ -14,6 +14,7 @@ from tests.test_tools import write
 from workbench.errors import WorkbenchError
 from workbench.models import Project
 from workbench.services.checks import detect_run_configs
+from workbench.services.containers import containers
 from workbench.services.debug import debugger
 from workbench.services.interpreters import Interpreter, Options, run_line
 from workbench.services.runtime import runtime
@@ -122,7 +123,8 @@ def test_run_configs_are_detected_and_saved(api, task, tmp_path) -> None:
 
 @needs_image
 @pytest.mark.parametrize("kind", ["image", "compose"])
-def test_debugger_stops_inside_the_container(api, task, kind) -> None:
+def test_debugger_stops_inside_the_container(api, task, kind, request) -> None:
+    request.addfinalizer(lambda: containers.forget(task))  # the network of the project
     write(
         task.worktree,
         {"job.py": PROGRAM, "compose.yaml": f"services:\n  web:\n    image: {IMAGE}\n"},
@@ -136,13 +138,14 @@ def test_debugger_stops_inside_the_container(api, task, kind) -> None:
     response = api.post(url, body, format="json")
     assert response.status_code < 300, response.json()
     view = wait_for(lambda: (v := api.get(url).json())["state"] == "stopped" and v, 60)
+    listing = ["docker", "ps", "-aq", "--filter", f"name=^{task.docker_name}-"]
+    assert subprocess.check_output(listing, text=True).strip()
     top = view["frames"][0]
     assert (top["path"], top["line"]) == ("job.py", 3)
     assert {"value": "42"}.items() <= {v["name"]: v["value"] for v in view["variables"]}.items()
     api.post(url, {"action": "continue"}, format="json")
     ended = wait_for(lambda: (v := api.get(url).json())["state"] == "ended" and v, 60)
     assert "value 42 /app" in ended["output"]
-    listing = ["docker", "ps", "-aq", "--filter", f"name=banco-{task.pk}-debug"]
     wait_for(lambda: not subprocess.check_output(listing, text=True).strip())
 
 

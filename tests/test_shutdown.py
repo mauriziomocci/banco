@@ -172,7 +172,7 @@ def test_a_stopped_command_takes_only_its_container_away(tmp_path, monkeypatch, 
 
 
 def test_every_container_of_a_project_is_marked(task) -> None:
-    """The line the agents are told is the same at every turn, or the prompt would change."""
+    """Also those that the agents start with the line they are told."""
     place = Interpreter(task, "image:python")
     assert shlex.join(container_flags()) in shlex.join(place.wrap(["python"]))
     assert shlex.join(container_flags()) in place.advice()

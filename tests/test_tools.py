@@ -19,6 +19,7 @@ from packaging.specifiers import SpecifierSet
 from tests.conftest import wait_for
 from workbench.consumers import WorkbenchConsumer
 from workbench.services import modules
+from workbench.services.containers import containers
 from workbench.services.debug import debugger
 from workbench.services.shell import project_env
 
@@ -50,6 +51,32 @@ def test_python_links_both_ways(task) -> None:
     ]
 
 
+@pytest.mark.parametrize("step", ["list_files", "_links"])
+def test_a_file_deleted_while_the_links_are_read_is_skipped(task, monkeypatch, step) -> None:
+    """It goes right after the list of the files, or between its size and its text."""
+    write(task.worktree, {"shop/gone.py": "from shop import services\n"})
+    gone, list_files, links = (
+        Path(task.worktree, "shop/gone.py"),
+        modules.list_files,
+        modules._links,
+    )
+
+    def listed(root):
+        names = list_files(root)
+        gone.unlink()
+        return names
+
+    def read(root, path, *rest):
+        if path == "shop/gone.py":
+            gone.unlink()
+        return links(root, path, *rest)
+
+    monkeypatch.setattr(modules, step, {"list_files": listed, "_links": read}[step])
+    found = modules.links(task.worktree, "shop/services.py")
+    assert not gone.exists()
+    assert found["used_by"] == ["tests/test_services.py"]
+
+
 def test_script_and_java_links(task) -> None:
     write(
         task.worktree,
@@ -73,6 +100,45 @@ def test_script_and_java_links(task) -> None:
     ]
     found = modules.definition(task.worktree, "web/src/App.tsx", 4, 3)
     assert found == {"path": "web/src/ui/index.ts", "line": 1}
+
+
+@pytest.mark.parametrize("first", ["gone", "not text"])
+def test_a_definition_is_found_past_a_module_that_cannot_be_read(task, monkeypatch, first) -> None:
+    app = 'import { other } from "./a";\nimport { price } from "./b";\nprice();\n'
+    write(task.worktree, {"web/app.ts": app, "web/a.ts": "", "web/b.ts": "const price = 1;\n"})
+    linked, links = Path(task.worktree, "web/a.ts"), modules.links
+
+    def then_gone(root, path):
+        found = links(root, path)
+        linked.unlink()
+        return found
+
+    if first == "gone":
+        monkeypatch.setattr(modules, "links", then_gone)
+    else:
+        linked.write_bytes(b"\xff\xfe")
+    found = modules.definition(task.worktree, "web/app.ts", 3, 2)
+    assert found == {"path": "web/b.ts", "line": 1}
+
+
+@pytest.mark.parametrize("odd", ["\f", "\v", "\x1c", "\x85", "\u2028"])
+def test_a_definition_is_on_the_line_of_the_editor(task, odd) -> None:
+    """Python ends a line at these characters too, and the editor does not."""
+    app = f"// a{odd}b\nconst price = 1;\r\nprice();\n"
+    write(task.worktree, {"web/app.ts": app})
+    assert modules.definition(task.worktree, "web/app.ts", 3, 2) == {
+        "path": "web/app.ts",
+        "line": 2,
+    }
+
+
+@pytest.mark.parametrize(
+    ("end", "line"), [("\n", 2), ("", 2), ("", 0)], ids=["empty", "past", "zero"]
+)
+def test_a_line_without_words_has_no_definition(api, task, end, line) -> None:
+    write(task.worktree, {"web/app.ts": f"const price = 1;{end}"})
+    url = f"/api/tasks/{task.pk}/definition/?path=web/app.ts&line={line}&column=6"
+    assert api.get(url).status_code == 409
 
 
 def test_python_definition(task) -> None:
@@ -260,6 +326,19 @@ async def test_terminal_survives_a_closed_tab(task, browser) -> None:
     await second.disconnect()
 
 
+async def test_the_terminal_knows_the_name_of_the_task_in_docker(task, browser) -> None:
+    """The button of the Docker window opens a shell in a service with it."""
+    socket, shell = live(browser), {"task": task.pk, "name": "1"}
+    assert (await socket.connect())[0]
+    await socket.send_json_to(shell | {"type": "terminal.open"})
+    await socket.send_json_to(shell | {"type": "terminal.input", "data": "echo [$BANCO_DOCKER]\n"})
+    seen = ""
+    while f"[{task.docker_name}]" not in seen:
+        seen += (await socket.receive_json_from(timeout=30)).get("data", "")
+    await socket.send_json_to(shell | {"type": "terminal.close"})
+    await socket.disconnect()
+
+
 async def test_several_terminals_are_independent(task, browser) -> None:
     socket = live(browser)
     assert (await socket.connect())[0]
@@ -362,7 +441,8 @@ docker_ready = (
 
 
 @pytest.mark.skipif(not docker_ready, reason="Docker is not running")
-def test_compose_and_dockerfile_run_for_real(api, task) -> None:
+def test_compose_and_dockerfile_run_for_real(api, docker_task) -> None:
+    task = docker_task
     write(
         task.worktree,
         {
@@ -395,5 +475,10 @@ def test_compose_and_dockerfile_run_for_real(api, task) -> None:
         act("stop_container")
         view(lambda item: item["container"] is None)
     finally:
-        act("down")
-        view(lambda item: item["services"][0]["state"] == "absent")
+        try:
+            act("down")
+            view(lambda item: item["services"][0]["state"] == "absent")
+        finally:
+            containers.forget(task)
+    left = ["docker", "images", "-q", "--filter", f"reference={task.docker_name}*"]
+    assert not subprocess.run(left, capture_output=True, check=True).stdout

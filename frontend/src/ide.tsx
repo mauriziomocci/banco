@@ -29,7 +29,7 @@ import { Confirm, Dialog, Field, Notice, useAction, useNarrow, useStored, Window
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
-  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string; /** Why the last save was refused. */ refused: string;
+  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string; /** The answer that refused the last save. */ refused: ApiError | null;
   uses: string[]; usedBy: string[];
 };
 
@@ -40,14 +40,24 @@ const PENDING = ["refused", "later", "saving"] as const;
 /** The open files of each task: what is not saved yet waits here while the user is in another one. */
 const byTask = new Map<number, Map<string, Buffer>>();
 const buffersOf = (id: number) => { if (!byTask.has(id)) byTask.set(id, new Map()); return byTask.get(id)!; };
-/** Of a task that is no more nothing is to save. */
-export const forgetBuffers = (id: number) => { byTask.delete(id); };
+/** Of a task that is no more nothing can be saved. Gives a file whose text goes with it, if one was not saved. */
+export const forgetBuffers = (id: number) => {
+  const lost = [...(byTask.get(id) ?? [])].find(([, buffer]) => unsavedIn(buffer));
+  byTask.delete(id);
+  return lost?.[0];
+};
+/** The same for every task that is not among those still there: another window may have deleted it. */
+export const forgetGone = (there: number[]) => [...byTask.keys()].filter((id) => !there.includes(id)).map(forgetBuffers).find(Boolean);
 window.addEventListener("beforeunload", (event) => { if ([...byTask.values()].some((open) => [...open.values()].some(unsavedIn))) event.preventDefault(); });
 
 /** How each open task saves what it still has to save. */
 const savers = new Set<() => Promise<unknown>>();
-/** For who is about to leave: without a session the server refuses what comes later. */
-export const saveAll = () => Promise.all([...savers].map((save) => save()));
+export type Unsaved = { task: number; path: string };
+/** For who is about to leave: without a session the server refuses what comes later. Gives a text that is still not on the disk, if one is. */
+export const saveAll = async (): Promise<Unsaved | undefined> => {
+  await Promise.all([...savers].map((save) => save()));
+  for (const [task, open] of byTask) for (const [path, buffer] of open) if (unsavedIn(buffer)) return { task, path };
+};
 
 /** A text still to save meets the disk: the same words are no conflict, whoever wrote them. */
 function meet(buffer: Buffer, source: SourceFile | ApiError | null) {
@@ -72,6 +82,8 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     news.current.set(path, began);
     return true;
   };
+  // With its differences or not: asked for before the file is read, and kept by whichever read lands.
+  const asDiff = useRef(new Map<string, boolean>());
   const say = useContext(Notice);
   const [files, setFiles] = useOpenFiles(task.id);
   const { tabs, active } = files;
@@ -93,15 +105,25 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   const read = (path: string) => api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`)
     .catch((error) => { if (error instanceof ApiError && error.status === 409) return error; throw error; });
 
-  const load = async (path: string, wantDiff?: boolean) => {
+  const put = (path: string, values: Partial<Buffer>) => {
+    const old = buffers.current.get(path), text = values.text ?? "";
+    const diff = asDiff.current.get(path) ?? (old !== undefined && old.diff && !old.deleted);
+    asDiff.current.delete(path);
+    buffers.current.set(path, { text, disk: text, loaded: { text }, original: "", diff, deleted: false, error: "", conflict: "", why: "", refused: null, uses: [], usedBy: [], ...values });
+  };
+
+  const forget = (path: string) => {
+    settle(path);
+    asDiff.current.delete(path);
+    buffers.current.delete(path);
+  };
+
+  const load = async (path: string) => {
     const began = ++count.current;
     const old = buffers.current.get(path);
     const change = latestFiles.current.find((item) => item.path === path);
-    // Read when the answer lands: the differences may be asked for in the meantime.
-    const chosen = () => { const now = buffers.current.get(path); return wantDiff ?? (!!now?.diff && !now.deleted); };
-    const base = () => ({ text: "", disk: "", original: "", diff: chosen(), deleted: false, error: "", conflict: "" as const, why: "", refused: "", uses: [] as string[], usedBy: [] as string[] });
     if (previewKind(path) === "media") {
-      buffers.current.set(path, { ...base(), loaded: { text: "" } });
+      put(path, {});
       refresh();
       return;
     }
@@ -113,13 +135,13 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       const now = buffers.current.get(path);
       const links = source && !(source instanceof ApiError) ? { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by } : {};
       if (now && unsavedIn(now)) { Object.assign(now, links, { original }); meet(now, source); if (!now.conflict) schedule(path); }
-      else if (!source) buffers.current.set(path, { ...base(), original, deleted: true, diff: true, loaded: { text: "" } });
+      else if (!source) put(path, { original, deleted: true, diff: true });
       else if (source instanceof ApiError) throw source;
       else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original });
-      else buffers.current.set(path, { ...base(), ...links, original, disk: source.content, text: source.content, loaded: { text: source.content } });
+      else put(path, { ...links, original, text: source.content });
     } catch (error) {
       if (!landed(path, began) || unsavedIn(buffers.current.get(path))) return;
-      buffers.current.set(path, { ...base(), loaded: { text: "" }, error: (error as Error).message });
+      put(path, { error: (error as Error).message });
     }
     refresh();
   };
@@ -138,7 +160,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   };
   const save = async (path: string, buffer: Buffer): Promise<void> => {
     const { text } = buffer;
-    buffer.refused = "";
+    buffer.refused = null;
     try {
       await api(url, "PUT", { path, content: text, expected: buffer.disk });
       buffer.disk = text;
@@ -152,7 +174,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       } catch (reason) {
         if (!(reason instanceof ApiError && reason.status)) return;  // no server: it is tried again
       }
-      if (!buffer.conflict && unsavedIn(buffer)) buffer.refused = (error as Error).message;
+      if (!buffer.conflict && unsavedIn(buffer)) buffer.refused = error as ApiError;
     }
   };
   const schedule = (path: string) => {
@@ -165,14 +187,17 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     if (!buffer) return;
     const before = unsavedIn(buffer);
     buffer.text = text;
-    if (!before) buffer.refused = "";  // that was about another text
+    if (!before) buffer.refused = null;  // that was about another text
     schedule(path);
     if (before !== unsavedIn(buffer) || previewKind(path)) refresh();
   };
+  /** A file not open yet is read by the effect that follows the tabs. */
   const open = useCallback((path: string, wantDiff?: boolean) => {
     setFiles((old) => shown(old, path));
     const buffer = buffers.current.get(path);
-    if (buffer && !buffer.error) { if (wantDiff !== undefined && !buffer.deleted) { buffer.diff = wantDiff; refresh(); } } else void load(path, wantDiff);
+    if (buffer && !buffer.error) { if (wantDiff !== undefined && !buffer.deleted) { buffer.diff = wantDiff; refresh(); } return; }
+    if (wantDiff !== undefined) asDiff.current.set(path, wantDiff);
+    if (buffer) void load(path);
   }, [task.id]);
   const close = async (path: string, keep = true) => {
     clearTimeout(timers.current.get(path));
@@ -183,8 +208,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       if (!buffer.conflict) say(t("{0} stays open: it is not saved yet.", path));
       return;
     }
-    settle(path);
-    buffers.current.delete(path);
+    forget(path);
     setFiles((old) => closed(old, path));
   };
   const resolve = async (path: string, mine: boolean) => {
@@ -202,8 +226,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     refresh();
   };
   const rename = (from: string, to: string) => {
-    settle(from);
-    buffers.current.delete(from);
+    forget(from);
     setFiles((old) => renamed(old, from, to));
   };
 
@@ -252,7 +275,7 @@ export type Commands = Record<"project" | "settings" | "models" | "theme" | "log
 type Props = {
   general: Commands;
   id: number; project: Project; projects: ReactNode; providers: Provider[]; agents: AgentSpec[]; system: System | null; dark: boolean; online: boolean; tasks: TaskItem[]; tree: ReactNode; waiting: number;
-  onPick: (id: number | null) => void; onNew: () => void; onProject: () => void; onProjectChange: () => void; menu: ReactNode; notice: ReactNode;
+  front: Unsaved | null; onPick: (id: number | null) => void; onNew: () => void; onProject: () => void; onProjectChange: () => void; menu: ReactNode; notice: ReactNode;
 };
 
 export function Ide(props: Props) {
@@ -263,7 +286,8 @@ export function Ide(props: Props) {
   return <TaskIde {...props} task={task} onRefresh={reload} />;
 }
 
-function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onNew, onProject, onProjectChange, onRefresh, menu, general, notice }: Props & { task: Task; onRefresh: () => Promise<void> }) {
+// taste-exempt: one component holds what the windows, menus and shortcuts of a task share; splitting it is a rework of its own, not part of a fix.
+function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onNew, onProject, onProjectChange, onRefresh, menu, general, notice, front }: Props & { task: Task; onRefresh: () => Promise<void> }) {
   const { busy, run } = useAction();
   const [left, putLeft] = useStored<Left | null>("banco-left", "files");
   const [right, putRight] = useStored<Right | null>("banco-right", "agent");
@@ -336,6 +360,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
 
   const show = (path: string, line?: number, asDiff?: boolean) => { open.open(path, asDiff); setWide(false); setLarge(false); setTarget(line ? { path, line } : null); };
   const go = (path: string, line?: number, asDiff?: boolean) => { show(path, line, asDiff); if (narrow()) hideAll(); };
+  // Who wanted to leave is shown the text that holds them, whatever covers the editor.
+  useEffect(() => { if (front?.task === task.id) go(front.path); }, [front]);
   const toggle = <T,>(value: T | null, set: (next: T | null) => void, next: T) => set(value === next ? null : next);
   const shell = (name: string, text: string) => { setCommand({ name, text }); setBottom("terminal"); };
 
@@ -564,7 +590,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (buffer.error) return <>{version(false)}<p className="empty">{buffer.error}</p></>;
     return <>{crumbsOf(path, buffer)}
       {buffer.conflict && <div className="notice bad" role="alert"><span className="grow">{buffer.conflict === "unread" ? `${buffer.why} ${t("What you wrote is still here.")}` : t("The file changed on disk while you were editing it.")}</span><button onClick={() => buffer.conflict === "unread" ? setDiscarding(path) : void run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Delete my text…") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
-      {buffer.refused && unsavedIn(buffer) && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad" role="alert"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused)}</span><button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
+      {buffer.refused && unsavedIn(buffer) && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad" role="alert"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused.message)}</span>{/* Only what the server decided stays: a passing failure is to be tried again. */}{buffer.refused.status === 409 && <button onClick={() => setDiscarding(path)}>{t("Delete my text…")}</button>}<button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
       {/* As it was read from the disk: a choice made here takes the marks away before the server knows. */}
       {!buffer.deleted && !readConflicts(buffer.loaded.text.split("\n")).length && !/^<{7,} /m.test(buffer.loaded.text) && version(previewKind(path) !== "media")}</>;
   };

@@ -3,13 +3,18 @@
 import json
 import threading
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.conftest import reply, wait_for
+from tests.conftest import reply, serving, wait_for
 from tests.test_sessions import settled
-from workbench.models import Approval, Provider, Task
+from workbench.errors import WorkbenchError
+from workbench.models import AgentRun, Approval, Evidence, Message, Provider, Task
+from workbench.services import agent_tools
+from workbench.services.browser import Page
 from workbench.services.engines.openai import OMITTED, fit, repair, strip_reasoning
 from workbench.services.sessions import manager
 
@@ -66,6 +71,29 @@ def test_denied_command_reaches_the_model(api, make_task, local, endpoint) -> No
     assert endpoint.requests[1]["messages"][-1]["content"] == "Error: no"
 
 
+@pytest.mark.parametrize(
+    ("mode", "asked", "answer"),
+    [("acceptEdits", 1, "Error: no"), ("default", 1, "Error: no"), ("plan", 0, "Error: Plan mode")],
+)
+def test_asks_before_evaluating_in_the_debugger(
+    api, make_task, local, endpoint, mode, asked, answer
+) -> None:
+    """An expression may do whatever a command can: the yes to the debugger does not cover it."""
+    payload = {"expression": "__import__('os').system('true')"}
+    endpoint.script = sequence(reply("", call("debug_evaluate", **payload)), reply("ok"))
+    task = make_task(provider=local)
+    Task.objects.filter(pk=task.pk).update(permission_mode=mode)
+    manager.send(task, "go")
+    if asked:
+        approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+        assert (approval.tool, approval.payload) == ("debug_evaluate", payload)
+        body = {"allow": False, "message": "no"}
+        api.post(f"/api/approvals/{approval.pk}/", body, format="json")
+    settled(task)
+    assert Approval.objects.count() == asked
+    assert endpoint.requests[1]["messages"][-1]["content"].startswith(answer)
+
+
 def test_paths_outside_the_worktree_are_refused(make_task, local, endpoint) -> None:
     endpoint.script = sequence(
         reply(
@@ -82,6 +110,273 @@ def test_paths_outside_the_worktree_are_refused(make_task, local, endpoint) -> N
     answers = [item["content"] for item in endpoint.requests[1]["messages"][-3:]]
     assert answers[0] == answers[1] == "Error: Path outside the working directory."
     assert answers[2] == "Error: Unknown tool: nope"
+
+
+def test_wrong_arguments_do_not_end_the_turn(make_task, local, endpoint) -> None:
+    wrong = [
+        call("read_file", "a", path="shop/services.py", start="abc"),
+        call("list_files", "b", contains=5),
+        call("read_file", "c", path="\ud800"),
+        call("debug_evaluate", "d", expression=["x"]),
+        call("delegate", "e", agent="tester", job={"a": 1}),
+        call("delegate", "f", agent="tester", job="\ud800"),
+        call("list_files", "g", **{"x" * 20_000: 1}),
+    ]
+    endpoint.script = sequence(reply("", *wrong), reply("ok"))
+    task = make_task(provider=local)
+    manager.send(task, "go")
+    settled(task)
+    *answers, long = [item["content"] for item in endpoint.requests[1]["messages"][-7:]]
+    impossible = "a text holds a null, or half a character."
+    assert answers == [
+        "Error: Wrong arguments: $.start: expected type: integer",
+        "Error: Wrong arguments: $.contains: expected type: string",
+        f"Error: Wrong arguments: 'path': {impossible}",
+        "Error: Wrong arguments: $.expression: expected type: string",
+        "Error: Wrong arguments: $.job: expected type: string",
+        f"Error: Wrong arguments: 'job': {impossible}",
+    ]
+    assert long.startswith("Error: Wrong arguments: $: ") and len(long) < 16_100
+    assert Message.objects.filter(task=task, text=r"read_file: \ud800").exists()
+    assert not AgentRun.objects.filter(task=task).exists()
+
+
+DEEP = "[" * 1_500 + "]" * 1_500
+LINE = '{"path": "shop/services.py", "line": 5, "more": %s}'
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "said"),
+    [
+        ("read_file", '{"path": "x", "start": %s}' % ("7" * 5_000), "invalid JSON arguments"),
+        ("read_file", '{"path": %s}' % ("[" * 1_000_000), "nested too deep"),
+        ("read_file", '{"path": %s}' % ("[" * 100_000 + "]" * 100_000), "nested too deep"),
+        ("debug_start", '{"program": "x", "breakpoints": [%s]}' % (LINE % DEEP), "nested too deep"),
+        ("debug_start", '{"program": "x", "breakpoints": [], "wait": NaN}', "not finite"),
+        ("debug_start", '{"program": "x", "breakpoints": [], "wait": -Infinity}', "not finite"),
+        ("debug_start", '{"program": "x", "breakpoints": [], "wait": 1e999}', "not finite"),
+        ("debug_start", '{"program": "x", "breakpoints": [%s]}' % (LINE % "NaN"), "not finite"),
+        ("read_file", "[1]", "must be a JSON object"),
+        ("read_file", '{"path": ', "invalid JSON arguments"),
+    ],
+    ids=["digits", "depth", "shown", "saved", "nan", "inf", "1e999", "inside", "list", "cut"],
+)
+def test_arguments_that_cannot_be_read_do_not_end_the_turn(
+    make_task, local, endpoint, name, arguments, said
+) -> None:
+    """They are read, shown and saved with the card: each step has its own limit."""
+    wrong = call(name, "a")
+    wrong["function"]["arguments"] = arguments
+    endpoint.script = sequence(reply("", wrong), reply("ok"))
+    task = make_task(provider=local)
+    manager.send(task, "go")
+    settled(task)
+    answer = endpoint.requests[1]["messages"][-1]["content"]
+    assert answer.startswith("Error: ") and said in answer
+    assert not Approval.objects.filter(task=task).exists()
+
+
+HALF = "caf\u00e9 \ud83d"  # what is left of an emoji cut in two
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        call("write_file", path="notes.txt", content=HALF),
+        call("edit_file", path="notes.txt", old_text="two", new_text=HALF),
+    ],
+    ids=["write", "edit"],
+)
+def test_half_an_emoji_leaves_the_file_as_it_was(make_task, local, endpoint, wrong) -> None:
+    """Written as it is, it emptied the file and then failed."""
+    task = make_task(provider=local, permission_mode="acceptEdits")
+    file = Path(task.worktree, "notes.txt")
+    file.write_bytes(b"one\ntwo\n")
+    endpoint.script = sequence(reply("", wrong), reply("ok"))
+    manager.send(task, "go")
+    try:
+        settled(task)
+    finally:
+        assert file.read_bytes() == b"one\ntwo\n"
+    assert "half a character" in endpoint.requests[1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize(
+    ("wrong", "said"),
+    [
+        (call("list_files", contains=None), "shop/services.py"),
+        (call("read_file", path="shop/services.py", start=float("inf")), "not finite"),
+        (call("http_request", method=None, url="http://localhost"), "'method' is a required"),
+    ],
+    ids=["contains", "start", "method"],
+)
+def test_a_null_or_an_infinity_does_not_end_the_turn(
+    make_task, local, endpoint, wrong, said
+) -> None:
+    endpoint.script = sequence(reply("", wrong), reply("ok"))
+    task = make_task(provider=local)
+    manager.send(task, "go")
+    settled(task)
+    assert said in endpoint.requests[1]["messages"][-1]["content"]
+    assert not Approval.objects.filter(task=task).exists()
+
+
+class HalfAnEmoji(BaseHTTPRequestHandler):
+    body = b'{"mood": "so \\ud83d"}'
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(self.body)
+
+    def log_message(self, *_: object) -> None:
+        """Quiet."""
+
+
+SO = r"so \ud83d"  # what the program said, in characters that can be saved and sent
+TITLES = pytest.mark.parametrize("title", [{}, {"title": "The mood"}], ids=["look", "evidence"])
+
+
+def heard(task: Task, endpoint: Any, ask: dict[str, Any], user: Any = None) -> str:
+    """What a tool says to the model, in a conversation that goes on after it.
+
+    When the tool asks before it runs, the user says yes.
+    """
+    endpoint.script = sequence(reply("", ask), reply("ok"), reply("Bye"))
+    manager.send(task, "go")
+    if user:
+        approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+        user.post(f"/api/approvals/{approval.pk}/", {"allow": True}, format="json")
+    settled(task)
+    manager.send(task, "Thanks")
+    settled(task)
+    assert endpoint.requests[2]["messages"][-1]["content"] == "Thanks"
+    return endpoint.requests[1]["messages"][-1]["content"]
+
+
+def proved(task: Task) -> bool:
+    return Evidence.objects.filter(task=task, text__contains=SO).exists()
+
+
+@TITLES
+def test_half_an_emoji_in_an_answer_does_not_end_the_turn(
+    make_task, local, endpoint, title
+) -> None:
+    """It is valid JSON, and neither the evidence nor the conversation can hold it as it is."""
+    task = make_task(provider=local)
+    with serving(HalfAnEmoji) as port:
+        ask = call("http_request", method="GET", url=f"http://127.0.0.1:{port}/", **title)
+        assert f'"mood": "{SO}"' in heard(task, endpoint, ask)
+    assert proved(task) == bool(title)
+
+
+@TITLES
+def test_half_an_emoji_in_a_page_does_not_end_the_turn(
+    make_task, local, endpoint, monkeypatch, title
+) -> None:
+    async def nothing(*_: object) -> bytes:
+        return b""
+
+    async def run(*_: object) -> str:
+        return "so \ud83d"
+
+    for name in ("start", "open", "picture"):
+        monkeypatch.setattr(Page, name, nothing)
+    monkeypatch.setattr(Page, "run", run)
+    task = make_task(provider=local)
+    ask = call("browser_open", url="http://localhost", **title)
+    assert f"Title: {SO}" in heard(task, endpoint, ask)
+    assert proved(task) == bool(title)
+
+
+class Stopped:
+    """A program at a breakpoint, that holds half an emoji."""
+
+    state, reason, output, root = "stopped", "", (), "/"
+    frames = ({"id": 1, "name": "main", "path": "", "file": "app.js", "line": 1},)
+    variables = ({"name": "mood", "value": "so \ud83d"},)
+
+    async def evaluate(self, expression: str, _frame: int) -> str:
+        if expression == "mood":
+            return "so \ud83d"
+        raise WorkbenchError("Not a name: so \ud83d")
+
+    async def close(self) -> None:
+        """Nothing runs."""
+
+
+@pytest.mark.parametrize(
+    ("ask", "asks", "said", "saved"),
+    [
+        (call("debug_evaluate", expression="mood"), True, SO, False),
+        (call("debug_evaluate", expression="?"), True, f"Error: Not a name: {SO}", False),
+        (call("debug_evidence", title="The mood"), False, "[Saved as evidence]", True),
+    ],
+    ids=["value", "error", "evidence"],
+)
+def test_half_an_emoji_in_a_program_does_not_end_the_turn(
+    api, make_task, local, endpoint, ask, asks, said, saved
+) -> None:
+    task = make_task(provider=local)
+    agent_tools.workspace(task.pk).debug = Stopped()
+    assert heard(task, endpoint, ask, api if asks else None) == said
+    assert proved(task) == saved
+
+
+RAW = call("write_file", path="so \ud83d.txt", content="x")
+RAW["function"]["arguments"] = '{"path": "so \ud83d.txt", "content": "x"}'
+
+
+@pytest.mark.parametrize(
+    ("text", "calls", "said"),
+    [
+        ("so \ud83d", [], SO),
+        ("so \ud83d\ude00", [], "so \U0001f600"),
+        ("so \ud83d", [call("list_files")], SO),
+        ("", [RAW], f"write_file: {SO}.txt"),
+    ],
+    ids=["half", "both halves", "with a call", "in a call"],
+)
+def test_half_an_emoji_of_the_model_does_not_end_the_turn(
+    make_task, local, endpoint, text, calls, said
+) -> None:
+    task = make_task(provider=local, permission_mode="acceptEdits")
+    endpoint.script = sequence(reply(text, *calls), reply("ok"), reply("Bye"), reply("Bye"))
+    manager.send(task, "go")
+    settled(task)
+    manager.send(task, "Thanks")
+    settled(task)
+    assert Message.objects.filter(task=task, text=said).exists()
+    assert endpoint.requests[-1]["messages"][-1]["content"] == "Thanks"
+    assert "\ud83d" not in json.dumps(endpoint.requests, ensure_ascii=False)
+
+
+def test_half_an_emoji_of_the_user_reaches_the_model(api, make_task, local, endpoint) -> None:
+    """Why the user said no: it goes in the next request, that could not be written."""
+    task = make_task(provider=local)
+    endpoint.script = sequence(reply("", call("run_command", command="make")), reply("ok"))
+    manager.send(task, "go")
+    approval = wait_for(lambda: task.approvals.first())
+    body = json.dumps({"allow": False, "message": "so \ud83d"})
+    api.post(f"/api/approvals/{approval.pk}/", body, content_type="application/json")
+    settled(task)
+    assert SO in endpoint.requests[1]["messages"][-1]["content"]
+
+
+def test_a_reply_too_deep_to_be_read_is_told(make_task, local) -> None:
+    class Deep(HalfAnEmoji):
+        body = b"[" * 200_000 + b"]" * 200_000
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.do_GET()
+
+    with serving(Deep) as port:
+        Provider.objects.filter(pk=local.pk).update(base_url=f"http://127.0.0.1:{port}")
+        task = make_task(provider=local)
+        manager.send(task, "go")
+        assert settled(task, "failed").error.startswith("Invalid response: [[[")
 
 
 def test_plan_mode_changes_nothing(make_task, local, endpoint) -> None:

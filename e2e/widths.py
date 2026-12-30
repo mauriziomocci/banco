@@ -72,6 +72,23 @@ with sync_playwright() as pw:
         bar.get_by_role('menuitem').first.click(); check(f'{width}: and one goes back', entries.all_inner_texts()==every); p.keyboard.press('Escape'); check(f'{width}: Esc goes back to the button', entries.count()==0 and one.evaluate('e => e === document.activeElement'))
         p.keyboard.press('ArrowDown'); p.keyboard.press('ArrowDown'); p.keyboard.press('Enter'); check(f'{width}: from the keyboard', entries.first.inner_text()=='‹ Modifica', entries.first.inner_text()); p.keyboard.press('Escape')
         one.click(); entries.filter(has_text='Aiuto').click(); keys.click(); expect(p.locator('dialog')).to_have_count(1); p.keyboard.press('Escape')
+    # WCAG 1.4.12: with more room between the letters a menu grows past the side it hangs from.
+    spaced=p.add_style_tag(content="* { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; }")
+    for width,height in ((701,900),(768,1024)):
+        p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(300); out={}
+        for index,title in enumerate(every):
+            bar.locator(f'[data-menu="{index}"]').first.click(); box=bar.locator('.menu').bounding_box(); p.keyboard.press('Escape')
+            if box['x']<0 or box['x']+box['width']>width: out[title]=(round(box['x']),round(box['x']+box['width']))
+        check(f'{width}, spaced: every menu stays in the window', not out, out); p.screenshot(path=OUT/f'widths-spaced-{width}.png')
+    p.set_viewport_size({'width':1440,'height':900}); bar.locator('[data-menu]').last.click(); p.set_viewport_size({'width':701,'height':900}); p.wait_for_timeout(300); menus=bar.locator('.menu')
+    check('a window made narrower leaves no menu hanging out', menus.count()==0 or menus.bounding_box()['x']+menus.bounding_box()['width']<=693, menus.count() and menus.bounding_box()); p.keyboard.press('Escape')
+    spaced.evaluate('e => e.remove()')
+    def narrowed(what, row):  # a menu of the right button was placed for the window it was opened in
+        p.set_viewport_size({'width':1440,'height':900}); row.click(button='right'); menus=p.locator('div.menu[role=menu]'); expect(menus).to_have_count(1)
+        p.set_viewport_size({'width':1100,'height':900}); p.wait_for_timeout(300); check(f'a window made narrower leaves no menu of {what} behind', menus.count()==0, menus.count()); p.keyboard.press('Escape')
+    narrowed('a tab', p.locator('.file-tabs .on').first)
+    p.set_viewport_size({'width':1440,'height':900}); menu('Vista','Progetto'); narrowed('the files', p.locator('.tree [role=treeitem]',has_text='manage.py').first); p.set_viewport_size({'width':1440,'height':900}); menu('Vista','Progetto')
+    p.set_viewport_size({'width':1440,'height':900})
     p.set_viewport_size({'width':1440,'height':900}); p.click('.gear summary'); mine=p.locator('.gear .menu button').all_inner_texts(); others=[]
     p.keyboard.press('Escape'); p.mouse.click(700,880)
     for index in range(len(every)): bar.locator(f'[data-menu="{index}"]').first.click(); others+=[x.split('\n')[0].strip('✓ ') for x in bar.locator('.menu button').all_inner_texts()]; p.keyboard.press('Escape')

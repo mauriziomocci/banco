@@ -121,6 +121,34 @@ def test_nothing_of_the_debugger_outlives_the_program(debug, task, tools) -> Non
     wait_for(lambda: adapter.returncode is not None)
 
 
+MOOD = """const moods = { ["so \\ud83d"]: "so \\ud83d", whole: "so \\ud83d\\ude00" };
+function f(mood) {
+  throw new Error(mood);
+}
+f(moods["so \\ud83d"]);
+"""
+
+
+@needs_node
+def test_node_shows_half_an_emoji(debug, task, tools) -> None:
+    """JavaScript holds it, and an answer of Banco cannot: the whole window was an error."""
+    write(task.worktree, {"mood.js": MOOD})
+    debug.launch("node mood.js")
+    view = debug.until("stopped", 3)
+    half = r"so \ud83d"
+    assert half in view["reason"]
+    names = {item["name"]: item for item in view["variables"]}
+    assert half in names["mood"]["value"]
+    top = view["frames"][0]["id"]
+    assert names["mood"] in debug.act(action="scope", frame=top)
+    assert half in debug.act(action="evaluate", expression="mood", frame=top)["result"]
+    script = view["frames"][1]["id"]
+    moods = {row["name"]: row for row in debug.act(action="scope", frame=script)}["moods"]
+    fields = {row["name"]: row["value"] for row in debug.act(action="expand", ref=moods["ref"])}
+    assert half in fields[half] and "so \U0001f600" in fields["whole"]
+    assert half in debug.act(409, action="evaluate", expression="throw mood", frame=top)["detail"]
+
+
 @needs_node
 def test_node_errors_and_late_breakpoints(debug, task, tools) -> None:
     write(

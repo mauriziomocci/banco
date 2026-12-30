@@ -6,25 +6,31 @@ see is recorded by Banco, so the evidence of a task is never the word of a model
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+import re
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from dataclasses import dataclass, field, replace
+from itertools import islice
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+
+import jsonschema
 
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
 from workbench.services import django_tools, evidence
 from workbench.services.browser import Page
 from workbench.services.debug import STEPS, DebugSession, debugger, language
-from workbench.services.integrations import LOCAL_HOSTS
+from workbench.services.integrations import is_local
 from workbench.services.interpreters import Interpreter, split_words
 from workbench.services.runtime import hub, in_thread
 from workbench.services.shell import project_env, stream
+from workbench.text import storable
 
 PREFIX = "mcp__banco__"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 MAX_TEXT = 14_000
+# A null cuts a command after the part that runs. Half a character cannot be saved.
+IMPOSSIBLE = re.compile("[\0\ud800-\udfff]")
 
 
 @dataclass(frozen=True)
@@ -112,7 +118,7 @@ async def http_request(
     body: str = "",
     title: str = "",
 ) -> Answer:
-    if urlsplit(url).scheme not in {"http", "https"} or urlsplit(url).hostname not in LOCAL_HOSTS:
+    if not is_local(url):
         raise WorkbenchError("Only requests to localhost are allowed.")
     method = method.upper()
 
@@ -149,11 +155,11 @@ def describe(session: DebugSession) -> str:
     if session.reason:
         lines.append(session.reason)
     if frame["path"]:
-        with contextlib.suppress(OSError):
-            source = Path(session.root, frame["path"]).read_text(errors="replace").splitlines()
-            first = max(frame["line"] - 5, 1)
-            for number, line in enumerate(source[first - 1 : frame["line"] + 4], first):
-                lines.append(f"{'->' if number == frame['line'] else '  '} {number}\t{line}")
+        path, first = Path(session.root, frame["path"]), max(frame["line"] - 5, 1)
+        with contextlib.suppress(OSError), path.open(errors="replace") as source:
+            for number, line in enumerate(islice(source, first - 1, frame["line"] + 4), first):
+                mark = "->" if number == frame["line"] else "  "
+                lines.append(f"{mark} {number}\t{line.removesuffix('\n')}")
     lines += ["", "Variables of the innermost frame:"]
     lines += [f"  {row['name']} = {row['value'][:400]}" for row in session.variables[:40]]
     lines += ["", "Stack:"]
@@ -365,6 +371,8 @@ TOOLS = {
                 "frame": {"type": "integer", "description": "Number of a stack frame"},
             },
             ("expression",),
+            # It may do whatever a command can, and nobody read it when the debugger started.
+            asks=True,
         ),
         AgentTool(
             "debug_evidence",
@@ -415,17 +423,57 @@ def needs_approval(name: str, arguments: dict[str, Any]) -> bool:
     return TOOLS[name].asks
 
 
+def inside(value: Any) -> Iterable[Any]:
+    """What a value that was JSON holds, without the names."""
+    if isinstance(value, dict):
+        return value.values()
+    return value if isinstance(value, list) else ()
+
+
+class ToolError(WorkbenchError):
+    """Said to the model as the result of its call: in English, and never translated."""
+
+
+def checked(arguments: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a call, before anybody is asked. A null stands for one left out."""
+    given = {key: value for key, value in arguments.items() if value is not None}
+    for key, value in given.items():
+        if any(IMPOSSIBLE.search(text) for text in texts(value)):
+            reason = "a text holds a null, or half a character."
+            raise ToolError(f"Wrong arguments: {key!r}: {reason}")
+    try:
+        jsonschema.validate(given, {**schema, "additionalProperties": False})
+    except jsonschema.ValidationError as error:
+        # The other messages repeat the whole value, that the model has already.
+        reason = f"expected {error.validator}: {error.validator_value}"
+        if error.validator in {"required", "additionalProperties"}:
+            reason = error.message
+        raise ToolError(f"Wrong arguments: {error.json_path}: {reason}") from error
+    return given
+
+
+def texts(value: Any) -> Iterator[str]:
+    """Every text inside a value that was JSON, names included."""
+    left = [value]
+    while left:
+        item = left.pop()
+        if isinstance(item, str):
+            yield item
+        left += [*(item if isinstance(item, dict) else ()), *inside(item)]
+
+
 async def call(task_id: int, permission_mode: str, name: str, arguments: dict[str, Any]) -> Answer:
     """Run a tool. The engine has already asked the user when the tool needs it."""
     if permission_mode == "plan" and name not in PLANNING:
         raise WorkbenchError("Plan mode: nothing runs until the user approves the plan.")
     task = await load(task_id)
     try:
-        return await TOOLS[name].run(task, **arguments)
-    except (TypeError, KeyError, ValueError) as error:
-        raise WorkbenchError(f"Wrong arguments: {error}") from error
+        answer = await TOOLS[name].run(task, **arguments)
+    except WorkbenchError as error:  # a debugger repeats what the program said
+        raise WorkbenchError(storable(str(error))) from error
     except TimeoutError as error:
         raise WorkbenchError("The program did not answer in time.") from error
+    return replace(answer, text=storable(answer.text))
 
 
 async def release(task_id: int) -> None:

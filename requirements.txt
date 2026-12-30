@@ -96,6 +96,7 @@ jedi==0.20.2
     # via banco (pyproject.toml)
 jsonschema==4.26.0
     # via
+    #   banco (pyproject.toml)
     #   claude-agent-sdk
     #   mcp
 jsonschema-specifications==2025.9.1

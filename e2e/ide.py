@@ -101,7 +101,7 @@ with sync_playwright() as pw:
         if p.locator('text=Esegui tutte').is_visible(): p.click('text=Esegui tutte')
         expect(p.locator('.status')).to_contain_text('Tutte le verifiche superate',timeout=60000); p.locator('.commit > .primary').click(); expect(p.locator('.commit')).to_contain_text('Commit eseguito'); step('commit')
         # restore
-        p.locator('.talk .user').first.hover(); p.locator('.talk >> text=Torna a prima').first.click(); p.click('dialog .danger'); expect(p.locator('.talk')).to_contain_text('riportati'); assert 'TicketAlreadyValidated' not in open(f).read(); step('restore')
+        p.locator('.talk .user').first.hover(); p.locator('.talk >> text=Torna a prima').first.click(); p.click('dialog .danger'); expect(p.locator('.talk')).to_contain_text('riportati'); assert 'TicketAlreadyValidated' not in open(f).read(); expect(p.locator('.notice[role=status]')).to_contain_text('File ripristinati.'); step('restore')
         p.locator('.talk .system').last.hover(); p.locator('.talk >> text=Torna a prima').last.click(); p.click('dialog .danger'); expect(p.locator('.talk .system',has_text='riportati')).to_have_count(2); assert 'TicketAlreadyValidated' in open(f).read()
         p.click('.gear summary'); p.click('.gear >> text=Tema chiaro'); p.locator('.file-tabs .tab > .name',has_text=re.compile(r'^[a-z]*services\.py')).first.click(); p.wait_for_timeout(500); shot('08-chiara')
         p.set_viewport_size({'width':390,'height':844}); p.wait_for_timeout(400); print('overflow',p.evaluate('document.documentElement.scrollWidth')); shot('09-telefono')

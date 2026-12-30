@@ -21,12 +21,22 @@ MAX_SHELLS = 20
 
 
 class Terminal:
-    def __init__(self, task_id: int, name: str, cwd: str, project_path: str) -> None:
+    def __init__(
+        self, task_id: int, name: str, cwd: str, project_path: str, docker_name: str
+    ) -> None:
         self.task_id = task_id
         self.name = name
         self.buffer = b""
         self._master, slave = pty.openpty()
-        env = project_env(project_path, {"TERM": "xterm-256color", "COLORTERM": "truecolor"})
+        env = project_env(
+            project_path,
+            {
+                "TERM": "xterm-256color",
+                "COLORTERM": "truecolor",
+                # The Docker window opens the shell of a service with it.
+                "BANCO_DOCKER": docker_name,
+            },
+        )
         shell = os.environ.get("SHELL") or "/bin/bash"
 
         def own_terminal() -> None:
@@ -92,12 +102,14 @@ class Terminals:
     def __init__(self) -> None:
         self._open: dict[int, dict[str, Terminal]] = {}
 
-    async def open(self, task_id: int, name: str, cwd: str, project_path: str) -> Terminal:
+    async def open(
+        self, task_id: int, name: str, cwd: str, project_path: str, docker_name: str
+    ) -> Terminal:
         shells = self._open.setdefault(task_id, {})
         if name not in shells:
             if len(shells) >= MAX_SHELLS:
                 raise WorkbenchError(_("Too many terminals open: close one."))
-            shells[name] = Terminal(task_id, name, cwd, project_path)
+            shells[name] = Terminal(task_id, name, cwd, project_path, docker_name)
             shells[name].listen(runtime.loop)
             self._announce(task_id)
         return shells[name]
