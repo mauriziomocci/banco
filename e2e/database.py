@@ -105,7 +105,7 @@ with sync_playwright() as pw:
     run("update note set body='free' where id=2"); check('or discarded, and the database is free',there(pending),bad.all_inner_texts()); pending.count() and p.click('.pending button:has-text("Annulla")'); expect(pending).to_have_count(0); check('with nothing changed',bodies()[2]=='cut',bodies()[2])
     p.route('**/databases/',lambda route: (route.fetch(),route.abort()) if (route.request.post_data_json or {}).get('action')=='run' else route.continue_()); run("update note set body='gone' where id=2"); check('so it is when the answer is lost on the way',there(pending)); p.unroute('**/databases/')
     if pending.count(): p.click('.pending .primary'); expect(pending).to_have_count(0)
-    check('a change that is saved is said',there(p.locator('.notice',has_text='Modifiche salvate'),1)); look('both')
+    check('a change that is saved is said',there(p.locator('.notice',has_text='Modifiche salvate'),1)); check('and does not take the place of what went wrong elsewhere',there(bad.filter(has_text='non risponde'),1)); look('both')
     run('select * from missing'); bad.filter(has_text='missing').wait_for(); check('a query that fails leaves nothing that waits',not pending.count()); hide(); show(); p.wait_for_timeout(300); check('neither later',not pending.count())
     # After its 5 minutes the notice goes away by itself, and says so.
     soon=lambda left: p.evaluate("(left) => { const key = Object.keys(localStorage).find((name) => name.startsWith('banco-db-changes-')); localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).map((change) => ({ ...change, until: Date.now() + left })))); }",left)

@@ -19,9 +19,9 @@ export function useAction() {
     try {
       await action();
       if (refused.current) return true; // what was refused meanwhile stays in sight
-      if (done) notify(done);
-      else if (left.current) notify("", false, false, left.current); // Its own trouble is over. That of another action is not.
+      if (left.current) notify("", false, false, left.current); // Its own trouble is over. That of another action is not.
       left.current = "";
+      if (done) notify(done);
       return true;
     } catch (error) {
       leave((error as Error).message, true);
