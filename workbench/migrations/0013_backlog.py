@@ -126,17 +126,6 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.AddField(
-            model_name="evidence",
-            name="item",
-            field=models.ForeignKey(
-                blank=True,
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
-                related_name="evidence",
-                to="workbench.workitem",
-            ),
-        ),
-        migrations.AddField(
             model_name="task",
             name="doing",
             field=models.ForeignKey(

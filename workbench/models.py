@@ -464,10 +464,6 @@ class Evidence(models.Model):
     author = CharField(max_length=20, default="agent")
     # The state of the code when it was recorded.
     tree = CharField(max_length=64)
-    # The item the agent had in its hands: the proof of one does not finish another.
-    item = models.ForeignKey(
-        WorkItem, models.SET_NULL, null=True, blank=True, related_name="evidence"
-    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

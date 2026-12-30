@@ -9,7 +9,7 @@ from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
-from workbench.models import Evidence, Project, Task, WorkComment, WorkItem
+from workbench.models import Project, Task, WorkComment, WorkItem
 from workbench.services import board as cards
 from workbench.services.runtime import hub
 
@@ -52,21 +52,19 @@ def test_a_line_has_one_card_and_items_by_hand_have_no_limit(project: Project) -
 # --- what remains when something is deleted --------------------------------------------------
 @pytest.fixture
 def linked(project: Project, task) -> WorkItem:
-    """An item in the hands of an agent, with a proof and a comment."""
+    """An item in the hands of an agent, with a comment."""
     author = get_user_model().objects.create_user("dev")
     item = project.work_items.create(title="Export", state="doing", task=task, author=author)
     task.doing = item
     task.save()
-    Evidence.objects.create(task=task, item=item, kind="command", title="pytest", tree="0" * 40)
     item.comments.create(author=author, body="Also the daily ones")
     return item
 
 
-def test_deleting_an_item_leaves_the_conversation_and_the_proof(linked: WorkItem, task) -> None:
+def test_deleting_an_item_leaves_the_conversation(linked: WorkItem, task) -> None:
     linked.delete()
     task.refresh_from_db()
     assert task.doing is None
-    assert [proof.item for proof in task.evidence.all()] == [None]
     assert not WorkComment.objects.exists()
 
 
@@ -74,7 +72,6 @@ def test_deleting_the_conversation_leaves_the_item(linked: WorkItem, task) -> No
     task.delete()
     linked.refresh_from_db()
     assert (linked.task, linked.state, linked.comments.count()) == (None, "doing", 1)
-    assert not Evidence.objects.exists()
 
 
 def test_deleting_the_author_leaves_what_they_wrote(linked: WorkItem) -> None:
