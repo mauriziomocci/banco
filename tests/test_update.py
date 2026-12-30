@@ -45,12 +45,20 @@ if sys.argv[1] == "check":
     sys.exit("check failed" if "broken" in version else 0)
 """
 DAPHNE = """\
-import pathlib, sys
+import os, pathlib, sys, threading, time
 from http.server import BaseHTTPRequestHandler
 from socketserver import TCPServer
 version = pathlib.Path("version.txt").read_text().encode()
 if b"mute" in version:
     sys.exit("this version does not start")
+def end_with_the_tests():
+    while True:
+        try:
+            os.kill(int(os.environ["PID_OF_THE_TESTS"]), 0)
+        except ProcessLookupError:
+            os._exit(0)
+        time.sleep(0.5)
+threading.Thread(target=end_with_the_tests, daemon=True).start()
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -68,6 +76,7 @@ class Installation:
             self.port = probe.getsockname()[1]
         self.root, self.home, self.user = folder / "banco", folder / "data", folder / "user"
         self.bundle = folder / "new.bundle"
+        self.tests = os.getpid()
         self.root.mkdir()
         self.user.mkdir()
         shutil.copy(LAUNCHER, self.root / "banco")
@@ -94,6 +103,7 @@ class Installation:
             "HOME": str(self.user),
             "BANCO_HOME": str(self.home),
             "BANCO_PORT": str(self.port),
+            "PID_OF_THE_TESTS": str(self.tests),
             # A package that is not there must fail at once, without asking the network.
             "PIP_NO_INDEX": "1",
         }
@@ -130,6 +140,11 @@ class Installation:
             return response.read().decode()
 
     @property
+    def listening(self) -> bool:
+        with socket.socket() as probe:
+            return probe.connect_ex(("127.0.0.1", self.port)) == 0
+
+    @property
     def pid(self) -> str:
         return (self.home / "banco.pid").read_text().strip()
 
@@ -152,10 +167,12 @@ def virtualenv(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def installed(tmp_path: Path, virtualenv: Path) -> Iterator[Installation]:
     installation = Installation(tmp_path, virtualenv)
-    started = installation.banco("serve")
-    assert started.returncode == 0, started.stderr
-    yield installation
-    installation.banco("stop")
+    try:
+        started = installation.banco("serve")
+        assert started.returncode == 0, started.stderr
+        yield installation
+    finally:
+        installation.banco("stop")
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["", "started before versions were written"])
@@ -167,6 +184,19 @@ def test_opening_replaces_a_server_older_than_the_code(installed: Installation, 
     run(installed.root, "git", "commit", "-qam", "two")
     assert installed.banco("serve").returncode == 0
     assert installed.answer == "two"
+
+
+def test_a_server_does_not_outlive_the_tests_that_were_killed(installed: Installation) -> None:
+    """Then nobody stops it: eight of them were found on a Mac, up to two days old."""
+    installed.banco("stop")
+    tests = subprocess.Popen(["sleep", "300"])
+    try:
+        installed.tests = tests.pid
+        assert installed.banco("serve").returncode == 0
+    finally:
+        tests.kill()
+        tests.wait()
+    wait_for(lambda: not installed.listening, 5)
 
 
 def test_opening_leaves_a_server_of_the_same_code_alone(installed: Installation) -> None:
@@ -256,6 +286,12 @@ def test_a_way_back_that_fails_says_so_and_keeps_the_data(installed: Installatio
     assert installed.migrated == {"one"}
 
 
+def listen() -> None:
+    """As in a terminal: tests in the background are deaf to SIGINT, and with nohup to SIGHUP."""
+    for name in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(name, signal.SIG_DFL)
+
+
 @pytest.mark.parametrize("again", [False, True], ids=["once", "again"])
 @pytest.mark.parametrize("name", ["SIGHUP", "SIGINT", "SIGTERM"])
 def test_an_interruption_brings_the_old_version_back(
@@ -269,8 +305,7 @@ def test_an_interruption_brings_the_old_version_back(
         command,
         env=installed.env,
         start_new_session=True,
-        # As in a terminal: tests running in the background would pass on a deaf SIGINT.
-        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+        preexec_fn=listen,
     )
     wait_for((installed.home / "checking").exists)
     os.killpg(update.pid, signal.Signals[name])

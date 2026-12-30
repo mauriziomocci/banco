@@ -9,8 +9,11 @@ import hashlib
 import logging
 import os
 import re
+import shutil
 import signal
 import subprocess
+import tempfile
+import time
 from asyncio.subprocess import Process
 from collections.abc import Callable, Coroutine, Iterator, Sequence
 from pathlib import Path
@@ -173,7 +176,53 @@ def kill_group(process: Process) -> None:
 
 
 _started: dict[Process, str] = {}
+_private_folders: set[str] = set()
 _sweeping = False
+
+# Outlives this process, by as long as it takes to end what is left. Each line it reads is all that
+# runs now; no more lines means that Banco is over, also when nothing here could run any more.
+# `kill -9 -- -5` is an error for dash, that is the `sh` of Debian.
+_ENDING = """while read -r line; do last=$line; done
+for group in $last; do
+  case $group in
+    over:*) group=${group#over:}; kill -0 "$group" 2>/dev/null && continue ;;
+  esac
+  kill -s KILL -- "-$group" 2>/dev/null
+done"""
+GUARD = ["/bin/sh", "-c", _ENDING]
+_guard: subprocess.Popen[bytes] | None = None
+_watching: set[asyncio.Task[None]] = set()
+
+
+def _tell_guard() -> None:
+    """Tell the guard what runs now. One that died gives its place to another.
+
+    A program that is over may have left something in its group, but its number may be of somebody
+    else by then: "over:" says to look first, as `_goes_on` does.
+    """
+    global _guard
+    running = " ".join("over:" * (one.returncode is not None) + str(one.pid) for one in _started)
+    for _attempt in range(2):
+        try:
+            if _guard is None:
+                _guard = subprocess.Popen(
+                    GUARD,
+                    stdin=subprocess.PIPE,
+                    bufsize=0,
+                    env=public_env(),
+                    start_new_session=True,
+                )
+            assert _guard.stdin
+            _guard.stdin.write(f"{running}\n".encode())
+            return
+        except OSError as error:
+            _guard, reason = None, error
+    logger.warning("What runs now would outlive Banco: %s", reason)
+
+
+async def _until_over(process: Process) -> None:
+    await process.wait()
+    _tell_guard()
 
 
 def sweep_at_exit() -> None:
@@ -205,7 +254,10 @@ def image_label() -> str:
 
 
 def _remove_containers(label: str) -> None:
-    """`./banco stop` waits ten seconds: two are for the loop, six at most for Docker."""
+    """`./banco stop` waits ten seconds.
+
+    Two are for the loop, six at most for Docker, one for the folders that resist.
+    """
     found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
     try:
         listed = subprocess.run(
@@ -266,7 +318,8 @@ async def start(
 ) -> Process:
     """Start a program in a group of its own, that ends with Banco at the latest.
 
-    Left running it would keep its port, and nothing in the interface could stop it.
+    Left running it would keep its port, and nothing in the interface could stop it. When Banco
+    ends in order `_end_started` ends it, and when Banco is killed the guard does.
     """
     words, own = _with_own_label(whole(command))
 
@@ -277,6 +330,10 @@ async def start(
         for old in [old for old in _started if not _goes_on(old)]:
             del _started[old]
         _started[process] = own
+        _tell_guard()
+        watching = asyncio.create_task(_until_over(process))
+        _watching.add(watching)
+        watching.add_done_callback(_watching.discard)
         return process
 
     return await _born(birth())
@@ -289,6 +346,28 @@ def end(process: Process) -> None:
         _remove_containers(own)
 
 
+def private_folder(name: str) -> str:
+    """A folder for one program, that writes in it until its end. `delete` takes it away."""
+    folder = tempfile.mkdtemp(prefix=f"banco-{name}-")
+    _private_folders.add(folder)
+    return folder
+
+
+def delete(*folders: str) -> None:
+    """Take private folders away. Those that resist have one second in all, and the end of Banco.
+
+    Who has just been killed may still finish a write, that puts back a part of the folder.
+    """
+    limit = time.monotonic() + 1
+    while left := [folder for folder in folders if os.path.exists(folder)]:
+        if time.monotonic() > limit:
+            break
+        for folder in left:
+            shutil.rmtree(folder, ignore_errors=True)
+        time.sleep(0.05)
+    _private_folders.difference_update(set(folders).difference(left))
+
+
 @atexit.register
 def _end_started() -> None:
     # First the loop: a session that saw its own program die would not be resumed.
@@ -298,6 +377,7 @@ def _end_started() -> None:
             kill_group(process)
     if _sweeping:
         _remove_containers(container_flags()[1])
+    delete(*_private_folders)
 
 
 async def follow(output: asyncio.StreamReader, tell: Callable[[str], None]) -> None:
