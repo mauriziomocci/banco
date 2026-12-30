@@ -5,6 +5,7 @@ The memory of a Claude conversation is a file instead: see `services/transcripts
 
 from uuid import uuid4
 
+from django.conf import settings
 from django.db import models
 
 from workbench.fields import CharField, JSONField, TextField, URLField
@@ -216,6 +217,10 @@ class Task(TimeStampedModel):
         "self", models.SET_NULL, null=True, blank=True, related_name="children"
     )
     archived = models.BooleanField(default=False)
+    # The item its agent has begun and not finished: it outlives the turn, a stop and a restart.
+    doing = models.ForeignKey(
+        "WorkItem", models.SET_NULL, null=True, blank=True, related_name="workers"
+    )
     # What tells its containers and volumes from those of another Banco, which numbers its tasks
     # from one too. Empty in the tasks from before: a new name would leave their volumes behind.
     docker_mark = CharField(max_length=8, blank=True, default=new_mark, editable=False)
@@ -242,6 +247,91 @@ class Task(TimeStampedModel):
     def is_busy(self) -> bool:
         busy = {self.Status.QUEUED, self.Status.WORKING}
         return self.status in busy or bool(self.lead and self.lead.status in busy)
+
+
+class WorkItem(TimeStampedModel):
+    """A card of the board: written by hand, or on top of a line of a `tasks.md`.
+
+    The card of a line holds what the file cannot: the text and its tick are read from there.
+    """
+
+    class State(models.TextChoices):
+        BACKLOG = "backlog", "Backlog"
+        TODO = "todo", "To do"
+        DOING = "doing", "In progress"
+        BLOCKED = "blocked", "Blocked"
+        REVIEW = "review", "To review"
+        DONE = "done", "Done"
+
+    class Priority(models.TextChoices):
+        HIGH = "P1", "High"
+        MEDIUM = "P2", "Medium"
+        LOW = "P3", "Low"
+
+    project = models.ForeignKey(Project, models.CASCADE, related_name="work_items")
+    # The folder of the epic and the text of the line, never its number: that one is reassigned.
+    epic = CharField(max_length=300, blank=True)
+    key = CharField(max_length=500, blank=True)
+    # The last number seen, to say which line it was once the line is gone.
+    number = CharField(max_length=20, blank=True)
+    title = CharField(max_length=200, blank=True)
+    description = TextField(blank=True)
+    state = models.CharField(max_length=8, choices=State.choices, default=State.BACKLOG)
+    priority = models.CharField(max_length=2, choices=Priority.choices, blank=True)
+    position = models.PositiveIntegerField(default=0)
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    # Of an item by hand, its conversation. Of a line, the copy where the user decided the state.
+    task = models.ForeignKey(
+        Task, models.SET_NULL, null=True, blank=True, related_name="work_items"
+    )
+
+    class Meta:
+        ordering = ["position", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    state__in=["backlog", "todo", "doing", "blocked", "review", "done"]
+                ),
+                name="work_item_in_a_column",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(epic="", key="") & ~models.Q(title="")
+                | ~models.Q(epic="")
+                & ~models.Q(key="")
+                & models.Q(title="", description="", priority="")
+                # The other columns of a line are read from the file, never saved.
+                & models.Q(state__in=["todo", "doing", "done"]),
+                name="work_item_by_hand_or_of_a_line",
+            ),
+            # Only for lines: items by hand have no epic, and there may be many.
+            models.UniqueConstraint(
+                fields=["project", "epic", "key"],
+                condition=~models.Q(epic=""),
+                name="one_card_per_line",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.title or self.key
+
+
+class WorkComment(models.Model):
+    """What people say about an item. Its agent reads it, and never writes here."""
+
+    item = models.ForeignKey(WorkItem, models.CASCADE, related_name="comments")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    body = TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return self.body
 
 
 class Message(models.Model):
@@ -374,6 +464,10 @@ class Evidence(models.Model):
     author = CharField(max_length=20, default="agent")
     # The state of the code when it was recorded.
     tree = CharField(max_length=64)
+    # The item the agent had in its hands: the proof of one does not finish another.
+    item = models.ForeignKey(
+        WorkItem, models.SET_NULL, null=True, blank=True, related_name="evidence"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

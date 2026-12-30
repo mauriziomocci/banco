@@ -1228,6 +1228,7 @@ msgstr "Fahrzeug ohne Position: {name}"
 msgid "Vehicles"
 msgstr "Fahrzeuge"
 
+#: workbench/services/board.py
 #: workbench/services/sessions.py
 #: workbench/views.py
 msgid "Wait for the running checks to finish."
@@ -1474,3 +1475,11 @@ msgstr "Die Unterhaltungen dieses Projekts verwenden seine Einstellungen für Cl
 #: workbench/services/sessions.py
 msgid "The agent stopped before you answered about the Claude Code settings of this project. At your next message I will ask you again."
 msgstr "Der Agent hat angehalten, bevor du die Frage zu den Einstellungen dieses Projekts für Claude Code beantwortet hast. Bei deiner nächsten Nachricht frage ich dich erneut."
+
+#: workbench/services/board.py
+msgid "The agent of “{task}” is working on another item."
+msgstr "Der Agent von „{task}“ arbeitet an einem anderen Eintrag."
+
+#: workbench/services/board.py
+msgid "An item written by hand is not in a specification."
+msgstr "Ein von Hand geschriebener Eintrag steht in keiner Spezifikation."

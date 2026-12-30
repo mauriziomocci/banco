@@ -13,6 +13,7 @@ from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import QuerySet
 from django.http import FileResponse, HttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
@@ -40,6 +41,7 @@ from workbench.models import (
     Project,
     Provider,
     Task,
+    WorkItem,
 )
 from workbench.serializers import (
     CommentSerializer,
@@ -48,10 +50,12 @@ from workbench.serializers import (
     TaskCreateSerializer,
     TaskDetailSerializer,
     TaskListSerializer,
+    WorkItemSerializer,
     gate,
 )
 from workbench.services import (
     agents,
+    board,
     checks,
     databases,
     django_tools,
@@ -305,6 +309,41 @@ class ProjectViewSet(viewsets.ModelViewSet):
                 for item in found
             ]
         )
+
+
+class BacklogViewSet(viewsets.GenericViewSet):
+    """The board of one project. An item of another project is not found."""
+
+    serializer_class = WorkItemSerializer
+    lookup_value_regex = r"\d+"
+
+    def get_queryset(self) -> QuerySet[WorkItem]:
+        return board.items(get_object_or_404(Project, pk=self.kwargs["project"]))
+
+    def list(self, request: Request, project: str) -> Response:
+        cards = self.get_serializer(self.get_queryset(), many=True).data
+        # The epics of Spec Kit are not read yet: the shape is already the one they will have.
+        return Response({"items": cards, "epics": []})
+
+    def create(self, request: Request, project: str) -> Response:
+        found = get_object_or_404(Project, pk=project)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        made = self._face(board.add(found, request.user, serializer.validated_data))
+        return Response({"items": [made]}, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request: Request, project: str, pk: str) -> Response:
+        serializer = self.get_serializer(self.get_object(), data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        return Response(self._face(board.change(serializer.instance, serializer.validated_data)))
+
+    def destroy(self, request: Request, project: str, pk: str) -> Response:
+        board.delete(self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def _face(self, item: WorkItem) -> dict[str, Any]:
+        """An item just written, as the board shows it: the count of its comments was not read."""
+        return self.get_serializer(self.get_queryset().get(pk=item.pk)).data
 
 
 class TaskViewSet(
