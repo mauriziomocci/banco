@@ -67,7 +67,7 @@ with sync_playwright() as pw:
     fresh(other,refuse); write('# gone\n'); p.wait_for_timeout(2500); p.select_option('#project',label='ticketing-api'); expect(p).to_have_url(home)
     deleted=p.evaluate("(id) => fetch('/api/auth/').then((r) => r.json()).then((s) => fetch(`/api/tasks/${id}/`, { method: 'DELETE', headers: { 'X-CSRFToken': s.csrf } })).then((r) => r.status)", int(other.split('-')[-1]))
     check('another window deletes the task of a waiting text',deleted==204)
-    check('the loss of the text is said at once', shows(p.locator('.notice:visible',has_text='Il task di Dockerfile è stato eliminato: il testo che non avevi salvato è perso'))); leave()
+    check('the loss of the text is said at once', shows(p.locator('.notice:visible',has_text='Il testo che non avevi salvato in Dockerfile è perso: il suo task è stato eliminato'))); leave()
     check('a text of a task that is no more does not keep one in', left())
 
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)

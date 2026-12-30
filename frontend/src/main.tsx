@@ -176,7 +176,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   // What was typed in a task that is no more can never be saved: that is said as soon as it is known.
   useEffect(() => {
     const lost = tasks.data && forgetGone(tasks.data.map((item) => item.id));
-    if (lost) notify(t("The task of {0} was deleted: the text you had not saved is lost.", lost), true);
+    if (lost) notify(t("The text you had not saved in {0} is lost: its task was deleted.", lost), true);
   }, [tasks.data]);
 
   const list = projects.data ?? [];
