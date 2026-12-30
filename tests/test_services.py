@@ -10,6 +10,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+import httpx
 import pytest
 from docx import Document
 
@@ -46,6 +47,9 @@ def service():
             for (method, part), answer in state.answers.items():
                 if method == self.command and part in self.path:
                     status, data = answer
+            if status is None:  # no answer: silent for so many seconds, then it hangs up
+                time.sleep(data)
+                return
             payload = b"" if data is None else json.dumps(data).encode()
             self.send_response(status)
             self.send_header("Content-Length", str(len(payload)))
@@ -144,6 +148,34 @@ def test_a_comment_that_fails_after_the_move_says_so(api, ticketed, service) -> 
     # Nothing was moved here: only the reason.
     detail = api.post(url, {"text": "Done"}, format="json").json()["detail"]
     assert "was moved" not in detail and "Too long." in detail
+
+
+@pytest.mark.parametrize("silence", [1, 0], ids=["silent", "hangs up"])
+@pytest.mark.parametrize("lost", ["/transitions", "/comment"])
+def test_an_answer_of_jira_that_is_lost_does_not_ask_to_send_again(
+    api, ticketed, service, monkeypatch, lost, silence
+) -> None:
+    """What was asked may be done already: a second time would leave the comment twice."""
+    monkeypatch.setattr(integrations, "WAIT", 0.2)
+    done = {("POST", "/transitions"): (204, None), ("POST", "/comment"): (201, {"id": "1"})}
+    service.answers = done | {("POST", lost): (None, silence)}
+    url = f"/api/tasks/{ticketed.pk}/ticket/"
+    failed = api.post(url, {"text": "Done", "transition": "5"}, format="json")
+    detail = failed.json()["detail"]
+    assert failed.status_code == 409 and "Look at the ticket before" in detail
+    assert "again:" not in detail
+    assert service.seen[-1][1].endswith(lost)
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout, httpx.InvalidURL])
+def test_a_jira_that_was_not_reached_was_asked_nothing(api, ticketed, monkeypatch, error) -> None:
+    def fail(*args: object, **options: object) -> None:
+        raise error("no way there")
+
+    monkeypatch.setattr(httpx.Client, "request", fail)
+    url = f"/api/tasks/{ticketed.pk}/ticket/"
+    detail = api.post(url, {"text": "Done", "transition": "5"}, format="json").json()["detail"]
+    assert "not responding" in detail and "Look at the ticket" not in detail
 
 
 def test_merge_request(task, service) -> None:

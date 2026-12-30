@@ -99,13 +99,22 @@ def answer(task: Task, text: str, transition: str) -> None:
     if not text.strip():
         raise WorkbenchError(_("Write the comment."))
     item, path = connection(), f"/rest/api/2/issue/{quote(checked(key))}"
-    if transition:
-        body = {"transition": {"id": transition}}
-        integrations.call(item, "POST", f"{path}/transitions", json=body)
+    moved = False
     try:
+        if transition:
+            body = {"transition": {"id": transition}}
+            integrations.call(item, "POST", f"{path}/transitions", json=body)
+            moved = True
         integrations.call(item, "POST", f"{path}/comment", json={"body": wiki(text)})
+    except integrations.Unconfirmed as error:
+        raise WorkbenchError(
+            _(
+                "Jira did not confirm, and may have done it all the same. "
+                "Look at the ticket before you try again. {error}"
+            ).format(error=error)
+        ) from error
     except WorkbenchError as error:
-        if not transition:
+        if not moved:
             raise
         raise WorkbenchError(
             _("The ticket was moved, send only the comment again: {error}").format(error=error)

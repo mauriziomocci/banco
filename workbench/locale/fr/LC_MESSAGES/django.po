@@ -459,6 +459,9 @@ msgid "JavaScript and TypeScript require Node to be installed."
 msgstr "Pour JavaScript et TypeScript, Node doit être installé."
 
 #: workbench/services/jira.py
+msgid "Jira did not confirm, and may have done it all the same. Look at the ticket before you try again. {error}"
+msgstr "Jira n'a pas confirmé et l'a peut-être fait quand même. Regardez le ticket avant de réessayer. {error}"
+
 msgid "Jira is not connected: add it from the integrations."
 msgstr "Jira n'est pas connecté : ajoutez-le depuis les intégrations."
 
@@ -591,9 +594,6 @@ msgid "Request"
 msgstr "Demande"
 
 #: workbench/services/maps.py
-msgid "The server did not answer in time."
-msgstr "Le serveur n'a pas répondu à temps."
-
 #: workbench/services/django_tools.py
 msgid "Request failed: {error}"
 msgstr "Échec de la requête : {error}"
@@ -969,6 +969,9 @@ msgid "The selected environments already have this version."
 msgstr "Les environnements choisis ont déjà cette version."
 
 #: workbench/services/maps.py
+msgid "The server did not answer in time."
+msgstr "Le serveur n'a pas répondu à temps."
+
 msgid "The service is not responding: {error}"
 msgstr "Le service ne répond pas : {error}"
 
