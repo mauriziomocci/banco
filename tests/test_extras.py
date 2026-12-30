@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -52,6 +53,18 @@ def test_a_comment_of_the_reviewer_quotes_the_line_of_the_editor(
     wait_for(lambda: task.pk not in reviews.running)
     quoted = list(task.comments.order_by("pk").values_list("line", "line_text"))
     assert quoted == [(2, "price = 1"), (3, "print(price)"), (1, "")]
+
+
+def test_the_reviewer_reads_the_last_requests_of_the_user(api, task, local, endpoint) -> None:  # noqa: F811
+    for number in range(1, 13):
+        task.messages.create(role="user", text=f"Richiesta {number:02}.")
+    write(task.worktree, {"new.py": "X = 1\n"})
+    endpoint.script = sequence(reply("```review\n[]\n```"))
+    body = {"provider": local.pk}
+    assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").status_code == 200
+    wait_for(lambda: task.pk not in reviews.running)
+    prompt = endpoint.requests[0]["messages"][-1]["content"]
+    assert re.findall(r"Richiesta (\d\d)\.", prompt) == [f"{number:02}" for number in range(3, 13)]
 
 
 def test_review_needs_changes(api, task, local) -> None:  # noqa: F811

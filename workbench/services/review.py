@@ -83,7 +83,8 @@ class Reviews:
             raise WorkbenchError(_("There are no changes to review."))
         if len(raw) > MAX_DIFF:
             raw = f"{raw[:MAX_DIFF]}\n... diff cut here: read the files for the rest ..."
-        requests = task.messages.filter(role=Message.Role.USER).values_list("text", flat=True)[:10]
+        said = task.messages.filter(role=Message.Role.USER).order_by("-id")
+        requests = reversed(said.values_list("text", flat=True)[:10])  # the last ten, in order
         job = Job(
             task_id=task.pk,
             prompt=PROMPT.format(request="\n\n".join(requests) or task.title, diff=raw),
