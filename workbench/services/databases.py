@@ -411,6 +411,7 @@ class Running:
     connection: Any
     engine: str
     timer: threading.Timer | None = None
+    ended: threading.Event = field(default_factory=threading.Event)
 
 
 _running: dict[str, Running] = {}
@@ -558,6 +559,7 @@ def _wait(token: str, running: Running) -> None:
     running.timer = threading.Timer(PENDING_SECONDS, _finish, [token], {"commit": False})
     running.timer.daemon = True
     running.timer.start()
+    running.ended.set()
 
 
 def _finish(token: str, commit: bool) -> bool:
@@ -575,6 +577,7 @@ def _finish(token: str, commit: bool) -> bool:
                 running.connection.execute("rollback")
     finally:
         running.connection.close()
+        running.ended.set()
     return True
 
 
@@ -588,7 +591,16 @@ def _own(task: Task, token: str) -> Running:
 
 
 def close(task: Task, token: str, commit: bool) -> None:
-    _own(task, token)
+    """Save or discard a change: whole, so what is still running ends before, or is stopped.
+
+    A page that was read again meanwhile knows the token, and not whether there was an answer.
+    """
+    running = _own(task, token)
+    while not commit and not running.ended.wait(0.2):
+        cancel(task, token)  # Again: between two statements there is nothing to stop.
+    running.ended.wait()
+    if commit:
+        _own(task, token)  # It has failed, or it changed nothing: nothing can be saved.
     try:
         _finish(token, commit)
     except (psycopg.Error, sqlite3.Error) as error:
@@ -601,7 +613,8 @@ def cancel(task: Task, token: str) -> None:
     running = _running.get(token)
     if running and running.task_id == task.pk and running.timer is None:
         stop = "interrupt" if running.engine == "sqlite" else "cancel"
-        getattr(running.connection, stop)()
+        with suppress(psycopg.Error, sqlite3.Error):  # It has just ended by itself.
+            getattr(running.connection, stop)()
 
 
 def table_query(task: Task, key: str, data: dict[str, Any]) -> str:

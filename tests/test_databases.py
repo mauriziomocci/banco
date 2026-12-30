@@ -5,6 +5,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import suppress
 from typing import Any
 
 import psycopg
@@ -12,6 +13,7 @@ import pytest
 
 from tests.test_editor import FRONTEND, in_node
 from tests.test_editor import pytestmark as needs_page
+from workbench.errors import WorkbenchError
 from workbench.models import Database
 from workbench.services import databases, vault
 
@@ -458,6 +460,96 @@ def test_postgres_query_can_be_stopped(do, postgres, task) -> None:
     thread.join(10)
     assert "stopped" in answers[0]
     assert time.monotonic() - started < 8
+
+
+SLOW = """with recursive c (n) as (select 1 union all select n + 1 from c where n < {0})
+    select max(n) from c"""
+
+
+@pytest.fixture
+def asked(do, task, sqlite):
+    """A change that is still running, asked by a page that is gone: only its token is left."""
+    do("write", connection=sqlite, writable=True)
+    threads = []
+
+    def ask(size: int, change: str = "update line set name = 'new'") -> threading.Thread:
+        text = f"{change} where id = 1; {SLOW.format(size)}; {change} where id = 2"
+        answers = []
+
+        def run() -> None:
+            try:
+                answers.append(databases.execute(task, sqlite, text, "tok"))
+            except Exception as error:
+                answers.append(error)
+
+        thread = threading.Thread(target=run)
+        thread.answers = answers
+        thread.start()
+        threads.append(thread)
+        while thread.is_alive() and "tok" not in databases._running:
+            time.sleep(0.01)
+        time.sleep(0.2)
+        return thread
+
+    yield ask
+    for thread in threads:
+        thread.join(30)
+
+
+def _lines(task) -> list[str]:
+    with sqlite3.connect(f"{task.worktree}/app.db") as connection:
+        return [row[0] for row in connection.execute("select name from line order by id")]
+
+
+def test_a_change_that_still_runs_is_saved_whole_when_it_ends(do, task, asked, monkeypatch) -> None:
+    read = databases._read
+    monkeypatch.setattr(databases, "_read", lambda *args: (time.sleep(0.5), read(*args))[1])
+    thread = asked(1)  # The page asks to save between one statement and the next.
+    do("commit", token="tok")
+    thread.join(20)
+    assert _lines(task) == ["new", "new"], thread.answers
+
+
+def test_a_change_that_still_runs_is_stopped_when_it_is_discarded(do, task, asked) -> None:
+    started = time.monotonic()
+    thread = asked(40_000_000)
+    do("rollback", token="tok")
+    thread.join(20)
+    assert time.monotonic() - started < 5
+    assert "stopped" in str(thread.answers[0]) or "interrupted" in str(thread.answers[0])
+    assert _lines(task) == ["LA", "LB"]
+
+
+def test_a_query_that_changes_nothing_is_not_said_to_be_saved(do, task, asked) -> None:
+    thread = asked(6_000_000, "select name from line")
+    assert "no longer open" in do("commit", 409, token="tok")["detail"]
+    thread.join(20)
+    assert not thread.answers[0]["pending"]
+
+
+@needs_postgres
+def test_postgres_waits_for_a_change_that_still_runs_and_stops_a_discarded_one(
+    do, postgres, task
+) -> None:
+    do("write", connection=postgres, writable=True)
+    made = do("run", connection=postgres, sql="create table shop.slow (n int)")
+    do("commit", token=made["pending"])
+
+    def ask(text: str) -> None:
+        with suppress(WorkbenchError):  # The one that is stopped.
+            databases.execute(task, postgres, text, "tok")
+
+    for action, seconds, kept in (("rollback", 20, 0), ("commit", 1, 1)):
+        text = f"insert into shop.slow values (1); select pg_sleep({seconds})"
+        thread = threading.Thread(target=ask, args=(text,))
+        thread.start()
+        time.sleep(0.5)
+        started = time.monotonic()
+        do(action, token="tok")
+        thread.join(5)
+        assert time.monotonic() - started < 10
+        found = do("run", connection=postgres, sql="select count(*) from shop.slow")["results"]
+        assert found[0]["rows"] == [[kept]]
 
 
 @needs_postgres
