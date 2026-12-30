@@ -15,7 +15,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, Evidence, Message, Provider, Task
 from workbench.services import agent_tools
 from workbench.services.browser import Page
-from workbench.services.engines.openai import OMITTED, fit, repair, strip_reasoning
+from workbench.services.engines.openai import OMITTED, TOOLS, fit, repair, strip_reasoning
 from workbench.services.sessions import manager
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -415,6 +415,63 @@ def test_team_works_in_parallel(make_task, local, endpoint) -> None:
     ]
     contents = [item["content"] for item in endpoint.requests[-1]["messages"][-2:]]
     assert contents == ["report part one", "report part two"]
+
+
+EVERY = {item["function"]["name"] for item in TOOLS}
+READS = {"read_file", "search", "list_files"}
+
+
+@pytest.mark.parametrize(
+    ("head", "given"),
+    [
+        ("tools: Read, Grep, Glob", READS),
+        ("tools: [Read, 'Grep', \"Glob\"]  # no Write", READS),
+        ("tools:\n  - Read\n  - Grep\n  - Glob\nmodel: Write", READS),
+        ("tools: Bash(git diff *), mcp__banco__http_request", {"run_command", "http_request"}),
+        ("tools: Write, Edit, WebSearch", {"write_file", "edit_file"}),
+        ("tools:", set()),
+        ("disallowedTools: Write, Edit, Bash", EVERY - {"write_file", "edit_file", "run_command"}),
+        ("tools: Read, Write\ndisallowedTools: Write", {"read_file"}),
+        ("tools: '*'", EVERY),
+        ("model: haiku", EVERY),
+    ],
+)
+def test_an_agent_has_only_the_tools_of_its_file(make_task, local, endpoint, head, given) -> None:
+    task = make_task(provider=local, team=["reader"], permission_mode="acceptEdits")
+    folder = Path(task.project.path, ".claude", "agents")
+    folder.mkdir(parents=True)
+    text = f"---\nname: reader\ndescription: Reads.\n{head}\n---\nYou read."
+    (folder / "reader.md").write_text(text)
+    endpoint.script = sequence(
+        reply("", call("delegate", "d1", agent="reader", job="part")),
+        reply("", call("write_file", path="new.py", content="x")),
+        reply("report"),
+        reply("ok"),
+    )
+    manager.send(task, "go")
+    settled(task)
+    asked = endpoint.requests[1]
+    assert {item["function"]["name"] for item in asked.get("tools", [])} == given
+    said = endpoint.requests[2]["messages"][-1]["content"]
+    writes = "write_file" in given
+    assert said == ("Written." if writes else "Error: Unknown tool: write_file")
+    assert Path(task.worktree, "new.py").exists() == writes
+
+
+@pytest.mark.parametrize(
+    ("name", "given"),
+    [("explorer", READS), ("code-reviewer", READS | {"run_command"}), ("tester", EVERY)],
+)
+def test_the_readers_of_banco_have_no_tool_to_edit(
+    make_task, local, endpoint, monkeypatch, tmp_path, name, given
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)  # one of the user's takes its place
+    endpoint.script = sequence(
+        reply("", call("delegate", "d1", agent=name, job="part")), reply("report"), reply("ok")
+    )
+    manager.send(task := make_task(provider=local, team=[name]), "go")
+    settled(task)
+    assert {item["function"]["name"] for item in endpoint.requests[1]["tools"]} == given
 
 
 def test_stopping_one_agent_lets_the_others_finish(api, make_task, local, endpoint) -> None:

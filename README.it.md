@@ -77,7 +77,7 @@ Nella tua cartella le verifiche avvisano ma non bloccano il commit. Nei task lo 
 
 Un task serve quando vuoi far lavorare un agente senza toccare la tua cartella: ha un branch suo e una copia dei file, che parte dall'ultimo commit del branch di partenza.
 
-Premi **Nuovo task** e scrivi cosa va fatto, oppure scegli **Apri senza agente** per lavorare a mano. Scegli il modello, i permessi (modifica i file e chiede per i comandi, chiede sempre, solo piano) e i subagenti, compresi quelli che hai in `~/.claude/agents`.
+Premi **Nuovo task** e scrivi cosa va fatto, oppure scegli **Apri senza agente** per lavorare a mano. Scegli il modello, i permessi (modifica i file e chiede per i comandi, chiede sempre, solo piano) e i subagenti, compresi quelli che hai in `~/.claude/agents`. Un subagente ha solo gli strumenti che il suo file dichiara con `tools` e `disallowedTools`, qualunque sia il modello; se non li dichiara li ha tutti.
 
 Con **Prima un piano** l'agente non modifica niente finché non approvi. Il piano compare a destra: lo correggi a mano, oppure selezioni un punto e lo commenti.
 

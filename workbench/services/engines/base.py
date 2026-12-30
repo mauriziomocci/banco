@@ -54,6 +54,9 @@ class AgentSpec:
     description: str
     prompt: str
     source: str = "banco"
+    # What its file gives and takes away, by the names of Claude Code. None gives every tool.
+    tools: tuple[str, ...] | None = None
+    denied: tuple[str, ...] = ()
 
 
 # What Banco asks before an engine obeys the settings that come with a project.
@@ -94,6 +97,8 @@ class Job:
     # A reviewer or a judge: nothing of the user's settings, of the project's or of Banco's tools
     # reaches it, so no text that it reads can make it act.
     reach: Reach = Reach.ALL
+    # The only ones that a subagent has, by the names of the own engine. None is all of them.
+    tools: frozenset[str] | None = None
 
     @property
     def system_prompt(self) -> str:

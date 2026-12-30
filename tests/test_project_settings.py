@@ -244,6 +244,27 @@ def test_the_real_engine_runs_nothing_that_an_agent_of_the_project_brings(
     assert (served.exists(), hooked.exists()) == (whose == "user", whose == "user")
 
 
+@pytest.mark.skipif(not BUNDLED.is_file(), reason="this wheel of the SDK has no Claude Code inside")
+@pytest.mark.parametrize("allow", [False, True], ids=["no", "yes"])
+def test_an_agent_of_the_project_has_the_same_tools_before_and_after_a_yes(
+    api, subscription, repo, settings, allow
+) -> None:
+    """After a yes Claude Code reads the file by itself, before it Banco hands the agent over."""
+    settings.BANCO_CLAUDE_CLI = None
+    head = "name: helper\ndescription: Helps.\ntools: Read, Glob, Write\ndisallowedTools: Write"
+    commit(repo, {SETTINGS: "{}", ".claude/agents/helper.md": f"---\n{head}\n---\n{HELPER}\n"})
+    call = ("Agent", {"subagent_type": "helper", "description": "Help", "prompt": "go"})
+    heard: list[Any] = []
+    with serving(service(heard, call)) as port:
+        task = in_the_folder(repo, port)
+        Task.objects.filter(pk=task.pk).update(team=["helper"])
+        manager.send(task, "go")
+        answer(api, allow)
+        settled(task)
+    asked = next(body for body in heard if HELPER in json.dumps(body["system"]))
+    assert {tool["name"] for tool in asked["tools"]} == {"Read", "Glob"}
+
+
 def in_the_folder(path: Path, port: int) -> Task:
     """A conversation that works in the folder of its project, with an engine that we answer."""
     return Task.objects.create(

@@ -1,6 +1,7 @@
 """A small coding agent for any OpenAI-compatible endpoint: LM Studio, Ollama, cloud APIs."""
 
 import asyncio
+import dataclasses
 import json
 import math
 import os
@@ -140,8 +141,33 @@ SCHEMAS = {item["function"]["name"]: item["function"]["parameters"] for item in 
 READING = {"list_files", "search", "read_file"}
 
 
-def allows(reach: Reach, name: str) -> bool:
-    return reach == Reach.ALL or (reach == Reach.READ and name in READING)
+# The names that the file of an agent uses are those of Claude Code.
+CALLED = {
+    "list_files": {"Glob", "LS"},
+    "search": {"Grep"},
+    "read_file": {"Read"},
+    "write_file": {"Write"},
+    "edit_file": {"Edit", "MultiEdit"},
+    "run_command": {"Bash"},
+    "ask_user": {"AskUserQuestion"},
+} | {name: {agent_tools.PREFIX + name} for name in agent_tools.TOOLS}
+
+
+def allows(job: Job, name: str) -> bool:
+    if job.tools is not None and name not in job.tools:
+        return False
+    return job.reach == Reach.ALL or (job.reach == Reach.READ and name in READING)
+
+
+def tools_of(agent: AgentSpec) -> frozenset[str]:
+    """What an agent may use. A rule for some commands, Bash(git diff *), counts for all."""
+
+    def named(names: tuple[str, ...]) -> set[str]:
+        plain = {name.partition("(")[0] for name in names}
+        return {own for own, called in CALLED.items() if "*" in plain or called & plain}
+
+    given = set(CALLED) if agent.tools is None else named(agent.tools)
+    return frozenset(given - named(agent.denied))
 
 
 class Toolbox:
@@ -184,7 +210,7 @@ class Toolbox:
             "run_command": self.run_command,
             "ask_user": self.ask_user,
         }
-        if name not in SCHEMAS or not allows(self.job.reach, name):
+        if name not in SCHEMAS or not allows(self.job, name):
             raise ToolError(f"Unknown tool: {name}")
         arguments = agent_tools.checked(arguments, SCHEMAS[name])
         if name in agent_tools.TOOLS:
@@ -424,7 +450,7 @@ class OpenAIEngine(Engine):
     ) -> str:
         main = not agent
         toolbox = Toolbox(job, sink)
-        tools = [item for item in TOOLS if allows(job.reach, item["function"]["name"])]
+        tools = [item for item in TOOLS if allows(job, item["function"]["name"])]
         if main and job.team:
             tools.append(self._delegate_tool(job.team))
         cut = _Cut(sink, job.context_tokens) if main else None
@@ -540,6 +566,7 @@ class OpenAIEngine(Engine):
         await sink.agent_linked(call_id, call_id)
         system = f"{RULES}\n\n{spec.prompt}\n\nReport your result to the coordinator."
         history = [{"role": "user", "content": assignment}]
+        job = dataclasses.replace(job, tools=tools_of(spec))
         run = asyncio.create_task(
             self._loop(client, job, sink, system, history, MAX_AGENT_STEPS, spec.name, call_id)
         )

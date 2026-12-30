@@ -26,14 +26,26 @@ DEFAULTS = [
         noop("Reviews the current changes for bugs, security and clarity."),
         "You review the uncommitted changes (use git diff). Do not edit files. Report only real "
         "problems, most serious first, each with file, line, failure scenario and suggested fix.",
+        # Without a command it would not see the changes.
+        tools=("Read", "Grep", "Glob", "Bash"),
     ),
     AgentSpec(
         "explorer",
         noop("Reads the codebase and explains how something works."),
         "You explore the codebase without editing it. Answer with the relevant files, the flow "
         "between them and the conventions the change must respect.",
+        tools=("Read", "Grep", "Glob"),
     ),
 ]
+
+
+def tool_names(head: str, field: str) -> tuple[str, ...] | None:
+    """The tools of a field, written on its line or one for each line after it."""
+    found = re.search(rf"^{field}:(.*(?:\n[ \t]*-.*|\n[ \t]+.*)*)", head, re.MULTILINE)
+    if not found:
+        return None
+    listed = re.sub(r"(?m)(^|\s)#.*", "", found[1])
+    return tuple(re.findall(r"[\w*][^\s,()\[\]'\"]*(?:\([^)]*\))?", listed))
 
 
 def parse_agent(path: Path, source: str) -> AgentSpec | None:
@@ -43,7 +55,9 @@ def parse_agent(path: Path, source: str) -> AgentSpec | None:
     fields = dict(re.findall(r"^(name|description):[ \t]*(.+)$", match[1], re.MULTILINE))
     name = fields.get("name", path.stem).strip(" \"'")
     description = fields.get("description", "").strip(" \"'")[:300]
-    return AgentSpec(name, description, match[2].strip(), source)
+    given = tool_names(match[1], "tools")
+    denied = tool_names(match[1], "disallowedTools") or ()
+    return AgentSpec(name, description, match[2].strip(), source, given, denied)
 
 
 def described(agent: AgentSpec) -> str:
