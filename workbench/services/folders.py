@@ -20,9 +20,16 @@ def _is_repository(folder: Path) -> bool:
         return False
 
 
+def _unopened(folder: str | Path) -> WorkbenchError:
+    return WorkbenchError(_("The folder {folder} cannot be opened.").format(folder=folder))
+
+
 def browse(path: str) -> dict[str, Any]:
     home = Path.home()
-    folder = Path(path or home).expanduser()
+    try:
+        folder = Path(path or home).expanduser()
+    except (ValueError, RuntimeError) as error:  # after ~: a null, or a user that is not there
+        raise _unopened(path) from error
     if not folder.is_absolute():
         raise WorkbenchError(_("A full path is required."))
     folder = Path(os.path.normpath(folder))
@@ -50,10 +57,8 @@ def browse(path: str) -> dict[str, Any]:
                 "System Settings, Privacy & Security, Files and Folders."
             ).format(folder=folder)
         ) from error
-    except OSError as error:
-        raise WorkbenchError(
-            _("The folder {folder} cannot be opened.").format(folder=folder)
-        ) from error
+    except (OSError, ValueError) as error:  # ValueError: a null in the name
+        raise _unopened(folder) from error
     folders.sort(key=lambda item: (not item["repository"], item["name"].lower()))
     return {
         "path": str(folder),
