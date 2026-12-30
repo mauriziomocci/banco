@@ -621,12 +621,18 @@ def framed(body: bytes) -> bytes:
 
 
 @contextlib.contextmanager
-def listening(said: bytes) -> Iterator[int]:
-    """A program that says always the same, to whoever connects, and no more. Gives its port."""
+def listening(said: bytes, then: bytes | None = None) -> Iterator[int]:
+    """A program that says always the same, to whoever connects, and no more. Gives its port.
+
+    What it says `then` waits for a request, that is left without its answer.
+    """
 
     async def answer(reader, writer) -> None:
         writer.write(said)
         with contextlib.suppress(ConnectionError):  # Who does not understand it goes away.
+            if then is not None:
+                await reader.readuntil(b'"threads"')
+                writer.write(then)
             await writer.drain()
             writer.write_eof()
             await reader.read()
@@ -638,6 +644,12 @@ def listening(said: bytes) -> Iterator[int]:
         runtime.loop.call_soon_threadsafe(server.close)
 
 
+HELLO = framed(b'{"type": "response", "request_seq": 1, "success": true}')
+# The names are right, and what they hold is not.
+ODD_NUMBER = framed(b'{"type": "response", "request_seq": [1], "success": true}')
+ODD_BODY = framed(b'{"type": "event", "event": "stopped", "body": "x"}')
+
+
 @pytest.mark.parametrize(
     "said",
     [
@@ -646,11 +658,34 @@ def listening(said: bytes) -> Iterator[int]:
         b"Key: value\r\n\r\n",
         b"x" * 70_000,
         framed(b'{"jsonrpc": "2.0", "id": 1, "result": null}'),
-        framed(b'{"type": "event"}'),
         framed(b"[]"),
         framed(b"[" * 200_000),
+        framed(b'{"type": "hello"}'),
+        framed(b'{"type": "event"}'),
+        framed(b'{"type": "response", "success": true}'),
+        framed(b'{"type": "response", "request_seq": 1}'),
+        framed(b'{"type": "request", "command": "x"}'),
+        framed(b'{"type": "request", "seq": 1}'),
+        ODD_NUMBER,
+        ODD_BODY,
     ],
-    ids=["silent", "web", "no length", "no end", "language server", "half", "list", "deep"],
+    ids=[
+        "silent",
+        "web",
+        "no length",
+        "no end",
+        "language server",
+        "list",
+        "deep",
+        "unknown",
+        "event of no name",
+        "response to nothing",
+        "response of no outcome",
+        "request of no number",
+        "request of nothing",
+        "odd number",
+        "odd body",
+    ],
 )
 def test_a_port_that_is_not_of_a_debugger_is_said(task, said) -> None:
     """An HTTP server, for example: the start ends, and the person reads why."""
@@ -661,20 +696,55 @@ def test_a_port_that_is_not_of_a_debugger_is_said(task, said) -> None:
     assert debugger.view(task.pk)["state"] == "ended"
 
 
-@pytest.mark.parametrize("then", [b"", framed(b"{}")], ids=["nothing", "nonsense"])
-def test_a_debugger_that_stops_making_sense_is_over(task, then) -> None:
-    """Nobody reads it any more: what waits for it would wait for ever."""
-    hello = framed(b'{"type": "response", "request_seq": 1, "success": true}')
+@pytest.mark.parametrize(
+    ("then", "why"),
+    [
+        (b"", ""),
+        (framed(b"{}"), "KeyError: 'type'"),
+        (ODD_NUMBER, "TypeError: "),
+        (ODD_BODY, "AttributeError: 'str' object has no attribute 'get'"),
+    ],
+    ids=["nothing", "nonsense", "odd number", "odd body"],
+)
+def test_a_debugger_that_stops_making_sense_is_over(task, caplog, then, why) -> None:
+    """Nobody reads it any more: what waits for it would wait for ever. The log says why."""
     session = DebugSession(task.pk, task.worktree)
     session.state = "running"
-    with listening(hello + then) as port:
-        runtime.run(session._connect("127.0.0.1", port, 0))
-        wait_for(lambda: session.state == "ended", 3)
+    with listening(HELLO, then) as port:
+        channel = runtime.run(session._connect("127.0.0.1", port, 0))
+        with pytest.raises(WorkbenchError, match="The debug session has ended"):
+            runtime.run(channel.request("threads"), 3)
+    assert channel.closed and session.state == "ended"
+    assert ("stopped making sense" in caplog.text, why in caplog.text) == (bool(why), True)
 
 
-@pytest.mark.parametrize("port", ["99999", "\N{SUPERSCRIPT TWO}"])
-def test_a_port_that_does_not_exist_is_refused(task, port) -> None:
-    Project.objects.update(debug_attach=f"127.0.0.1:{port}")
+def test_a_connection_that_breaks_is_over_and_nothing_more(caplog) -> None:
+    """It happens whenever a program ends: the log is for what should not happen."""
+    lost = []
+
+    async def broken() -> None:
+        reader = asyncio.StreamReader()
+        reader.set_exception(ConnectionResetError("reset by the program"))
+        await debug.Channel(None, None, lost.append)._read(reader)
+
+    runtime.run(broken())
+    assert lost[0].closed and not caplog.text
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "127.0.0.1:99999",
+        "127.0.0.1:\N{SUPERSCRIPT TWO}",
+        ":5678",
+        "a..b:5678",
+        f"{'a' * 64}:5678",
+        "a\0b:5678",
+    ],
+    ids=["high", "not a number", "no host", "empty label", "long label", "null"],
+)
+def test_an_address_that_cannot_exist_is_refused(task, address) -> None:
+    Project.objects.update(debug_attach=address)
     with pytest.raises(WorkbenchError, match="Invalid debugger address"):
         debugger.start(Task.objects.get(pk=task.pk), True)
     assert debugger.view(task.pk)["state"] == "ended"

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import importlib.util
 import json
+import logging
 import shutil
 import socket
 from collections import deque
@@ -31,6 +32,8 @@ from workbench.services.shell import (
 )
 from workbench.text import storable
 
+logger = logging.getLogger(__name__)
+
 CONTAINER_PORT = 5678
 CONTAINER_DEBUGPY = "/opt/banco-debugpy"
 # Closing gives up the start (5 seconds), says goodbye (3 for each channel) and asks Docker (30).
@@ -40,8 +43,12 @@ Opening = tuple[Coroutine[Any, Any, None], float]
 STEPS = {"next": "next", "step_in": "stepIn", "step_out": "stepOut", "continue": "continue"}
 
 
-# What a message of each kind must say, for the code here to read it.
-NEEDED = {"response": {"request_seq", "success"}, "event": {"event"}, "request": {"seq", "command"}}
+# What is read of each kind of message after it has been handed over: too late to refuse it.
+READ_LATER: dict[str, set[str]] = {
+    "response": {"success"},
+    "event": set(),
+    "request": {"seq", "command"},
+}
 
 
 class NoSense(ConnectionError):
@@ -76,7 +83,7 @@ class Channel:
             )
         )
         try:
-            self._dispatch(await asyncio.wait_for(self._message(reader), 10))
+            await asyncio.wait_for(self._receive(reader), 10)
         except BaseException:
             hello.cancel()
             self._pending.clear()
@@ -110,25 +117,21 @@ class Channel:
         reply = {"request_seq": request["seq"], "command": request["command"], "success": True}
         await self._send({"type": "response", **reply})
 
-    @staticmethod
-    async def _message(reader: asyncio.StreamReader) -> dict[str, Any]:
+    async def _receive(self, reader: asyncio.StreamReader) -> None:
+        """Read one message and hand it over: up to there, what breaks is wrong in what it says."""
         try:
             header = await reader.readuntil(b"\r\n\r\n")
             fields = dict(line.split(": ", 1) for line in header.decode().strip().split("\r\n"))
             body = json.loads(await reader.readexactly(int(fields["Content-Length"])))
-            missing = NEEDED[body["type"]] - body.keys()
-        except (
-            asyncio.LimitOverrunError,
-            EOFError,
-            LookupError,
-            RecursionError,
-            TypeError,
-            ValueError,
-        ) as error:
-            raise NoSense(str(error)) from error
-        if missing:
-            raise NoSense(f"{body['type']} without {missing}")
-        return storable(body)
+            if missing := READ_LATER[body["type"]] - body.keys():
+                raise KeyError(*missing)
+            self._dispatch(storable(body))
+        except EOFError as error:
+            raise ConnectionResetError(str(error)) from error
+        except OSError:
+            raise
+        except Exception as error:  # taste-exempt: a stranger can be wrong in any way
+            raise NoSense(repr(error)) from error
 
     def _dispatch(self, body: dict[str, Any]) -> None:
         if body["type"] == "response":
@@ -143,10 +146,15 @@ class Channel:
             self._on_request(self, body)
 
     async def _read(self, reader: asyncio.StreamReader) -> None:
+        """Until the connection ends. Whatever ends it, nobody waits for an answer any more."""
         try:
             while True:
-                self._dispatch(await self._message(reader))
+                await self._receive(reader)
+        except NoSense:
+            logger.warning("The debugger stopped making sense", exc_info=True)
         except OSError:
+            pass  # Closed, by the debugger or by us.
+        finally:
             self.close()
             self._on_close(self)
 
@@ -658,9 +666,17 @@ def new_session(task: Task, words: list[str]) -> DebugSession:
     return kinds.get(language(words), DebugSession)(task.pk, task.worktree)
 
 
+def _is_name(host: str) -> bool:
+    """Whether it can be looked up: the rest fails there, and not as a connection does."""
+    try:
+        return bool(host.encode("idna")) and "\0" not in host
+    except UnicodeError:
+        return False
+
+
 def _attaching(task: Task, session: DebugSession) -> Opening:
     host, _colon, port = task.project.debug_attach.rpartition(":")
-    if not (host and port.isdecimal() and int(port) < 65536):
+    if not (_is_name(host) and port.isdecimal() and int(port) < 65536):
         raise WorkbenchError(_("Invalid debugger address: use host:port."))
     return session.attach(host, int(port), task.breakpoints), 40
 
