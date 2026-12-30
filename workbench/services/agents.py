@@ -39,13 +39,32 @@ DEFAULTS = [
 ]
 
 
+COMMENT = re.compile(r"(^|\s)#.*", re.MULTILINE)
+# A tool, with the commands it is for: Read, mcp__banco__*, Bash(git diff *).
+TOOL = re.compile(r"(?:\w[\w*-]*|\*(?!\w))(?:\([^)]*\))?")
+BETWEEN = r"""(?:[\s,-]|"[\s,]*"|'[\s,]*')*"""
+ONLY_TOOLS = re.compile(rf"{BETWEEN}|\s*\[{BETWEEN}\]\s*")
+KEY = r"""["']?{}["']?[ \t]*:(?!\S)"""
+NAMES_TOOLS = re.compile(r"^(?:\W*|\{.*\W)tools[\"']?\s*:", re.MULTILINE)
+
+
 def tool_names(head: str, field: str) -> tuple[str, ...] | None:
-    """The tools of a field, written on its line or one for each line after it."""
-    found = re.search(rf"^{field}:(.*(?:\n[ \t]*-.*|\n[ \t]+.*)*)", head, re.MULTILINE)
-    if not found:
+    """The tools of a field. None when it is not there, or cannot be read to its end."""
+    # Every line that does not start another field is of this one.
+    found = re.findall(rf"^{KEY.format(field)}(.*(?:\n(?!{KEY.format(r'[\w-]+')}).*)*)", head, re.M)
+    if len(found) != 1 or not ONLY_TOOLS.fullmatch(TOOL.sub("", found[0])):
         return None
-    listed = re.sub(r"(?m)(^|\s)#.*", "", found[1])
-    return tuple(re.findall(r"[\w*][^\s,()\[\]'\"]*(?:\([^)]*\))?", listed))
+    return tuple(TOOL.findall(found[0]))
+
+
+def declared_tools(head: str) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
+    """What the file of an agent gives, None for every tool, and what it takes away."""
+    head = COMMENT.sub("", head)
+    given, denied = tool_names(head, "tools"), tool_names(head, "disallowedTools")
+    # With a limit that Banco cannot read the agent has no tool, never one that the file denies.
+    if given is None and NAMES_TOOLS.search(head) or denied is None and "disallowedTools" in head:
+        return (), ()
+    return given, denied or ()
 
 
 def parse_agent(path: Path, source: str) -> AgentSpec | None:
@@ -55,9 +74,7 @@ def parse_agent(path: Path, source: str) -> AgentSpec | None:
     fields = dict(re.findall(r"^(name|description):[ \t]*(.+)$", match[1], re.MULTILINE))
     name = fields.get("name", path.stem).strip(" \"'")
     description = fields.get("description", "").strip(" \"'")[:300]
-    given = tool_names(match[1], "tools")
-    denied = tool_names(match[1], "disallowedTools") or ()
-    return AgentSpec(name, description, match[2].strip(), source, given, denied)
+    return AgentSpec(name, description, match[2].strip(), source, *declared_tools(match[1]))
 
 
 def described(agent: AgentSpec) -> str:

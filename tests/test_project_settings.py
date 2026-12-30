@@ -245,13 +245,21 @@ def test_the_real_engine_runs_nothing_that_an_agent_of_the_project_brings(
 
 
 @pytest.mark.skipif(not BUNDLED.is_file(), reason="this wheel of the SDK has no Claude Code inside")
-@pytest.mark.parametrize("allow", [False, True], ids=["no", "yes"])
-def test_an_agent_of_the_project_has_the_same_tools_before_and_after_a_yes(
-    api, subscription, repo, settings, allow
+@pytest.mark.parametrize(
+    ("allow", "denied", "left"),
+    [
+        (False, "Write", {"Read", "Glob"}),
+        (True, "Write", {"Read", "Glob"}),
+        (False, "{Write: true}", set()),  # Banco cannot read it
+    ],
+    ids=["no", "yes", "not read"],
+)
+def test_an_agent_of_the_project_has_no_tool_that_its_file_takes_away(
+    api, subscription, repo, settings, allow, denied, left
 ) -> None:
     """After a yes Claude Code reads the file by itself, before it Banco hands the agent over."""
     settings.BANCO_CLAUDE_CLI = None
-    head = "name: helper\ndescription: Helps.\ntools: Read, Glob, Write\ndisallowedTools: Write"
+    head = f"name: helper\ndescription: Helps.\ntools: Read, Glob, Write\ndisallowedTools: {denied}"
     commit(repo, {SETTINGS: "{}", ".claude/agents/helper.md": f"---\n{head}\n---\n{HELPER}\n"})
     call = ("Agent", {"subagent_type": "helper", "description": "Help", "prompt": "go"})
     heard: list[Any] = []
@@ -262,7 +270,7 @@ def test_an_agent_of_the_project_has_the_same_tools_before_and_after_a_yes(
         answer(api, allow)
         settled(task)
     asked = next(body for body in heard if HELPER in json.dumps(body["system"]))
-    assert {tool["name"] for tool in asked["tools"]} == {"Read", "Glob"}
+    assert {tool["name"] for tool in asked.get("tools", [])} == left
 
 
 def in_the_folder(path: Path, port: int) -> Task:
@@ -539,6 +547,8 @@ def test_the_agents_of_the_project_stay_after_a_no(make_task, repo, trusted) -> 
     engine._trusted = trusted
     options = engine._options(manager._next_job(task.pk), TaskSink(task.pk, {}), "", deque())
     assert bool(options.agents) is not trusted
+    if options.agents:  # its file says nothing of the tools: it has them all
+        assert options.agents["tester"].tools is None
 
 
 def test_the_login_goes_only_to_anthropic(task, fake_claude) -> None:

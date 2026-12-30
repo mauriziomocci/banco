@@ -419,6 +419,8 @@ def test_team_works_in_parallel(make_task, local, endpoint) -> None:
 
 EVERY = {item["function"]["name"] for item in TOOLS}
 READS = {"read_file", "search", "list_files"}
+ALIASED = {"list_files", "edit_file", "ask_user"}
+SAFE = EVERY - {"run_command", "write_file"}
 
 
 @pytest.mark.parametrize(
@@ -434,6 +436,27 @@ READS = {"read_file", "search", "list_files"}
         ("tools: Read, Write\ndisallowedTools: Write", {"read_file"}),
         ("tools: '*'", EVERY),
         ("model: haiku", EVERY),
+        # A denial that is written in a less usual way is still a denial.
+        ("disallowedTools:\n  - Bash\n\n  - Write", SAFE),
+        ("disallowedTools:\n- Bash\n# nor files\n- Write\nmodel: Read", SAFE),
+        ("disallowedTools : Bash, Write", SAFE),
+        ("\"disallowedTools\": [Bash,\n  'Write']", SAFE),
+        ("disallowedTools: [\nBash,\nWrite\n]", SAFE),
+        ("disallowedTools: Bash,\nWrite\nmodel: Read", SAFE),
+        ("# disallowedTools: Read", EVERY),
+        ("disallowedTools: LS, MultiEdit, AskUserQuestion", EVERY - ALIASED),
+        ("disallowedTools: mcp__banco__*", EVERY - set(agent_tools.TOOLS)),
+        ("disallowedTools: mcp__banco", EVERY - set(agent_tools.TOOLS)),
+        ("disallowedTools: mcp__*", EVERY - set(agent_tools.TOOLS)),
+        ("tools: Read, mcp__banco", {"read_file", *agent_tools.TOOLS}),
+        # Banco cannot read these to the end: no tool, and never one that the file takes away.
+        ("disallowedTools: Bash\ndisallowedTools: Write", set()),
+        ("disallowedTools: {Bash: true}", set()),
+        ("disallowedTools: 'Bash, Write", set()),
+        ("  disallowedTools: Bash", set()),
+        ("tools: *others", set()),
+        ("  tools: Read", set()),
+        ("{tools: Read}", set()),
     ],
 )
 def test_an_agent_has_only_the_tools_of_its_file(make_task, local, endpoint, head, given) -> None:
@@ -471,7 +494,10 @@ def test_the_readers_of_banco_have_no_tool_to_edit(
     )
     manager.send(task := make_task(provider=local, team=[name]), "go")
     settled(task)
-    assert {item["function"]["name"] for item in endpoint.requests[1]["tools"]} == given
+    asked = endpoint.requests[1]
+    assert {item["function"]["name"] for item in asked["tools"]} == given
+    # It is not told either to use a tool that it does not have.
+    assert ("edit_file" in json.dumps(asked)) == ("edit_file" in given)
 
 
 def test_stopping_one_agent_lets_the_others_finish(api, make_task, local, endpoint) -> None:

@@ -77,7 +77,7 @@ In your own folder checks warn but do not block the commit. In tasks they do.
 
 Use a task to let an agent work without touching your folder: it has its own branch and a copy of the files, starting from the last commit of the base branch.
 
-Press **New task** and write what has to be done, or choose **Open without agent** to work by hand. Pick the model, the permissions (edits files and asks for commands, always asks, plan only) and the subagents, including the ones you have in `~/.claude/agents`. A subagent has only the tools that its file declares with `tools` and `disallowedTools`, whatever the model; without them it has all of them.
+Press **New task** and write what has to be done, or choose **Open without agent** to work by hand. Pick the model, the permissions (edits files and asks for commands, always asks, plan only) and the subagents, including the ones you have in `~/.claude/agents`. A subagent has only the tools that its file declares with `tools` and `disallowedTools`, whatever the model; without them it has all of them. If Banco cannot read those two fields to the end, the subagent has no tools; the agents of your own folder, and those of a project whose settings you accepted, are read by Claude Code itself when it is the one that works, with its own rules. A rule for some commands, such as `Bash(git diff *)`, gives or takes away all commands, and a subagent that has commands can also write files with them. Of Banco's own, `explorer` only reads and `code-reviewer` reads and runs commands.
 
 With **Plan first** the agent changes nothing until you approve. The plan opens on the right: edit it by hand, or select a passage and comment on it.
 

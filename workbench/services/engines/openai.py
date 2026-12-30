@@ -1,12 +1,12 @@
 """A small coding agent for any OpenAI-compatible endpoint: LM Studio, Ollama, cloud APIs."""
 
 import asyncio
-import dataclasses
 import json
 import math
 import os
 import re
 from collections.abc import Awaitable, Callable
+from fnmatch import fnmatchcase
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -45,9 +45,8 @@ OMITTED = "[Old output removed to save context. Read it again if you need it.]"
 
 RULES = """\
 You are a senior software engineer working with tools. Look at the code before you change it, make \
-focused changes, and verify them. Paths are relative to the working directory. Use edit_file for \
-existing files and write_file for new ones. Call tools instead of describing what you would do. \
-When the work is done, answer without calling tools."""
+focused changes, and verify them. Paths are relative to the working directory. Call tools instead \
+of describing what you would do. When the work is done, answer without calling tools."""
 
 
 def tool(name: str, description: str, required: list[str], **properties: str) -> dict[str, Any]:
@@ -87,14 +86,14 @@ TOOLS = [
     ),
     tool(
         "write_file",
-        "Create a file or replace it entirely.",
+        "Create a new file, or replace one entirely.",
         ["path", "content"],
         path="File path",
         content="Full content",
     ),
     tool(
         "edit_file",
-        "Replace an exact text in a file. It must appear only once.",
+        "Change an existing file: replace an exact text, which must appear only once.",
         ["path", "old_text", "new_text"],
         path="File path",
         old_text="Exact current text",
@@ -141,7 +140,9 @@ SCHEMAS = {item["function"]["name"]: item["function"]["parameters"] for item in 
 READING = {"list_files", "search", "read_file"}
 
 
-# The names that the file of an agent uses are those of Claude Code.
+# The names that the file of an agent uses are those of Claude Code, where the tools of Banco
+# come from a server.
+SERVER = agent_tools.PREFIX.removesuffix("__")
 CALLED = {
     "list_files": {"Glob", "LS"},
     "search": {"Grep"},
@@ -150,31 +151,29 @@ CALLED = {
     "edit_file": {"Edit", "MultiEdit"},
     "run_command": {"Bash"},
     "ask_user": {"AskUserQuestion"},
-} | {name: {agent_tools.PREFIX + name} for name in agent_tools.TOOLS}
+} | {name: {agent_tools.PREFIX + name, SERVER} for name in agent_tools.TOOLS}
 
 
-def allows(job: Job, name: str) -> bool:
-    if job.tools is not None and name not in job.tools:
-        return False
-    return job.reach == Reach.ALL or (job.reach == Reach.READ and name in READING)
-
-
-def tools_of(agent: AgentSpec) -> frozenset[str]:
+def tools_of(agent: AgentSpec) -> set[str]:
     """What an agent may use. A rule for some commands, Bash(git diff *), counts for all."""
 
-    def named(names: tuple[str, ...]) -> set[str]:
-        plain = {name.partition("(")[0] for name in names}
-        return {own for own, called in CALLED.items() if "*" in plain or called & plain}
+    def named(rules: tuple[str, ...]) -> set[str]:
+        plain = {rule.partition("(")[0] for rule in rules}
+        return {
+            own
+            for own, called in CALLED.items()
+            if any(fnmatchcase(name, rule) for name in called for rule in plain)
+        }
 
     given = set(CALLED) if agent.tools is None else named(agent.tools)
-    return frozenset(given - named(agent.denied))
+    return given - named(agent.denied)
 
 
 class Toolbox:
     """Executes tool calls, confined to the worktree and subject to the user's approval."""
 
-    def __init__(self, job: Job, sink: Sink) -> None:
-        self.job, self.sink = job, sink
+    def __init__(self, job: Job, sink: Sink, given: set[str]) -> None:
+        self.job, self.sink, self.given = job, sink, given
         self.root = Path(job.worktree).resolve()
         self.roots = [self.root, *(Path(path).resolve() for path in job.companions)]
 
@@ -210,7 +209,7 @@ class Toolbox:
             "run_command": self.run_command,
             "ask_user": self.ask_user,
         }
-        if name not in SCHEMAS or not allows(self.job, name):
+        if name not in self.given:
             raise ToolError(f"Unknown tool: {name}")
         arguments = agent_tools.checked(arguments, SCHEMAS[name])
         if name in agent_tools.TOOLS:
@@ -433,9 +432,11 @@ class OpenAIEngine(Engine):
         async with httpx.AsyncClient(headers=headers, timeout=timeout) as client:
             history = [*repair(job.history), {"role": "user", "content": job.prompt}]
             system = f"{RULES}\n\n{job.system_prompt}"
+            given = READING
             if job.reach == Reach.ALL:
                 system += await in_thread(guide)(job.worktree)
-            return await self._loop(client, job, sink, system, history, MAX_STEPS)
+                given = set(SCHEMAS)
+            return await self._loop(client, job, sink, system, history, MAX_STEPS, given)
 
     async def _loop(
         self,
@@ -445,12 +446,13 @@ class OpenAIEngine(Engine):
         system: str,
         history: list[dict[str, Any]],
         steps: int,
+        given: set[str],
         agent: str = "",
         call_id: str = "",
     ) -> str:
         main = not agent
-        toolbox = Toolbox(job, sink)
-        tools = [item for item in TOOLS if allows(job, item["function"]["name"])]
+        toolbox = Toolbox(job, sink, given)
+        tools = [item for item in TOOLS if item["function"]["name"] in given]
         if main and job.team:
             tools.append(self._delegate_tool(job.team))
         cut = _Cut(sink, job.context_tokens) if main else None
@@ -566,9 +568,9 @@ class OpenAIEngine(Engine):
         await sink.agent_linked(call_id, call_id)
         system = f"{RULES}\n\n{spec.prompt}\n\nReport your result to the coordinator."
         history = [{"role": "user", "content": assignment}]
-        job = dataclasses.replace(job, tools=tools_of(spec))
+        steps, given = MAX_AGENT_STEPS, tools_of(spec)
         run = asyncio.create_task(
-            self._loop(client, job, sink, system, history, MAX_AGENT_STEPS, spec.name, call_id)
+            self._loop(client, job, sink, system, history, steps, given, spec.name, call_id)
         )
         self._agents[call_id] = run
         try:
