@@ -1,5 +1,6 @@
 """A link is itself: what deletes, moves or undoes it never touches the file it leads to."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -172,3 +173,17 @@ def test_what_is_written_through_a_linked_folder_is_kept_where_it_is(api, task, 
     body = {"path": "alias/a.txt", "content": "two", "expected": "one"}
     assert api.put(f"{base}/file/", body, format="json").status_code == 200
     assert FileVersion.objects.get().path == "real/a.txt"
+
+
+@pytest.mark.parametrize("name", ["a\0b.txt", "\ud800.txt"])
+def test_a_name_that_no_file_can_have_is_refused(api, base, task, name) -> None:
+    write(task.worktree, {"real.txt": "precious"})
+    for body in (
+        {"action": "delete", "path": name},
+        {"action": "rename", "path": name, "to": "new.txt"},
+        {"action": "rename", "path": "real.txt", "to": name},
+    ):
+        text = json.dumps(body)  # As the page writes it: half a character is an escape.
+        answer = api.post(f"{base}/files/", text, content_type="application/json")
+        assert (answer.status_code, answer.json()["detail"]) == (409, "Path outside the worktree.")
+    assert Path(task.worktree, "real.txt").read_text() == "precious"

@@ -41,11 +41,7 @@ def inside_git(path: Path) -> bool:
 
 def safe_path(root: str, relative: str) -> Path:
     base = Path(root).resolve()
-    try:
-        target = (base / relative).resolve()
-    except ValueError as error:  # a null, or half a character: no file has such a name
-        raise WorkbenchError(_("Path outside the worktree.")) from error
-    return _inside(base, target)
+    return _inside(base, _resolved(base / relative))
 
 
 def own_path(root: str, relative: str) -> Path:
@@ -53,7 +49,16 @@ def own_path(root: str, relative: str) -> Path:
     base, name = Path(root).resolve(), Path(relative).name
     if name in {"", ".."}:
         raise WorkbenchError(_("Path outside the worktree."))
-    return _inside(base, (base / relative).parent.resolve() / name)
+    target = _resolved((base / relative).parent) / name
+    _resolved(target)  # The name itself may be one that no file can have.
+    return _inside(base, target)
+
+
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except ValueError as error:  # a null, or half a character: no file has such a name
+        raise WorkbenchError(_("Path outside the worktree.")) from error
 
 
 def is_taken(root: str, relative: str) -> bool:
