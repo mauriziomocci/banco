@@ -37,6 +37,7 @@ from workbench.services.modules import (
     list_files,
     movable,
     read_file,
+    relocate,
     rename_file,
     safe_path,
     site_packages,
@@ -138,11 +139,11 @@ class Python:
     def run(self, action: str, path: str, start: int, end: int, data: dict[str, Any]) -> Any:
         try:
             return self._run(action, path, start, end, data)
-        except RopeError as error:
+        except (RopeError, RecursionError) as error:
             raise WorkbenchError(
                 _("This cannot be done here: {error}").format(error=error)
             ) from error
-        except (SyntaxError, RecursionError) as error:
+        except SyntaxError as error:
             raise WorkbenchError(
                 _("The Python code cannot be parsed: {error}").format(error=error)
             ) from error
@@ -191,15 +192,11 @@ class Python:
         found = pyname.get_object()
         if isinstance(found, AbstractModule):
             return found.get_resource()
-        if not isinstance(pyname, ImportedModule):
+        if not isinstance(pyname, ImportedModule) or pyname.level:
             return None
-        # A folder without __init__.py is a package to Python, but not to rope.
-        module, folder = pyname.module_name, renaming.resource.parent
-        if pyname.level:
-            return self.project.find_relative_module(module, folder, pyname.level)
-        # From the root first, where Python is started: rope takes such a folder for a source one.
-        found = self.project.find_relative_module(module, self.project.root, 1)
-        return found or self.project.find_module(module, folder)
+        # A folder without __init__.py is a package to Python; rope takes it for a source folder,
+        # and does not look for modules in the root, where Python is started.
+        return self.project.find_relative_module(pyname.module_name, self.project.root, 1)
 
     def _module_move(self, renaming: Any, name: str) -> list[dict[str, str]]:
         """The file or folder that a rename takes with it: the one of the module so called.
@@ -468,11 +465,7 @@ def writable(path: Path) -> Path:
 def put(root: str, renames: list[tuple[Path, Path]], files: dict[str, bytes], moves: dict) -> None:
     """The renames first, which the disk may refuse; then the files, where they are after them."""
     for source, destination in renames:
-        try:
-            source.rename(destination)
-        except OSError as error:
-            text = _("Cannot write it: {error}").format(error=error.strerror)
-            raise WorkbenchError(text) from error
+        relocate(source, destination)
     for path, content in files.items():
         safe_path(root, moved(path, moves)).write_bytes(content)
 
@@ -606,19 +599,15 @@ def references(root: str, path: str, source: str, start: int) -> list[tuple[str,
 def move_file(task: Task, path: str, target: str) -> None:
     """Rename or move a file, and correct the modules that import it."""
     root = str(Path(task.worktree).resolve())
-    if safe_path(root, target).exists():
-        raise WorkbenchError(_("A file with that name already exists."))
     edits: list[Edit] = []
     if path.endswith(".py"):
         edits = Python(task).run("move_file", path, 0, 0, {"to": target})[0]
     elif path.endswith(SCRIPTS):
         edits = script_edits(root, scripts(task, "move_file", path, 0, 0, {"to": target}))
-    if edits:
-        stamps = {edit.path: fingerprint(root, edit.path) for edit in edits}
-        apply(task, [asdict(edit) for edit in edits], stamps)
-    rename_file(root, path, target)
-    # The file has moved: taking back only the imports would break them.
-    _last.pop(task.pk, None)
+    if not edits:
+        return rename_file(root, path, target)
+    stamps = {edit.path: fingerprint(root, edit.path) for edit in edits}
+    apply(task, [asdict(edit) for edit in edits], stamps | {MOVE + path: target})
 
 
 def usages(task: Task, path: str, line: int, column: int) -> dict[str, Any]:

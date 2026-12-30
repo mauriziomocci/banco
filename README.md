@@ -124,7 +124,7 @@ Problems are underlined while you type: Ruff and Pyrefly (type checking) for Pyt
 
 ### Refactoring
 
-Right click in the editor, or use PyCharm's shortcuts. You always see a preview and choose what to change. **Undo last refactoring** takes everything back. Renaming a module or a package from the code renames its file or folder too.
+Right click in the editor, or use PyCharm's shortcuts. You always see a preview and choose what to change. **Undo last refactoring** takes everything back. Renaming a Python module or package from the code renames its file or folder too.
 
 | Shortcut | Action |
 | --- | --- |

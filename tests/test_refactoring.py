@@ -79,6 +79,12 @@ def do(api, code):
     return call
 
 
+def sure(found: dict) -> dict:
+    """What the page sends when nothing is touched: the matches of the text alone are not ticked."""
+    edits = [edit for edit in found["edits"] if edit["sure"]]
+    return {"action": "apply", "edits": edits, "stamps": found["stamps"]}
+
+
 def read(task, path: str) -> str:
     return refactoring.read_file(task.worktree, path)
 
@@ -251,16 +257,51 @@ def test_renaming_a_module_updates_its_imports(api, code) -> None:
     assert "from shop.entities import" in read(code, "shop/views.py")
 
 
+@pytest.mark.parametrize("why", ["a package has the name", "the folder is locked"])
+def test_a_file_that_cannot_be_renamed_keeps_its_imports(api, code, why) -> None:
+    """They were corrected first, and named a module that is not there."""
+    shop = Path(code.worktree, "shop")
+    if why == "a package has the name":
+        write(code.worktree, {"shop/entities/__init__.py": ""})
+    before = shop.stat().st_mode
+    shop.chmod(0o555 if why == "the folder is locked" else before)
+    body = {"action": "rename", "path": "shop/models.py", "to": "shop/entities.py", "imports": True}
+    try:
+        assert api.post(f"/api/tasks/{code.pk}/files/", body, format="json").status_code == 409
+    finally:
+        shop.chmod(before)
+    assert read(code, "shop/views.py") == VIEWS and read(code, "shop/models.py") == MODELS
+
+
+def test_a_file_the_disk_does_not_move_is_said(api, code) -> None:
+    shop = Path(code.worktree, "shop")
+    before = shop.stat().st_mode
+    shop.chmod(0o555)
+    try:
+        body = {"action": "rename", "path": "shop/other.py", "to": "shop/new/other.py"}
+        answer = api.post(f"/api/tasks/{code.pk}/files/", body, format="json")
+    finally:
+        shop.chmod(before)
+    assert answer.status_code == 409 and "Permission denied" in answer.json()["detail"]
+
+
+def test_undo_takes_a_renamed_file_back_with_its_imports(api, code, do) -> None:
+    body = {"action": "rename", "path": "shop/models.py", "to": "shop/entities.py", "imports": True}
+    api.post(f"/api/tasks/{code.pk}/files/", body, format="json")
+    do(action="undo")
+    assert read(code, "shop/models.py") == MODELS and read(code, "shop/views.py") == VIEWS
+
+
 def test_renaming_a_module_from_the_code_renames_its_file(code, do, at) -> None:
     """Imports that name a file which is not there stop the program."""
     old, new = (Path(code.worktree, "shop", name) for name in ("models.py", "entities.py"))
     found = do(action="rename", name="entities", **at("shop/views.py", "models import"))
     assert any("shop/entities.py" in note for note in found["notes"])
     assert old.exists() and not new.exists()
-    do(action="apply", edits=found["edits"], stamps=found["stamps"])
+    do(**sure(found))
     assert new.read_text() == MODELS and not old.exists()
     assert "from shop.entities import Ticket, cheap" in read(code, "shop/views.py")
-    assert do(action="undo")["count"] == len({edit["path"] for edit in found["edits"]})
+    assert do(action="undo")["count"] == len({edit["path"] for edit in sure(found)["edits"]})
     assert old.read_text() == MODELS and not new.exists()
     assert read(code, "shop/views.py") == VIEWS
 
@@ -269,7 +310,7 @@ def test_renaming_a_package_from_the_code_renames_its_folder(code, do, at) -> No
     write(code.worktree, {"shop/__init__.py": "", "shop/views.py": VIEWS})
     root = Path(code.worktree)
     found = do(action="rename", name="store", **at("shop/views.py", "shop.models"))
-    do(action="apply", edits=found["edits"], stamps=found["stamps"])
+    do(**sure(found))
     assert (root / "store/models.py").read_text() == MODELS and not (root / "shop").exists()
     assert "from store.models import" in read(code, "store/views.py")
     do(action="undo")
@@ -311,6 +352,7 @@ def test_renaming_the_alias_of_a_module_leaves_its_file(code, do, at) -> None:
         ("store/keep.py", "package", "shop.models", "store"),
         ("store.py", "package", "shop.models", "store"),
         ("shop/entities/__init__.py", "module", "models import", "entities"),
+        ("shop/entities/part.py", "module", "models import", "entities"),
     ],
 )
 def test_a_rename_onto_a_name_already_taken_writes_nothing(
@@ -326,7 +368,7 @@ def test_renaming_a_folder_without_init_renames_it_too(code, do, at) -> None:
     root = Path(code.worktree)
     (root / "shop/__init__.py").unlink()
     found = do(action="rename", name="store", **at("shop/views.py", "shop.models"))
-    do(action="apply", edits=found["edits"], stamps=found["stamps"])
+    do(**sure(found))
     assert (root / "store/models.py").read_text() == MODELS and not (root / "shop").exists()
     assert "from store.models import" in read(code, "store/views.py")
 
@@ -359,14 +401,57 @@ def test_an_undo_the_disk_refuses_takes_nothing_back(code, do, at) -> None:
     assert not Path(code.worktree, "shop/models.py").exists()
 
 
+def test_a_module_that_git_ignores_keeps_its_file(code, do, at) -> None:
+    """A library installed in the project: its next installation would bring the old name back."""
+    views = "from vendor import prices\n\nprices.first()\n"
+    write(
+        code.worktree,
+        {
+            ".gitignore": "vendor/\n",
+            "vendor/__init__.py": "",
+            "vendor/prices.py": "def first():\n    pass\n",
+            "shop/views.py": views,
+        },
+    )
+    found = do(action="rename", name="costs", **at("shop/views.py", "prices\n"))
+    assert not found["notes"] and not any(key.startswith("move:") for key in found["stamps"])
+
+
+@pytest.mark.parametrize(
+    ("path", "line", "word", "new"),
+    [
+        ("shop/views.py", "from .models import Ticket\n", "models import", "shop/entities.py"),
+        ("tools/run.py", "import helper\n", "helper", "tools/entities.py"),
+    ],
+    ids=["dot", "beside"],
+)
+def test_the_module_is_found_from_where_it_is_imported(code, do, at, path, line, word, new) -> None:
+    write(code.worktree, {"tools/helper.py": "", path: line})
+    do(**sure(do(action="rename", name="entities", **at(path, word))))
+    assert Path(code.worktree, new).exists()
+    assert "entities" in read(code, path)
+
+
+def test_what_rope_cannot_follow_is_not_called_bad_code(code, do, at) -> None:
+    """It loses itself on a folder without __init__.py that is named with a dot."""
+    line = "from .parts.wheel import turn\n"
+    write(code.worktree, {"shop/parts/wheel.py": "", "shop/views.py": line})
+    said = do(409, action="rename", name="bits", **at("shop/views.py", "parts.wheel"))["detail"]
+    assert said.startswith("This cannot be done here")
+
+
+def test_a_module_that_is_missing_is_not_looked_for_elsewhere(code, do, at) -> None:
+    """`.tools` is a folder of shop which is not there, not the one of the project."""
+    write(code.worktree, {"tools/run.py": "", "shop/views.py": "from .tools import run\n"})
+    assert not do(action="rename", name="kit", **at("shop/views.py", "tools import"))["notes"]
+
+
 def test_renaming_a_variable_that_holds_a_module_leaves_its_file(code, do, at) -> None:
     views = "import shop.models\n\n\ndef first():\n    models = shop.models\n    return models\n"
     write(code.worktree, {"shop/views.py": views})
     found = do(action="rename", name="entities", **at("shop/views.py", "models = shop"))
     assert not found["notes"]
-    # As the page does: what is not certain is left unticked.
-    sure = [edit for edit in found["edits"] if edit["sure"]]
-    do(action="apply", edits=sure, stamps=found["stamps"])
+    do(**sure(found))
     assert Path(code.worktree, "shop/models.py").exists()
     assert not Path(code.worktree, "shop/entities.py").exists()
     assert read(code, "shop/views.py").startswith("import shop.models\n")
