@@ -9,13 +9,14 @@ from pathlib import Path
 from typing import Any
 
 import jedi
+from django.conf import settings
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.services.git import ask, git
 from workbench.services.shell import site_packages
 
-MAX_FILE_BYTES = 1_500_000
+MAX_FILE_BYTES = settings.MAX_FILE_BYTES
 # As one group that is never tried again: the two halves of `\r\n` are not two ends.
 LINE_END = re.compile(r"(?>\r\n|\r|\n)")
 SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
@@ -104,6 +105,8 @@ def write_file(root: str, relative: str, content: str, expected: str) -> None:
             "the last save: undo or rewrite what you added since then, then try again."
         )
         raise WorkbenchError(text) from error
+    if len(written) > MAX_FILE_BYTES:  # Once written, the editor could not open it again.
+        raise WorkbenchError(_("The text was not saved: it is too large. Make it shorter."))
     if not replace(safe_path(root, relative), written, shown):
         raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
 

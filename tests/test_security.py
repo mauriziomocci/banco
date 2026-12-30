@@ -21,7 +21,7 @@ from workbench.errors import WorkbenchError
 from workbench.services import git, repository
 from workbench.services.agent_tools import ToolError
 from workbench.services.engines.openai import Toolbox
-from workbench.services.modules import safe_path
+from workbench.services.modules import MAX_FILE_BYTES, safe_path
 from workbench.services.runtime import runtime
 from workbench.services.shell import capture, project_env, start
 from workbench.views import can_sign_up
@@ -309,3 +309,31 @@ def test_a_file_that_cannot_be_written_says_why(api, task) -> None:
     answer = api.put(f"/api/tasks/{task.pk}/file/", body, format="json")
     assert answer.status_code == 409
     assert "check its permissions, then try again" in answer.json()["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("letters", ['"\n', "\x01"])
+async def test_a_file_the_editor_opens_can_be_saved(
+    async_client, task, django_user_model, letters
+) -> None:
+    """The request has the text twice. JSON writes a quote with two bytes, a "\\x01" with six."""
+    user = await sync_to_async(django_user_model.objects.create_user)("dev", password="x")
+    await sync_to_async(async_client.force_login)(user)
+    content = letters * (MAX_FILE_BYTES // len(letters))
+    (Path(task.worktree) / "large.json").write_text(content)
+    body = {"path": "large.json", "content": letters[-1] + content[1:], "expected": content}
+    url = f"/api/tasks/{task.pk}/file/"
+    answer = await async_client.put(url, data=body, content_type="application/json")
+    assert answer.status_code == 200
+
+
+def test_a_text_too_large_for_the_editor_is_refused_before_it_is_written(api, task) -> None:
+    """Written and then refused, the file could no longer be saved, not even shorter."""
+    path, before = Path(task.worktree) / "large.json", "a" * MAX_FILE_BYTES
+    path.write_text(before)
+    url, body = f"/api/tasks/{task.pk}/file/", {"path": "large.json", "expected": before}
+    answer = api.put(url, body | {"content": before + "a"}, format="json")
+    assert answer.status_code == 409
+    assert "not saved: it is too large" in answer.json()["detail"]
+    assert path.read_text() == before
+    assert api.put(url, body | {"content": "short"}, format="json").status_code == 200

@@ -23,7 +23,7 @@ import sqlparse
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
-from workbench.models import Database, Task
+from workbench.models import Database, Project, Task
 from workbench.services import ownership, vault
 from workbench.services.interpreters import Interpreter, compose_file
 from workbench.services.modules import safe_path
@@ -93,6 +93,10 @@ def django_settings(task: Task) -> dict[str, dict[str, str]]:
     return found
 
 
+def vault_key(item: Database) -> str:
+    return f"database:{item.pk}"
+
+
 def published(task: Task, host: str, port: int) -> tuple[str, int]:
     """A Compose service name means nothing on this machine: use the port it publishes here."""
     name = compose_file(task.worktree)
@@ -157,7 +161,7 @@ def targets(task: Task) -> tuple[list[Target], str]:
                 item.host,
                 item.port or 5432,
                 item.user,
-                vault.get(f"database:{item.pk}"),
+                vault.get(vault_key(item)),
                 (task.pk, str(item.pk)) in _writable,
             )
         )
@@ -210,16 +214,22 @@ def save(task: Task, data: dict[str, Any]) -> None:
             setattr(item, name, value)
         item.save()
         if password or moved:
-            vault.put(f"database:{item.pk}", password)
+            vault.put(vault_key(item), password)
     else:
         item = Database.objects.create(project=task.project, **values)
-        vault.put(f"database:{item.pk}", password)
+        vault.put(vault_key(item), password)
 
 
 def remove(task: Task, key: str) -> None:
     item = task.project.databases.get(pk=int(key))
-    vault.put(f"database:{item.pk}", "")
+    vault.put(vault_key(item), "")
     item.delete()
+
+
+def forget(project: Project) -> None:
+    """The project is being removed: its passwords go with it."""
+    for item in project.databases.all():
+        vault.put(vault_key(item), "")
 
 
 def _file(task: Task, item: Target) -> Path:

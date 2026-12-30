@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from workbench.models import Database
-from workbench.services import databases, vault
+from workbench.models import Database, Integration, Project
+from workbench.services import databases, integrations, vault
 
 pytestmark = pytest.mark.django_db(transaction=True)
 # For example BANCO_TEST_POSTGRES=127.0.0.1:5544:banco:secret:postgres
@@ -295,3 +295,29 @@ def test_no_text_writes_in_sqlite_before_the_confirmation(
     assert not other.exists()
     with sqlite3.connect(f"{task.worktree}/app.db") as connection:
         assert connection.execute("select count(*) from line").fetchone() == (2,)
+
+
+def test_a_removed_project_leaves_no_secret(do, api, project, task) -> None:
+    body = {"name": "A", "engine": "postgres", "database": "d", "host": "h", "password": "s3cret"}
+    kept = do("save", **body)["connections"][0]["key"]
+    broker = "http://localhost:15672"
+    data = {"kind": "rabbitmq", "url": broker, "user": "guest", "token": "t0ken"}
+    api.post(f"/api/projects/{project.pk}/integrations/", data, format="json")
+    owners = [f"database:{kept}", integrations.vault_key(project.integrations.get())]
+    assert [vault.get(owner) for owner in owners] == ["s3cret", "t0ken"]
+    api.delete(f"/api/tasks/{task.pk}/")
+    assert api.delete(f"/api/projects/{project.pk}/").status_code == 204
+    assert [vault.get(owner) for owner in owners] == ["", ""]
+
+
+def test_the_secrets_of_the_others_stay_when_a_project_is_removed(api, project, task) -> None:
+    other = Project.objects.create(name="other", path="/other")
+    base = Database.objects.create(project=other, name="A", engine="postgres")
+    local = Integration.objects.create(project=other, kind="rabbitmq", url="http://localhost:1")
+    shared = Integration.objects.create(project=None, kind="jira", url="https://jira.example")
+    owners = [databases.vault_key(base), *map(integrations.vault_key, [local, shared])]
+    for owner in owners:
+        vault.put(owner, "kept")
+    api.delete(f"/api/tasks/{task.pk}/")
+    assert api.delete(f"/api/projects/{project.pk}/").status_code == 204
+    assert [vault.get(owner) for owner in owners] == ["kept"] * 3

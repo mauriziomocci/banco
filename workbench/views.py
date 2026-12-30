@@ -262,6 +262,8 @@ class ProjectViewSet(viewsets.ModelViewSet):
             raise WorkbenchError(_("First delete the project's tasks. Your files are not touched."))
         for task in project.tasks.all():
             discard(task)
+        databases.forget(project)
+        integrations.forget(project)
         project.delete()
 
     @action(detail=True, methods=["post"])

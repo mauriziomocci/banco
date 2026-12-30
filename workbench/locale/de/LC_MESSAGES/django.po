@@ -346,6 +346,10 @@ msgstr "Zum Exportieren ist genau eine Abfrage nötig."
 msgid "File too large for the editor."
 msgstr "Datei zu groß für den Editor."
 
+#: workbench/services/modules.py
+msgid "The text was not saved: it is too large. Make it shorter."
+msgstr "Der Text wurde nicht gespeichert: Er ist zu groß. Kürze ihn."
+
 #: workbench/services/sessions.py
 msgid "Files restored to before an earlier turn."
 msgstr "Dateien auf den Stand vor einem früheren Durchgang zurückgesetzt."

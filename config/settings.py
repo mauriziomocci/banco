@@ -126,6 +126,12 @@ STATIC_ROOT.mkdir(exist_ok=True)
 STATICFILES_DIRS = [path for path in [BASE_DIR / "workbench" / "web"] if path.exists()]
 WHITENOISE_USE_FINDERS = True
 
+MAX_FILE_BYTES = 1_500_000  # The editor opens a file up to here.
+# What opens can be saved. A save sends the text and the one it replaces, and JSON writes a control
+# character, one byte, with six ("\u0001"). The rest is for the path and the names of the fields.
+# Django has one limit for every route, so this one also holds where there is no login yet.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 2 * 6 * MAX_FILE_BYTES + 100_000
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],

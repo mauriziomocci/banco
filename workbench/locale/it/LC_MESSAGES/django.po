@@ -346,6 +346,10 @@ msgstr "Per esportare serve una sola query."
 msgid "File too large for the editor."
 msgstr "File troppo grande per l'editor."
 
+#: workbench/services/modules.py
+msgid "The text was not saved: it is too large. Make it shorter."
+msgstr "Il testo non è stato salvato: è troppo grande. Accorcialo."
+
 #: workbench/services/sessions.py
 msgid "Files restored to before an earlier turn."
 msgstr "File riportati a prima di un turno precedente."
