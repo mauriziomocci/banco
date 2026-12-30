@@ -4,7 +4,6 @@ import re
 import shutil
 import tempfile
 from collections.abc import Callable
-from contextlib import suppress
 from pathlib import Path
 from subprocess import CompletedProcess
 from typing import Any
@@ -21,22 +20,27 @@ from workbench.services.shell import capture, public_env
 MAX_LINES_PER_FILE = 3000
 READS = 5
 PUSHED = "refs/banco/pushed/"
-SILENT = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+SILENT = (
+    *("-c", "core.hooksPath=/dev/null"),
+    *("-c", "core.fsmonitor=false"),
+    *("-c", "log.showSignature=false"),
+)
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$")
 
 
 def ask(cwd: str | Path, *args: str, **options: Any) -> CompletedProcess[str]:
     """What Banco asks git by itself, whatever git answers.
 
-    It starts no hook and no file monitor: the settings of the repository may name a program of
-    the project, and opening a page would run it. This is not a cage: the filters and the
-    converters (`textconv`) that those settings name still run.
+    It starts no hook file, no file monitor and no verifier of signatures: the settings of the
+    repository may name a program of the project, and opening a page would run it. This is not a
+    cage. Those settings can still start a program with a filter, a converter (`textconv`), a hook
+    declared by name (`hook.<name>.command`, git 2.54) or the transport of a partial clone.
     """
     return _start(cwd, *SILENT, *args, **options)
 
 
 def git(cwd: str | Path, *args: str, env: dict[str, str] | None = None, **options: Any) -> str:
-    """As ask, but git has to succeed."""
+    """As ask, but in English, and git has to succeed."""
     return _words(ask(cwd, *args, env=_english(env), **options), args[0])
 
 
@@ -130,8 +134,8 @@ def remove_worktree(task: Task) -> None:
     forget_checkpoints(task)
     tip = ask(root, "rev-parse", "--verify", "-q", f"refs/heads/{task.branch}")
     if tip.stdout.strip() == task.base_commit:
-        with suppress(WorkbenchError):  # Another worktree may have it open.
-            act(root, "branch", "-D", task.branch)
+        # As act, but git may refuse: another worktree may have it open.
+        _start(root, "branch", "-D", task.branch)
 
 
 def snapshot(task: Task) -> str:
