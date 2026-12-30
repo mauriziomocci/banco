@@ -1,6 +1,8 @@
-"""What a task runs is the code of its own copy."""
+"""What a task runs is the code of its own copy, and it ends with the task."""
 
+import os
 import shutil
+import time
 import venv
 from collections import deque
 from collections.abc import Callable
@@ -10,13 +12,14 @@ import pytest
 
 from tests.conftest import reply, wait_for
 from tests.test_openai_engine import call, sequence
-from tests.test_review import check
+from tests.test_review import check, detail
 from tests.test_sessions import settled
 from workbench.models import Approval, Task
+from workbench.services import checks
 from workbench.services.engines.claude import ClaudeEngine
 from workbench.services.runtime import runtime
 from workbench.services.sessions import TaskSink, manager
-from workbench.services.shell import capture, project_env
+from workbench.services.shell import capture, end, project_env
 from workbench.services.terminal import terminals
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -144,3 +147,29 @@ def test_the_terminal_opens_on_the_copy(repo, task, installed, monkeypatch) -> N
     wait_for(lambda: b"COPY" in shell.buffer or b"PROJECT" in shell.buffer)
     assert b"COPY" in shell.buffer
     terminals.close(task.pk)
+
+
+def test_the_checks_end_with_their_task(api, make_task, tmp_path, monkeypatch, caplog) -> None:
+    def slow(process) -> None:
+        time.sleep(1)
+        end(process)
+
+    gone, other = make_task(), make_task(title="Another")
+    gone.project.checks = [f"echo $$ > {tmp_path}/$(basename $PWD); sleep 60"]
+    gone.project.save()
+    pids = {}
+    for task in (gone, other):
+        api.post(f"/api/tasks/{task.pk}/checks/run/")
+        written = tmp_path / Path(task.worktree).name
+        pids[task.pk] = int(wait_for(lambda file=written: file.is_file() and file.read_text()))
+    assert api.delete(f"/api/tasks/{gone.pk}/").status_code == 204
+    with pytest.raises(ProcessLookupError):
+        os.kill(pids[gone.pk], 0)
+    os.kill(pids[other.pk], 0)
+    assert detail(api, other)["gate"]["checks"]["state"] == "running"
+    # Also when they take their time: the folder goes only after them.
+    monkeypatch.setattr("workbench.services.shell.end", slow)
+    checks.stop(other.pk)
+    with pytest.raises(ProcessLookupError):
+        os.kill(pids[other.pk], 0)
+    assert not caplog.records

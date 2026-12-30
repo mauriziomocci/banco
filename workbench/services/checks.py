@@ -1,5 +1,6 @@
 """Project checks: detection, execution, and whether a result still matches the code."""
 
+import asyncio
 import contextlib
 import json
 import re
@@ -7,6 +8,7 @@ import time
 import tomllib
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from django.conf import settings
 from django.db import transaction
@@ -101,6 +103,10 @@ def place_command(task: Task, command: str) -> list[str]:
     return Interpreter(task).shell(command)
 
 
+# Which task each run is for. A new one may start while the last takes its snapshot: two for a task.
+_working: WeakKeyDictionary[asyncio.Task[Any], int] = WeakKeyDictionary()
+
+
 def start(task: Task) -> None:
     commands = task.project.checks
     if not commands:
@@ -116,6 +122,16 @@ def start(task: Task) -> None:
         ]
     hub.task_changed(task.pk)
     runtime.spawn(_execute(task, task.project, [run.pk for run in runs]))
+
+
+def stop(task_id: int) -> None:
+    """End the checks of a task that goes away: nobody would read their result."""
+
+    async def end() -> None:
+        ended = [work for work, of in _working.items() if of == task_id and work.cancel()]
+        await asyncio.gather(*ended, return_exceptions=True)
+
+    runtime.run(end())
 
 
 async def run_after_turn(task_id: int) -> None:
@@ -137,6 +153,7 @@ async def run_after_turn(task_id: int) -> None:
 
 
 async def _execute(task: Task, project: Project, run_ids: list[int]) -> None:
+    _working[asyncio.current_task()] = task.pk  # type: ignore[index]
     env = project_env(project.path, task.worktree, {"PYTHONUNBUFFERED": "1", "NO_COLOR": "1"})
     save = in_thread(lambda pk, **values: CheckRun.objects.filter(pk=pk).update(**values))
     commands = await in_thread(

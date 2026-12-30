@@ -242,6 +242,7 @@ class ProviderViewSet(viewsets.ModelViewSet):
 def discard(task: Task) -> None:
     """Close a task. The project folder and its branches are never removed."""
     manager.stop(task.pk)
+    checks.stop(task.pk)
     debugger.stop(task.pk)
     terminals.close(task.pk)
     type_servers.forget(task)
