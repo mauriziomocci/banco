@@ -93,7 +93,7 @@ La finestra **Spec Kit** (Cmd/Ctrl + 4) guida un passo alla volta: specifica, ch
 
 ### Prove
 
-La finestra **Prove** raccoglie comandi, richieste, schermate e punti di debug. A ognuna Banco associa la versione del codice: prima della modifica, attuale o superata. Il browser degli agenti raggiunge solo `localhost` e richiede Chrome, Chromium, Edge o Brave.
+La finestra **Prove** raccoglie comandi, richieste, schermate e punti di debug. A ognuna Banco associa la versione del codice: prima della modifica, attuale o superata. Il browser degli agenti raggiunge solo `localhost` e richiede Chrome, Chromium, Edge o Brave. L'agente chiede prima di eseguire un comando, avviare il debugger, valutare un'espressione nel programma fermo, inviare una richiesta che può cambiare qualcosa o fare clic in una pagina. Con Claude Code, una regola `allow` nelle tue impostazioni, o in quelle del progetto, può rispondere al posto tuo: guarda la cartella `.claude` di un progetto che non è tuo.
 
 ### 3. Scrivi codice
 

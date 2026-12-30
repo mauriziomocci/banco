@@ -178,6 +178,19 @@ def test_limits(task) -> None:
     assert needs("debug_start", {}) and not needs("debug_step", {})
 
 
+def test_a_tool_that_does_not_ask_was_chosen_so() -> None:
+    """The list is a choice made one tool at a time: whoever adds one has to make it too."""
+    silent = {name for name in agent_tools.TOOLS if not agent_tools.needs_approval(name, {})}
+    assert silent == {
+        "debug_step",
+        "debug_evidence",
+        "debug_stop",
+        "browser_open",
+        "browser_fill",
+        "save_plan",
+    }
+
+
 def test_plan_first_then_work(api, subscription, project, monkeypatch) -> None:
     seen = []
 

@@ -71,6 +71,29 @@ def test_denied_command_reaches_the_model(api, make_task, local, endpoint) -> No
     assert endpoint.requests[1]["messages"][-1]["content"] == "Error: no"
 
 
+@pytest.mark.parametrize(
+    ("mode", "asked", "answer"),
+    [("acceptEdits", 1, "Error: no"), ("default", 1, "Error: no"), ("plan", 0, "Error: Plan mode")],
+)
+def test_asks_before_evaluating_in_the_debugger(
+    api, make_task, local, endpoint, mode, asked, answer
+) -> None:
+    """An expression may do whatever a command can: the yes to the debugger does not cover it."""
+    payload = {"expression": "__import__('os').system('true')"}
+    endpoint.script = sequence(reply("", call("debug_evaluate", **payload)), reply("ok"))
+    task = make_task(provider=local)
+    Task.objects.filter(pk=task.pk).update(permission_mode=mode)
+    manager.send(task, "go")
+    if asked:
+        approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+        assert (approval.tool, approval.payload) == ("debug_evaluate", payload)
+        body = {"allow": False, "message": "no"}
+        api.post(f"/api/approvals/{approval.pk}/", body, format="json")
+    settled(task)
+    assert Approval.objects.count() == asked
+    assert endpoint.requests[1]["messages"][-1]["content"].startswith(answer)
+
+
 def test_paths_outside_the_worktree_are_refused(make_task, local, endpoint) -> None:
     endpoint.script = sequence(
         reply(
@@ -212,10 +235,16 @@ SO = r"so \ud83d"  # what the program said, in characters that can be saved and 
 TITLES = pytest.mark.parametrize("title", [{}, {"title": "The mood"}], ids=["look", "evidence"])
 
 
-def heard(task: Task, endpoint: Any, ask: dict[str, Any]) -> str:
-    """What a tool says to the model, in a conversation that goes on after it."""
+def heard(task: Task, endpoint: Any, ask: dict[str, Any], user: Any = None) -> str:
+    """What a tool says to the model, in a conversation that goes on after it.
+
+    When the tool asks before it runs, the user says yes.
+    """
     endpoint.script = sequence(reply("", ask), reply("ok"), reply("Bye"))
     manager.send(task, "go")
+    if user:
+        approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
+        user.post(f"/api/approvals/{approval.pk}/", {"allow": True}, format="json")
     settled(task)
     manager.send(task, "Thanks")
     settled(task)
@@ -275,20 +304,20 @@ class Stopped:
 
 
 @pytest.mark.parametrize(
-    ("ask", "said", "saved"),
+    ("ask", "asks", "said", "saved"),
     [
-        (call("debug_evaluate", expression="mood"), SO, False),
-        (call("debug_evaluate", expression="?"), f"Error: Not a name: {SO}", False),
-        (call("debug_evidence", title="The mood"), "[Saved as evidence]", True),
+        (call("debug_evaluate", expression="mood"), True, SO, False),
+        (call("debug_evaluate", expression="?"), True, f"Error: Not a name: {SO}", False),
+        (call("debug_evidence", title="The mood"), False, "[Saved as evidence]", True),
     ],
     ids=["value", "error", "evidence"],
 )
 def test_half_an_emoji_in_a_program_does_not_end_the_turn(
-    make_task, local, endpoint, ask, said, saved
+    api, make_task, local, endpoint, ask, asks, said, saved
 ) -> None:
     task = make_task(provider=local)
     agent_tools.workspace(task.pk).debug = Stopped()
-    assert heard(task, endpoint, ask) == said
+    assert heard(task, endpoint, ask, api if asks else None) == said
     assert proved(task) == saved
 
 

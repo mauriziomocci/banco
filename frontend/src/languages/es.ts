@@ -422,6 +422,7 @@ const es: Record<Phrase, string> = {
   "Match case": "Mayúsculas y minúsculas",
   "match replaced on line {0}": "resultado reemplazado en la línea {0}",
   "Maximum": "Máximo",
+  "May I evaluate this expression in the program under the debugger?": "¿Puedo evaluar esta expresión en el programa que se está depurando?",
   "May I run this command?": "¿Puedo ejecutar este comando?",
   "May I send this request to {0}?": "¿Puedo enviar esta petición a {0}?",
   "May I start the debugger on {0}?": "¿Puedo iniciar el depurador en {0}?",

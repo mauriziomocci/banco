@@ -78,3 +78,12 @@ COVERED = """() => [...document.querySelectorAll('.notice > .grow')].filter((e) 
   const seen = (x, y) => e.contains(document.elementFromPoint(x, y));
   const lines = [...range.getClientRects()].filter((line) => line.width > 4);
   return lines.some((line) => [line.left + 2, line.left + line.width / 2, line.right - 2].some((x) => !seen(x, line.top + line.height / 2))) ? [e.textContent.slice(0, 40)] : []; })"""
+
+# What asks for a yes hides nothing: no text of it is cut or scrolls in a box of its own, and the button that grants it comes after the last line.
+HIDDEN = """(card) => {
+  const boxes = [card, ...card.querySelectorAll('*')].filter((e) => !e.matches('input') && getComputedStyle(e).overflow !== 'visible');
+  const out = boxes.filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map((e) => `${e.tagName} shows ${e.clientWidth}x${e.clientHeight} of ${e.scrollWidth}x${e.scrollHeight}`);
+  const text = document.createRange(); text.setStart(card, 0); text.setEndBefore(card.querySelector(':scope > .row'));
+  if (text.getBoundingClientRect().bottom > card.querySelector('.primary').getBoundingClientRect().top) out.push('the button comes before the last line');
+  return out;
+}"""

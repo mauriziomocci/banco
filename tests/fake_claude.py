@@ -154,6 +154,10 @@ def turn(prompt):
         kept = answer.get("updatedPermissions") or "none"
         assistant({"type": "text", "text": f"Rules to keep: {kept}"})
         result(f"Decision: {answer['behavior']}")
+    elif "evaluate" in asked:
+        answer = ask("mcp__banco__debug_evaluate", {"expression": "open('x', 'w')\n", "frame": 2})
+        assistant({"type": "text", "text": f"Decision: {answer['behavior']}"})
+        result("ok")
     elif "question" in asked:
         question = {
             "question": "Which code?",
