@@ -262,6 +262,7 @@ export function Ide(props: Props) {
   return <TaskIde {...props} task={task} onRefresh={reload} />;
 }
 
+// taste-exempt: one component holds what the windows, menus and shortcuts of a task share; splitting it is a rework of its own, not part of a fix.
 function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onNew, onProject, onProjectChange, onRefresh, menu, general, notice, front }: Props & { task: Task; onRefresh: () => Promise<void> }) {
   const { busy, run } = useAction();
   const [left, putLeft] = useStored<Left | null>("banco-left", "files");
