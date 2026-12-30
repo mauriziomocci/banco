@@ -40,6 +40,14 @@ Opening = tuple[Coroutine[Any, Any, None], float]
 STEPS = {"next": "next", "step_in": "stepIn", "step_out": "stepOut", "continue": "continue"}
 
 
+# What a message of each kind must say, for the code here to read it.
+NEEDED = {"response": {"request_seq", "success"}, "event": {"event"}, "request": {"seq", "command"}}
+
+
+class NoSense(ConnectionError):
+    """Who answers does not speak the protocol of the debuggers, or stopped speaking it."""
+
+
 class Channel:
     """One connection to a debug adapter. Node opens one for each process it follows."""
 
@@ -104,9 +112,23 @@ class Channel:
 
     @staticmethod
     async def _message(reader: asyncio.StreamReader) -> dict[str, Any]:
-        header = await reader.readuntil(b"\r\n\r\n")
-        fields = dict(line.split(": ", 1) for line in header.decode().strip().split("\r\n"))
-        return storable(json.loads(await reader.readexactly(int(fields["Content-Length"]))))
+        try:
+            header = await reader.readuntil(b"\r\n\r\n")
+            fields = dict(line.split(": ", 1) for line in header.decode().strip().split("\r\n"))
+            body = json.loads(await reader.readexactly(int(fields["Content-Length"])))
+            missing = NEEDED[body["type"]] - body.keys()
+        except (
+            asyncio.LimitOverrunError,
+            EOFError,
+            LookupError,
+            RecursionError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise NoSense(str(error)) from error
+        if missing:
+            raise NoSense(f"{body['type']} without {missing}")
+        return storable(body)
 
     def _dispatch(self, body: dict[str, Any]) -> None:
         if body["type"] == "response":
@@ -124,7 +146,7 @@ class Channel:
         try:
             while True:
                 self._dispatch(await self._message(reader))
-        except (asyncio.IncompleteReadError, ConnectionError, OSError):
+        except OSError:
             self.close()
             self._on_close(self)
 
@@ -151,6 +173,7 @@ class DebugSession:
         self.error = ""
         self.reason = ""
         self.container = ""
+        self.gives_way = False  # Of an agent: it never takes the place of the person's.
         self.thread: int | None = None
         self.frames: list[dict[str, Any]] = []
         self.variables: list[dict[str, Any]] = []
@@ -237,7 +260,7 @@ class DebugSession:
                 self.channels.append(channel)
                 self.current = self.current or channel
                 return channel
-            except (OSError, EOFError, TimeoutError, ValueError) as error:
+            except OSError as error:
                 if self._process and self._process.returncode is not None:
                     raise WorkbenchError(
                         _("The program exited immediately:\n") + "".join(self.output)[-1500:]
@@ -637,7 +660,7 @@ def new_session(task: Task, words: list[str]) -> DebugSession:
 
 def _attaching(task: Task, session: DebugSession) -> Opening:
     host, _colon, port = task.project.debug_attach.rpartition(":")
-    if not (host and port.isdigit() and int(port) < 65536):
+    if not (host and port.isdecimal() and int(port) < 65536):
         raise WorkbenchError(_("Invalid debugger address: use host:port."))
     return session.attach(host, int(port), task.breakpoints), 40
 
@@ -746,10 +769,13 @@ class DebugManager:
         try:
             opening, patience = prepare()
             runtime.run(session.begin(opening), CLOSE_WAIT + patience)
-        except (WorkbenchError, TimeoutError, OSError) as error:
-            session.error = str(error) or _("The debugger is not responding.")
+        except BaseException as error:  # taste-exempt: whatever it is, "starting" would never end
+            foreseen = isinstance(error, WorkbenchError | OSError)
+            session.error = (foreseen and str(error)) or _("The debugger is not responding.")
             with contextlib.suppress(WorkbenchError):  # It goes on closing: this error says more.
                 _close(session)
+            if not foreseen:
+                raise
             raise WorkbenchError(session.error) from error
 
     async def _take_place(self, session: DebugSession) -> None:
@@ -759,7 +785,10 @@ class DebugManager:
         """
         if session.given_up:
             raise WorkbenchError(_("The debug session has ended."))
-        session.before = self._sessions.get(session.task_id)
+        before = self._sessions.get(session.task_id)
+        if session.gives_way and before and before.state != "ended":
+            raise WorkbenchError("The user is debugging right now: ask them to stop first.")
+        session.before = before
         session.state = "starting"
         self._sessions[session.task_id] = session
 

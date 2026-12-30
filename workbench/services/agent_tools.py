@@ -23,7 +23,7 @@ from workbench.services.debug import STEPS, DebugSession, debugger, language, ne
 from workbench.services.integrations import is_local
 from workbench.services.interpreters import Interpreter, split_words
 from workbench.services.runtime import hub, in_thread
-from workbench.services.shell import project_env, stream
+from workbench.services.shell import project_env, stream, whole
 from workbench.text import storable
 
 PREFIX = "mcp__banco__"
@@ -196,6 +196,7 @@ async def debug_outcome(space: Workspace, seconds: float) -> str:
 async def debug_start(
     task: Task, program: str, breakpoints: list[dict[str, Any]], wait: float = 20
 ) -> Answer:
+    whole([program])  # Before the debugger of now is closed.
     points: dict[str, list[int]] = {}
     root = Path(task.worktree).resolve()
     for item in breakpoints:
@@ -207,10 +208,9 @@ async def debug_start(
     task.breakpoints = points
     space, words = workspace(task.pk), split_words(program)
     await end_debugger(space)
-    if debugger.view(task.pk)["state"] not in {"off", "ended"}:
-        raise WorkbenchError("The user is debugging right now: ask them to stop first.")
     # Kept before it starts: a stop closes this one, and never what the task has by then.
     space.debug = new_session(task, words)
+    space.debug.gives_way = True
     if language(words):
         await in_thread(debugger.start_other)(task, program, session=space.debug)
     else:

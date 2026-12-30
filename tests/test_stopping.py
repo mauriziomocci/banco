@@ -17,6 +17,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import Approval, Project, Task
 from workbench.services import agent_tools, debug, django_tools, sessions, shell, toolbox
 from workbench.services.debug import DebugSession, NodeSession, debugger
+from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import runtime
 from workbench.services.sessions import manager
 
@@ -288,6 +289,22 @@ def test_the_person_may_start_while_the_agent_closes_its_own(task, nobody_answer
     assert debugger._sessions.pop(task.pk) is of_the_person and of_the_person.state == "running"
 
 
+def test_the_person_may_start_while_the_agent_prepares_its_own(task, born, monkeypatch) -> None:
+    """The agent has seen the place free, and has not taken it yet."""
+    of_the_person = DebugSession(task.pk, task.worktree)
+
+    def meanwhile(*words) -> Interpreter:
+        runtime.run(debugger._take_place(of_the_person))
+        return Interpreter(*words)
+
+    monkeypatch.setattr(debug, "Interpreter", meanwhile)
+    with pytest.raises(WorkbenchError, match="The user is debugging right now"):
+        ask_to_debug(task)
+    assert debugger._sessions[task.pk] is of_the_person
+    assert of_the_person.state == "starting" and not of_the_person.given_up
+    assert not born
+
+
 class Together(dict):
     """The sessions of two threads that look for the one before in the same moment."""
 
@@ -427,15 +444,25 @@ def test_a_container_that_was_not_removed_is_asked_for_again(task, monkeypatch) 
 
 
 def test_without_docker_the_start_says_it_and_the_next_one_works(
-    task, program, nobody_answers, born, monkeypatch
+    task, program, nobody_answers, born, tmp_path, monkeypatch
 ) -> None:
     Project.objects.update(interpreter="image:none")
-    monkeypatch.setenv("PATH", "/nonexistent")
-    with pytest.raises(WorkbenchError, match="Docker is not installed"):
-        debugger.start(Task.objects.get(pk=task.pk), False, program)
-    assert debugger.view(task.pk)["state"] == "ended"
-    monkeypatch.undo()
+    task = Task.objects.get(pk=task.pk)
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", "/nonexistent")
+        with pytest.raises(WorkbenchError, match="Docker is not installed"):
+            debugger.start(task, False, program)
+    assert debugger.view(task.pk)["state"] == "ended" and not born
+    docker = tmp_path / "docker"
+    docker.write_text('#!/bin/sh\n[ "$1" = run ] && exec sleep 1000\nexit 0\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    starting, said = in_thread(debugger.start, task, False, program)
+    [client] = wait_for(lambda: list(born))
+    assert debugger.view(task.pk)["state"] == "starting"
     debugger.stop(task.pk)
+    starting.join(20)
+    assert said == ["The debug session has ended."] and not alive(client.pid)
 
 
 def test_a_start_closed_before_its_turn_leaves_the_debugger_of_the_person(task, program) -> None:
@@ -465,8 +492,9 @@ def test_two_requests_of_the_agent_together_lose_nothing(
     wait_for(lambda: born or all(one.done() for one in asked))
     runtime.run(asyncio.sleep(0.5))
     runtime.run(agent_tools.release(task.pk))
-    for one in asked:
-        assert isinstance(one.exception(20), WorkbenchError | None)
+    said = [str(one.exception(20) or one.result().text) for one in asked]
+    ended = "The debug session has ended."
+    assert said == [ended, ended if second == "debug_start" else "Stopped."]
     assert len(born) == (second == "debug_start")
     assert not [process.pid for process in born if alive(process.pid)]
 
@@ -492,6 +520,15 @@ def test_a_refused_start_does_not_lose_the_debugger_of_the_agent(task, born) -> 
         ask_to_debug(Task.objects.get(pk=task.pk), "node app.js")
     runtime.run(agent_tools.release(task.pk))
     assert not alive(session._process.pid)
+
+
+def test_a_command_cut_by_a_null_does_not_close_the_debugger_of_the_agent(task) -> None:
+    """Claude Code asks nothing here for a tool that the settings of the user allow."""
+    own = agent_tools.workspace(task.pk).debug = debugger._sessions[task.pk] = Slow()
+    own.done.set()
+    with pytest.raises(WorkbenchError, match="Nothing ran: the command has a null"):
+        ask_to_debug(task, "prog.py A\0 B")
+    assert agent_tools.workspace(task.pk).debug is own and not own.asked
 
 
 def test_a_debugger_that_takes_too_long_to_close_is_said(api, task, monkeypatch) -> None:
@@ -579,26 +616,78 @@ def test_two_starts_make_the_link_to_the_debugger_together(settings, tmp_path, m
     assert link.resolve() == debug.debugpy_package() and list(link.parent.iterdir()) == [link]
 
 
-def test_a_port_that_is_not_of_a_debugger_is_said(task) -> None:
-    """An HTTP server, for example: the start ends, and the person reads why."""
+def framed(body: bytes) -> bytes:
+    return b"Content-Length: %d\r\n\r\n%s" % (len(body), body)
 
-    async def answer(_reader, writer) -> None:
-        writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
-        await writer.drain()
+
+@contextlib.contextmanager
+def listening(said: bytes) -> Iterator[int]:
+    """A program that says always the same, to whoever connects, and no more. Gives its port."""
+
+    async def answer(reader, writer) -> None:
+        writer.write(said)
+        with contextlib.suppress(ConnectionError):  # Who does not understand it goes away.
+            await writer.drain()
+            writer.write_eof()
+            await reader.read()
 
     server = runtime.run(asyncio.start_server(answer, "127.0.0.1", 0))
-    port = server.sockets[0].getsockname()[1]
-    Project.objects.update(debug_attach=f"127.0.0.1:{port}")
     try:
-        with pytest.raises(WorkbenchError, match=f"No debugger listening on 127.0.0.1:{port}"):
-            debugger.start(Task.objects.get(pk=task.pk), True)
+        yield server.sockets[0].getsockname()[1]
     finally:
         runtime.loop.call_soon_threadsafe(server.close)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        b"",
+        b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n",
+        b"Key: value\r\n\r\n",
+        b"x" * 70_000,
+        framed(b'{"jsonrpc": "2.0", "id": 1, "result": null}'),
+        framed(b'{"type": "event"}'),
+        framed(b"[]"),
+        framed(b"[" * 200_000),
+    ],
+    ids=["silent", "web", "no length", "no end", "language server", "half", "list", "deep"],
+)
+def test_a_port_that_is_not_of_a_debugger_is_said(task, said) -> None:
+    """An HTTP server, for example: the start ends, and the person reads why."""
+    with listening(said) as port:
+        Project.objects.update(debug_attach=f"127.0.0.1:{port}")
+        with pytest.raises(WorkbenchError, match=f"No debugger listening on 127.0.0.1:{port}"):
+            debugger.start(Task.objects.get(pk=task.pk), True)
     assert debugger.view(task.pk)["state"] == "ended"
 
 
-def test_a_port_that_does_not_exist_is_refused(task) -> None:
-    Project.objects.update(debug_attach="127.0.0.1:99999")
+@pytest.mark.parametrize("then", [b"", framed(b"{}")], ids=["nothing", "nonsense"])
+def test_a_debugger_that_stops_making_sense_is_over(task, then) -> None:
+    """Nobody reads it any more: what waits for it would wait for ever."""
+    hello = framed(b'{"type": "response", "request_seq": 1, "success": true}')
+    session = DebugSession(task.pk, task.worktree)
+    session.state = "running"
+    with listening(hello + then) as port:
+        runtime.run(session._connect("127.0.0.1", port, 0))
+        wait_for(lambda: session.state == "ended", 3)
+
+
+@pytest.mark.parametrize("port", ["99999", "\N{SUPERSCRIPT TWO}"])
+def test_a_port_that_does_not_exist_is_refused(task, port) -> None:
+    Project.objects.update(debug_attach=f"127.0.0.1:{port}")
     with pytest.raises(WorkbenchError, match="Invalid debugger address"):
         debugger.start(Task.objects.get(pk=task.pk), True)
     assert debugger.view(task.pk)["state"] == "ended"
+
+
+def test_a_start_that_breaks_does_not_stay_starting(task, program, monkeypatch) -> None:
+    """Whatever breaks it. The agent would hear that the person is debugging."""
+
+    def broken() -> int:
+        raise LookupError("of Banco, not of the program")
+
+    monkeypatch.setattr(debug, "free_port", broken)
+    with pytest.raises(LookupError):
+        debugger.start(task, False, program)
+    seen = debugger.view(task.pk)
+    assert (seen["state"], seen["error"]) == ("ended", "The debugger is not responding.")
