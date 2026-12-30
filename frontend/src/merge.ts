@@ -6,7 +6,6 @@ export type News = { text: string; stays: boolean };
 
 /** How many copies, and pages of the history, are read to find the work: the server looks at every file of a copy it tells of. Past them Banco says only what git did. */
 const COPIES = 20, PAGES = 5;
-class TooMuchToRead extends Error {}
 
 /** The task a branch was made for: its copy has the same name, whatever branch it is on now. The list tells neither, so the copies are read one at a time, the newest first. */
 async function taskOf(branch: string, tasks: TaskItem[]): Promise<Task | null> {
@@ -17,7 +16,7 @@ async function taskOf(branch: string, tasks: TaskItem[]): Promise<Task | null> {
     const task = await api<Task>(`tasks/${id}/`);
     if (task.worktree.split(/[\\/]/).pop() === copy) return task;
   }
-  if (copies.length > COPIES) throw new TooMuchToRead();
+  if (copies.length > COPIES) throw new Error();
   return null;
 }
 
@@ -32,7 +31,7 @@ async function has(folder: number, sha: string, floor: string) {
     if (!rows.length) return false;
     skip += rows.length;
   }
-  throw new TooMuchToRead();
+  throw new Error();
 }
 
 /** Where the last commit of the copy is, when the folder lacks it: the agent may have changed branch in there. */

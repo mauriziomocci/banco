@@ -2,7 +2,7 @@ import type { Phrase } from "./it";
 
 const es: Record<Phrase, string> = {
   " not null": " not null",
-  " The branch {0} stays in the repository with its commits.": " El branch {0} con sus commits se queda en el repositorio.",
+  " The branch {0} stays in the repository with its commits.": " La rama {0} con sus commits se queda en el repositorio.",
   ", {0} plan": ", plan {0}",
   ", {0} queued": ", {0} en cola",
   "1 change": "1 cambio",
@@ -786,7 +786,7 @@ const es: Record<Phrase, string> = {
   "The agent waits for your answer.": "El agente espera tu respuesta.",
   "The agent writes: “{0}”": "El agente escribe: «{0}»",
   "The branch goes back to how it was before. What you corrected so far stays in the local history of each file.": "La rama vuelve a como estaba antes. Lo que has corregido hasta ahora queda en el historial local de cada archivo.",
-  "The branch {0} is in {1}.": "El branch {0} está en {1}.",
+  "The branch {0} is in {1}.": "La rama {0} está en {1}.",
   "The browser did not let Banco copy.": "El navegador no ha permitido a Banco copiar.",
   "The changes are not saved yet. They are rolled back automatically in 5 minutes.": "Los cambios aún no se han guardado. Se deshacen solos en 5 minutos.",
   "The changes set aside will be lost.": "Los cambios apartados se pierden.",
