@@ -1,5 +1,6 @@
 """Who can come in and what a project can reach. The defences of the databases are in their file."""
 
+import ast
 import json
 import os
 import re
@@ -213,6 +214,8 @@ def test_a_program_started_without_an_environment_does_not_see_the_secrets(
 def test_the_server_forgets_its_secrets_once_it_has_read_them(tmp_path) -> None:
     """Claude Code gets the environment of the server, and so do the commands of its agent."""
     mine = {"BANCO_USER": SECRET, "BANCO_PASSWORD": SECRET, "BANCO_SECRET_KEY": SECRET}
+    # The login of Claude Code goes with it, and the folder of our own python is still to be read.
+    kept = {"CLAUDE_CODE_OAUTH_TOKEN": "its own", "VIRTUAL_ENV": "/ours"}
     look = (
         "import json, os, config.asgi; from django.conf import settings; "
         "print(json.dumps([settings.SECRET_KEY, dict(os.environ)]))"
@@ -220,13 +223,13 @@ def test_the_server_forgets_its_secrets_once_it_has_read_them(tmp_path) -> None:
     done = subprocess.run(
         [sys.executable, "-c", look],
         cwd=configuration.BASE_DIR,
-        env={"PATH": os.environ["PATH"], "BANCO_HOME": str(tmp_path), "KEPT": "yes"} | mine,
+        env={"PATH": os.environ["PATH"], "BANCO_HOME": str(tmp_path)} | mine | kept,
         capture_output=True,
         text=True,
         check=True,
     )
     key, left = json.loads(done.stdout.splitlines()[-1])
-    assert key == SECRET and left["KEPT"] == "yes"
+    assert key == SECRET and kept.items() <= left.items()
     # With ours the `manage.py` of a project would load the settings of Banco.
     assert "DJANGO_SETTINGS_MODULE" not in left and SECRET not in left.values()
 
@@ -241,10 +244,14 @@ def test_the_ide_does_not_see_the_secrets(api, task, tmp_path, secrets, settings
     assert "PATH=" in seen.read_text() and SECRET not in seen.read_text()
 
 
-def test_claude_code_still_finds_its_own_token(api, tmp_path, secrets, settings) -> None:
+def test_claude_code_finds_its_own_token_and_no_other_secret(
+    api, tmp_path, secrets, settings
+) -> None:
     program = tmp_path / "claude"
     program.write_text(
-        '#!/bin/sh\n[ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && echo \'{"loggedIn": true}\'\n'
+        "#!/bin/sh\n"
+        '[ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -z "$BANCO_PASSWORD" ] || exit 1\n'
+        "echo '{\"loggedIn\": true}'\n"
     )
     program.chmod(0o755)
     settings.BANCO_CLAUDE_CLI = str(program)
@@ -260,7 +267,24 @@ def test_nobody_hands_over_the_whole_environment() -> None:
         for line in source.read_text().splitlines()
         if whole.search(line)
     ]
-    assert found == ["views.py: env=dict(os.environ),"]
+    assert found == []
+
+
+def test_every_program_is_started_with_an_environment_of_its_own() -> None:
+    """Without one it gets that of the server, whole."""
+    starts = {
+        *(f"subprocess.{name}" for name in ("run", "Popen", "call", "check_call", "check_output")),
+        *(f"asyncio.create_subprocess_{name}" for name in ("exec", "shell")),
+    }
+    found = [
+        f"{source.name}:{node.lineno}"
+        for source in Path(configuration.BASE_DIR, "workbench").rglob("*.py")
+        for node in ast.walk(ast.parse(source.read_text()))
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) in starts
+        and "env" not in {keyword.arg for keyword in node.keywords}
+    ]
+    assert found == []
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes everywhere")

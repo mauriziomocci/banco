@@ -21,12 +21,13 @@ from workbench.services.runtime import runtime
 
 logger = logging.getLogger(__name__)
 
+CLAUDE_LOGIN = "CLAUDE_CODE_OAUTH_TOKEN"
 PRIVATE_VARIABLES = {
     "BANCO_SECRET_KEY",
     "BANCO_USER",
     "BANCO_PASSWORD",
     # Claude Code takes it from the server. The code of a project must not see it.
-    "CLAUDE_CODE_OAUTH_TOKEN",
+    CLAUDE_LOGIN,
     "DJANGO_SETTINGS_MODULE",
     "VIRTUAL_ENV",
     "PYTHONHOME",
@@ -40,6 +41,12 @@ def public_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """
     env = {key: value for key, value in os.environ.items() if key not in PRIVATE_VARIABLES}
     return env | (extra or {})
+
+
+def claude_env() -> dict[str, str]:
+    """What the command of Claude Code may see: the login it takes from the server too."""
+    login = {name: value for name, value in os.environ.items() if name == CLAUDE_LOGIN}
+    return public_env(login)
 
 
 def project_env(project_path: str, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -147,10 +154,12 @@ def _remove_containers(label: str) -> None:
     """`./banco stop` waits ten seconds: two are for the loop, six at most for Docker."""
     found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
     try:
-        listed = subprocess.run(found, capture_output=True, text=True, timeout=2, check=True)
+        listed = subprocess.run(
+            found, env=public_env(), capture_output=True, text=True, timeout=2, check=True
+        )
         if names := listed.stdout.split():
             remove = ["docker", "rm", "-f", *names]
-            subprocess.run(remove, capture_output=True, timeout=4, check=True)
+            subprocess.run(remove, env=public_env(), capture_output=True, timeout=4, check=True)
     except FileNotFoundError:
         return  # without Docker there is nothing to remove
     except (OSError, subprocess.SubprocessError) as error:

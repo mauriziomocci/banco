@@ -1,7 +1,6 @@
 """HTTP API. Views stay thin: the rules live in the services."""
 
 import json
-import os
 import shlex
 import socket
 import subprocess
@@ -90,7 +89,7 @@ from workbench.services.engines.openai import list_models
 from workbench.services.review import reviews
 from workbench.services.runtime import hub, runtime
 from workbench.services.sessions import check_effort, comments_prompt, manager, restore
-from workbench.services.shell import capture, project_env, public_env
+from workbench.services.shell import capture, claude_env, project_env, public_env
 from workbench.services.terminal import terminals
 from workbench.services.typing_server import type_servers
 
@@ -185,8 +184,7 @@ class SystemView(APIView):
             result = capture(
                 [claude_cli(), "auth", "status"],
                 settings.BANCO_HOME,
-                # The only program that needs a secret: its token may be in there.
-                env=dict(os.environ),
+                env=claude_env(),
                 timeout=20,
             )
             data = json.loads(result.stdout)
