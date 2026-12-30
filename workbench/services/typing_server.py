@@ -44,6 +44,11 @@ RULES = (
     "enabled-ignores",
 )
 
+# Django builds the attributes of a model while it runs: who reads its code finds a field, not the
+# number that it holds. Without its types nothing is said of it, and the rest is still checked.
+IMPORTS = "replace-imports-with-any"
+NOTHING_OF_DJANGO = f'{IMPORTS} = ["django", "django.*"]\n'
+
 
 def _toml(value: Any) -> str:
     """A value in the words of JSON, which are those of TOML for all that a rule needs."""
@@ -176,12 +181,20 @@ class TypeServer:
         Then the rules of the project do not count, and what Banco says still does.
         """
         own, rules = self._configuration
-        self._file.write_text(own + rules)
-        nothing = self._file.with_name("nothing.py")
-        nothing.touch()
-        look = [PYREFLY, "check", "--skip-interpreter-query", "-c", str(self._file), str(nothing)]
-        if rules and capture(look, str(nothing.parent)).returncode:
-            self._file.write_text(own)
+        self._file.write_text(own)
+        django = NOTHING_OF_DJANGO if "[untyped-import]" in self._look("import django\n")[1] else ""
+        self._file.write_text(own + ("" if IMPORTS in rules else django) + rules)
+        if rules and self._look("")[0]:
+            self._file.write_text(own + django)
+
+    def _look(self, text: str) -> tuple[int, str]:
+        """What Pyrefly says of a file of one line, under the configuration written so far."""
+        file = self._file.with_name("nothing.py")
+        file.write_text(text)
+        look = [PYREFLY, "check", "--output-format", "min-text", "-c", str(self._file)]
+        look += ["--python-interpreter-path", self.python] if text else ["--skip-interpreter-query"]
+        done = capture([*look, str(file)], str(file.parent))
+        return done.returncode, done.stdout
 
     def _options(self) -> dict[str, Any]:
         own = {"displayTypeErrors": "force-on", "configPath": str(self._file)}

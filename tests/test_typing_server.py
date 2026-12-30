@@ -1,8 +1,10 @@
 """Types follow the whole project, not only the file in the editor."""
 
+import sys
 import tempfile
 import threading
 import time
+import venv
 from pathlib import Path
 
 import pytest
@@ -320,3 +322,67 @@ def test_of_a_strange_configuration_only_the_rules_are_read(project, program, li
     time.sleep(1)
     assert not (program.parent / "ran").exists()
     assert missing(project)  # and the types are there all the same
+
+
+MODELS = """from django.db import models
+
+
+class Event(models.Model):
+    name = models.CharField(max_length=80)
+    seats = models.PositiveIntegerField(default=0)
+    sold = models.PositiveIntegerField(default=0)
+
+    @property
+    def left(self) -> int:
+        return self.seats - self.sold
+
+    def sell(self, count: int) -> str:
+        self.sold += count
+        return self.name.upper()
+
+
+def soon() -> list[Event]:
+    return list(Event.objects.filter(sold=0)[:20])
+
+
+def wrong() -> int:
+    return "three" - 1
+"""
+
+
+def lines(task, text: str = MODELS) -> list[int]:
+    return [item["line"] for item in type_servers.problems(task, "models.py", text)]
+
+
+def test_a_model_is_not_wrong_because_django_has_no_types(project) -> None:
+    """To who reads its code a field is a field, not the number that it holds."""
+    (Path(project.worktree) / ".venv").symlink_to(sys.prefix)
+    assert lines(project) == [MODELS.splitlines().index('    return "three" - 1') + 1]
+
+
+@pytest.mark.parametrize(
+    "rule", ['replace-imports-with-any = ["shop.*"]', 'preset = "no such one"']
+)
+def test_what_the_project_says_of_its_imports_comes_first(project, rule) -> None:
+    root = Path(project.worktree)
+    (root / ".venv").symlink_to(sys.prefix)
+    (root / "pyrefly.toml").write_text(rule + "\n")
+    assert (len(lines(project)) > 1) is ("shop" in rule)
+
+
+def test_the_types_of_django_are_used_when_they_are_there(project) -> None:
+    root = Path(project.worktree)
+    venv.create(root / ".venv", with_pip=False)
+    [packages] = (root / ".venv").glob("lib/python*/site-packages")
+    for name, text in {
+        "django/__init__.py": "",
+        "django/db/__init__.py": "",
+        "django/db/models.py": "def total(): ...",
+        "django-stubs/__init__.pyi": "",
+        "django-stubs/db/__init__.pyi": "",
+        "django-stubs/db/models.pyi": "def total() -> int: ...",
+    }.items():
+        path = packages / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    assert lines(project, "from django.db import models\n\nmodels.total().upper()\n") == [3]
