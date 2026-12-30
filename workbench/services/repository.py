@@ -468,6 +468,19 @@ def _abort(task: Task) -> None:
     run(task, current, "--abort", timeout=180)
 
 
+def _take(task: Task, mode: str) -> None:
+    """The second half of a pull: `act` has fetched, and only what it has looked at comes in."""
+    heads = (_git_folder(task) / "FETCH_HEAD").read_text(errors="replace").splitlines()
+    if all("\tnot-for-merge\t" in line for line in heads):
+        # Nothing came for this branch: `git pull` is the one that says why.
+        run(task, "pull", "--ff-only", timeout=300)
+    elif mode == "rebase":
+        _interruptible(task, "rebase")
+    else:
+        flags = ["--no-edit"] if mode == "merge" else ["--ff-only"]
+        _interruptible(task, "merge", *flags, "FETCH_HEAD")
+
+
 def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
     name = str(data.get("name", "")).strip()
     match action:
@@ -483,9 +496,7 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "fetch":
             run(task, "fetch", "--all", "--prune", timeout=180)
         case "pull":
-            modes = {"merge": "--no-rebase", "rebase": "--rebase"}
-            mode = modes.get(str(data.get("mode", "")), "--ff-only")
-            _interruptible(task, "pull", "--no-edit", mode)
+            _take(task, str(data.get("mode", "")))
         case "merge":
             _interruptible(task, "merge", "--no-edit", valid_revision(task, name))
         case "rebase":

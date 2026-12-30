@@ -434,8 +434,9 @@ def test_every_git_operation_says_what_it_brings() -> None:
     assert {name for name in actions if f'"{name}"' in named} == brings
 
 
-def test_a_pull_never_waits_for_a_password(call, repo, remote, monkeypatch) -> None:
-    monkeypatch.delenv("GIT_TERMINAL_PROMPT", raising=False)
+@pytest.fixture
+def asked(repo) -> Path:
+    """One line for each time the remote is asked for what it has."""
     seen = repo.parent / "seen"
     hook = repo.parent / "transport"
     hook.write_text(
@@ -443,8 +444,44 @@ def test_a_pull_never_waits_for_a_password(call, repo, remote, monkeypatch) -> N
     )
     hook.chmod(0o755)
     sh(repo, "config", "remote.origin.uploadpack", str(hook))
+    return seen
+
+
+def test_a_pull_never_waits_for_a_password(call, repo, remote, asked, monkeypatch) -> None:
+    monkeypatch.delenv("GIT_TERMINAL_PROMPT", raising=False)
     call("pull")
-    assert set(seen.read_text().split()) == {"[0]"}
+    assert set(asked.read_text().split()) == {"[0]"}
+
+
+@pytest.mark.parametrize(
+    "mode, newest",
+    [("", ["feat: b"]), ("merge", ["Merge branch"]), ("rebase", ["feat: c", "feat: b"])],
+)
+def test_a_pull_asks_the_remote_once_and_takes_what_came(
+    call, repo, remote, asked, mode, newest
+) -> None:
+    add(remote, "b.txt", "b", "feat: b")
+    run(remote, "git", "push", "-q")
+    if mode:  # both have moved on
+        add(repo, "c.txt", "c", "feat: c")
+    call("pull", mode=mode)
+    assert len(asked.read_text().splitlines()) == 1
+    subjects = sh(repo, "log", f"-{len(newest)}", "--topo-order", "--format=%s").splitlines()
+    assert [
+        subject[: len(wanted)] for subject, wanted in zip(subjects, newest, strict=True)
+    ] == newest
+    assert (repo / "b.txt").exists()
+
+
+@pytest.mark.parametrize("mode", ["", "rebase"])
+@pytest.mark.parametrize("lost", ["never followed", "deleted on the remote"])
+def test_a_pull_with_nothing_to_follow_says_so(call, repo, remote, mode, lost) -> None:
+    sh(repo, "switch", "-qc", "own")
+    if lost == "deleted on the remote":
+        sh(repo, "push", "-qu", "origin", "own")
+        run(remote, "git", "push", "-q", "origin", ":own")
+    said = str(call("pull", 409, mode=mode))
+    assert "no tracking information" in said or "no such ref" in said
 
 
 def test_a_file_that_git_does_not_touch_is_not_kept(api, call, folder, repo):
