@@ -1,5 +1,5 @@
 """The Commit window: private files stay out, choices and message survive, a merge takes only what is its own."""
-import os, shutil, subprocess, sys
+import os, re, shutil, subprocess, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 R=Path('/tmp/gitdemo'); OUT=Path(os.environ.get('E2E_OUT','/tmp/banco-e2e-out')); S=R/'shop'
@@ -69,6 +69,9 @@ with sync_playwright() as pw:
     check('the merge takes its files and nothing else', g('show','HEAD:theirs.txt')=='theirs, corrected' and len(g('log','-1','--format=%P').split())==2 and sorted(g('status','--porcelain').split('\n'))==['?? notes.txt','M local.txt'], g('status','--porcelain').replace('\n',' '))
     fresh(); p.locator('.commit >> text="Push"').click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible(); check('a push says what it does not take', 'Non committati: local.txt, notes.txt.' in sent.inner_text(), sent.inner_text().replace('\n',' '))
     # In a copy everything is committed before the push: nothing stays out.
+    # The first answer comes last: whichever read counts, the file opens with its differences.
+    reads=[]; original=re.compile(r'/original/\?path=local\.txt'); p.route(original,lambda route: (reads.append(route), len(reads)>1 and route.continue_())); p.locator('.changes button',has_text='local.txt').click(); p.wait_for_timeout(700); reads[0].continue_(); p.wait_for_timeout(500)
+    check('a file of the list opens with its differences', p.locator('.cm-changedLine').count()==1 and p.get_by_role('button',name='Differenze',exact=True).get_attribute('aria-pressed')=='true'); check('and is read once', len(reads)==1, len(reads)); p.unroute(original); look('differenze')
     p.evaluate("async () => { const { csrf } = await (await fetch('/api/auth/')).json(); await fetch('/api/projects/1/', { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ checks: [] }) }); }")
     p.click('#new-task'); p.fill('#prompt','Aggiungi un file'); p.click('text=Apri senza agente'); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); copy=Path(g('worktree','list','--porcelain').split('worktree ')[-1].split('\n')[0]); (copy/'copy.txt').write_text('new\n')
     fresh(); window('Commit') if not p.locator('#commit').count() else None; expect(p.locator('.changes')).to_contain_text('copy.txt'); p.fill('#commit','feat: add a file'); p.get_by_role('button',name='Commit',exact=True).click(); push=p.locator('.commit >> text="Push"'); push.click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible()
