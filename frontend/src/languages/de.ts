@@ -915,6 +915,7 @@ const de: Record<Phrase, string> = {
   "{0} (container)": "{0} (Container)",
   "{0} (copy)": "{0} (Kopie)",
   "{0} (default)": "{0} (Standard)",
+  "{0} (not connected)": "{0} (nicht verbunden)",
   "{0} aborted.": "{0} abgebrochen.",
   "{0} and its key are removed from Banco.": "{0} und der zugehörige Schlüssel werden aus Banco entfernt.",
   "{0} and {1} more": "{0} und {1} weitere",

@@ -914,6 +914,7 @@ const it = {
   "{0} (container)": "{0} (container)",
   "{0} (copy)": "{0} (copia)",
   "{0} (default)": "{0} (predefinito)",
+  "{0} (not connected)": "{0} (non collegato)",
   "{0} aborted.": "{0} annullato.",
   "{0} and its key are removed from Banco.": "{0} e la sua chiave vengono rimossi da Banco.",
   "{0} and {1} more": "{0} e altri {1}",

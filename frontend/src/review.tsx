@@ -1,6 +1,7 @@
 import { language, t } from "./i18n";
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf, useResource } from "./api";
+import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, choiceOf, useResource } from "./api";
+import { reviewerFor } from "./connections";
 import { FileIcon, Icon } from "./icons";
 import { keys } from "./keys";
 import { Confirm, Copy, Letter, Rich, moment, useAction, useStored } from "./ui";
@@ -455,7 +456,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
-  const [reviewer, setReviewer] = useState(0);
+  const [reviewer, setReviewer] = useStored("banco-reviewer", 0);
   const [amend, setAmend] = useState(false);
   const [undoing, setUndoing] = useState("");
   const pick = task.in_place;
@@ -474,8 +475,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
   const working = task.status === "working" || task.status === "queued";
   const drafts = task.comments.filter((c) => c.state === "draft").length;
-  const others = providers.filter((p) => p.id !== task.provider);
-  const chosen = reviewer || others[0]?.id || task.provider;
+  const chosen = reviewerFor(providers, task.provider, reviewer);
   const some = chosenFiles.length > 0 || !!operation;
   // One answer for the two buttons and for the key.
   const committable = !busy && !unsaved && gate.ready && !!message.trim() && some;
@@ -500,7 +500,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
       </ul>
       {drafts > 0 && <button className="primary" disabled={busy} onClick={() => call("comments/send")}>{drafts === 1 ? t("Send the comment to the agent") : t("Send {0} comments to the agent", drafts)}</button>}
       {gate.changed && <div className="row review">
-        <select id="reviewer" aria-label={t("Reviewer")} value={chosen} onChange={(e) => setReviewer(Number(e.target.value))}>{providers.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}</select>
+        <select id="reviewer" aria-label={t("Reviewer")} value={chosen} onChange={(e) => setReviewer(Number(e.target.value))}>{providers.map((p) => <option key={p.id} value={p.id}>{choiceOf(p)}</option>)}</select>
         <button disabled={busy || working || task.reviewing} onClick={() => call("review", { provider: chosen })}>{task.reviewing ? t("Review in progress…") : t("Request review")}</button>
       </div>}
       {gate.changed ? <>
