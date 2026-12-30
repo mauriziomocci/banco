@@ -309,6 +309,8 @@ def test_renaming_the_alias_of_a_module_leaves_its_file(code, do, at) -> None:
     ("there", "word", "place", "new"),
     [
         ("store/keep.py", "package", "shop.models", "store"),
+        ("store.py", "package", "shop.models", "store"),
+        ("shop/entities/__init__.py", "module", "models import", "entities"),
     ],
 )
 def test_a_rename_onto_a_name_already_taken_writes_nothing(

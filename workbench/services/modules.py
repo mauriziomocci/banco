@@ -142,12 +142,19 @@ def create_file(root: str, relative: str) -> None:
         raise WorkbenchError(_("Cannot create it: {error}").format(error=error.strerror)) from error
 
 
+def _hides(source: Path, destination: Path) -> bool:
+    """Python reads a name once: a package and a module side by side hide one another."""
+    if source.is_dir():
+        return destination.with_name(f"{destination.name}.py").is_file()
+    return source.suffix == ".py" and (destination.with_suffix("") / "__init__.py").is_file()
+
+
 def movable(root: str, relative: str, target: str) -> tuple[Path, Path]:
     """The two ends of a rename of a file or of a folder, if it can be done."""
     source, destination = safe_path(root, relative), safe_path(root, target)
     if not source.exists():
         raise WorkbenchError(_("The file does not exist."))
-    if destination.exists():
+    if destination.exists() or _hides(source, destination):
         raise WorkbenchError(_("A file with that name already exists."))
     return source, destination
 
