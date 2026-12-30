@@ -189,8 +189,8 @@ async def _execute(task: Task, project: Project, run_ids: list[int]) -> None:
         if task.pk not in _leaving:
             await _run_all(task, project, run_ids)
     finally:
-        if (await in_thread(CheckRun.objects.filter(pk__in=run_ids, tree="").delete)())[0]:
-            hub.task_changed(task.pk)
+        await in_thread(CheckRun.objects.filter(pk__in=run_ids, tree="").delete)()
+        hub.task_changed(task.pk)
 
 
 async def _run_all(task: Task, project: Project, run_ids: list[int]) -> None:
