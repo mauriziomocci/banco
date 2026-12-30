@@ -13,6 +13,8 @@ import os
 import re
 import shutil
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -59,6 +61,28 @@ class Edit:
     text: str
     # False when only the text matches: strings, templates, or code whose type is not known.
     sure: bool = True
+
+
+def cannot_read(path: str, error: object) -> WorkbenchError:
+    return WorkbenchError(_("Cannot read {path}. {error}").format(path=path, error=error))
+
+
+@contextmanager
+def naming_locked_files(root: str) -> Iterator[None]:
+    """Rope and jedi read the project by themselves, and stop at a file they may not read."""
+    try:
+        yield
+    except PermissionError as error:
+        reason = _("You may not read this file: check its permissions, then try again.")
+        raise cannot_read(os.path.relpath(error.filename, root), reason) from error
+
+
+def to_change(root: str, path: str) -> str:
+    """A file that has to change. It is not skipped: half a rename breaks the code."""
+    try:
+        return normalized(root, path)
+    except WorkbenchError as error:
+        raise cannot_read(path, error) from error
 
 
 def normalized(root: str, path: str) -> str:
@@ -132,19 +156,15 @@ class Python:
                 moves += moved
             elif hasattr(change, "new_contents"):
                 path = change.resource.path
-                try:
-                    old = normalized(self.root, path)
-                except WorkbenchError as error:  # Not skipped: half a rename breaks the code.
-                    text = _("Cannot read {path}. {error}").format(path=path, error=error)
-                    raise WorkbenchError(text) from error
-                edits += difference(path, old, change.new_contents)
+                edits += difference(path, to_change(self.root, path), change.new_contents)
             elif hasattr(change, "new_resource"):
                 moves.append({"from": change.resource.path, "to": change.new_resource.path})
         return edits, moves
 
     def run(self, action: str, path: str, start: int, end: int, data: dict[str, Any]) -> Any:
         try:
-            return self._run(action, path, start, end, data)
+            with naming_locked_files(self.root):
+                return self._run(action, path, start, end, data)
         except RopeError as error:
             raise WorkbenchError(
                 _("This cannot be done here: {error}").format(error=error)
@@ -285,7 +305,7 @@ def scripts(task: Task, action: str, path: str, start: int, end: int, data: Any)
 def script_edits(root: str, answer: dict[str, Any]) -> list[Edit]:
     edits = []
     for item in answer["edits"]:
-        text = "" if item["create"] else normalized(root, item["path"])
+        text = "" if item["create"] else to_change(root, item["path"])
         start, end = from_utf16(text, item["start"]), from_utf16(text, item["end"])
         edits.append(Edit(item["path"], start, end, item["text"]))
     return edits
@@ -333,27 +353,34 @@ def existing(root: str, path: str, *endings: str) -> str:
     return path
 
 
-def loose(root: str, word: str, name: str, known: set[tuple[str, int]]) -> list[Edit]:
-    """The same word elsewhere: templates, strings, comments, code that could not be resolved."""
+def loose(
+    root: str, word: str, name: str, known: set[tuple[str, int]]
+) -> tuple[list[Edit], list[str]]:
+    """The same word elsewhere: templates, strings, comments, code that could not be resolved.
+
+    With the files that have it and could not be read.
+    """
     result = capture(["git", "grep", "-lIwFz", "--untracked", "-e", word], root)
     edits: list[Edit] = []
+    unread: list[str] = []
     for path in sorted(filter(None, result.stdout.split("\0"))):
         try:
             text = normalized(root, path)
-        except WorkbenchError:
+        except WorkbenchError as error:
+            unread.append(f"{path}: {error}")
             continue
         for start in words(text, word):
             if (path, start) not in known:
                 edits.append(Edit(path, start, start + len(word), name, sure=False))
         if len(edits) > MAX_LOOSE:
             break
-    return edits[:MAX_LOOSE]
+    return edits[:MAX_LOOSE], shortened(unread)
 
 
 def rename_edits(
     task: Task, path: str, start: int, end: int, data: Any
-) -> tuple[list[Edit], list[dict[str, str]]]:
-    """The words to change, and the files or folders to rename: a module is both."""
+) -> tuple[list[Edit], list[dict[str, str]], list[str]]:
+    """The words to change, the files or folders to rename (a module is both), and the notes."""
     root = str(Path(task.worktree).resolve())
     name = valid_name(str(data.get("name", "")).strip())
     source = normalized(root, path)
@@ -374,7 +401,8 @@ def rename_edits(
             sure += renamed_words(changed, old, applied(old, edits), word, name)
     elif path.endswith(SCRIPTS):
         sure = script_edits(root, scripts(task, "rename", path, first, last, {"name": name}))
-    return sure + loose(root, word, name, {(edit.path, edit.start) for edit in sure}), moves
+    others, unread = loose(root, word, name, {(edit.path, edit.start) for edit in sure})
+    return sure + others, moves, unread
 
 
 def applied(text: str, edits: list[Edit]) -> str:
@@ -404,7 +432,7 @@ def preview(task: Task, action: str, path: str, data: dict[str, Any]) -> dict[st
     notes: list[str] = []
     moves: list[dict[str, str]] = []
     if action == "rename":
-        edits, moves = rename_edits(task, path, start, end, data)
+        edits, moves, notes = rename_edits(task, path, start, end, data)
     elif action == "signature":
         if not path.endswith(".py"):
             raise WorkbenchError(_("Changing the signature is currently possible only in Python."))
@@ -603,7 +631,9 @@ def references(root: str, path: str, source: str, start: int) -> list[tuple[str,
     column = start - (source.rfind("\n", 0, start) + 1)
     script = jedi.Script(source, path=Path(root, path), project=jedi.Project(root))
     found = []
-    for name in script.get_references(row, column, include_builtins=False):
+    with naming_locked_files(root):
+        names = script.get_references(row, column, include_builtins=False)
+    for name in names:
         if not name.module_path or not Path(name.module_path).is_relative_to(root):
             continue
         file = str(Path(name.module_path).relative_to(root))

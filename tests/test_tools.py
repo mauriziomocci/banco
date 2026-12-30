@@ -135,14 +135,26 @@ def refused(*_args: object, **_more: object) -> bytes:
     raise PermissionError(13, "Permission denied")
 
 
-def test_a_file_that_may_not_be_read_says_so(api, task, monkeypatch) -> None:
+def test_a_file_that_may_not_be_read_says_so(api, task) -> None:
     write(task.worktree, {"web/app.ts": "price();\n"})
-    monkeypatch.setattr(Path, "read_bytes", refused)
+    Path(task.worktree, "web/app.ts").chmod(0)
     answer = api.get(f"/api/tasks/{task.pk}/file/?path=web/app.ts")
     assert answer.status_code == 409
     assert answer.json()["detail"] == (
         "You may not read this file: check its permissions, then try again."
     )
+
+
+@pytest.mark.parametrize("name", ["rename", "delete"])
+def test_a_file_that_may_not_be_read_is_not_moved_or_deleted(api, task, name) -> None:
+    """Its history could not keep it."""
+    write(task.worktree, {"web/app.ts": "price();\n"})
+    locked = Path(task.worktree, "web/app.ts")
+    locked.chmod(0)
+    body = {"action": name, "path": "web/app.ts", "to": "web/b.ts"}
+    answer = api.post(f"/api/tasks/{task.pk}/files/", body, format="json")
+    assert (answer.status_code, locked.exists()) == (409, True)
+    assert "You may not read this file" in answer.json()["detail"]
 
 
 @pytest.mark.parametrize("other", ["a folder that is now a file", "not allowed"])

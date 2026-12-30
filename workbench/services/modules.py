@@ -57,17 +57,21 @@ def list_files(root: str) -> list[str]:
     return sorted(path for path in raw.split("\0") if path and (Path(root) / path).is_file())
 
 
+def bytes_of(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except PermissionError as error:
+        text = _("You may not read this file: check its permissions, then try again.")
+        raise WorkbenchError(text) from error
+
+
 def read_file(root: str, relative: str) -> str:
     path = safe_path(root, relative)
     if not path.is_file():
         raise WorkbenchError(_("The file does not exist."))
     if path.stat().st_size > MAX_FILE_BYTES:
         raise WorkbenchError(_("File too large for the editor."))
-    try:
-        data = path.read_bytes()
-    except PermissionError as error:
-        text = _("You may not read this file: check its permissions, then try again.")
-        raise WorkbenchError(text) from error
+    data = bytes_of(path)
     if b"\0" in data[:8000]:
         raise WorkbenchError(_("Binary file: it cannot be shown."))
     try:
