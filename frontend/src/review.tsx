@@ -1,5 +1,5 @@
 import { language, t } from "./i18n";
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf, useResource } from "./api";
 import { FileIcon, Icon } from "./icons";
 import { keys } from "./keys";
@@ -91,7 +91,12 @@ function question(tool: string, payload: Approval["payload"]) {
 const filled = (value: unknown): value is string => typeof value === "string" && value !== "";
 /** What a card says in words, and the fields that say it. The name of the tool decides, and not its fields:
  * the one of somebody else may have a command too, that runs elsewhere. */
-function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode; told: string[]; text?: string; why?: string; yes?: string; always?: string } {
+function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode; told: string[]; text?: string; files?: [string, string][]; means?: string; why?: string; yes?: string; always?: string; no?: string } {
+  if (tool === "project_settings") {
+    return { title: t("Do you trust the Claude Code settings of this project?"), told: ["files"], files: Object.entries(payload.files as Record<string, string>),
+      means: t("These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project."),
+      yes: t("Use them"), no: t("Go on without them") };
+  }
   if (tool === "ExitPlanMode" && filled(payload.plan)) {
     // As it was written: a page would leave out what follows the start of a block of code. Without what nobody runs: the spaces that end a line, and the colours of a sign.
     return { title: t("The plan is ready"), told: ["plan"], text: payload.plan.split("\n").map((line) => commandText(line.replace(/ +$|(?<=\p{Extended_Pictographic})\ufe0f/gu, ""))).join("\n"), yes: t("Approve and proceed") };
@@ -100,7 +105,8 @@ function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode
     const command = { title: t("May I run this command?"), text: commandText(payload.command), always: t("Allow this command for the whole turn") };
     return filled(payload.description) ? { ...command, told: ["command", "description"], why: payload.description } : { ...command, told: ["command"] };
   }
-  return { title: question(tool, payload), told: [], always: CHANGE.test(tool) ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn") };
+  // Claude Code asks for a skill only when it brings permissions or hooks of its own.
+  return { title: question(tool, payload), told: [], means: tool === "Skill" ? t("After your yes this skill can run commands and use tools without asking you again. Read its file first.") : undefined, always: CHANGE.test(tool) ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn") };
 }
 
 /** The text that a yes allows, one line at a time: what goes on under a line is further in, and does not read as the next one. */
@@ -120,23 +126,29 @@ export function Request({ approval, task }: { approval: Approval; task: Task }) 
   if (tool === "AskUserQuestion" && Array.isArray(payload.questions)) {
     return <section className="request"><h3>{t("A question for you")}</h3><Questions approval={approval} decide={decide} /></section>;
   }
-  const { title, told, text, why, yes = t("Allow"), always } = wordsOf(tool, payload);
+  const { title, told, text, files = [], means, why, yes = t("Allow"), always, no } = wordsOf(tool, payload);
   // A yes allows all that the tool receives, also what the card does not say in words.
   const rest = Object.entries(payload).filter(([key]) => !told.includes(key)).map(entry).join("\n");
+  // Where the agent can go on without a yes, that is the answer at hand.
+  const refuse = <button className={no && "primary"} disabled={busy} aria-disabled={!ready} onClick={deny}>{no ?? t("Deny")}</button>;
   return (
     <section className="request" aria-labelledby={`request-${approval.id}`}>
       <h3 id={`request-${approval.id}`}>{title}</h3>
       <p className="muted">{t("The agent waits for your answer.")} {place(task)}</p>
+      {means && <p>{means}</p>}
+      {files.map(([name, written]) => <Fragment key={name}><h4>{commandText(name)}</h4><Lines text={written.split("\n").map(commandText).join("\n")} /></Fragment>)}
       {text && <Lines text={text} />}
       {rest && <Lines text={rest} />}
       {why && <p className="muted">{t("The agent writes: “{0}”", why)}</p>}
       <div className="row">
-        <button className="primary" disabled={busy} aria-disabled={!ready} onClick={() => decide({ allow: true })}>{yes}</button>
+        {no && refuse}
+        <button className={no ? undefined : "primary"} disabled={busy} aria-disabled={!ready} onClick={() => decide({ allow: true })}>{yes}</button>
         {always && <button disabled={busy} aria-disabled={!ready} onClick={() => decide({ allow: true, always: true })}>{always}</button>}
-        <button disabled={busy} aria-disabled={!ready} onClick={deny}>{t("Deny")}</button>
+        {!no && refuse}
       </div>
-      <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If not: what to do instead")}
-        value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && reason.trim()) void deny(); }} />
+      {/* What goes on without them goes on as it was asked: there is nothing else to say. */}
+      {!no && <input id={`reason-${approval.id}`} aria-label={t("What to do instead")} placeholder={t("If not: what to do instead")}
+        value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && reason.trim()) void deny(); }} />}
     </section>
   );
 }
@@ -210,8 +222,8 @@ function useShots(task: Task, groups: Message[][]) {
   };
 }
 
-/** What a request asks to allow starts under the line that says who waits. */
-const ASKED = ":scope > p + *";
+/** What a request asks to allow starts under the line that says who waits. A request of files asks in its title, further up. */
+const ASKED = ":scope:has(> h4) > h3, :scope > p + *";
 /** How far down a request is read from: its start, or just enough further to see its buttons too, when they fit with the text that they allow. */
 function startOf(request: Element, view: DOMRect) {
   const start = request.getBoundingClientRect().top - view.top - 4, text = request.querySelector(ASKED), buttons = request.querySelector(":scope > .row");

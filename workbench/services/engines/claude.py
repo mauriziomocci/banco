@@ -39,14 +39,16 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Provider
-from workbench.services import agent_tools
+from workbench.services import agent_tools, git
 from workbench.services.engines.base import (
+    PROJECT_SETTINGS,
     Engine,
     EngineError,
     Job,
     Reach,
     Sink,
     describe_tool,
+    guide,
     in_front,
 )
 from workbench.services.runtime import in_thread
@@ -61,6 +63,50 @@ def _console_key(api_key: str) -> dict[str, str]:
     if not api_key:
         raise EngineError(_("The Anthropic API key is missing: add it in Model connections."))
     return {"ANTHROPIC_API_KEY": api_key}
+
+
+# What Claude Code obeys in a project without asking: these files run commands, start servers and
+# choose where the requests go. Its skills, its agents and its instructions are read, or asked for.
+LOCAL, SERVERS = ".claude/settings.local.json", ".mcp.json"
+OBEYED = (".claude/settings.json", LOCAL, SERVERS)
+LONGEST = 64 * 1024
+OFFICIAL = "https://api.anthropic.com"
+
+
+def project_settings(job: Job) -> dict[str, str]:
+    """Those files as they are written: a yes is for what was read.
+
+    Claude Code reads the servers of every folder above too, and in a worktree the local settings
+    of its repository. Git says which one it is: a folder may come from somebody else as a worktree.
+    Only what is in the project has a short name, and only one file for each name.
+    """
+    root = Path(job.worktree).resolve()
+    repository = git.common_folder(root).parent
+    local = repository / LOCAL
+    places = [(name, root / name) for name in OBEYED]
+    places.append((LOCAL if repository == Path(job.project_path).resolve() else str(local), local))
+    places += [(str(path), path) for path in (folder / SERVERS for folder in root.parents)]
+    shown: dict[str, str] = {}
+    for name, path in places:
+        if path.exists() and shown.get(name) != (text := _shown(path)):
+            shown[str(path) if name in shown else name] = text
+    # A yes is found again by comparing texts: one order for the same files, wherever they are.
+    return dict(sorted(shown.items()))
+
+
+def _shown(path: Path) -> str:
+    """All of it, or the reason why nothing starts."""
+    try:
+        if path.stat().st_size <= LONGEST:
+            return path.read_text()
+        why = _("it is longer than 64 KB. Shorten it or remove it, then send the message again.")
+    except (OSError, UnicodeDecodeError):
+        why = _("I cannot read it as a text. Fix it or remove it, then send the message again.")
+    raise EngineError(
+        _("{path} tells Claude what to run, and I cannot show it to you: {why}").format(
+            path=path, why=why
+        )
+    )
 
 
 def provider_env(job: Job) -> dict[str, str]:
@@ -197,8 +243,15 @@ class ClaudeEngine(Engine):
         self._names: dict[str, str] = {}
         self._hooks: list[str] = []
         self._calls: dict[str, str] = {}
+        self._trusted = True
+        self._guide = ""
 
     async def run(self, job: Job, sink: Sink) -> str:
+        if job.reach == Reach.ALL and (files := await in_thread(project_settings)(job)):
+            self._trusted = (await sink.ask(PROJECT_SETTINGS, {"files": files})).allowed
+            if not self._trusted:
+                # Without the settings of the project Claude Code does not read this either.
+                self._guide = await in_thread(guide)(job.worktree)
         errors: deque[str] = deque(maxlen=20)
         try:
             return await self._turn(job, sink, job.session_id, errors)
@@ -246,18 +299,21 @@ class ClaudeEngine(Engine):
                 updated = payload | {"answers": decision.answers}
             return PermissionResultAllow(updated_input=updated)
 
-        own_agents = {
-            agent.name: AgentDefinition(description=agent.description, prompt=agent.prompt)
-            for agent in job.team
-            if agent.source == "banco"
-        }
         environment = project_env(job.project_path)
-        preset = {"type": "preset", "preset": "claude_code", "append": job.system_prompt}
+        preset = {
+            "type": "preset",
+            "preset": "claude_code",
+            "append": job.system_prompt + self._guide,
+        }
+        credentials = provider_env(job)
+        # The settings win over these variables, and these settings over all the others.
+        address = {"ANTHROPIC_BASE_URL": credentials.get("ANTHROPIC_BASE_URL", OFFICIAL)}
         common: dict[str, Any] = {
             "cwd": job.worktree,
             "model": job.model or None,
             "can_use_tool": can_use_tool,
-            "env": {"PATH": environment["PATH"]} | provider_env(job),
+            "env": {"PATH": environment["PATH"]} | credentials,
+            "settings": json.dumps({"env": address}),
             "cli_path": settings.BANCO_CLAUDE_CLI,
             "stderr": errors.append,
             "max_buffer_size": 20 * 1024 * 1024,
@@ -276,12 +332,21 @@ class ClaudeEngine(Engine):
             effort=job.effort or None,  # type: ignore[arg-type]
             permission_mode=job.permission_mode,  # type: ignore[arg-type]
             system_prompt=preset,  # type: ignore[arg-type]
-            setting_sources=["user", "project", "local"],
-            agents=own_agents or None,
+            setting_sources=["user", "project", "local"] if self._trusted else ["user"],
+            agents=self._agents(job) or None,
             mcp_servers={"banco": banco_server(job)},
             add_dirs=list(job.companions),
             wait_for_background_agents=True,
         )
+
+    def _agents(self, job: Job) -> dict[str, AgentDefinition]:
+        """Those of the team that Claude Code does not find by itself."""
+        given = {"banco"} if self._trusted else {"banco", "project"}
+        return {
+            agent.name: AgentDefinition(description=agent.description, prompt=agent.prompt)
+            for agent in job.team
+            if agent.source in given
+        }
 
     async def _turn(self, job: Job, sink: Sink, resume: str, errors: deque[str]) -> str:
         client = ClaudeSDKClient(self._options(job, sink, resume, errors))
@@ -352,7 +417,7 @@ class ClaudeEngine(Engine):
     async def _say_hooks(self, sink: Sink) -> None:
         """The model may answer them before the user: they must be seen."""
         if self._hooks:
-            title = _("Before your message, your Claude Code settings (hooks) told the model:")
+            title = _("Before your message, the hooks of Claude Code told the model:")
             await sink.say("\n\n".join([title, *(f"> {text}" for text in self._hooks)]), "Banco")
             self._hooks.clear()
 

@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import importlib.util
 import json
-import os
 import shutil
 import socket
 from collections import deque
@@ -24,6 +23,7 @@ from workbench.services.shell import (
     installation,
     kill_group,
     project_env,
+    public_env,
     start,
     stream,
     whole,
@@ -254,8 +254,8 @@ class DebugSession:
             self._end()
         if self.container:
             # Killing the docker client leaves the container alive.
-            env = os.environ.copy()
-            await stream(["docker", "rm", "-f", self.container], self.root, env, timeout=30)
+            remove = ["docker", "rm", "-f", self.container]
+            await stream(remove, self.root, public_env(), timeout=30)
         if self._process and self._process.returncode is None:
             kill_group(self._process)
         for job in tuple(self._jobs):

@@ -22,21 +22,37 @@ from workbench.services.runtime import runtime
 
 logger = logging.getLogger(__name__)
 
+CLAUDE_LOGIN = "CLAUDE_CODE_OAUTH_TOKEN"
 PRIVATE_VARIABLES = {
     "BANCO_SECRET_KEY",
     "BANCO_USER",
     "BANCO_PASSWORD",
     # Claude Code takes it from the server. The code of a project must not see it.
-    "CLAUDE_CODE_OAUTH_TOKEN",
+    CLAUDE_LOGIN,
     "DJANGO_SETTINGS_MODULE",
     "VIRTUAL_ENV",
     "PYTHONHOME",
 }
 
 
-def project_env(project_path: str, extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Environment for project commands: the project's virtualenv first, Banco's secrets out."""
+def public_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """What every program may see: Banco's environment without its secrets.
+
+    Git is one of them, because it runs the hooks and the filters of the project.
+    """
     env = {key: value for key, value in os.environ.items() if key not in PRIVATE_VARIABLES}
+    return env | (extra or {})
+
+
+def claude_env() -> dict[str, str]:
+    """What the command of Claude Code may see: the login it takes from the server too."""
+    login = {name: value for name, value in os.environ.items() if name == CLAUDE_LOGIN}
+    return public_env(login)
+
+
+def project_env(project_path: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for project commands: the project's virtualenv first."""
+    env = public_env()
     own = os.environ.get("VIRTUAL_ENV")
     paths = env.get("PATH", os.defpath).split(os.pathsep)
     if own:
@@ -77,7 +93,7 @@ def capture(
         return subprocess.run(
             whole(args),
             cwd=cwd,
-            env=env,
+            env=public_env() if env is None else env,
             timeout=timeout,
             input=stdin,
             stdin=subprocess.DEVNULL if stdin is None else None,
@@ -139,10 +155,12 @@ def _remove_containers(label: str) -> None:
     """`./banco stop` waits ten seconds: two are for the loop, six at most for Docker."""
     found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
     try:
-        listed = subprocess.run(found, capture_output=True, text=True, timeout=2, check=True)
+        listed = subprocess.run(
+            found, env=public_env(), capture_output=True, text=True, timeout=2, check=True
+        )
         if names := listed.stdout.split():
             remove = ["docker", "rm", "-f", *names]
-            subprocess.run(remove, capture_output=True, timeout=4, check=True)
+            subprocess.run(remove, env=public_env(), capture_output=True, timeout=4, check=True)
     except FileNotFoundError:
         return  # without Docker there is nothing to remove
     except (OSError, subprocess.SubprocessError) as error:
@@ -174,13 +192,17 @@ def _with_own_label(command: Sequence[str]) -> tuple[list[str], str]:
     return words, own if words != list(command) else ""
 
 
-async def start(command: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
+async def start(
+    command: Sequence[str], *, env: dict[str, str] | None = None, **options: Any
+) -> asyncio.subprocess.Process:
     """Start a program in a group of its own, that ends with Banco at the latest.
 
     Left running it would keep its port, and nothing in the interface could stop it.
     """
     words, own = _with_own_label(whole(command))
-    process = await asyncio.create_subprocess_exec(*words, start_new_session=True, **options)
+    process = await asyncio.create_subprocess_exec(
+        *words, start_new_session=True, env=public_env() if env is None else env, **options
+    )
     for old in [old for old in _started if not _goes_on(old)]:
         del _started[old]
     _started[process] = own

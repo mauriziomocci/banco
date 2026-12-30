@@ -4,6 +4,7 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Protocol
 
 CHARS_PER_TOKEN = 3.5
@@ -53,6 +54,10 @@ class AgentSpec:
     description: str
     prompt: str
     source: str = "banco"
+
+
+# What Banco asks before an engine obeys the settings that come with a project.
+PROJECT_SETTINGS = "project_settings"
 
 
 class Reach(StrEnum):
@@ -111,6 +116,15 @@ class Job:
                 "and check their results before you finish."
             )
         return "\n\n".join(parts)
+
+
+def guide(worktree: str) -> str:
+    """What the project asks of whoever works on it, for an engine that does not read it."""
+    path = Path(worktree) / "CLAUDE.md"
+    if not path.is_file():
+        return ""
+    with path.open(errors="replace") as file:
+        return f"\n\nCLAUDE.md:\n{file.read(12_000)}"
 
 
 @dataclass(frozen=True)
