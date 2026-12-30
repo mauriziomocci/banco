@@ -162,7 +162,8 @@ class CommentSerializer(serializers.ModelSerializer):
 
 
 class OfTheProject(serializers.PrimaryKeyRelatedField):
-    """A row of the project in the address. One of another project is not found."""
+    """A row of the project in the address. One of another project is not found: 404 in the body
+    too, as the approved design of the board says."""
 
     def get_queryset(self) -> QuerySet:
         return super().get_queryset().filter(project=self.context["view"].kwargs["project"])

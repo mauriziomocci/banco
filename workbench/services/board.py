@@ -28,13 +28,16 @@ def add(project: Project, author: AbstractBaseUser, values: dict[str, Any]) -> W
 
 def change(item: WorkItem, values: dict[str, Any]) -> WorkItem:
     """Write these values and no other: an agent may be changing the state in the meantime."""
-    if {"epic", "key"} & values.keys():
+    if values.get("epic") or values.get("key"):
         raise WorkbenchError(_("An item written by hand is not in a specification."))
     fields = {name: value for name, value in values.items() if name != "after"}
     for name, value in fields.items():
         setattr(item, name, value)
     with transaction.atomic():
-        item.save(update_fields=[*fields, "updated_at"] if item.pk else None)
+        try:
+            item.save(update_fields=[*fields, "updated_at"] if item.pk else None)
+        except WorkItem.NotUpdated:
+            raise _gone() from None
         if {"state", "task"} & fields.keys():
             # The one not written here may have changed since this item was read.
             item.refresh_from_db(fields=["state", "task"])
@@ -47,22 +50,42 @@ def change(item: WorkItem, values: dict[str, Any]) -> WorkItem:
 
 def _hand_over(item: WorkItem) -> None:
     """In progress, an item is in the hands of its conversation. Otherwise of nobody."""
-    item.workers.update(doing=None)
-    if item.state != WorkItem.State.DOING or not item.task_id:
+    holder = item.task_id if item.state == WorkItem.State.DOING else None
+    _let_go(item.workers.exclude(pk=holder))
+    if not holder:
         return
-    task = Task.objects.get(pk=item.task_id)
-    if task.doing_id and task.is_busy:
-        message = _("The agent of “{task}” is working on another item.")
-        raise WorkbenchError(message.format(task=task))
-    # Its checks are part of its work: until they end no message goes, and the other item stays.
-    if task.doing_id and task.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
-        raise WorkbenchError(_("Wait for the running checks to finish."))
+    task = Task.objects.get(pk=holder)
+    if task.doing_id not in (None, item.pk):
+        _wait_for(task, _("The agent of “{task}” is working on another item."))
     Task.objects.filter(pk=task.pk).update(doing=item)
+
+
+def _let_go(workers: QuerySet[Task]) -> None:
+    """Empty their hands. At work, a conversation with nothing in its hands takes any item: it
+    would leave this one for another in two steps."""
+    message = _("The agent of “{task}” is working on this item. Wait for it to finish, or stop it.")
+    for task in workers.select_related("lead"):
+        _wait_for(task, message)
+    workers.update(doing=None)
+
+
+def _wait_for(task: Task, message: str) -> None:
+    if task.is_busy:
+        raise WorkbenchError(message.format(task=task))
+    # Its checks are part of its work: until they end no message goes, and the item stays.
+    if task.check_runs.filter(status=CheckRun.Status.RUNNING).exists():
+        raise WorkbenchError(_("Wait for the running checks to finish."))
+
+
+def _gone() -> WorkbenchError:
+    return WorkbenchError(_("This item is no longer on the board."))
 
 
 def _place(item: WorkItem, after: WorkItem | None) -> None:
     """Number the items of the project again, with this one under the other or before all."""
     rows = list(item.project.work_items.exclude(pk=item.pk))
+    if after and after not in rows:
+        raise _gone()
     rows.insert(rows.index(after) + 1 if after else 0, item)
     for position, row in enumerate(rows):
         row.position = position
@@ -70,5 +93,7 @@ def _place(item: WorkItem, after: WorkItem | None) -> None:
 
 
 def delete(item: WorkItem) -> None:
-    item.delete()
+    with transaction.atomic():
+        _let_go(item.workers.all())
+        item.delete()
     hub.publish(CHANGED)

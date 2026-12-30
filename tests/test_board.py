@@ -9,6 +9,7 @@ from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
+from workbench.errors import WorkbenchError
 from workbench.models import Project, Task, WorkComment, WorkItem
 from workbench.services import board as cards
 from workbench.services.runtime import hub
@@ -158,6 +159,15 @@ def test_an_item_of_a_specification_is_refused_and_not_taken_for_one_by_hand(
     assert (titles(project), told) == (["Export"], [])
 
 
+def test_an_item_is_written_back_as_it_was_read(api, project, board) -> None:
+    read = api.post(board, {"title": "Export", "epic": "", "key": ""}, format="json")
+    assert read.status_code == 201
+    item = read.data["items"][0]
+    sent = api.patch(f"{board}{item['id']}/", item | {"title": "Export sales"}, format="json")
+    assert (sent.status_code, sent.data["epic"], sent.data["key"]) == (200, "", "")
+    assert titles(project) == ["Export sales"]
+
+
 # --- items by hand ---------------------------------------------------------------------------
 SHAPE = {
     "id",
@@ -264,6 +274,36 @@ def test_an_item_goes_right_after_the_one_it_was_dropped_under(api, project, boa
     assert (drop("b", foreign), titles(project)) == (404, [*"dbca"])
 
 
+@pytest.mark.parametrize("gone", ["the one above", "the item"])
+def test_what_another_window_deleted_meanwhile_is_said(project, told, gone) -> None:
+    above, item = (project.work_items.create(title=title) for title in ("Export", "Import"))
+    WorkItem.objects.filter(pk=(above if gone == "the one above" else item).pk).delete()
+    with pytest.raises(WorkbenchError, match="^This item is no longer on the board.$"):
+        cards.change(item, {"state": "todo", "after": above})
+    left = [] if gone == "the item" else [("Import", "backlog")]
+    assert list(project.work_items.exclude(pk=above.pk).values_list("title", "state")) == left
+    assert told == []
+
+
+def test_a_new_item_goes_where_it_was_asked(api, project, board) -> None:
+    for title in "cba":
+        api.post(board, {"title": title}, format="json")
+    above = project.work_items.get(title="b").pk
+    made = api.post(board, {"title": "new", "after": above}, format="json")
+    assert (made.status_code, titles(project)) == (201, ["a", "b", "new", "c"])
+
+
+def test_a_new_item_in_progress_is_in_the_hands_of_its_conversation(
+    api, project, board, task
+) -> None:
+    sent = {"title": "Export", "task": task.pk, "state": "doing"}
+    made = api.post(board, sent, format="json")
+    assert (made.status_code, in_hands(task)) == (201, project.work_items.get())
+    Task.objects.filter(pk=task.pk).update(status="working")
+    refused = api.post(board, sent | {"title": "Import"}, format="json")
+    assert (refused.status_code, titles(project)) == (409, ["Export"])
+
+
 def test_an_item_is_deleted_only_from_its_own_project(api, project, board, other, told) -> None:
     item = project.work_items.create(title="Export")
     foreign = f"/api/projects/{other.pk}/backlog/{item.pk}/"
@@ -345,6 +385,62 @@ def test_a_conversation_under_its_checks_does_not_change_item(api, project, boar
     task.check_runs.filter(pk=run.pk).update(status="passed")
     assert api.patch(f"{board}{item.pk}/", values, format="json").status_code == 200
     assert in_hands(task) == item
+
+
+AT_WORK = (
+    "The agent of “Fix validation” is working on this item. Wait for it to finish, or stop it."
+)
+CHECKING = "Wait for the running checks to finish."
+
+
+@pytest.fixture(params=["agent", "agent of its lead", "checks"])
+def at_work(request, task, make_task) -> str:
+    """The conversation works, in each of the ways it can. What a refusal says of it."""
+    if request.param == "checks":
+        task.check_runs.create(command="pytest", status="running")
+        return CHECKING
+    if request.param == "agent":
+        Task.objects.filter(pk=task.pk).update(status="working")
+    else:
+        lead = make_task(title="Lead", status="working")
+        Task.objects.filter(pk=task.pk).update(lead=lead)
+    return AT_WORK
+
+
+@pytest.mark.parametrize("leave", ["review", "nobody", "another", "delete"])
+def test_an_item_does_not_leave_a_conversation_at_work(
+    api, project, board, make_task, task, told, at_work, leave
+) -> None:
+    """In two requests as in one: once its hands were empty it would take the other item."""
+    held, item = (project.work_items.create(title=title) for title in ("Export", "Import"))
+    held.task, held.state = task, "doing"
+    held.save()
+    Task.objects.filter(pk=task.pk).update(doing=held)
+    values = {
+        "review": {"state": "review"},
+        "nobody": {"task": None},
+        "another": {"task": make_task(title="Second").pk},
+    }
+    url = f"{board}{held.pk}/"
+    said = values.get(leave)
+    refused = api.patch(url, said, format="json") if said else api.delete(url)
+    given = api.patch(f"{board}{item.pk}/", {"task": task.pk, "state": "doing"}, format="json")
+    assert str(in_hands(task)) == "Export"
+    assert (refused.status_code, refused.data) == (409, {"detail": at_work})
+    assert (given.status_code, told) == (409, [])
+    held.refresh_from_db()
+    assert (held.state, held.task) == ("doing", task)
+
+
+def test_the_item_of_a_conversation_at_work_can_still_be_written(
+    api, project, board, task, at_work
+) -> None:
+    held = project.work_items.create(title="Export", task=task, state="doing")
+    Task.objects.filter(pk=task.pk).update(doing=held)
+    url = f"{board}{held.pk}/"
+    for values in ({"title": "Export sales"}, {"state": "doing"}, {"after": None}):
+        assert api.patch(url, values, format="json").status_code == 200
+    assert in_hands(task) == held
 
 
 def test_with_nothing_in_its_hands_a_conversation_takes_an_item_during_its_checks(

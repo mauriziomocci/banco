@@ -1072,6 +1072,10 @@ msgstr "Ce fichier n'a pas d'aperçu."
 msgid "This file requires Prettier installed in the project."
 msgstr "Pour ce fichier, Prettier doit être installé dans le projet."
 
+#: workbench/services/board.py
+msgid "This item is no longer on the board."
+msgstr "Cet élément n'est plus dans le tableau."
+
 #: workbench/services/databases.py
 msgid "This looks like a production database: to write to it, confirm its name."
 msgstr "Cela ressemble à une base de données de production : pour y écrire, confirmez son nom."
@@ -1479,6 +1483,10 @@ msgstr "L'agent s'est arrêté avant votre réponse sur les réglages de Claude 
 #: workbench/services/board.py
 msgid "The agent of “{task}” is working on another item."
 msgstr "L'agent de « {task} » travaille sur un autre élément."
+
+#: workbench/services/board.py
+msgid "The agent of “{task}” is working on this item. Wait for it to finish, or stop it."
+msgstr "L'agent de « {task} » travaille sur cet élément. Attendez qu'il termine, ou arrêtez-le."
 
 #: workbench/services/board.py
 msgid "An item written by hand is not in a specification."
