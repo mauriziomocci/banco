@@ -5,6 +5,8 @@ import os
 import posixpath
 import re
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -41,7 +43,9 @@ def inside_git(path: Path) -> bool:
 
 def safe_path(root: str, relative: str) -> Path:
     base = Path(root).resolve()
-    return _inside(base, _resolved(base / relative))
+    with _refusing_the_impossible():
+        target = (base / relative).resolve()
+    return _inside(base, target)
 
 
 def own_path(root: str, relative: str) -> Path:
@@ -49,15 +53,19 @@ def own_path(root: str, relative: str) -> Path:
     base, name = Path(root).resolve(), Path(relative).name
     if name in {"", ".."}:
         raise WorkbenchError(_("Path outside the worktree."))
-    target = _resolved((base / relative).parent) / name
-    _resolved(target)  # The name itself may be one that no file can have.
+    with _refusing_the_impossible():
+        target = (base / relative).parent.resolve() / name
+        with suppress(OSError):  # Only for its name: here it may be missing.
+            target.lstat()
     return _inside(base, target)
 
 
-def _resolved(path: Path) -> Path:
+@contextmanager
+def _refusing_the_impossible() -> Iterator[None]:
+    """A name with a null or half a character, or, in Python 3.12, a link that leads to itself."""
     try:
-        return path.resolve()
-    except ValueError as error:  # a null, or half a character: no file has such a name
+        yield
+    except (ValueError, RuntimeError) as error:
         raise WorkbenchError(_("Path outside the worktree.")) from error
 
 

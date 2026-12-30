@@ -1,5 +1,6 @@
 """A link is itself: what deletes, moves or undoes it never touches the file it leads to."""
 
+import errno
 import json
 from pathlib import Path
 
@@ -10,7 +11,24 @@ from workbench.models import FileVersion, Task
 from workbench.services import git
 
 pytestmark = pytest.mark.django_db(transaction=True)
-PLACES = ["inside", "outside", "broken"]
+PLACES = ["inside", "outside", "broken", "loop"]
+
+
+@pytest.fixture(autouse=True)
+def resolve_of_python_3_12(monkeypatch) -> None:
+    """The oldest Python that Banco supports refuses to follow a link that leads to itself."""
+    resolve = Path.resolve
+
+    def strict_with_loops(path: Path, strict: bool = False) -> Path:
+        found = resolve(path, strict)
+        try:
+            found.stat()
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                raise RuntimeError(f"Symlink loop from {str(path)!r}") from error
+        return found
+
+    monkeypatch.setattr(Path, "resolve", strict_with_loops)
 
 
 @pytest.fixture
@@ -20,10 +38,11 @@ def base(task):
 
 @pytest.fixture
 def link(task, tmp_path, request) -> Path:
-    """`link.txt`, to a file of the work, to one outside it, or to nothing."""
+    """`link.txt`, to a file of the work, to one outside it, to nothing or to itself."""
     write(task.worktree, {"real.txt": "precious"})
     (tmp_path / "away.txt").write_text("precious")
-    places = {"inside": "real.txt", "outside": tmp_path / "away.txt", "broken": "nothing.txt"}
+    places = {"inside": "real.txt", "outside": tmp_path / "away.txt"}
+    places |= {"broken": "nothing.txt", "loop": "link.txt"}
     path = Path(task.worktree, "link.txt")
     path.symlink_to(places[request.param])
     return path
@@ -61,6 +80,12 @@ def test_renaming_a_link_leaves_its_file(api, base, link, untouched, imports) ->
     assert api.post(f"{base}/files/", body, format="json").status_code == 200
     assert not link.is_symlink() and link.with_name("new.txt").readlink() == leads
     untouched()
+
+
+@pytest.mark.parametrize("link", ["broken", "loop"], indirect=True)
+def test_a_link_that_leads_to_no_file_is_not_read(api, base, link) -> None:
+    for path in ("link.txt", "link.txt/below.txt"):
+        assert api.get(f"{base}/file/", {"path": path}).status_code == 409
 
 
 @pytest.mark.parametrize("link", ["broken"], indirect=True)
