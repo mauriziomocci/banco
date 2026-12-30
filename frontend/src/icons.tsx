@@ -53,6 +53,14 @@ export function Icon({ name }: { name: IconName }) {
   );
 }
 
+/** The two strokes of assets/banco.svg without their tile: an ornament, which the style fades into the ground. */
+export function Mark() {
+  return (
+    <svg className="mark" viewBox="16 9 32 46" width="72" height="104" aria-hidden="true" fill="none"
+      stroke="currentColor" strokeWidth="4" strokeLinecap="round"><path d="M18 11C29.33 23 29.33 41 18 53" /><path d="M46 11C34.67 23 34.67 41 46 53" /></svg>
+  );
+}
+
 const KINDS: [RegExp, string, string][] = [
   [/\.pyi?$/, "py", "blue"], [/\.tsx?$/, "ts", "teal"], [/\.[mc]?jsx?$/, "js", "yellow"], [/\.java$/, "jv", "orange"],
   [/\.(html|vue)$/, "<>", "orange"], [/\.s?css$/, "#", "purple"], [/\.(json|ya?ml|toml|cfg|ini)$/, "{}", "grey"],

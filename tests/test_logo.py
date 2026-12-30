@@ -49,3 +49,10 @@ def test_the_application_has_the_sizes_that_macos_shows_clean() -> None:
 def test_the_readme_opens_with_the_mark(name) -> None:
     title = (ROOT / name).read_text().splitlines()[0]
     assert title == '<h1><img src="assets/banco.svg" alt="" height="40"> Banco</h1>'
+
+
+def test_an_empty_conversation_opens_with_the_same_mark() -> None:
+    source = ROOT / "frontend" / "src"
+    drawn = re.findall(r'\bd="([^"]+)"', (source / "icons.tsx").read_text())
+    assert drawn == re.findall(r'\bd="([^"]+)"', MARK.read_text())
+    assert '<p className="start"><Mark />{t(' in (source / "review.tsx").read_text()
