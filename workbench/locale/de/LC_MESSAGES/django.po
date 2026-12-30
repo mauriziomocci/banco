@@ -92,6 +92,10 @@ msgstr "Antwort"
 msgid "At most five attempts at once."
 msgstr "Höchstens fünf Versuche gleichzeitig."
 
+#: workbench/services/debug.py
+msgid "The debugger is still closing: try again soon."
+msgstr "Der Debugger wird noch beendet: Versuche es gleich noch einmal."
+
 #: workbench/services/sessions.py
 msgid "Still stopping: what the agent started takes long to end. Try again soon."
 msgstr "Wird noch angehalten: Was der Agent gestartet hat, braucht lange zum Beenden. Versuche es gleich noch einmal."

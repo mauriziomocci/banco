@@ -146,19 +146,44 @@ def test_a_download_that_ends_after_the_stop_starts_nothing(task, born, monkeypa
     assert not born
 
 
-def test_a_debugger_that_has_just_started_ends_too(task) -> None:
-    """The stop may come before the agent hears that its debugger is ready."""
+@pytest.fixture
+def of_the_person(task, monkeypatch) -> DebugSession:
+    """The agent tries to debug and fails. Then the person starts a debugger of their own."""
+
+    async def refused(*_arguments) -> None:
+        raise WorkbenchError("No debugger here.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DebugSession, "_connect", refused)
+        with pytest.raises(WorkbenchError, match="No debugger here"):
+            ask_to_debug(task)
     session = debugger._sessions[task.pk] = DebugSession(task.pk, task.worktree)
+    runtime.run(session._start_process(["/bin/sleep", "1000"], {}))
+    session.state = "running"
+    return session
 
-    async def started() -> None:
-        await session._start_process(["/bin/sleep", "1000"], {})
-        space = agent_tools.workspace(task.pk)
-        space.starting = asyncio.create_task(asyncio.sleep(0))
-        await space.starting
 
-    runtime.run(started())
+def ask_to_debug(task) -> object:
+    Path(task.worktree, "prog.py").write_text("print('x')\n")
+    wanted = {"program": "prog.py", "breakpoints": []}
+    return runtime.run(agent_tools.call(task.pk, "default", "debug_start", wanted))
+
+
+def test_the_end_of_the_turn_leaves_the_debugger_of_the_person(task, of_the_person, born) -> None:
+    runtime.run(agent_tools.call(task.pk, "default", "debug_stop", {}))
     runtime.run(agent_tools.release(task.pk))
-    assert not alive(session._process.pid)
+    assert alive(of_the_person._process.pid) and of_the_person.state == "running"
+    runtime.run(of_the_person.close())
+
+
+def test_the_agent_does_not_take_the_debugger_of_the_person(task, of_the_person, born) -> None:
+    """Also when it has debugged before, in the same turn."""
+    over = agent_tools.workspace(task.pk).debug = DebugSession(task.pk, task.worktree)
+    over.state = "ended"
+    with pytest.raises(WorkbenchError, match="The user is debugging right now"):
+        ask_to_debug(task)
+    assert alive(of_the_person._process.pid)
+    runtime.run(of_the_person.close())
 
 
 def test_a_container_is_removed_when_nobody_can_start_it_any_more(task, monkeypatch) -> None:
@@ -240,6 +265,18 @@ def test_a_second_stop_waits_for_the_first(api, task, monkeypatch) -> None:
     assert slow.closed == ["debugger", "page"] and kept == [task.pk]
 
 
+def test_a_debugger_that_takes_too_long_to_close_is_said(api, task, monkeypatch) -> None:
+    slow = debugger._sessions[task.pk] = Slow()
+    monkeypatch.setattr(debug, "CLOSE_WAIT", 0.1)
+    answer = api.post(f"/api/tasks/{task.pk}/debug/", {"action": "stop"}, format="json")
+    runtime.loop.call_soon_threadsafe(slow.done.set)
+    del debugger._sessions[task.pk]
+    assert (answer.status_code, answer.json()["detail"][:29]) == (
+        409,
+        "The debugger is still closing",
+    )
+
+
 def test_a_container_stopped_at_its_birth_is_removed(tmp_path, monkeypatch) -> None:
     """Its client may have asked Docker for it already: ending the client is not enough."""
     go_on, removed = asyncio.Event(), []
@@ -259,6 +296,23 @@ def test_a_container_stopped_at_its_birth_is_removed(tmp_path, monkeypatch) -> N
     runtime.loop.call_soon_threadsafe(go_on.set)
     wait_for(lambda: removed, 5)
     assert removed[0].startswith("banco.run=")
+
+
+def test_a_start_that_is_given_up_leaves_no_job_behind(task) -> None:
+    async def forever(*_arguments, **_options) -> None:
+        await asyncio.Event().wait()
+
+    async def given_up() -> set[asyncio.Task]:
+        session, before = DebugSession(task.pk, task.worktree), asyncio.all_tasks()
+        channel = SimpleNamespace(request=forever, initialized=asyncio.Event())
+        opening = asyncio.create_task(session._configure(channel, "launch", {}))
+        await asyncio.sleep(0.05)
+        opening.cancel()
+        await asyncio.wait({opening})
+        await asyncio.sleep(0)
+        return {job for job in asyncio.all_tasks() - before if not job.done()}
+
+    assert runtime.run(given_up()) == set()
 
 
 def test_a_stop_that_takes_too_long_is_said(api, task, monkeypatch) -> None:

@@ -8,7 +8,7 @@ import os
 import shutil
 import socket
 from collections import deque
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,10 @@ from workbench.services.shell import capture, kill_group, project_env, start, st
 
 CONTAINER_PORT = 5678
 CONTAINER_DEBUGPY = "/opt/banco-debugpy"
+# Closing gives up the start (5 seconds), says goodbye (3 for each channel) and asks Docker (30).
+CLOSE_WAIT = 45
+# What opens a session, and for how many seconds it may go on.
+Opening = tuple[Coroutine[Any, Any, None], float]
 STEPS = {"next": "next", "step_in": "stepIn", "step_out": "stepOut", "continue": "continue"}
 
 
@@ -234,16 +238,19 @@ class DebugSession:
         """The opening moves: the adapter answers the first only after the last."""
         started = asyncio.ensure_future(channel.request(command, **arguments))
         ready = asyncio.ensure_future(channel.initialized.wait())
-        await asyncio.wait({started, ready}, timeout=25, return_when=asyncio.FIRST_COMPLETED)
-        if started.done() and started.exception():
-            ready.cancel()
+        try:
+            await asyncio.wait({started, ready}, timeout=25, return_when=asyncio.FIRST_COMPLETED)
+            if started.done() and started.exception():
+                await started
+            await asyncio.wait_for(ready, 25)
+            for path, lines in self.breakpoints.items():
+                await self._send_breakpoints(channel, path, lines)
+            await channel.request("setExceptionBreakpoints", filters=list(self.exceptions))
+            await channel.request("configurationDone")
             await started
-        await asyncio.wait_for(ready, 25)
-        for path, lines in self.breakpoints.items():
-            await self._send_breakpoints(channel, path, lines)
-        await channel.request("setExceptionBreakpoints", filters=list(self.exceptions))
-        await channel.request("configurationDone")
-        await started
+        finally:  # Given up halfway, nobody would read what they answer.
+            started.cancel()
+            ready.cancel()
         if self.state == "starting":
             self.state = "running"
         self._changed()
@@ -255,12 +262,7 @@ class DebugSession:
             await asyncio.wait({self._opening}, timeout=5)
         if self.state != "ended":
             for channel in reversed(self.channels):
-                if not channel.closed:
-                    with contextlib.suppress(Exception):
-                        terminate = self._process is not None
-                        await asyncio.wait_for(
-                            channel.request("disconnect", terminateDebuggee=terminate), 3
-                        )
+                await self._say_goodbye(channel)
             self._end()
         if self._process and self._process.returncode is None:
             kill_group(self._process)
@@ -271,6 +273,13 @@ class DebugSession:
             await stream(["docker", "rm", "-f", self.container], self.root, env, timeout=30)
         for job in tuple(self._jobs):
             job.cancel()
+
+    async def _say_goodbye(self, channel: Channel) -> None:
+        if channel.closed:
+            return
+        goodbye = channel.request("disconnect", terminateDebuggee=self._process is not None)
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(goodbye, 3)
 
     def _end(self) -> None:
         self.state, self.frames, self.variables, self.reason = "ended", [], [], ""
@@ -582,6 +591,61 @@ def bundled_debugpy() -> str:
     return str(folder)
 
 
+def new_session(task: Task, words: list[str]) -> DebugSession:
+    """What debugs this command, before it starts: whoever has it can give it up at any point."""
+    kinds = {"node": NodeSession, "java": JavaSession}
+    return kinds.get(language(words), DebugSession)(task.pk, task.worktree)
+
+
+def _attaching(task: Task, session: DebugSession) -> Opening:
+    host, _colon, port = task.project.debug_attach.rpartition(":")
+    if not (host and port.isdigit()):
+        raise WorkbenchError(_("Invalid debugger address: use host:port."))
+    return session.attach(host, int(port), task.breakpoints), 40
+
+
+def _launching(task: Task, place: Interpreter, session: DebugSession, command: str) -> Opening:
+    program = split_words(command.strip().removeprefix("python3 ").removeprefix("python "))
+    if not program:
+        raise WorkbenchError(_("The configuration has no Python command."))
+    port = free_port()
+    env = project_env(task.project.path, {"PYTHONUNBUFFERED": "1"})
+    if place.is_container:
+        options = _in_container(session, port, env)
+        # Run by path, so the PYTHONPATH of the image stays as it is.
+        debugpy = [f"{CONTAINER_DEBUGPY}/debugpy"]
+        listen, patience = f"0.0.0.0:{CONTAINER_PORT}", 170.0
+    else:
+        previous = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = ":".join([*([previous] if previous else []), bundled_debugpy()])
+        env["PYDEVD_DISABLE_FILE_VALIDATION"] = "1"
+        options, debugpy = Options(), ["-m", "debugpy"]
+        listen, patience = f"127.0.0.1:{port}", 20.0
+    debugged = [place.python(), "-Xfrozen_modules=off", *debugpy, "--listen", listen]
+    line = place.wrap([*debugged, "--wait-for-client", *program], options)
+    return session.launch(line, port, env, task.breakpoints, patience), patience + 40
+
+
+def _in_container(session: DebugSession, port: int, env: dict[str, str]) -> Options:
+    session.container = f"banco-{session.task_id}-debug"
+    # One may be left over if Banco was killed during a session.
+    capture(["docker", "rm", "-f", session.container], session.root, env=env)
+    return Options(
+        ports=True,
+        publish=[f"127.0.0.1:{port}:{CONTAINER_PORT}"],
+        volumes=[f"{debugpy_package()}:{CONTAINER_DEBUGPY}/debugpy:ro"],
+        env={"PYDEVD_DISABLE_FILE_VALIDATION": "1"},
+        name=session.container,
+    )
+
+
+def _close(session: DebugSession) -> None:
+    try:
+        runtime.run(session.close(), CLOSE_WAIT)
+    except TimeoutError as error:
+        raise WorkbenchError(_("The debugger is still closing: try again soon.")) from error
+
+
 class DebugManager:
     def __init__(self) -> None:
         self._sessions: dict[int, DebugSession] = {}
@@ -590,7 +654,18 @@ class DebugManager:
         session = self._sessions.get(task_id)
         return session.view() if session else {"state": "off", "frames": [], "variables": []}
 
-    def start_other(self, task: Task, command: str, interpreter: str = "") -> None:
+    def is_busy(self, task_id: int, but: DebugSession | None) -> bool:
+        """Whether something else than that session is being debugged."""
+        session = self._sessions.get(task_id)
+        return session is not None and session is not but and session.state != "ended"
+
+    def start_other(
+        self,
+        task: Task,
+        command: str,
+        interpreter: str = "",
+        session: DebugSession | None = None,
+    ) -> None:
         """Node and Java programs, on this machine."""
         if Interpreter(task, interpreter).is_container and not command.startswith(HOST_PREFIX):
             raise WorkbenchError(
@@ -599,93 +674,51 @@ class DebugManager:
                     "machine in the configuration, or start the command with host:"
                 )
             )
-        self.stop(task.pk)
         words = split_words(command.removeprefix(HOST_PREFIX).strip())
-        kinds = {"node": NodeSession, "java": JavaSession}
-        kind = kinds.get(language(words))
-        if kind is None:
+        if not language(words):
             raise WorkbenchError(
                 _(
                     "There is no debugger for this command. For Node, start with node, npm, "
                     "npx, yarn or pnpm; for Java, with java, mvn or gradle. Without && or |."
                 )
             )
-        session = self._sessions[task.pk] = kind(task.pk, task.worktree)
+        session = session or new_session(task, words)
         env = project_env(task.project.path)
+        self._open(session, lambda: (session.start(words, env, task.breakpoints), 90))
+
+    def start(
+        self,
+        task: Task,
+        attach: bool,
+        command: str = "",
+        interpreter: str = "",
+        session: DebugSession | None = None,
+    ) -> None:
+        place = Interpreter(task, interpreter)
+        session = session or DebugSession(task.pk, task.worktree)
+        if attach or place.is_container:
+            session.remote_root = place.remote_root
+        if attach:
+            self._open(session, lambda: _attaching(task, session))
+        else:
+            self._open(session, lambda: _launching(task, place, session, command))
+
+    def _open(self, session: DebugSession, prepare: Callable[[], Opening]) -> None:
+        """Open a session in the place of the one before. What goes wrong stays written in it."""
+        self.stop(session.task_id)
+        self._sessions[session.task_id] = session
         try:
-            runtime.run(session.begin(session.start(words, env, task.breakpoints)), 90)
+            opening, patience = prepare()
+            runtime.run(session.begin(opening), patience)
         except (WorkbenchError, TimeoutError, OSError) as error:
             session.error = str(error) or _("The debugger is not responding.")
-            runtime.run(session.close())
-            raise WorkbenchError(session.error) from error
-
-    def start(self, task: Task, attach: bool, command: str = "", interpreter: str = "") -> None:
-        self.stop(task.pk)
-        project = task.project
-        place = Interpreter(task, interpreter)
-        remote_root = place.remote_root if attach or place.is_container else ""
-        session = DebugSession(task.pk, task.worktree, remote_root)
-        self._sessions[task.pk] = session
-        try:
-            if attach:
-                host, _colon, port = project.debug_attach.rpartition(":")
-                if not (host and port.isdigit()):
-                    raise WorkbenchError(_("Invalid debugger address: use host:port."))
-                attaching = session.attach(host, int(port), task.breakpoints)
-                runtime.run(session.begin(attaching), 40)
-                return
-            program = split_words(command.strip().removeprefix("python3 ").removeprefix("python "))
-            if not program:
-                raise WorkbenchError(_("The configuration has no Python command."))
-            port_number = free_port()
-            env = project_env(project.path, {"PYTHONUNBUFFERED": "1"})
-            if place.is_container:
-                session.container = f"banco-{task.pk}-debug"
-                # One may be left over if Banco was killed during a session.
-                capture(["docker", "rm", "-f", session.container], task.worktree, env=env)
-                options = Options(
-                    ports=True,
-                    publish=[f"127.0.0.1:{port_number}:{CONTAINER_PORT}"],
-                    volumes=[f"{debugpy_package()}:{CONTAINER_DEBUGPY}/debugpy:ro"],
-                    env={
-                        "PYDEVD_DISABLE_FILE_VALIDATION": "1",
-                    },
-                    name=session.container,
-                )
-                # Run by path, so the PYTHONPATH of the image stays as it is.
-                debugpy = [f"{CONTAINER_DEBUGPY}/debugpy"]
-                listen, patience = f"0.0.0.0:{CONTAINER_PORT}", 170.0
-            else:
-                previous = env.get("PYTHONPATH")
-                extra = [previous] if previous else []
-                env["PYTHONPATH"] = ":".join([*extra, bundled_debugpy()])
-                env["PYDEVD_DISABLE_FILE_VALIDATION"] = "1"
-                options = Options()
-                debugpy = ["-m", "debugpy"]
-                listen, patience = f"127.0.0.1:{port_number}", 20.0
-            debugged = [
-                place.python(),
-                "-Xfrozen_modules=off",
-                *debugpy,
-                "--listen",
-                listen,
-                "--wait-for-client",
-                *program,
-            ]
-            line = place.wrap(debugged, options)
-            launch = session.launch(line, port_number, env, task.breakpoints, patience)
-            runtime.run(session.begin(launch), patience + 40)
-        except (WorkbenchError, TimeoutError) as error:
-            session.error = str(error) or _("The debugger is not responding.")
-            runtime.run(session.close())
+            with contextlib.suppress(WorkbenchError):  # It goes on closing: this error says more.
+                _close(session)
             raise WorkbenchError(session.error) from error
 
     def stop(self, task_id: int) -> None:
-        runtime.run(self.close(task_id))
-
-    async def close(self, task_id: int) -> None:
         if session := self._sessions.get(task_id):
-            await session.close()
+            _close(session)
 
     def active(self, task_id: int) -> DebugSession:
         session = self._sessions.get(task_id)

@@ -15,7 +15,7 @@ from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
 from workbench.services import django_tools, evidence
 from workbench.services.browser import Page
-from workbench.services.debug import STEPS, DebugSession, debugger, language
+from workbench.services.debug import STEPS, DebugSession, debugger, language, new_session
 from workbench.services.integrations import is_local
 from workbench.services.interpreters import Interpreter, split_words
 from workbench.services.runtime import hub, in_thread
@@ -38,7 +38,6 @@ class Workspace:
 
     page: Page | None = None
     debug: DebugSession | None = None
-    starting: asyncio.Task[None] | None = None
     request: asyncio.Task[str] | None = None
 
 
@@ -190,9 +189,8 @@ async def debug_outcome(space: Workspace, seconds: float) -> str:
 async def debug_start(
     task: Task, program: str, breakpoints: list[dict[str, Any]], wait: float = 20
 ) -> Answer:
-    current = debugger.view(task.pk)["state"]
     space = workspace(task.pk)
-    if current in {"starting", "running", "stopped"} and space.debug is None:
+    if debugger.is_busy(task.pk, but=space.debug):
         raise WorkbenchError("The user is debugging right now: ask them to stop first.")
     points: dict[str, list[int]] = {}
     root = Path(task.worktree).resolve()
@@ -203,14 +201,13 @@ async def debug_start(
         points.setdefault(str(path.relative_to(root)), []).append(int(item["line"]))
     # Only for this session: the breakpoints of the user stay as they are.
     task.breakpoints = points
-    if language(split_words(program)):
-        start = in_thread(debugger.start_other)(task, program)
+    # Kept before it starts: a stop closes this one, and never what the task has by then.
+    words = split_words(program)
+    space.debug = new_session(task, words)
+    if language(words):
+        await in_thread(debugger.start_other)(task, program, session=space.debug)
     else:
-        start = in_thread(debugger.start)(task, False, program)
-    space.starting = asyncio.create_task(start)
-    # A stop does not wait for it: end_debugger closes what is being born.
-    await asyncio.shield(space.starting)
-    space.debug, space.starting = debugger.active(task.pk), None
+        await in_thread(debugger.start)(task, False, program, session=space.debug)
     return Answer(await debug_outcome(space, min(max(wait, 1), 120)))
 
 
@@ -238,15 +235,7 @@ async def debug_evidence(task: Task, title: str) -> Answer:
     return Answer((await save(task, "debug", title, describe(stopped(task)))).strip())
 
 
-async def end_debugger(space: Workspace, task_id: int) -> None:
-    if starting := space.starting:
-        # Its thread puts the session there when it gets to it: closed as soon as it is seen.
-        while not starting.done():
-            await debugger.close(task_id)
-            await asyncio.wait({starting}, timeout=0.2)
-        starting.exception()  # Read here: whoever asked for the start may be gone.
-        space.starting = None
-        await debugger.close(task_id)
+async def end_debugger(space: Workspace) -> None:
     if space.debug:
         await space.debug.close()
         space.debug = None
@@ -257,7 +246,7 @@ async def debug_stop(task: Task) -> Answer:
     if space.request:
         space.request.cancel()
         space.request = None
-    await end_debugger(space, task.pk)
+    await end_debugger(space)
     hub.publish({"type": "debug", "task": task.pk})
     return Answer("Stopped.")
 
@@ -452,7 +441,7 @@ async def release(task_id: int) -> None:
     if space.request:
         space.request.cancel()
     with contextlib.suppress(Exception):
-        await end_debugger(space, task_id)
+        await end_debugger(space)
     if space.page:
         with contextlib.suppress(Exception):
             await space.page.close()
