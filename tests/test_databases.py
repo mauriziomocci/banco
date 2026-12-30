@@ -148,6 +148,9 @@ def test_a_value_shown_whole_does(value, engine) -> None:
     query = f"UPDATE note\nSET body = '{shown}'\nWHERE id = 1;"
     unclear = engine == "sqlite" and isinstance(value, bytes)
     assert query_of([1, shown, "x"], 1, engine) == (None if unclear else query)
+    # As the key of the row, to change another cell.
+    by_key = f"UPDATE note\nSET body = 'x'\nWHERE id = '{shown}';"
+    assert query_of([shown, "x", "x"], 1, engine) == (None if unclear else by_key)
 
 
 def queries_of_first_row(do, key: str, engine: str, schema: str) -> dict[str, str | None]:
@@ -468,11 +471,13 @@ SLOW = """with recursive c (n) as (select 1 union all select n + 1 from c where 
 
 @pytest.fixture
 def asked(do, task, sqlite):
-    """A change that is still running, asked by a page that is gone: only its token is left."""
+    """A change that still runs, asked by a page that is gone: its thread, and what it answers."""
     do("write", connection=sqlite, writable=True)
     threads = []
 
-    def ask(size: int, change: str = "update line set name = 'new'") -> threading.Thread:
+    def ask(
+        size: int, change: str = "update line set name = 'new'"
+    ) -> tuple[threading.Thread, list]:
         text = f"{change} where id = 1; {SLOW.format(size)}; {change} where id = 2"
         answers = []
 
@@ -483,13 +488,12 @@ def asked(do, task, sqlite):
                 answers.append(error)
 
         thread = threading.Thread(target=run)
-        thread.answers = answers
         thread.start()
         threads.append(thread)
         while thread.is_alive() and "tok" not in databases._running:
             time.sleep(0.01)
         time.sleep(0.2)
-        return thread
+        return thread, answers
 
     yield ask
     for thread in threads:
@@ -504,27 +508,27 @@ def _lines(task) -> list[str]:
 def test_a_change_that_still_runs_is_saved_whole_when_it_ends(do, task, asked, monkeypatch) -> None:
     read = databases._read
     monkeypatch.setattr(databases, "_read", lambda *args: (time.sleep(0.5), read(*args))[1])
-    thread = asked(1)  # The page asks to save between one statement and the next.
+    thread, answers = asked(1)  # The page asks to save between one statement and the next.
     do("commit", token="tok")
     thread.join(20)
-    assert _lines(task) == ["new", "new"], thread.answers
+    assert _lines(task) == ["new", "new"], answers
 
 
 def test_a_change_that_still_runs_is_stopped_when_it_is_discarded(do, task, asked) -> None:
     started = time.monotonic()
-    thread = asked(40_000_000)
+    thread, answers = asked(40_000_000)
     do("rollback", token="tok")
     thread.join(20)
     assert time.monotonic() - started < 5
-    assert "stopped" in str(thread.answers[0]) or "interrupted" in str(thread.answers[0])
+    assert "stopped" in str(answers[0]) or "interrupted" in str(answers[0])
     assert _lines(task) == ["LA", "LB"]
 
 
 def test_a_query_that_changes_nothing_is_not_said_to_be_saved(do, task, asked) -> None:
-    thread = asked(6_000_000, "select name from line")
+    thread, answers = asked(6_000_000, "select name from line")
     assert "no longer open" in do("commit", 409, token="tok")["detail"]
     thread.join(20)
-    assert not thread.answers[0]["pending"]
+    assert not answers[0]["pending"]
 
 
 @needs_postgres

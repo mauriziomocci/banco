@@ -594,6 +594,7 @@ def close(task: Task, token: str, commit: bool) -> None:
     """Save or discard a change: whole, so what is still running ends before, or is stopped.
 
     A page that was read again meanwhile knows the token, and not whether there was an answer.
+    Saving waits as long as the query runs: SQLite sets no limit, and discarding is what stops it.
     """
     running = _own(task, token)
     while not commit and not running.ended.wait(0.2):
