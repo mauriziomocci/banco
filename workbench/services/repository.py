@@ -14,7 +14,7 @@ from workbench.models import Project, Provider, Task
 from workbench.services import git as core
 from workbench.services import history
 from workbench.services.modules import inside_git, safe_path
-from workbench.services.shell import capture, public_env
+from workbench.services.shell import public_env
 
 FIELD, RECORD = "\x1f", "\x1e"
 SHA = re.compile(r"[0-9a-f]{7,64}")
@@ -62,7 +62,7 @@ def run(task: Task, *args: str, timeout: float = 60) -> str:
     """Run git without ever waiting for a password or an editor."""
     env = public_env({"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"})
     try:
-        return core.git(task.worktree, *args, env=env, timeout=timeout)
+        return core.act(task.worktree, *args, env=env, timeout=timeout)
     except WorkbenchError as error:
         text = str(error)
         hint = next((message for needle, message in HINTS if needle in text), "")
@@ -93,11 +93,11 @@ def sync(task: Task) -> None:
     """Follow the branch and the commit the folder is on: they may change outside Banco."""
     if not task.in_place:
         return
-    head = capture(["git", "rev-parse", "HEAD"], task.worktree)
+    head = core.ask(task.worktree, "rev-parse", "HEAD")
     if head.returncode:
         return
     commit = head.stdout.strip()
-    name = capture(["git", "symbolic-ref", "--short", "-q", "HEAD"], task.worktree).stdout.strip()
+    name = core.ask(task.worktree, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
     values = {"branch": name or f"HEAD {commit[:8]}", "base_commit": commit}
     if values["branch"] != task.branch:
         values |= {"commit_sha": "", "pushed_sha": ""}
@@ -174,8 +174,8 @@ def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) ->
 
 
 def upstream(task: Task) -> dict[str, Any]:
-    command = ["git", "rev-list", "--left-right", "--count", "HEAD...@{upstream}"]
-    counts = capture(command, task.worktree)
+    sides = "--left-right", "--count", "HEAD...@{upstream}"
+    counts = core.ask(task.worktree, "rev-list", *sides)
     if counts.returncode:
         return {"upstream": False, "ahead": 0, "behind": 0}
     ahead, behind = map(int, counts.stdout.split())
@@ -226,7 +226,7 @@ def branches(task: Task) -> dict[str, Any]:
 
 
 def valid_name(task: Task, name: str) -> str:
-    check = capture(["git", "check-ref-format", "--branch", name], task.worktree)
+    check = core.ask(task.worktree, "check-ref-format", "--branch", name)
     if not name or name.startswith("-") or check.returncode:
         raise WorkbenchError(_("The branch name is not valid."))
     return name
@@ -236,7 +236,7 @@ def valid_revision(task: Task, name: str) -> str:
     """A branch or a commit that exists, never an option."""
     if name.startswith("-") or not name.strip():
         raise WorkbenchError(_("Invalid branch or commit."))
-    found = capture(["git", "rev-parse", "--verify", "-q", f"{name}^{{commit}}"], task.worktree)
+    found = core.ask(task.worktree, "rev-parse", "--verify", "-q", f"{name}^{{commit}}")
     if found.returncode:
         raise WorkbenchError(_("{name} does not exist in this repository.").format(name=name))
     return name
@@ -269,8 +269,8 @@ def _keep_ignored(task: Task, revision: str, *, replayed: bool) -> None:
     A rebase also writes again, one by one, the commits of the branch (`replayed`): they may bring
     files that the last one no longer has. A submodule brings no file: git leaves its folder there.
     """
-    known = ["git", "rev-parse", "-q", "--verify", "--end-of-options", f"{revision}^{{commit}}"]
-    if not revision or capture(known, task.worktree).returncode:
+    known = ["rev-parse", "-q", "--verify", "--end-of-options", f"{revision}^{{commit}}"]
+    if not revision or core.ask(task.worktree, *known).returncode:
         return
     rows = core.git(task.worktree, "ls-tree", "-r", "-z", revision).split("\0")
     brought = {row.partition("\t")[2] for row in rows if not row.startswith("160000 ")}
@@ -299,8 +299,8 @@ def _in_the_way(root: Path, target: Path) -> list[Path]:
 def _local_name(task: Task, name: str) -> str:
     """The local branch for a name, that may be the one of its copy on a remote."""
     for local in (name, name.partition("/")[2]):
-        known = ["git", "show-ref", "--verify", "-q", f"refs/heads/{local}"]
-        if local and capture(known, task.worktree).returncode == 0:
+        known = "show-ref", "--verify", "-q", f"refs/heads/{local}"
+        if local and core.ask(task.worktree, *known).returncode == 0:
             return local
     return ""
 
@@ -438,7 +438,7 @@ def rollback(task: Task, path: str) -> None:
     """Throw away the uncommitted changes of one file."""
     target = safe_path(task.worktree, path)
     history.remember(task, path, noop("undone changes"))
-    known = capture(["git", "cat-file", "-e", f"HEAD:{path}"], task.worktree)
+    known = core.ask(task.worktree, "cat-file", "-e", f"HEAD:{path}")
     literal = ("--literal-pathspecs",)
     if known.returncode == 0:
         run(task, *literal, "checkout", "HEAD", "--", path)

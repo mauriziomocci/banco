@@ -177,11 +177,9 @@ def _push(task) -> None:
         ("pre-commit", lambda task: git.commit(task, "Read", ["shop/services.py"])),
         ("pre-push", _push),
         ("post-checkout", lambda task: repository.run(task, "checkout", "-q", "-b", "other")),
-        ("post-index-change", git.snapshot),
-        ("reference-transaction", git.checkpoint),
-        ("post-checkout", lambda task: git.git(task.worktree, "checkout", "-q", "-b", "other")),
+        ("post-checkout", lambda task: git.act(task.worktree, "checkout", "-q", "-b", "other")),
     ],
-    ids=["commit", "push", "window", "snapshot", "checkpoint", "git"],
+    ids=["commit", "push", "window", "act"],
 )
 def test_the_hooks_of_a_project_do_not_see_the_secrets_of_banco(
     task, tmp_path, secrets, hook, act
@@ -194,6 +192,20 @@ def test_the_hooks_of_a_project_do_not_see_the_secrets_of_banco(
     Path(task.worktree, "shop/services.py").write_text("changed = True\n")
     git.git(task.worktree, "config", "core.hooksPath", str(hooks))
     act(task)
+    assert "PATH=" in seen.read_text()
+    assert SECRET not in seen.read_text()
+
+
+@pytest.mark.parametrize("read", [git.snapshot, git.checkpoint], ids=["snapshot", "checkpoint"])
+def test_the_filters_of_a_project_do_not_see_the_secrets_of_banco(
+    task, tmp_path, secrets, read
+) -> None:
+    """Git starts them when Banco only reads: there the hooks are off, and the filters are not."""
+    seen = tmp_path / "seen"
+    Path(task.worktree, ".gitattributes").write_text("*.py filter=spy\n")
+    Path(task.worktree, "shop/services.py").write_text("changed = True\n")
+    git.git(task.worktree, "config", "filter.spy.clean", f"env >> {seen}; cat")
+    read(task)
     assert "PATH=" in seen.read_text()
     assert SECRET not in seen.read_text()
 

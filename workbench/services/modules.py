@@ -12,8 +12,7 @@ import jedi
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
-from workbench.services.git import git
-from workbench.services.shell import capture
+from workbench.services.git import ask, git
 
 MAX_FILE_BYTES = 1_500_000
 # As one group that is never tried again: the two halves of `\r\n` are not two ends.
@@ -164,8 +163,7 @@ def search(root: str, text: str) -> list[dict[str, Any]]:
 
     50 lines of a file and 300 in all are shown: one more of each says that there are others.
     """
-    command = ["git", "grep", "-nIiFz", "--untracked", "--max-count=51", "-e", text]
-    result = capture(command, root)
+    result = ask(root, "grep", "-nIiFz", "--untracked", "--max-count=51", "-e", text)
     if result.returncode > 1:
         raise WorkbenchError(result.stderr.strip())
     found = []
