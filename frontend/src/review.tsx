@@ -456,7 +456,9 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
-  const [reviewer, setReviewer] = useStored("banco-reviewer", 0);
+  const [last, setLast] = useStored("banco-reviewer", 0);
+  // Who is picked here holds, the author too: only what comes from memory avoids them.
+  const [picked, setPicked] = useState(0);
   const [amend, setAmend] = useState(false);
   const [undoing, setUndoing] = useState("");
   const pick = task.in_place;
@@ -475,7 +477,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
   const working = task.status === "working" || task.status === "queued";
   const drafts = task.comments.filter((c) => c.state === "draft").length;
-  const chosen = reviewerFor(providers, task.provider, reviewer);
+  const chosen = picked || reviewerFor(providers, task.provider, last);
   const some = chosenFiles.length > 0 || !!operation;
   // One answer for the two buttons and for the key.
   const committable = !busy && !unsaved && gate.ready && !!message.trim() && some;
@@ -500,7 +502,7 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
       </ul>
       {drafts > 0 && <button className="primary" disabled={busy} onClick={() => call("comments/send")}>{drafts === 1 ? t("Send the comment to the agent") : t("Send {0} comments to the agent", drafts)}</button>}
       {gate.changed && <div className="row review">
-        <select id="reviewer" aria-label={t("Reviewer")} value={chosen} onChange={(e) => setReviewer(Number(e.target.value))}>{providers.map((p) => <option key={p.id} value={p.id}>{choiceOf(p)}</option>)}</select>
+        <select id="reviewer" aria-label={t("Reviewer")} value={chosen} onChange={(e) => { setPicked(Number(e.target.value)); setLast(Number(e.target.value)); }}>{providers.map((p) => <option key={p.id} value={p.id}>{choiceOf(p)}</option>)}</select>
         <button disabled={busy || working || task.reviewing} onClick={() => call("review", { provider: chosen })}>{task.reviewing ? t("Review in progress…") : t("Request review")}</button>
       </div>}
       {gate.changed ? <>

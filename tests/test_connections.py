@@ -87,8 +87,10 @@ def test_with_nothing_connected_the_default_one_is_still_there_to_choose() -> No
         # The key of the second one is missing: it is skipped.
         (True, 1, 0, 3),
         (True, 3, 0, 1),
-        # The one asked last, the author's own too.
-        (True, 3, 3, 3),
+        # The one asked last, when somebody else wrote the task.
+        (True, 2, 3, 3),
+        # From memory never the author: a model would read its own work again.
+        (True, 3, 3, 1),
         (False, 3, 1, 3),
         (False, 3, 0, 3),
     ],

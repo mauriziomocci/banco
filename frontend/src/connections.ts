@@ -24,9 +24,9 @@ export function startFrom(providers: Provider[], last: Last) {
   return { provider: found?.id, model: kept ? last.model : "" };
 }
 
-/** Who reviewed last, or else another connection than the author's. */
+/** Another connection than the author's: the one that reviewed last, or the first. */
 export function reviewerFor(providers: Provider[], author: number, last: number) {
-  const ready = able(providers);
-  const found = ready.find((item) => item.id === last) ?? ready.find((item) => item.id !== author);
+  const others = able(providers).filter((item) => item.id !== author);
+  const found = others.find((item) => item.id === last) ?? others[0];
   return found?.id ?? author;
 }
