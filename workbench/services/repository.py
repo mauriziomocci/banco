@@ -195,6 +195,11 @@ def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) ->
 
 
 def upstream(task: Task) -> dict[str, Any]:
+    """How far the branch is from its remote. On no branch, how many commits are only here."""
+    if task.branch.startswith("HEAD "):
+        only = ("--not", "--branches", "--remotes", "--tags")
+        count = core.git(task.worktree, "rev-list", "--count", "HEAD", *only)
+        return {"upstream": False, "ahead": int(count), "behind": 0}
     command = ["git", "rev-list", "--left-right", "--count", "HEAD...@{upstream}"]
     counts = capture(command, task.worktree)
     if counts.returncode:

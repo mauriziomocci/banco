@@ -1289,6 +1289,24 @@ def test_a_word_that_is_no_hash_is_searched_in_the_messages(api, repo, folder) -
     assert api.get(f"/api/tasks/{folder.pk}/log/", {"text": "0" * 40}).json() == []
 
 
+def test_commits_on_no_branch_are_counted(repo, folder, detail) -> None:
+    def ahead():
+        return detail()["repository"]["ahead"]
+
+    run(repo, "git", "switch", "-q", "--detach")
+    assert ahead() == 0
+    for n in range(2):
+        add(repo, f"{n}.txt", "mine", f"feat: {n}")
+    assert (detail()["branch"][:5], ahead(), detail()["gate"]["can_push"]) == ("HEAD ", 2, False)
+    # There is nothing to pull, and no number next to a push that cannot be made.
+    assert detail()["repository"]["upstream"] is False
+    # A name keeps them: a tag as well as a branch, here or on the remote.
+    run(repo, "git", "tag", "kept", "HEAD~1")
+    assert ahead() == 1
+    run(repo, "git", "update-ref", "refs/remotes/origin/kept", "HEAD")
+    assert ahead() == 0
+
+
 @pytest.mark.parametrize("follows", ["", "origin/other"])
 def test_a_namesake_is_not_the_copy_of_a_remote_branch(repo, remote, folder, call, follows) -> None:
     """The page may not know it yet: a branch made in the terminal is not in its list."""
@@ -1303,3 +1321,13 @@ def test_a_namesake_is_not_the_copy_of_a_remote_branch(repo, remote, folder, cal
     # The one that follows it is its copy, whoever made it.
     run(repo, "git", "branch", "-q", "-u", "origin/release", "release")
     assert call("switch", name="origin/release")["branch"] == "release"
+
+
+def test_a_new_branch_keeps_the_commits_made_on_none(repo, folder, call, detail) -> None:
+    run(repo, "git", "switch", "-q", "--detach")
+    add(repo, "mine.txt", "mine", "feat: on no branch")
+    made = run(repo, "git", "rev-parse", "HEAD").strip()
+    call("create", name="kept", base="")
+    call("switch", name="main")
+    assert run(repo, "git", "rev-parse", "kept").strip() == made
+    assert detail()["repository"]["ahead"] == 0
