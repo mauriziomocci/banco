@@ -484,6 +484,58 @@ def test_a_pull_with_nothing_to_follow_says_so(call, repo, remote, mode, lost) -
     assert "no tracking information" in said or "no such ref" in said
 
 
+def test_a_pull_that_merges_makes_the_commit_the_settings_ask_for(call, repo, remote) -> None:
+    sh(repo, "config", "pull.ff", "false")
+    add(remote, "b.txt", "b", "feat: b")
+    run(remote, "git", "push", "-q")
+    call("pull", mode="merge")
+    assert len(sh(repo, "log", "-1", "--format=%p").split()) == 2
+
+
+@pytest.fixture
+def library(repo, remote, tmp_path, monkeypatch) -> Path:
+    """A submodule of the project, which the colleague has just moved on."""
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    lib = tmp_path / "lib"
+    run(tmp_path, "git", "clone", "-q", "remote.git", "lib")
+    sh(repo, "submodule", "add", "-q", str(lib), "lib")
+    for root in (lib, repo / "lib"):
+        sh(root, "config", "user.email", "ada@example.com")
+        sh(root, "config", "user.name", "Ada")
+    sh(repo, "commit", "-qm", "feat: add the library")
+    sh(repo, "push", "-q")
+    run(remote, "git", "pull", "-q")
+    run(remote, "git", "submodule", "update", "-q", "--init")
+    add(lib, "moved.txt", "on", "feat: move on")
+    run(remote / "lib", "git", "pull", "-q", "origin", "main")
+    add(remote, "pytest.ini", "[pytest]\n", "build: move the library on")
+    run(remote, "git", "push", "-q")
+    sh(repo, "config", "submodule.recurse", "true")
+    return repo / "lib"
+
+
+@pytest.mark.parametrize("mode", ["", "merge", "rebase"])
+def test_a_pull_moves_the_submodules_when_the_settings_ask(call, repo, library, mode) -> None:
+    if mode:  # both have moved on
+        add(repo, "c.txt", "c", "feat: c")
+    call("pull", mode=mode)
+    assert (library / "moved.txt").exists()
+    assert sh(repo, "status", "--porcelain", "--", "lib") == ""
+
+
+def test_a_pull_by_rebase_keeps_the_work_of_a_submodule_on_top(call, repo, library) -> None:
+    add(library, "mine.txt", "mine", "feat: mine")
+    call("pull", mode="rebase")
+    assert (library / "mine.txt").exists() and (library / "moved.txt").exists()
+
+
+def test_a_pull_stopped_by_a_conflict_leaves_the_submodules(call, repo, library) -> None:
+    add(repo, "pytest.ini", "[pytest]\nmine = 1\n", "build: mine")
+    call("pull", mode="merge")
+    assert "UU pytest.ini" in sh(repo, "status", "--porcelain")
+    assert not (library / "moved.txt").exists()
+
+
 def test_a_file_that_git_does_not_touch_is_not_kept(api, call, folder, repo):
     (repo / ".env").write_text("KEY=mine\n")
     sh(repo, "branch", "theirs")

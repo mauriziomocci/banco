@@ -468,17 +468,33 @@ def _abort(task: Task) -> None:
     run(task, current, "--abort", timeout=180)
 
 
+def _setting(task: Task, name: str, *options: str) -> str:
+    """A setting of git, empty when nobody has set it."""
+    return run(task, "config", *options, "--default=", "--get", name).strip()
+
+
 def _take(task: Task, mode: str) -> None:
-    """The second half of a pull: `act` has fetched, and only what it has looked at comes in."""
+    """The second half of a pull: `act` has fetched, and only what it has looked at comes in.
+
+    `git pull` follows two settings that merge and rebase alone do not: they are followed here.
+    """
     heads = (_git_folder(task) / "FETCH_HEAD").read_text(errors="replace").splitlines()
     if all("\tnot-for-merge\t" in line for line in heads):
         # Nothing came for this branch: `git pull` is the one that says why.
         run(task, "pull", "--ff-only", timeout=300)
-    elif mode == "rebase":
+        return
+    if mode == "rebase":
         _interruptible(task, "rebase")
     else:
-        flags = ["--no-edit"] if mode == "merge" else ["--ff-only"]
+        flags = ["--ff-only"]
+        if mode == "merge":
+            asked = ["--no-ff"] if _setting(task, "pull.ff") == "false" else []
+            flags = ["--no-edit", *asked]
         _interruptible(task, "merge", *flags, "FETCH_HEAD")
+    # A pull stopped by a conflict leaves the submodules as they are.
+    if _setting(task, "submodule.recurse", "--type=bool") == "true" and not operation(task):
+        how = "--rebase" if mode == "rebase" else "--checkout"
+        run(task, "submodule", "update", "--recursive", how, timeout=300)
 
 
 def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
