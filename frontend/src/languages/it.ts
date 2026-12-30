@@ -758,6 +758,7 @@ const it = {
   "Task brought back.": "Task riportato.",
   "Task copy": "Copia del task",
   "Task deleted.": "Task eliminato.",
+  "The task of {0} was deleted: the text you had not saved is lost.": "Il task di {0} è stato eliminato: il testo che non avevi salvato è perso.",
   "Tasks": "Attività",
   "Team for the next turns": "Team per i prossimi turni",
   "Team of subagents{0}": "Team di subagenti{0}",

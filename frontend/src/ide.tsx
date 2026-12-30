@@ -40,8 +40,14 @@ const PENDING = ["refused", "later", "saving"] as const;
 /** The open files of each task: what is not saved yet waits here while the user is in another one. */
 const byTask = new Map<number, Map<string, Buffer>>();
 const buffersOf = (id: number) => { if (!byTask.has(id)) byTask.set(id, new Map()); return byTask.get(id)!; };
-/** Of a task that is no more nothing is to save. */
-export const forgetBuffers = (id: number) => { byTask.delete(id); };
+/** Of a task that is no more nothing can be saved. Gives a file whose text goes with it, if one was not saved. */
+export const forgetBuffers = (id: number) => {
+  const lost = [...(byTask.get(id) ?? [])].find(([, buffer]) => unsavedIn(buffer));
+  byTask.delete(id);
+  return lost?.[0];
+};
+/** The same for every task that is not among those still there: another window may have deleted it. */
+export const forgetGone = (there: number[]) => [...byTask.keys()].filter((id) => !there.includes(id)).map(forgetBuffers).find(Boolean);
 window.addEventListener("beforeunload", (event) => { if ([...byTask.values()].some((open) => [...open.values()].some(unsavedIn))) event.preventDefault(); });
 
 /** How each open task saves what it still has to save. */

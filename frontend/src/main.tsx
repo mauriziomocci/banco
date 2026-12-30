@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
 import { Icon } from "./icons";
-import { type Commands, forgetBuffers, Ide, saveAll, type Unsaved } from "./ide";
+import { type Commands, forgetBuffers, forgetGone, Ide, saveAll, type Unsaved } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
 import { TaskTree } from "./tree";
 import { submitKey } from "./review";
@@ -173,6 +173,11 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     return () => clearInterval(timer);
   }, [notice]);
   useLive((event) => { if (event.type === "reconnected") setOnline(true); });
+  // What was typed in a task that is no more can never be saved: that is said as soon as it is known.
+  useEffect(() => {
+    const lost = tasks.data && forgetGone(tasks.data.map((item) => item.id));
+    if (lost) notify(t("The task of {0} was deleted: the text you had not saved is lost.", lost), true);
+  }, [tasks.data]);
 
   const list = projects.data ?? [];
   const selected = tasks.data?.find((item) => item.id === taskId);
@@ -209,11 +214,9 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const choose = (id: number) => { setProjectId(id); store("banco-project", String(id)); void openFolder(id); };
   // Leaving would leave behind what is not saved: the file comes in front, and one is told why one stays.
   const [front, setFront] = useState<Unsaved | null>(null);
-  const leave = async (): Promise<void> => {
+  const leave = async () => {
     const left = await saveAll();
     if (!left) return onLogout();
-    // Of a task that another window deleted nothing can be saved any more.
-    if (tasks.data && !tasks.data.some((item) => item.id === left.task)) { forgetBuffers(left.task); return leave(); }
     pick(left.task);
     setFront(left);
     notify(t("You are still signed in: {0} is not saved yet.", left.path), true);

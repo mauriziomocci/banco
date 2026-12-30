@@ -759,6 +759,7 @@ const fr: Record<Phrase, string> = {
   "Task brought back.": "Tâche rétablie.",
   "Task copy": "Copie de la tâche",
   "Task deleted.": "Tâche supprimée.",
+  "The task of {0} was deleted: the text you had not saved is lost.": "La tâche de {0} a été supprimée : le texte que vous n’aviez pas enregistré est perdu.",
   "Tasks": "Tâches",
   "Team for the next turns": "Équipe pour les prochains tours",
   "Team of subagents{0}": "Équipe de sous-agents{0}",
