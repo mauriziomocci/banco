@@ -336,6 +336,18 @@ def is_pushed(task: Task) -> bool:
     return not git(task.worktree, "rev-list", "-1", "HEAD", "--not", "--remotes")
 
 
+def is_merged(task: Task) -> bool:
+    """Whether another branch here has the last commit too: undoing it would leave it there."""
+    found = git(
+        task.worktree, "for-each-ref", "--format=%(refname)", "--contains=HEAD", "refs/heads"
+    )
+    return bool({*found.split()} - {f"refs/heads/{task.branch}"})
+
+
+def has_remote(task: Task) -> bool:
+    return bool(_home(task))
+
+
 def is_sent(task: Task) -> bool:
     """Whether there is nothing to push. A branch deleted on the remote can be sent again."""
     target = _target(task)

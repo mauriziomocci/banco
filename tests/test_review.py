@@ -90,6 +90,39 @@ def test_commit_undo_and_push(api, task, repo, tmp_path) -> None:
     assert task.branch in run(tmp_path / "remote.git", "git", "branch")
 
 
+def committed(api, task) -> dict:
+    """The task with its fix committed, as the button of the page does."""
+    fix(task)
+    body = {"message": "fix(shop): reject", "tree": check(api, task)["gate"]["tree"]}
+    answer = api.post(f"/api/tasks/{task.pk}/commit/", body, format="json")
+    assert answer.status_code == 200, answer.json()
+    return answer.json()["gate"]
+
+
+def test_a_task_is_pushed_only_where_there_is_a_remote(api, task, repo, tmp_path) -> None:
+    assert not committed(api, task)["can_push"]
+    run(tmp_path, "git", "init", "-q", "--bare", "remote.git")
+    run(repo, "git", "remote", "add", "origin", str(tmp_path / "remote.git"))
+    assert detail(api, task)["gate"]["can_push"]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["branch follows", "merge commit"])
+def test_a_merged_commit_is_not_offered_to_undo(api, task, repo, moved) -> None:
+    """Undone in the copy, it would stay in the branch it was merged into, whatever its name."""
+    run(repo, "git", "switch", "-qc", "develop")
+    if moved:
+        (repo / "other.txt").write_text("x\n")
+        run(repo, "git", "add", "other.txt")
+        run(repo, "git", "commit", "-qm", "docs: other")
+    assert committed(api, task)["can_undo"]
+    folder = api.post(f"/api/projects/{task.project_id}/open/").json()["id"]
+    body = {"action": "merge", "name": task.branch}
+    assert api.post(f"/api/tasks/{folder}/git/", body, format="json").status_code == 200
+    assert not detail(api, task)["gate"]["can_undo"]
+    run(repo, "git", "switch", "-q", "main")  # it is still in develop
+    assert not detail(api, task)["gate"]["can_undo"]
+
+
 def test_code_edited_after_the_checks_makes_them_stale(api, task) -> None:
     fix(task)
     check(api, task)
