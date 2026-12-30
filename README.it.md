@@ -204,7 +204,7 @@ Si gestiscono da **Modelli**. Ogni task può usarne uno diverso.
 | Abbonamento Claude | Claude Code | Usa il login della macchina e i limiti del tuo piano |
 | API Anthropic | Claude Code | Chiave della Console, a consumo |
 | LM Studio o API compatibile OpenAI | Banco | LM Studio, Ollama, OpenAI, OpenRouter e simili |
-| Claude Code su altro endpoint | Claude Code | Anthropic non dà supporto per i modelli non Claude |
+| API compatibile Anthropic | Claude Code | Anthropic non dà supporto per i modelli non Claude |
 
 **LM Studio:** avvia il server locale, carica un modello che sappia usare gli strumenti con almeno 32.000 token di contesto, poi apri Modelli, LM Studio, e scegli il modello.
 

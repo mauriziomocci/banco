@@ -340,3 +340,16 @@ def test_in_german_a_conversation_has_one_name() -> None:
     page = (SOURCE.parent / "frontend/src/languages/de.ts").read_text()
     server = (SOURCE / "locale/de/LC_MESSAGES/django.po").read_text()
     assert [line for line in (page + server).splitlines() if "Gespräch" in line] == []
+
+
+def test_an_anthropic_compatible_address_finds_its_type_by_that_word() -> None:
+    """Whoever has one looks for "compatible Anthropic" in the list, before choosing."""
+    page = SOURCE.parent / "frontend/src"
+    name = re.search(r'anthropic_compatible: \[t\("([^"]+)"\)', (page / "settings.tsx").read_text())
+    assert name and "Anthropic-compatible" in name[1]
+    for language, word in zip(
+        LANGUAGES, ["compatibile", *["compatible"] * 2, "kompatib"], strict=True
+    ):
+        catalogue = (page / f"languages/{language}.ts").read_text()
+        said = re.search(rf'"{re.escape(name[1])}": "([^"]+)"', catalogue)
+        assert said and "Anthropic" in said[1] and word in said[1], language
