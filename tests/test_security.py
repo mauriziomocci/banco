@@ -19,6 +19,7 @@ from django.test import Client
 from tests.conftest import wait_for
 from workbench.errors import WorkbenchError
 from workbench.services import git, repository
+from workbench.services.agent_tools import ToolError
 from workbench.services.engines.openai import Toolbox
 from workbench.services.modules import safe_path
 from workbench.services.runtime import runtime
@@ -150,7 +151,7 @@ def test_the_folder_of_git_is_closed_however_it_is_written(task, path) -> None:
     box = Toolbox.__new__(Toolbox)
     box.root = Path(task.worktree).resolve()
     box.roots = [box.root]
-    with pytest.raises(WorkbenchError):
+    with pytest.raises(ToolError):
         box.path(path)
 
 

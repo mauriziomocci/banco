@@ -430,13 +430,17 @@ def inside(value: Any) -> Iterable[Any]:
     return value if isinstance(value, list) else ()
 
 
+class ToolError(WorkbenchError):
+    """Said to the model as the result of its call: in English, and never translated."""
+
+
 def checked(arguments: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
     """The arguments of a call, before anybody is asked. A null stands for one left out."""
     given = {key: value for key, value in arguments.items() if value is not None}
     for key, value in given.items():
         if any(IMPOSSIBLE.search(text) for text in texts(value)):
             reason = "a text holds a null, or half a character."
-            raise WorkbenchError(f"Wrong arguments: {key!r}: {reason}")
+            raise ToolError(f"Wrong arguments: {key!r}: {reason}")
     try:
         jsonschema.validate(given, {**schema, "additionalProperties": False})
     except jsonschema.ValidationError as error:
@@ -444,7 +448,7 @@ def checked(arguments: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]
         reason = f"expected {error.validator}: {error.validator_value}"
         if error.validator in {"required", "additionalProperties"}:
             reason = error.message
-        raise WorkbenchError(f"Wrong arguments: {error.json_path}: {reason}") from error
+        raise ToolError(f"Wrong arguments: {error.json_path}: {reason}") from error
     return given
 
 
