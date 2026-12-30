@@ -7,17 +7,16 @@ see is recorded by Banco, so the evidence of a task is never the word of a model
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
 from workbench.services import django_tools, evidence
 from workbench.services.browser import Page
 from workbench.services.debug import STEPS, DebugSession, debugger, language
-from workbench.services.integrations import LOCAL_HOSTS
+from workbench.services.integrations import is_local
 from workbench.services.interpreters import Interpreter, split_words
 from workbench.services.runtime import hub, in_thread
 from workbench.services.shell import project_env, stream
@@ -89,7 +88,7 @@ async def load(task_id: int) -> Task:
 async def save(task: Task, kind: str, title: str, body: str, **values: Any) -> str:
     if not title:
         return ""
-    await in_thread(evidence.record)(task, kind, title, body, **values)
+    await in_thread(evidence.record)(task, kind, title, evidence.storable(body), **values)
     return "\n\n[Saved as evidence]"
 
 
@@ -112,7 +111,7 @@ async def http_request(
     body: str = "",
     title: str = "",
 ) -> Answer:
-    if urlsplit(url).scheme not in {"http", "https"} or urlsplit(url).hostname not in LOCAL_HOSTS:
+    if not is_local(url):
         raise WorkbenchError("Only requests to localhost are allowed.")
     method = method.upper()
 
@@ -421,11 +420,12 @@ async def call(task_id: int, permission_mode: str, name: str, arguments: dict[st
         raise WorkbenchError("Plan mode: nothing runs until the user approves the plan.")
     task = await load(task_id)
     try:
-        return await TOOLS[name].run(task, **arguments)
-    except (TypeError, KeyError, ValueError) as error:
-        raise WorkbenchError(f"Wrong arguments: {error}") from error
+        answer = await TOOLS[name].run(task, **arguments)
+    except WorkbenchError as error:  # a debugger repeats what the program said
+        raise WorkbenchError(evidence.storable(str(error))) from error
     except TimeoutError as error:
         raise WorkbenchError("The program did not answer in time.") from error
+    return replace(answer, text=evidence.storable(answer.text))
 
 
 async def release(task_id: int) -> None:

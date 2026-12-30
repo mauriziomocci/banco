@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import reply, run, wait_for
-from tests.test_openai_engine import call, sequence
+from tests.conftest import reply, run, serving, wait_for
+from tests.test_openai_engine import HalfAnEmoji, call, sequence
 from tests.test_sessions import settled
 from tests.test_tools import write
 from workbench.models import Task
@@ -171,6 +171,15 @@ def test_http_client(api, task, endpoint) -> None:  # noqa: F811
     assert answer["status"] == 200 and '"gemma"' in answer["body"]
     down = api.post(url, body | {"url": "http://127.0.0.1:9/"}, format="json")
     assert down.status_code == 409
+
+
+def test_the_http_client_shows_half_an_emoji_as_it_was_sent(api, task) -> None:
+    with serving(HalfAnEmoji) as port:
+        body = {"method": "GET", "url": f"http://127.0.0.1:{port}/"}
+        answer = api.post(f"/api/tasks/{task.pk}/http/", body, format="json")
+    assert answer.status_code == 200 and json.loads(answer.content)["body"] == (
+        '{\n  "mood": "so \\ud83d"\n}'
+    )
 
 
 @pytest.fixture

@@ -3,6 +3,7 @@
 import ast
 import posixpath
 import re
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,13 @@ SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
 SCRIPT_IMPORT = re.compile(
     r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bimport\s+)["']([^"'\n]+)["']"""
 )
+# The standard library alone: what is installed beside it is what Banco needs, not the project.
+BASE_PREFIX = Path(sys.base_prefix).resolve()
+STANDARD_PATHS = tuple(
+    entry
+    for entry in sys.path
+    if not entry.endswith("-packages") and Path(entry).resolve().is_relative_to(BASE_PREFIX)
+)
 JAVA_IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)\s*;", re.MULTILINE)
 
 
@@ -32,7 +40,11 @@ def inside_git(path: Path) -> bool:
 
 def safe_path(root: str, relative: str) -> Path:
     base = Path(root).resolve()
-    return _inside(base, (base / relative).resolve())
+    try:
+        target = (base / relative).resolve()
+    except ValueError as error:  # a null, or half a character: no file has such a name
+        raise WorkbenchError(_("Path outside the worktree.")) from error
+    return _inside(base, target)
 
 
 def own_path(root: str, relative: str) -> Path:
@@ -92,18 +104,39 @@ def media(root: str, relative: str) -> tuple[Path, str]:
 
 
 def write_file(root: str, relative: str, content: str, expected: str) -> None:
-    """Save only if nobody, agent included, changed the file since it was opened."""
-    path = safe_path(root, relative)
-    if read_file(root, relative) != expected:
-        raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
+    """Save what the editor holds."""
+    read_file(root, relative)  # refuses what the editor cannot open
     try:
-        path.write_bytes(content.encode())
+        written, shown = content.encode(), expected.encode()
+    except UnicodeEncodeError as error:
+        text = _(
+            "The text has a damaged character, which you may not see. It came in after "
+            "the last save: undo or rewrite what you added since then, then try again."
+        )
+        raise WorkbenchError(text) from error
+    if not replace(safe_path(root, relative), written, shown):
+        raise WorkbenchError(_("The file has changed in the meantime: reopen it before saving."))
+
+
+def held(path: Path) -> bytes | None:
+    """What is in a file, None when there is no file."""
+    return path.read_bytes() if path.exists() else None
+
+
+def replace(path: Path, content: bytes, expected: bytes | None) -> bool:
+    """Write, unless somebody, agent included, changed the file since `expected` was read."""
+    if held(path) != expected:
+        return False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
     except PermissionError as error:
         text = _("You may not write this file: check its permissions, then try again.")
         raise WorkbenchError(text) from error
     except OSError as error:
         text = _("Cannot write it: {error}").format(error=error.strerror)
         raise WorkbenchError(text) from error
+    return True
 
 
 def create_file(root: str, relative: str) -> None:
@@ -154,10 +187,23 @@ def search(root: str, text: str) -> list[dict[str, Any]]:
     return found
 
 
-def complete(root: str, path: str, source: str, line: int, column: int) -> list[dict[str, str]]:
+def site_packages(project_path: str) -> list[str]:
+    """The folders of the packages in the virtualenv of the project, if it has one."""
+    return [
+        str(folder)
+        for name in (".venv", "venv")
+        for folder in Path(project_path, name).glob("lib/python3*/site-packages")
+    ]
+
+
+def complete(
+    root: str, project_path: str, path: str, source: str, line: int, column: int
+) -> list[dict[str, str]]:
     """Python completions at the cursor, computed on the unsaved text."""
-    base = Path(root).resolve()
-    script = jedi.Script(source, path=safe_path(root, path), project=jedi.Project(base))
+    # Its folders are only read: no Python of the project runs, and any version of it will do.
+    packages = [*site_packages(project_path), *STANDARD_PATHS]
+    project = jedi.Project(Path(root).resolve(), sys_path=packages)
+    script = jedi.Script(source, path=safe_path(root, path), project=project)
     try:
         names = script.complete(line, column)
     except (ValueError, RecursionError):
@@ -260,9 +306,11 @@ def links(root: str, path: str) -> dict[str, Any]:
     files = frozenset(names)
 
     def of(name: str) -> tuple[tuple[int, str], ...]:
-        target = Path(root) / name
-        size = target.stat().st_size
-        return _links(root, name, target.stat().st_mtime_ns, files) if size < 500_000 else ()
+        try:
+            found = (Path(root) / name).stat()
+            return _links(root, name, found.st_mtime_ns, files) if found.st_size < 500_000 else ()
+        except FileNotFoundError:  # deleted since the list was made, by the agent or by the user
+            return ()
 
     uses = [{"line": line, "path": target} for line, target in of(path)] if path in files else []
     family = (
@@ -303,7 +351,11 @@ def definition(root: str, path: str, line: int, column: int) -> dict[str, Any] |
     pattern = re.compile(keyword + re.escape(word) + r"(?![\w$])")
     linked = [item["path"] for item in links(root, path)["uses"]]
     for candidate in dict.fromkeys([path, *linked]):
-        for number, content in enumerate(read_file(root, candidate).splitlines(), 1):
+        try:
+            lines = read_file(root, candidate).splitlines()
+        except WorkbenchError:  # a linked module that is gone or is not text: look in the next one
+            continue
+        for number, content in enumerate(lines, 1):
             if pattern.search(content):
                 return {"path": candidate, "line": number}
     return None
