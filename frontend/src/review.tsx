@@ -421,6 +421,11 @@ const CHECK_TEXT: Record<string, string> = {
 };
 export const checkText = ({ state, failed }: Task["gate"]["checks"]) => CHECK_TEXT[state] ?? (failed === 1 ? t("1 check failed") : t("{0} checks failed", failed));
 
+/** What the number on the icon counts: in a copy it is the whole task, commits included. */
+export const changedText = (count: number, inPlace: boolean) => inPlace
+  ? count === 1 ? t("1 changed file") : t("{0} changed files", count)
+  : count === 1 ? t("1 changed file in the task") : t("{0} changed files in the task", count);
+
 /** What goes in the commit and what it says, kept while the window is closed. */
 function useDraft(task: Task, files: DiffFile[]) {
   const [ticks, setTicks] = useStored<Record<string, boolean>>(`banco-ticks-${task.id}`, {});
@@ -450,6 +455,20 @@ const named = (files: DiffFile[], phrase: (names: string) => string) => {
   return files.length ? ` ${phrase(files.length > 3 ? t("{0} and {1} more", names, files.length - 3) : names)}` : "";
 };
 
+/** Why there is no commit yet, one reason at a time. The server decides: this says it in words. */
+function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean, message: string) {
+  if (unsaved) return unsaved;
+  if (!gate.ready) {
+    // In the folder of the project checks and comments warn: only an agent at work stops a commit.
+    const idle = status !== "working" && status !== "queued";
+    if (!in_place && idle && gate.open_comments) return gate.open_comments === 1 ? t("Resolve the open comment") : t("Resolve the {0} open comments", gate.open_comments);
+    if (!in_place && idle && !["passed", "none"].includes(gate.checks.state)) return t("The checks must pass first");
+    return t("The agent is working");
+  }
+  if (!some) return t("Tick at least one file");
+  return message.trim() ? "" : t("Write the message");
+}
+
 export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   task: Task; files: DiffFile[]; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void;
 }) {
@@ -478,7 +497,8 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
   const chosen = reviewer || others[0]?.id || task.provider;
   const some = chosenFiles.length > 0 || !!operation;
   // One answer for the two buttons and for the key.
-  const committable = !busy && !unsaved && gate.ready && !!message.trim() && some;
+  const missing = whyNot(task, unsaved, some, message);
+  const committable = !busy && !missing;
   // One filled button: the next step of what is ticked.
   const next = drafts ? "comments" : gate.changed && some ? "commit" : "push";
   const row = (file: DiffFile) => {
@@ -507,12 +527,12 @@ export function Commit({ task, files, providers, unsaved, onOpen, onChecks }: {
         <textarea id="commit" className="mono" rows={5} aria-label={t("Commit message")} placeholder={t("Say what changes: the commit needs it")} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={submitKey(() => { if (committable) void commit(false); })} />
         {newer && <div className="row"><button title={newer} onClick={take}>{t("Use the proposed message")}</button></div>}
         <ul className="gates">
-          <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{working ? t("The agent is working") : checkText(gate.checks)}</button></li>
+          <li className={gate.checks.state === "passed" || gate.checks.state === "none" ? "" : "warn"}><button className="link" onClick={onChecks}>{checkText(gate.checks)}</button></li>
           <li className={gate.open_comments ? "warn" : ""}>{gate.open_comments ? gate.open_comments === 1 ? t("1 open comment") : t("{0} open comments", gate.open_comments) : t("No open comments")}</li>
-          {unsaved && <li className="warn">{unsaved}</li>}
         </ul>
-        <button className={next === "commit" ? "primary" : ""} title={t("Commit ({0})", keys("⌘↩"))} disabled={!committable} onClick={() => void commit(false)}>{t("Commit")}</button>
-        {task.in_place && <div className="row"><button disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
+        <button className={next === "commit" ? "primary" : ""} title={t("Commit ({0})", keys("⌘↩"))} aria-describedby={missing ? "commit-why" : undefined} disabled={!committable} onClick={() => void commit(false)}>{t("Commit")}</button>
+        {missing && <p id="commit-why" className={unsaved ? "warn" : "muted"}>{missing}</p>}
+        {task.in_place && <div className="row"><button aria-describedby={missing ? "commit-why" : undefined} disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
           {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
       </> : <p className="empty">{gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>}
       <div className="row">

@@ -24,6 +24,16 @@ with sync_playwright() as pw:
     def fresh():  # until the page has read the task again, however long it takes
         with p.expect_request(lambda r: r.method=='GET' and detail(r.url)) as sent: p.evaluate("window.dispatchEvent(new Event('focus'))")
         sent.value.response().finished(); p.wait_for_timeout(400)
+    # What the icon says, and why there is no commit yet: the reason is read with the button.
+    icon=lambda: [(p.locator('.stripe [title^="Commit"]').get_attribute(name) or '').partition('), ')[2] for name in ('title','aria-label')]
+    button=lambda: p.get_by_role('button',name='Commit',exact=True)
+    def why():
+        said=button().get_attribute('aria-describedby'); shown=p.locator('#commit-why').all_inner_texts()
+        return shown[0] if said=='commit-why' and len(shown)==1 else (said,shown)
+    NONE=(None,[])
+    def pretend(**change):  # the page as the server would describe it
+        gate=change.pop('gate',{}); now=lambda route: (lambda response: route.fulfill(response=response,json=(lambda task: {**task,**change,'gate':{**task['gate'],**gate}})(response.json())))(route.fetch()) if route.request.method=='GET' else route.continue_()
+        p.route(detail,now); fresh(); said=why(); p.unroute(detail,now); fresh(); return said
     p.goto('http://localhost:8799/'); p.fill('#username','dev'); p.fill('#password','correct-horse-9'); p.click('text=Entra')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(S)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); p.locator('.status .branch').wait_for()
     p.keyboard.press('ControlOrMeta+k'); expect(p.locator('.changes')).to_contain_text('notes.txt')
@@ -34,6 +44,13 @@ with sync_playwright() as pw:
     heading=p.evaluate("() => { const e = document.querySelector('.changes .new span'), s = getComputedStyle(e), body = getComputedStyle(document.body); return [s.color === body.color, s.fontSize === body.fontSize]; }"); check('it reads as a box, not as a heading', heading==[True,True], heading)
     check('only one button is filled', filled()==['Commit'], filled()); look('new'); narrow('new')
     size=p.evaluate("() => { const e = document.querySelector('.changes label'); const r = e?.getBoundingClientRect(); return r ? [r.width, r.height] : []; }"); check('a tick is easy to hit', len(size)==2 and min(size)>=24, size)
+    check('the icon says what its number counts', icon()==['4 file cambiati']*2, icon())
+    deep=S/'backend/orders/services'; deep.mkdir(parents=True); (deep/'cart.py').write_text('X = 1\n'); fresh(); expect(p.locator('.changes')).to_contain_text('cart.py')
+    room=p.locator('.changes li',has_text='cart.py').evaluate("(li) => { const [name, where] = ['.name', '.where'].map((c) => li.querySelector(c)); return [name.scrollWidth - name.clientWidth, where.clientWidth, li.closest('.commit').clientWidth]; }"); check('the folder gives way before the name of the file', room[0]<=0 and room[1]>0, room); look('names'); shutil.rmtree(S/'backend'); fresh()
+    check('without a message, it says so', why()=='Scrivi il messaggio', why()); box('local.txt').uncheck(); check('without a file, it says so', why()=='Spunta almeno un file', why()); box('local.txt').check()
+    p.fill('#commit','x'); check('nothing is missing, nothing is said', why()==NONE and button().is_enabled(), why())
+    said=pretend(gate={'checks':{'state':'failed','failed':1},'open_comments':2}); check('in the folder of the project checks and comments stop nothing', said==NONE, said)
+    said=pretend(gate={'ready':False,'checks':{'state':'failed','failed':1},'open_comments':2}); check('there only an agent at work does, and it says so', said=="L'agente è al lavoro", said); p.fill('#commit','')
     box('scratch.py').check(); (S/'scratch.py').unlink(); fresh(); box('feature.py').check(); p.fill('#commit','feat: add a value'); window('Progetto'); window('Commit'); check('ticks and message survive another window', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value', p.input_value('#commit'))
     p.reload(); p.locator('#commit').wait_for(); expect(p.locator('.changes')).to_contain_text('notes.txt'); check('and a reload', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value')
     # Git or the agent propose a message while one is being written.
@@ -54,7 +71,7 @@ with sync_playwright() as pw:
     p.clock.install(); news=p.locator('.notice[role=status]'); wait=lambda seconds: (p.clock.run_for(seconds*1000), p.wait_for_timeout(100))
     enter(); check('the shortcut commits', comes(lambda: asked) and len(asked)==1, len(asked)); said=p.locator('.notice').first; expect(said).to_be_visible(); check('the private file stays out, and Banco says it', 'Fuori: notes.txt.' in said.inner_text() and g('show','--name-only','--format=','HEAD').split()==['feature.py','local.txt'], said.inner_text().replace('\n',' ')); expect(box('local.txt')).to_have_count(0)
     wait(8); early=news.count(); wait(3); check('a good news stays ten seconds, then leaves', (early,news.count())==(1,0), (early,news.count()))
-    check('the message is empty for the next one', p.input_value('#commit')==''); expect(p.locator('.commit >> text="Push"')).to_be_visible(); check('with nothing ticked the filled button is Push', filled()==['Push'], filled()); look('pushed')
+    check('the message is empty for the next one', p.input_value('#commit')==''); check('one file is one', icon()==['1 file cambiato']*2, icon()); expect(p.locator('.commit >> text="Push"')).to_be_visible(); check('with nothing ticked the filled button is Push', filled()==['Push'], filled()); look('pushed')
     put('scratch.py','X = 2\n'); fresh(); expect(box('scratch.py')).to_be_visible(); check('a file that comes back is new again', not box('scratch.py').is_checked()); (S/'scratch.py').unlink(); fresh()
     p.click('.commit >> text=Annulla commit'); expect(box('feature.py')).to_be_visible(); check('undoing the commit finds the same ticks', box('feature.py').is_checked() and not box('notes.txt').is_checked())
     news.hover(); wait(25); held=news.count(); p.mouse.move(700,700); wait(11); check('it stays under the pointer, and leaves after it', (held,news.count())==(1,0), (held,news.count()))
@@ -85,8 +102,12 @@ with sync_playwright() as pw:
     check('closed before it was read, it opens from the tree as it is', says('five') and view.get_attribute('aria-pressed')=='false'); p.unroute(re.compile(r'/original/\?path=local\.txt')); window('Commit')
     # In a copy everything is committed before the push: nothing stays out.
     p.evaluate("async () => { const { csrf } = await (await fetch('/api/auth/')).json(); await fetch('/api/projects/1/', { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ checks: [] }) }); }")
-    p.click('#new-task'); p.fill('#prompt','Aggiungi un file'); p.click('text=Apri senza agente'); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); copy=Path(g('worktree','list','--porcelain').split('worktree ')[-1].split('\n')[0]); (copy/'copy.txt').write_text('new\n')
-    fresh(); window('Commit') if not p.locator('#commit').count() else None; expect(p.locator('.changes')).to_contain_text('copy.txt'); p.fill('#commit','feat: add a file'); p.get_by_role('button',name='Commit',exact=True).click(); push=p.locator('.commit >> text="Push"'); push.click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible()
+    p.click('#new-task'); p.fill('#prompt','Aggiungi un file'); p.click('text=Apri senza agente'); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); copy=Path(g('worktree','list','--porcelain').split('worktree ')[-1].split('\n')[0]); (copy/'copy.txt').write_text('new\n'); (copy/'second.txt').write_text('new\n')
+    fresh(); window('Commit') if not p.locator('#commit').count() else None; expect(p.locator('.changes')).to_contain_text('copy.txt'); p.fill('#commit','feat: add a file')
+    check('in a task the number counts the whole task', icon()==['2 file cambiati nel task']*2, icon()); (copy/'second.txt').unlink(); fresh(); check('and one file is one there too', icon()==['1 file cambiato nel task']*2, icon())
+    for gate,text in (({'open_comments':2},'Chiudi i 2 commenti aperti'),({'open_comments':1},'Chiudi il commento aperto'),({'checks':{'state':'failed','failed':1}},'Prima devono passare le verifiche'),({},"L'agente è al lavoro")): said=pretend(gate={'ready':False,**gate}); check(f'in a task it says: {text}', said==text, said)
+    said=pretend(status='working',gate={'ready':False,'checks':{'state':'stale','failed':0}}); check('while the agent works, its checks wait', said=="L'agente è al lavoro", said)
+    button().click(); push=p.locator('.commit >> text="Push"'); expect(push).to_be_visible(); check('once committed there is nothing left to count', icon()==['',''], icon()); push.click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible()
     check('a push from a copy calls nothing uncommitted', 'Non committati' not in sent.inner_text() and g('ls-tree','--name-only',g('branch','--show-current',cwd=copy),'copy.txt',cwd=R/'r.git')=='copy.txt', sent.inner_text().replace('\n',' '))
     # Merged into the branch of the folder, whatever its name: Banco says so, and offers no way back that is not one.
     # The agent may have changed branch in the copy: merging the one of the task then leaves the last commit out, and git says yes.
