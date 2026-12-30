@@ -221,10 +221,15 @@ class ClaudeEngine(Engine):
             tool: str, payload: dict[str, Any], _context: ToolPermissionContext
         ) -> PermissionResultAllow | PermissionResultDeny:
             own = tool.removeprefix(agent_tools.PREFIX)
-            # During a plan Banco refuses them by itself: a yes would be asked for nothing.
-            in_plan_mode = job.permission_mode == "plan"
-            if own != tool and (in_plan_mode or not agent_tools.needs_approval(own, payload)):
-                return PermissionResultAllow(updated_input=payload)
+            if own != tool:
+                try:
+                    payload = agent_tools.checked(payload, agent_tools.TOOLS[own].schema)
+                except WorkbenchError as error:
+                    return PermissionResultDeny(message=str(error))
+                # During a plan Banco refuses them by itself: a yes would be asked for nothing.
+                in_plan_mode = job.permission_mode == "plan"
+                if in_plan_mode or not agent_tools.needs_approval(own, payload):
+                    return PermissionResultAllow(updated_input=payload)
             if tool == "ExitPlanMode" and job.planning:
                 # The plan is read and edited in Banco, not in a permission prompt.
                 plan = str(payload.get("plan", ""))

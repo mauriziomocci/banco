@@ -149,6 +149,12 @@ def turn(prompt):
     elif "slow" in asked:
         assistant({"type": "text", "text": "Working"})
         time.sleep(60)
+    elif "own tool" in asked:
+        answer = ask(
+            "mcp__banco__" + asked.split()[-1], json.loads(os.environ["FAKE_CLAUDE_INPUT"])
+        )
+        assistant({"type": "text", "text": json.dumps(answer)})
+        result("ok")
     elif "command" in asked:
         answer = ask("Bash", {"command": "make deploy"})
         kept = answer.get("updatedPermissions") or "none"

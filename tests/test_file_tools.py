@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.engines.base import Decision
 from workbench.services.engines.openai import TOOLS, Toolbox, ToolError
@@ -98,7 +99,7 @@ def test_no_edit_changes_more_places_than_the_card_shows(task, file) -> None:
     file.write_text("two\ntwo\n")
     person = Person()
     edit = {"path": "notes.txt", "old_text": "two", "new_text": "2"}
-    with pytest.raises(ToolError, match="replace_all"):
+    with pytest.raises(WorkbenchError, match="replace_all"):
         use(task, person, "edit_file", **edit, replace_all=True)
     with pytest.raises(ToolError, match="2 times: add context"):
         use(task, person, "edit_file", **edit)
@@ -224,7 +225,7 @@ def right(item: dict) -> dict:
 def refusal(task: Task, name: str, arguments: dict) -> str:
     """What the model is told, before the user is asked."""
     person = Person()
-    with pytest.raises(ToolError, match="Wrong arguments: ") as error:
+    with pytest.raises(WorkbenchError, match="Wrong arguments: ") as error:
         use(task, person, name, **arguments)
     assert not person.asked
     return str(error.value)

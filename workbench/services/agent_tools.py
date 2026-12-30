@@ -6,10 +6,13 @@ see is recorded by Banco, so the evidence of a task is never the word of a model
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
+import re
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+
+import jsonschema
 
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
@@ -24,6 +27,8 @@ from workbench.services.shell import project_env, stream
 PREFIX = "mcp__banco__"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 MAX_TEXT = 14_000
+# A null cuts a command after the part that runs. Half a character cannot be saved.
+IMPOSSIBLE = re.compile("[\0\ud800-\udfff]")
 
 
 @dataclass(frozen=True)
@@ -414,6 +419,41 @@ def needs_approval(name: str, arguments: dict[str, Any]) -> bool:
     if name == "http_request" and str(arguments.get("method", "")).upper() in SAFE_METHODS:
         return False
     return TOOLS[name].asks
+
+
+def inside(value: Any) -> Iterable[Any]:
+    """What a value that was JSON holds, without the names."""
+    if isinstance(value, dict):
+        return value.values()
+    return value if isinstance(value, list) else ()
+
+
+def checked(arguments: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a call, before anybody is asked. A null stands for one left out."""
+    given = {key: value for key, value in arguments.items() if value is not None}
+    for key, value in given.items():
+        if any(IMPOSSIBLE.search(text) for text in texts(value)):
+            reason = "a text holds a null, or half a character."
+            raise WorkbenchError(f"Wrong arguments: {key!r}: {reason}")
+    try:
+        jsonschema.validate(given, {**schema, "additionalProperties": False})
+    except jsonschema.ValidationError as error:
+        # The other messages repeat the whole value, that the model has already.
+        reason = f"expected {error.validator}: {error.validator_value}"
+        if error.validator in {"required", "additionalProperties"}:
+            reason = error.message
+        raise WorkbenchError(f"Wrong arguments: {error.json_path}: {reason}") from error
+    return given
+
+
+def texts(value: Any) -> Iterator[str]:
+    """Every text inside a value that was JSON, names included."""
+    left = [value]
+    while left:
+        item = left.pop()
+        if isinstance(item, str):
+            yield item
+        left += [*(item if isinstance(item, dict) else ()), *inside(item)]
 
 
 async def call(task_id: int, permission_mode: str, name: str, arguments: dict[str, Any]) -> Answer:

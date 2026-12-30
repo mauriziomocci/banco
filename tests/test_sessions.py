@@ -64,6 +64,38 @@ def test_turn_edits_files_runs_checks_and_proposes_a_commit(api, task, fake_clau
     assert gate["ready"]
 
 
+@pytest.mark.parametrize(
+    ("name", "given", "said"),
+    [
+        ("record_command", {"command": "echo"}, "$: 'title' is a required property"),
+        ("record_command", {"command": 5, "title": "x"}, "$.command: expected type: string"),
+        ("record_command", {"command": "rm a\0b", "title": "x"}, "'command': a text holds a null"),
+        ("browser_open", {"url": "http://localhost", "colour": 1}, "'colour' was unexpected"),
+    ],
+    ids=["missing", "kind", "null", "without a card"],
+)
+def test_claude_is_told_of_wrong_arguments_before_the_user_is_asked(
+    task, fake_claude, monkeypatch, name, given, said
+) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE_INPUT", json.dumps(given))
+    manager.send(task, f"own tool {name}")
+    wait_for(lambda: Approval.objects.filter(task=task).exists() or task.pk not in manager._runs)
+    assert not Approval.objects.filter(task=task).exists()
+    settled(task)
+    answer = json.loads(task.messages.filter(role="assistant").last().text)
+    assert answer["behavior"] == "deny" and answer["message"].startswith("Wrong arguments: ")
+    assert said in answer["message"]
+
+
+def test_a_null_of_claude_stands_for_an_argument_left_out(task, fake_claude, monkeypatch) -> None:
+    given = {"url": "http://localhost", "title": None}
+    monkeypatch.setenv("FAKE_CLAUDE_INPUT", json.dumps(given))
+    manager.send(task, "own tool browser_open")
+    settled(task)
+    answer = json.loads(task.messages.filter(role="assistant").last().text)
+    assert answer == {"behavior": "allow", "updatedInput": {"url": "http://localhost"}}
+
+
 def test_second_turn_resumes_the_same_session(task, fake_claude: Path) -> None:
     manager.send(task, "Fix the bug")
     settled(task)
