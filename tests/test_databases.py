@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from workbench.models import Database
+from workbench.models import Database, Integration
 from workbench.services import databases, integrations, vault
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -299,7 +299,8 @@ def test_no_text_writes_in_sqlite_before_the_confirmation(
 
 def test_a_removed_project_leaves_no_secret(do, api, project, task) -> None:
     body = {"name": "A", "engine": "postgres", "database": "d", "host": "h", "password": "s3cret"}
-    kept, broker = do("save", **body)["connections"][0]["key"], "http://localhost:15672"
+    kept = do("save", **body)["connections"][0]["key"]
+    broker = "http://localhost:15672"
     data = {"kind": "rabbitmq", "url": broker, "user": "guest", "token": "t0ken"}
     api.post(f"/api/projects/{project.pk}/integrations/", data, format="json")
     owners = [f"database:{kept}", integrations.vault_key(project.integrations.get())]
@@ -307,3 +308,11 @@ def test_a_removed_project_leaves_no_secret(do, api, project, task) -> None:
     api.delete(f"/api/tasks/{task.pk}/")
     assert api.delete(f"/api/projects/{project.pk}/").status_code == 204
     assert [vault.get(owner) for owner in owners] == ["", ""]
+
+
+def test_a_token_of_every_project_stays_when_one_is_removed(api, project, task) -> None:
+    shared = Integration.objects.create(kind="jira", url="https://jira.example", project=None)
+    vault.put(integrations.vault_key(shared), "t0ken")
+    api.delete(f"/api/tasks/{task.pk}/")
+    assert api.delete(f"/api/projects/{project.pk}/").status_code == 204
+    assert vault.get(integrations.vault_key(shared)) == "t0ken"

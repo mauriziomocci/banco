@@ -9,13 +9,14 @@ from pathlib import Path
 from typing import Any
 
 import jedi
+from django.conf import settings
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.services.git import git
 from workbench.services.shell import capture
 
-MAX_FILE_BYTES = 1_500_000
+MAX_FILE_BYTES = settings.MAX_FILE_BYTES
 # As one group that is never tried again: the two halves of `\r\n` are not two ends.
 LINE_END = re.compile(r"(?>\r\n|\r|\n)")
 SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")

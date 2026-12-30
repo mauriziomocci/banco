@@ -86,6 +86,12 @@ def remove(project: Project, key: int) -> None:
     item.delete()
 
 
+def forget(project: Project) -> None:
+    """The project is being removed: its tokens go with it. The ones of every project stay."""
+    for item in project.integrations.all():
+        vault.put(vault_key(item), "")
+
+
 def shared(kind: str) -> Integration | None:
     return Integration.objects.filter(kind=kind, project=None).first()
 

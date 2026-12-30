@@ -300,13 +300,16 @@ def test_a_file_that_cannot_be_written_says_why(api, task) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_file_the_editor_opens_can_be_saved(async_client, task, django_user_model) -> None:
-    """The request carries the text twice, and JSON writes each quote with two characters."""
+@pytest.mark.parametrize("letters", ['"\n', "\x01"])
+async def test_a_file_the_editor_opens_can_be_saved(
+    async_client, task, django_user_model, letters
+) -> None:
+    """The request has the text twice. JSON writes a quote with two bytes, a "\\x01" with six."""
     user = await sync_to_async(django_user_model.objects.create_user)("dev", password="x")
     await sync_to_async(async_client.force_login)(user)
-    content = '"\n' * (MAX_FILE_BYTES // 2 - 1)
+    content = letters * (MAX_FILE_BYTES // len(letters))
     (Path(task.worktree) / "large.json").write_text(content)
-    body = {"path": "large.json", "content": content + "\n", "expected": content}
+    body = {"path": "large.json", "content": letters[-1] + content[1:], "expected": content}
     url = f"/api/tasks/{task.pk}/file/"
     answer = await async_client.put(url, data=body, content_type="application/json")
     assert answer.status_code == 200
