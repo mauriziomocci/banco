@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, choiceOf, connect, setToken, useLive, useResource, titleOf } from "./api";
 import { NONE, connected, remembered, startFrom } from "./connections";
+import { waitingTasks } from "./waiting";
 import { Icon } from "./icons";
 import { type Commands, forgetBuffers, Ide, saveAll } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
@@ -185,8 +186,10 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const target = (dialog === "task" && origin && list.find((item) => item.id === origin.project)) || project;
   const agents = useResource<AgentSpec[]>(target ? `projects/${target.id}/agents/` : null, never);
   const mine = tasks.data?.filter((item) => item.project === project?.id) ?? [];
-  const waiting = tasks.data?.filter((item) => item.state === "approval").length ?? 0;
-  useEffect(() => { document.title = waiting ? `(${waiting}) Banco` : "Banco"; }, [waiting]);
+  const waiting = waitingTasks(tasks.data ?? [], selected?.id).length;
+  // The title of the browser tab calls from elsewhere: there the conversation left open is not seen either.
+  const calling = waitingTasks(tasks.data ?? []).length;
+  useEffect(() => { document.title = calling ? `(${calling}) Banco` : "Banco"; }, [calling]);
   const before = useRef<Map<number, string> | null>(null);
   useEffect(() => {
     if (!tasks.data) return;

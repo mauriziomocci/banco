@@ -15,8 +15,9 @@ CONSOLE = {"id": 2, "kind": "anthropic", "is_default": False, "has_key": False}
 STUDIO = {"id": 3, "kind": "openai", "is_default": False, "has_key": False}
 
 
-def ask(expression: str, *values: object) -> object:
-    code = f"""import * as m from {json.dumps(SOURCE.as_uri())};
+def ask(expression: str, *values: object, source: Path = SOURCE) -> object:
+    """Asks a module of the page, read by node: `m` is the module, `a`, `b`, `c` the values."""
+    code = f"""import * as m from {json.dumps(source.as_uri())};
 const [a, b, c] = {json.dumps(values)};
 console.log(JSON.stringify({expression}));"""
     command = ["node", "--no-warnings", "--input-type=module", "-e", code]

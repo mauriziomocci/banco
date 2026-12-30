@@ -5,6 +5,7 @@ import { Icon } from "./icons";
 import { ContextMenu } from "./menubar";
 import { Request } from "./review";
 import { Dialog, Field, moveInTree, useAction, useStored } from "./ui";
+import { waitingTasks } from "./waiting";
 
 /** What a state says in the tree, and the colour of its dot. The others have nothing to say. */
 const STATES: Record<string, [string, string]> = {
@@ -34,7 +35,7 @@ function useRows(projects: Project[], tasks: TaskItem[], current: number | null)
   });
   for (const project of projects) {
     const inner = active.filter((item) => item.project === project.id), key = `project-${project.id}`;
-    const open = choices[key] ?? project.id === mine, waits = !open && inner.some((item) => item.state === "approval");
+    const open = choices[key] ?? project.id === mine, waits = !open && waitingTasks(inner).length > 0;
     rows.push({ key, title: project.name, depth: 1, open, word: waits ? STATES.approval[0] : "", tone: waits ? "warn" : "" });
     if (open) add(inner.filter((item) => !above(item)), 2);
   }
@@ -47,16 +48,18 @@ function useRows(projects: Project[], tasks: TaskItem[], current: number | null)
 }
 
 /** Answers without leaving the task one is in. */
-function Waiting({ projects, tasks }: { projects: Project[]; tasks: TaskItem[] }) {
+function Waiting({ projects, tasks, onPick }: { projects: Project[]; tasks: TaskItem[]; onPick: (id: number) => void }) {
   const [open, setOpen] = useState(false);
   const first = tasks[0];
-  const { data: task } = useResource<Task>(open && first ? `tasks/${first.id}/` : null, (e) => e.type === "task" && e.task === first?.id);
+  // A permission is answered from here; a plan is read in its conversation.
+  const plan = first?.state === "plan";
+  const { data: task } = useResource<Task>(open && first && !plan ? `tasks/${first.id}/` : null, (e) => e.type === "task" && e.task === first?.id);
   if (!first) return null;
   return (
     <section className="waiting" aria-label={t("Waiting for you")}>
       <div className="row"><span className="grow">{tasks.length === 1 ? t("1 task is waiting for you") : t("{0} tasks are waiting for you", tasks.length)}</span>
-        <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t("Close") : t("Answer")}</button></div>
-      {open && task && <><p className="muted">{projects.find((item) => item.id === task.project)?.name} › {titleOf(task)}</p>{task.approvals.slice(0, 1).map((approval) => <Request key={approval.id} approval={approval} task={task} />)}</>}
+        {plan ? <button onClick={() => onPick(first.id)}>{t("Open")}</button> : <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t("Close") : t("Answer")}</button>}</div>
+      {open && !plan && task && <><p className="muted">{projects.find((item) => item.id === task.project)?.name} › {titleOf(task)}</p>{task.approvals.slice(0, 1).map((approval) => <Request key={approval.id} approval={approval} task={task} />)}</>}
     </section>
   );
 }
@@ -97,7 +100,7 @@ export function TaskTree({ projects, tasks, current, held, onPick, onNew }: {
   const name = (row: Row): ReactNode => <span className="name"><b>{row.title}</b>{row.word && <small className={row.tone}>{row.word}</small>}</span>;
   return (
     <div className="window-body tasks">
-      <Waiting projects={projects} tasks={tasks.filter((item) => item.state === "approval" && item.id !== current)} />
+      <Waiting projects={projects} tasks={waitingTasks(tasks, current)} onPick={onPick} />
       <div className="forest" role="tree" ref={place} aria-label={t("Task")} onKeyDown={(event) => {
         const row = rows.find((item) => item.key === stop);
         if (event.target !== event.currentTarget.querySelector(`[data-key="${stop}"]`)) return;
