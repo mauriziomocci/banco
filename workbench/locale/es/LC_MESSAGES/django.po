@@ -590,6 +590,10 @@ msgstr "Parada repetida: {key}"
 msgid "Request"
 msgstr "Petición"
 
+#: workbench/services/maps.py
+msgid "The server did not answer in time."
+msgstr "El servidor no respondió a tiempo."
+
 #: workbench/services/django_tools.py
 msgid "Request failed: {error}"
 msgstr "La solicitud ha fallado: {error}"

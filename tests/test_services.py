@@ -1,9 +1,11 @@
 """Jira, GitLab, releases, migrations, queues, maps and Word documents."""
 
+import contextlib
 import io
 import json
 import os
 import threading
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -336,6 +338,31 @@ def test_a_map_from_an_address_has_a_limit(api, task, monkeypatch) -> None:
         refused = api.post(url, {"url": f"http://127.0.0.1:{port}/endless"}, format="json")
         assert refused.status_code == 409 and "too large" in refused.json()["detail"]
         assert left.wait(5)  # the connection is closed, not left to run
+
+
+@pytest.mark.parametrize("slow", ["head", "body"])
+def test_a_map_from_an_address_has_a_time(api, task, monkeypatch, slow) -> None:
+    """Each byte comes well before the thirty seconds of a wait, the whole takes too long."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            end = b"" if slow == "body" else b"x\r\n\r\n"
+            self.wfile.write(b"HTTP/1.0 200 OK\r\n" + (b"X-Slow: " if end else b"\r\n"))
+            with contextlib.suppress(OSError):
+                for _ in range(30):
+                    time.sleep(0.1)
+                    self.wfile.write(b" ")
+                self.wfile.write(end + b'{"type": "Point", "coordinates": [9.1, 39.2]}')
+
+        def log_message(self, *args: object) -> None: ...
+
+    monkeypatch.setattr(maps, "MAX_SECONDS", 0.5, raising=False)
+    with serving(Handler) as port:
+        started = time.monotonic()
+        body = {"url": f"http://127.0.0.1:{port}/"}
+        refused = api.post(f"/api/tasks/{task.pk}/map/", body, format="json")
+        assert refused.status_code == 409 and "in time" in refused.json()["detail"]
+        assert time.monotonic() - started < 2
 
 
 @pytest.mark.skipif(not POSTGRES, reason="needs PostGIS")

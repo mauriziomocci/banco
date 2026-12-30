@@ -590,6 +590,10 @@ msgstr "Arrêt répété : {key}"
 msgid "Request"
 msgstr "Demande"
 
+#: workbench/services/maps.py
+msgid "The server did not answer in time."
+msgstr "Le serveur n'a pas répondu à temps."
+
 #: workbench/services/django_tools.py
 msgid "Request failed: {error}"
 msgstr "Échec de la requête : {error}"
