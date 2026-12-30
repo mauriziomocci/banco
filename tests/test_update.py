@@ -190,10 +190,12 @@ def test_a_server_does_not_outlive_the_tests_that_were_killed(installed: Install
     """Then nobody stops it: eight of them were found on a Mac, up to two days old."""
     installed.banco("stop")
     tests = subprocess.Popen(["sleep", "300"])
-    installed.tests = tests.pid
-    assert installed.banco("serve").returncode == 0
-    tests.kill()
-    tests.wait()
+    try:
+        installed.tests = tests.pid
+        assert installed.banco("serve").returncode == 0
+    finally:
+        tests.kill()
+        tests.wait()
     wait_for(lambda: not installed.listening, 5)
 
 

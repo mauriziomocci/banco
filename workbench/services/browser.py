@@ -5,7 +5,6 @@ import base64
 import contextlib
 import json
 import shutil
-import tempfile
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -17,7 +16,7 @@ from websockets.exceptions import ConnectionClosed
 
 from workbench.errors import WorkbenchError
 from workbench.services.integrations import is_local
-from workbench.services.shell import kill_group, private_folders, start
+from workbench.services.shell import delete, kill_group, private_folder, start
 
 MAC_BROWSERS = (
     "Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -93,31 +92,30 @@ class Page:
         self.problems: deque[str] = deque(maxlen=50)
 
     async def start(self) -> None:
-        self._profile = tempfile.mkdtemp(prefix="banco-browser-")
-        private_folders.add(self._profile)
-        self._process = await start(
-            [
-                executable(),
-                "--headless=new",
-                "--remote-debugging-port=0",
-                f"--user-data-dir={self._profile}",
-                f"--host-resolver-rules={ONLY_LOCAL}",
-                # A proxy would resolve names on its own, around the rule above.
-                "--no-proxy-server",
-                "--no-first-run",
-                "--use-mock-keychain",  # the real one is of the user
-                "--no-default-browser-check",
-                "--disable-background-networking",
-                "--disable-extensions",
-                "--window-size=1280,900",
-                *settings.BANCO_BROWSER_FLAGS,
-                "about:blank",
-            ],
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
+        self._profile = private_folder("browser")
         try:
+            self._process = await start(
+                [
+                    executable(),
+                    "--headless=new",
+                    "--remote-debugging-port=0",
+                    f"--user-data-dir={self._profile}",
+                    f"--host-resolver-rules={ONLY_LOCAL}",
+                    # A proxy would resolve names on its own, around the rule above.
+                    "--no-proxy-server",
+                    "--no-first-run",
+                    "--use-mock-keychain",  # the real one is of the user
+                    "--no-default-browser-check",
+                    "--disable-background-networking",
+                    "--disable-extensions",
+                    "--window-size=1280,900",
+                    *settings.BANCO_BROWSER_FLAGS,
+                    "about:blank",
+                ],
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
             await self._open(await self._endpoint())
         except BaseException:
             await self.close()
@@ -246,4 +244,4 @@ class Page:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._process.wait(), 5)
         if self._profile:
-            await asyncio.to_thread(shutil.rmtree, self._profile, ignore_errors=True)
+            await asyncio.to_thread(delete, self._profile)

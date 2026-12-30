@@ -10,6 +10,7 @@ import os
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 from asyncio.subprocess import Process
 from collections.abc import Callable, Coroutine, Sequence
@@ -123,8 +124,7 @@ def kill_group(process: Process) -> None:
 
 
 _started: dict[Process, str] = {}
-# Each is of one program, that writes in it until its end.
-private_folders: set[str] = set()
+_private_folders: set[str] = set()
 _sweeping = False
 
 # Outlives this process, by as long as it takes to end what is left. Each line it reads is all that
@@ -202,7 +202,10 @@ def image_label() -> str:
 
 
 def _remove_containers(label: str) -> None:
-    """`./banco stop` waits ten seconds: two are for the loop, six at most for Docker."""
+    """`./banco stop` waits ten seconds.
+
+    Two are for the loop, six at most for Docker, one for the folders that resist.
+    """
     found = ["docker", "ps", "-aq", "--filter", f"label={label}"]
     try:
         listed = subprocess.run(
@@ -291,13 +294,26 @@ def end(process: Process) -> None:
         _remove_containers(own)
 
 
-def _delete(folder: str) -> None:
-    """Who has just been killed may still finish a write, that puts back a part of the folder."""
-    for _attempt in range(20):
-        shutil.rmtree(folder, ignore_errors=True)
-        if not os.path.exists(folder):
-            return
+def private_folder(name: str) -> str:
+    """A folder for one program, that writes in it until its end. `delete` takes it away."""
+    folder = tempfile.mkdtemp(prefix=f"banco-{name}-")
+    _private_folders.add(folder)
+    return folder
+
+
+def delete(*folders: str) -> None:
+    """Take private folders away. Those that resist have one second in all, and the end of Banco.
+
+    Who has just been killed may still finish a write, that puts back a part of the folder.
+    """
+    limit = time.monotonic() + 1
+    while left := [folder for folder in folders if os.path.exists(folder)]:
+        if time.monotonic() > limit:
+            break
+        for folder in left:
+            shutil.rmtree(folder, ignore_errors=True)
         time.sleep(0.05)
+    _private_folders.difference_update(set(folders).difference(left))
 
 
 @atexit.register
@@ -309,8 +325,7 @@ def _end_started() -> None:
             kill_group(process)
     if _sweeping:
         _remove_containers(container_flags()[1])
-    for folder in private_folders:
-        _delete(folder)
+    delete(*_private_folders)
 
 
 async def follow(output: asyncio.StreamReader, tell: Callable[[str], None]) -> None:

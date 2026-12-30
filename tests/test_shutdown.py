@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from asyncio.subprocess import Process
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,9 @@ from types import SimpleNamespace
 import pytest
 
 from tests.conftest import wait_for
+from workbench.errors import WorkbenchError
 from workbench.services import shell
+from workbench.services.browser import Page
 from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import runtime
 from workbench.services.shell import container_flags, stream
@@ -148,14 +151,14 @@ def test_the_guard_leaves_a_number_taken_by_somebody_else_alone(name) -> None:
 def alone(monkeypatch) -> None:
     """A guard for this test, that knows nothing of the programs of the others."""
     monkeypatch.setattr(shell, "_started", {})
-    monkeypatch.setattr(shell, "_guard", None, raising=False)
+    monkeypatch.setattr(shell, "_guard", None)
 
 
 def test_the_guard_is_told_when_a_program_is_over(alone, tmp_path, monkeypatch) -> None:
     """Also when nothing else starts: from now on its number may be of somebody else."""
     told = tmp_path / "told"
     writer = ["/bin/sh", "-c", f"exec cat > {shlex.quote(str(told))}"]
-    monkeypatch.setattr(shell, "GUARD", writer, raising=False)
+    monkeypatch.setattr(shell, "GUARD", writer)
     _code, said = runtime.run(stream("echo $$", tmp_path, dict(os.environ)))
     pid = said.strip()
     wait_for(lambda: told.exists() and len(told.read_text().splitlines()) == 2, 3)
@@ -178,7 +181,7 @@ def test_a_guard_that_died_is_replaced(alone) -> None:
 
 
 def test_a_program_starts_also_without_a_guard(alone, monkeypatch, caplog) -> None:
-    monkeypatch.setattr(shell, "GUARD", ["/nonexistent"], raising=False)
+    monkeypatch.setattr(shell, "GUARD", ["/nonexistent"])
     process = sleeping()
     assert alive(process.pid)
     shell.end(process)
@@ -220,6 +223,76 @@ def test_the_profile_of_the_browser_is_deleted_when_banco_ends(tmp_path) -> None
     line = [sys.executable, "-c", BROWSING, str(folder)]
     subprocess.run(line, env=env, check=True, timeout=30)
     assert list(folder.glob("banco-browser-*")) == []
+
+
+@pytest.mark.parametrize("program", ["/usr/bin/false", "/nonexistent"], ids=["ends", "missing"])
+def test_the_profile_of_a_browser_that_is_closed_is_deleted(
+    tmp_path, monkeypatch, settings, program
+) -> None:
+    """At once, and not when Banco ends, also when a last write puts back a part of it."""
+    settings.BANCO_BROWSER = program
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    monkeypatch.setattr(shell, "_private_folders", set())
+    delete, tried = shutil.rmtree, []
+
+    def with_a_last_write(folder: str, **options: bool) -> None:
+        delete(folder, **options)
+        if not tried:
+            os.makedirs(f"{folder}/late")
+        tried.append(folder)
+
+    monkeypatch.setattr(shutil, "rmtree", with_a_last_write)
+    with pytest.raises((WorkbenchError, FileNotFoundError)):
+        runtime.run(Page().start())
+    assert list(temporary.iterdir()) == []
+    assert shell._private_folders == set()
+
+
+RESISTING = """
+import atexit, os, time
+atexit.register(lambda: print(time.monotonic() - began))  # the first registered is the last to run
+import django
+django.setup()
+from workbench.services import shell
+for _ in range(3):
+    shell.private_folder("test")
+os.chmod(os.environ["TMPDIR"], 0o500)
+began = time.monotonic()
+"""
+
+
+def test_the_folders_that_cannot_be_deleted_share_one_second(tmp_path) -> None:
+    """`./banco stop` waits for ten in all, whatever their number."""
+    folder = tmp_path / "temporary"
+    folder.mkdir()
+    env = os.environ | {
+        "DJANGO_SETTINGS_MODULE": "config.settings",
+        "BANCO_HOME": str(tmp_path),
+        "TMPDIR": str(folder),
+    }
+    line = [sys.executable, "-c", RESISTING]
+    try:
+        done = subprocess.run(line, env=env, capture_output=True, text=True, timeout=30, check=True)
+    finally:
+        folder.chmod(0o700)
+    assert len(list(folder.iterdir())) == 3
+    assert 1 <= float(done.stdout) < 2
+
+
+def test_a_folder_that_resisted_is_tried_again_when_banco_ends(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(shell, "_private_folders", set())
+    folder = Path(shell.private_folder("test"))
+    tmp_path.chmod(0o500)
+    try:
+        shell.delete(str(folder))
+    finally:
+        tmp_path.chmod(0o700)
+    assert folder.exists()
+    shell.delete(*shell._private_folders)
+    assert not folder.exists()
 
 
 def test_the_containers_end_with_banco(tmp_path) -> None:
