@@ -359,6 +359,20 @@ def test_an_undo_the_disk_refuses_takes_nothing_back(code, do, at) -> None:
     assert not Path(code.worktree, "shop/models.py").exists()
 
 
+def test_renaming_a_variable_that_holds_a_module_leaves_its_file(code, do, at) -> None:
+    views = "import shop.models\n\n\ndef first():\n    models = shop.models\n    return models\n"
+    write(code.worktree, {"shop/views.py": views})
+    found = do(action="rename", name="entities", **at("shop/views.py", "models = shop"))
+    assert not found["notes"]
+    # As the page does: what is not certain is left unticked.
+    sure = [edit for edit in found["edits"] if edit["sure"]]
+    do(action="apply", edits=sure, stamps=found["stamps"])
+    assert Path(code.worktree, "shop/models.py").exists()
+    assert not Path(code.worktree, "shop/entities.py").exists()
+    assert read(code, "shop/views.py").startswith("import shop.models\n")
+    assert "entities = shop.models\n    return entities" in read(code, "shop/views.py")
+
+
 def test_usages(api, code, at) -> None:
     place = at("shop/models.py", "cheap(ticket")
     data = api.get(f"/api/tasks/{code.pk}/usages/", place).json()

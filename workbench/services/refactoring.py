@@ -22,7 +22,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_noop as noop
 from rope.base.exceptions import RopeError
 from rope.base.project import Project as RopeProject
-from rope.base.pynames import ImportedModule
+from rope.base.pynames import ImportedModule, ImportedName
 from rope.base.pyobjects import AbstractModule
 from rope.refactor import inline, move, rename
 from rope.refactor.extract import ExtractMethod, ExtractVariable
@@ -185,6 +185,9 @@ class Python:
     def _named(self, renaming: Any) -> Any:
         """The file or folder of the module that the word names, or None."""
         pyname = renaming.old_pyname
+        # Only an import names a module: a variable that holds one has a name of its own.
+        if not isinstance(pyname, ImportedModule | ImportedName):
+            return None
         found = pyname.get_object()
         if isinstance(found, AbstractModule):
             return found.get_resource()
