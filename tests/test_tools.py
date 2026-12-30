@@ -51,6 +51,32 @@ def test_python_links_both_ways(task) -> None:
     ]
 
 
+@pytest.mark.parametrize("step", ["list_files", "_links"])
+def test_a_file_deleted_while_the_links_are_read_is_skipped(task, monkeypatch, step) -> None:
+    """It goes right after the list of the files, or between its size and its text."""
+    write(task.worktree, {"shop/gone.py": "from shop import services\n"})
+    gone, list_files, links = (
+        Path(task.worktree, "shop/gone.py"),
+        modules.list_files,
+        modules._links,
+    )
+
+    def listed(root):
+        names = list_files(root)
+        gone.unlink()
+        return names
+
+    def read(root, path, *rest):
+        if path == "shop/gone.py":
+            gone.unlink()
+        return links(root, path, *rest)
+
+    monkeypatch.setattr(modules, step, {"list_files": listed, "_links": read}[step])
+    found = modules.links(task.worktree, "shop/services.py")
+    assert not gone.exists()
+    assert found["used_by"] == ["tests/test_services.py"]
+
+
 def test_script_and_java_links(task) -> None:
     write(
         task.worktree,
@@ -74,6 +100,25 @@ def test_script_and_java_links(task) -> None:
     ]
     found = modules.definition(task.worktree, "web/src/App.tsx", 4, 3)
     assert found == {"path": "web/src/ui/index.ts", "line": 1}
+
+
+@pytest.mark.parametrize("first", ["gone", "not text"])
+def test_a_definition_is_found_past_a_module_that_cannot_be_read(task, monkeypatch, first) -> None:
+    app = 'import { other } from "./a";\nimport { price } from "./b";\nprice();\n'
+    write(task.worktree, {"web/app.ts": app, "web/a.ts": "", "web/b.ts": "const price = 1;\n"})
+    linked, links = Path(task.worktree, "web/a.ts"), modules.links
+
+    def then_gone(root, path):
+        found = links(root, path)
+        linked.unlink()
+        return found
+
+    if first == "gone":
+        monkeypatch.setattr(modules, "links", then_gone)
+    else:
+        linked.write_bytes(b"\xff\xfe")
+    found = modules.definition(task.worktree, "web/app.ts", 3, 2)
+    assert found == {"path": "web/b.ts", "line": 1}
 
 
 def test_python_definition(task) -> None:
@@ -124,6 +169,28 @@ def test_search_original_and_completion(api, task) -> None:
     body = {"path": "shop/x.py", "content": source, "line": 2, "column": 11}
     labels = [item["label"] for item in api.post(f"{url}/complete/", body, format="json").json()]
     assert "used" in labels
+
+
+def completions(api, task, source: str) -> list[str]:
+    lines = source.split("\n")
+    body = {"path": "shop/x.py", "content": source, "line": len(lines), "column": len(lines[-1])}
+    found = api.post(f"/api/tasks/{task.pk}/complete/", body, format="json").json()
+    return [item["label"] for item in found]
+
+
+def test_completion_offers_the_packages_of_the_project_not_those_of_banco(api, task) -> None:
+    # An older Python than that of Banco: its folders are read, it is never run.
+    packages = Path(task.project.path, ".venv/lib/python3.9/site-packages")
+    packages.mkdir(parents=True)
+    (packages / "only_here.py").write_text("X = 1\n")
+    assert "only_here" in completions(api, task, "import only_")
+    assert "rest_framework" not in completions(api, task, "import rest_fra")
+
+
+def test_completion_without_a_virtualenv_has_the_standard_library_only(api, task) -> None:
+    assert "rest_framework" not in completions(api, task, "import rest_fra")
+    assert "json" in completions(api, task, "import js")
+    assert "math" in completions(api, task, "import mat")  # a compiled module
 
 
 def test_debugger_stops_steps_and_evaluates(api, task) -> None:

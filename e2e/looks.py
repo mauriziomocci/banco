@@ -92,7 +92,7 @@ with sync_playwright() as pw:
         p.screenshot(path=f'{OUT}/looks-forced-{theme}.png'); p.set_viewport_size({'width':375,'height':800}); p.wait_for_timeout(300); p.screenshot(path=f'{OUT}/looks-forced-375-{theme}.png'); p.set_viewport_size({'width':1440,'height':900}); p.wait_for_timeout(300)
     p.emulate_media(forced_colors='none')
     # A finger needs room.
-    SMALL="""() => [...document.querySelectorAll(':is(.bar, .menubar, .stripe, .file-tabs, .window, .crumbs) :is(button, summary, select, input:not([type=checkbox]))')]
+    SMALL="""() => [...document.querySelectorAll(':is(.bar, .menubar, .stripe, .file-tabs, .window, .crumbs, .status) :is(button, summary, select, input:not([type=checkbox]))')]
       .filter((e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width < 43.5 || r.height < 43.5)
       .map(([e, r]) => (e.getAttribute('aria-label') || e.title || e.textContent || e.id).trim().slice(0, 24) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))"""
     WIDE="() => [document.documentElement, ...document.querySelectorAll('.bar, .stripe')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth)"
@@ -110,8 +110,9 @@ with sync_playwright() as pw:
         t.wait_for_timeout(400); small=t.evaluate(SMALL); wide=t.evaluate(WIDE); check(f'{width}, file: tabs have room for a finger', not small, small[:6]); check(f'{width}, file: nothing scrolls sideways', not wide, wide); t.screenshot(path=f'{OUT}/looks-touch-{width}-file.png')
     # A dialog too, and what goes wrong inside it is said in front of it, not behind.
     t.set_viewport_size({'width':375,'height':800}); t.click('.gear summary'); t.click('.gear >> text=Modelli'); t.locator('dialog li',has_text='LM Studio').get_by_role('button',name='Modifica').click(); t.wait_for_timeout(300)
-    small=t.evaluate(SMALL.replace(':is(.bar, .menubar, .stripe, .file-tabs, .window, .crumbs)','dialog')); check('375, dialog: every command has room for a finger', not small, small[:6]); t.screenshot(path=f'{OUT}/looks-touch-375-dialog.png')
+    small=t.evaluate(SMALL.replace(':is(.bar, .menubar, .stripe, .file-tabs, .window, .crumbs, .status)','dialog')); check('375, dialog: every command has room for a finger', not small, small[:6]); t.screenshot(path=f'{OUT}/looks-touch-375-dialog.png')
     t.route('**/api/providers/**',lambda route: route.fulfill(status=409,json={'detail':'Il server non risponde.'}) if route.request.method!='GET' else route.continue_()); t.locator('dialog form .primary').click(); said=t.locator('.notice.bad'); said.wait_for()
+    gaps=said.evaluate("(e) => { const s = getComputedStyle(e); return [parseFloat(s.paddingLeft), parseFloat(s.columnGap)]; }"); check('the distances of a notice are on the scale of 4 pixels', not any(x%4 for x in gaps), gaps)
     for theme in ('light','dark'):
         t.evaluate("(x) => document.documentElement.dataset.theme = x",theme); t.wait_for_timeout(150); front=said.evaluate("(e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + 20, r.y + r.height / 2)); }"); check(f'{theme}: an error of a dialog is in front of it', front); t.screenshot(path=f'{OUT}/looks-touch-375-dialog-error-{theme}.png')
     t.keyboard.press('Escape'); expect(t.locator('dialog[open]')).to_have_count(0); t.click('.gear summary'); t.click('.gear >> text=Modelli'); expect(t.locator('dialog[open]')).to_have_count(1); t.wait_for_timeout(300); check('a closed dialog takes its error along', said.count()==0, said.count())
@@ -120,5 +121,7 @@ with sync_playwright() as pw:
     for _ in range(3): t.keyboard.press('Escape')
     t.route('**/api/projects/**',lambda route: route.fulfill(status=409,json={'detail':'Prima elimina i task.'}) if route.request.method=='DELETE' else route.continue_()); t.click('.gear summary'); t.click('text=Impostazioni del progetto'); t.get_by_role('button',name='Togli da Banco').click(); t.locator('dialog[open]').last.get_by_role('button',name='Togli',exact=True).click(); t.wait_for_timeout(600); check('a project that is not removed says why', said.count()==1 and 'elimina i task' in said.inner_text(), said.count())
     hand.close()
+    def two(route): real=route.fetch(); route.fulfill(response=real,json={**real.json(),'features':['specs/001-a','specs/002-b'],'feature':''})
+    p.route('**/api/tasks/*/spec/',two); p.reload(); p.locator('.menubar').wait_for(); p.click('.menubar >> text=Vista'); p.click('.menubar .menu >> text=Spec Kit'); p.locator('#spec-feature').wait_for(); marked=p.locator('.step .next').count(); check('with a specification to choose no step is the next one', marked==0, marked)
     b.close()
 print('failed:', failed); raise SystemExit(bool(failed))
