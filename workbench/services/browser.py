@@ -105,6 +105,7 @@ class Page:
                 # A proxy would resolve names on its own, around the rule above.
                 "--no-proxy-server",
                 "--no-first-run",
+                "--use-mock-keychain",  # the real one is of the user
                 "--no-default-browser-check",
                 "--disable-background-networking",
                 "--disable-extensions",

@@ -1,6 +1,7 @@
 """The tools Banco gives to agents: evidence, debugger, requests, browser, plan."""
 
 import os
+import shlex
 import socket
 from functools import partial
 from http.server import BaseHTTPRequestHandler
@@ -123,6 +124,18 @@ def test_a_request_that_reaches_a_breakpoint(task) -> None:
         assert "answered the request" in answer.text and "200 OK" in answer.text
     finally:
         runtime.run(agent_tools.release(task.pk))
+
+
+def test_the_browser_of_the_agents_leaves_the_keychain_alone(tmp_path, settings) -> None:
+    """On a Mac Chrome keeps there the key of its cookies, beside the passwords of the user."""
+    told = tmp_path / "told"
+    program = tmp_path / "browser"
+    program.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {shlex.quote(str(told))}\n')
+    program.chmod(0o755)
+    settings.BANCO_BROWSER = str(program)
+    with pytest.raises(WorkbenchError, match="closed as soon as it started"):
+        runtime.run(browser.Page().start())
+    assert "--use-mock-keychain" in told.read_text().splitlines()
 
 
 @pytest.mark.skipif(not CHROME, reason="needs a browser")
