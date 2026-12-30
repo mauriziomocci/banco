@@ -123,7 +123,8 @@ def guide(worktree: str) -> str:
     path = Path(worktree) / "CLAUDE.md"
     if not path.is_file():
         return ""
-    return f"\n\nCLAUDE.md:\n{path.read_text(errors='replace')[:12_000]}"
+    with path.open(errors="replace") as file:
+        return f"\n\nCLAUDE.md:\n{file.read(12_000)}"
 
 
 @dataclass(frozen=True)

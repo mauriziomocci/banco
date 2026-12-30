@@ -365,7 +365,7 @@ class OpenAIEngine(Engine):
             history = [*repair(job.history), {"role": "user", "content": job.prompt}]
             system = f"{RULES}\n\n{job.system_prompt}"
             if job.reach == Reach.ALL:
-                system += guide(job.worktree)
+                system += await in_thread(guide)(job.worktree)
             return await self._loop(client, job, sink, system, history, MAX_STEPS)
 
     async def _loop(

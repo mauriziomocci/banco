@@ -105,8 +105,8 @@ msgid "Banco was closed while the agent worked."
 msgstr "Banco wurde geschlossen, während der Agent arbeitete."
 
 #: workbench/services/engines/claude.py
-msgid "Before your message, your Claude Code settings (hooks) told the model:"
-msgstr "Vor deiner Nachricht haben deine Einstellungen von Claude Code (die Hooks) dem Modell gesagt:"
+msgid "Before your message, the hooks of Claude Code told the model:"
+msgstr "Vor deiner Nachricht haben die Hooks von Claude Code dem Modell gesagt:"
 
 #: workbench/services/history.py
 msgid "Before: {label}"
@@ -1431,12 +1431,12 @@ msgid "Cannot write it: {error}"
 msgstr "Kann nicht geschrieben werden: {error}"
 
 #: workbench/services/sessions.py
-msgid "This conversation goes on without the Claude settings of the project."
-msgstr "Dieses Gespräch läuft ohne die Claude-Einstellungen des Projekts weiter."
+msgid "This conversation goes on without the Claude Code settings of the project."
+msgstr "Diese Unterhaltung läuft ohne die Einstellungen des Projekts für Claude Code weiter."
 
 #: workbench/services/sessions.py
 msgid "A new conversation will ask you again."
-msgstr "Ein neues Gespräch fragt dich erneut."
+msgstr "Eine neue Unterhaltung fragt dich erneut."
 
 #: workbench/services/engines/claude.py
 #, python-brace-format
@@ -1452,9 +1452,9 @@ msgid "I cannot read it as a text. Fix it or remove it, then send the message ag
 msgstr "Ich kann die Datei nicht als Text lesen. Korrigiere oder entferne sie und sende die Nachricht dann erneut."
 
 #: workbench/services/sessions.py
-msgid "The conversations of this project use its Claude settings, until one of those files changes."
-msgstr "Die Unterhaltungen dieses Projekts verwenden seine Claude-Einstellungen, bis sich eine dieser Dateien ändert."
+msgid "The conversations of this project use its Claude Code settings, until one of those files changes."
+msgstr "Die Unterhaltungen dieses Projekts verwenden seine Einstellungen für Claude Code, bis sich eine dieser Dateien ändert."
 
 #: workbench/services/sessions.py
-msgid "The agent stopped before you answered about the Claude settings of this project. At your next message I will ask you again."
-msgstr "Der Agent hat angehalten, bevor du die Frage zu den Claude-Einstellungen dieses Projekts beantwortet hast. Bei deiner nächsten Nachricht frage ich dich erneut."
+msgid "The agent stopped before you answered about the Claude Code settings of this project. At your next message I will ask you again."
+msgstr "Der Agent hat angehalten, bevor du die Frage zu den Einstellungen dieses Projekts für Claude Code beantwortet hast. Bei deiner nächsten Nachricht frage ich dich erneut."

@@ -93,7 +93,7 @@ const filled = (value: unknown): value is string => typeof value === "string" &&
  * the one of somebody else may have a command too, that runs elsewhere. */
 function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode; told: string[]; text?: string; files?: [string, string][]; means?: string; why?: string; yes?: string; always?: string; no?: string } {
   if (tool === "project_settings") {
-    return { title: t("Do you trust the Claude settings of this project?"), told: ["files"], files: Object.entries(payload.files as Record<string, string>),
+    return { title: t("Do you trust the Claude Code settings of this project?"), told: ["files"], files: Object.entries(payload.files as Record<string, string>),
       means: t("These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project."),
       yes: t("Use them"), no: t("Go on without them") };
   }
@@ -105,7 +105,8 @@ function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode
     const command = { title: t("May I run this command?"), text: commandText(payload.command), always: t("Allow this command for the whole turn") };
     return filled(payload.description) ? { ...command, told: ["command", "description"], why: payload.description } : { ...command, told: ["command"] };
   }
-  return { title: question(tool, payload), told: [], always: CHANGE.test(tool) ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn") };
+  // Claude Code asks for a skill only when it brings permissions or hooks of its own.
+  return { title: question(tool, payload), told: [], means: tool === "Skill" ? t("After your yes this skill can run commands and use tools without asking you again. Read its file first.") : undefined, always: CHANGE.test(tool) ? t("Allow changes to this file for the whole turn") : t("Allow this same request for the whole turn") };
 }
 
 /** The text that a yes allows, one line at a time: what goes on under a line is further in, and does not read as the next one. */

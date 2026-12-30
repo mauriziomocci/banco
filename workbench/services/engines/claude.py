@@ -78,12 +78,13 @@ def project_settings(job: Job) -> dict[str, str]:
 
     Claude Code reads the servers of every folder above too, and in a worktree the local settings
     of its repository. Git says which one it is: a folder may come from somebody else as a worktree.
-    A file is named as in the project when the project has no other with that name.
+    Only what is in the project has a short name, and only one file for each name.
     """
     root = Path(job.worktree).resolve()
-    store = Path(git.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    repository = git.common_folder(root).parent
+    local = repository / LOCAL
     places = [(name, root / name) for name in OBEYED]
-    places.append((LOCAL, store.parent / LOCAL))
+    places.append((LOCAL if repository == Path(job.project_path).resolve() else str(local), local))
     places += [(str(path), path) for path in (folder / SERVERS for folder in root.parents)]
     shown: dict[str, str] = {}
     for name, path in places:
@@ -242,10 +243,14 @@ class ClaudeEngine(Engine):
         self._hooks: list[str] = []
         self._calls: dict[str, str] = {}
         self._trusted = True
+        self._guide = ""
 
     async def run(self, job: Job, sink: Sink) -> str:
         if job.reach == Reach.ALL and (files := await in_thread(project_settings)(job)):
             self._trusted = (await sink.ask(PROJECT_SETTINGS, {"files": files})).allowed
+            if not self._trusted:
+                # Without the settings of the project Claude Code does not read this either.
+                self._guide = await in_thread(guide)(job.worktree)
         errors: deque[str] = deque(maxlen=20)
         try:
             return await self._turn(job, sink, job.session_id, errors)
@@ -288,16 +293,12 @@ class ClaudeEngine(Engine):
                 updated = payload | {"answers": decision.answers}
             return PermissionResultAllow(updated_input=updated)
 
-        given = {"banco"} if self._trusted else {"banco", "project"}
-        own_agents = {
-            agent.name: AgentDefinition(description=agent.description, prompt=agent.prompt)
-            for agent in job.team
-            if agent.source in given
-        }
         environment = project_env(job.project_path)
-        # Without the settings of the project Claude Code does not read its instructions either.
-        asked = job.system_prompt + ("" if self._trusted else guide(job.worktree))
-        preset = {"type": "preset", "preset": "claude_code", "append": asked}
+        preset = {
+            "type": "preset",
+            "preset": "claude_code",
+            "append": job.system_prompt + self._guide,
+        }
         credentials = provider_env(job)
         # The settings win over these variables, and these settings over all the others.
         address = {"ANTHROPIC_BASE_URL": credentials.get("ANTHROPIC_BASE_URL", OFFICIAL)}
@@ -326,11 +327,20 @@ class ClaudeEngine(Engine):
             permission_mode=job.permission_mode,  # type: ignore[arg-type]
             system_prompt=preset,  # type: ignore[arg-type]
             setting_sources=["user", "project", "local"] if self._trusted else ["user"],
-            agents=own_agents or None,
+            agents=self._agents(job) or None,
             mcp_servers={"banco": banco_server(job)},
             add_dirs=list(job.companions),
             wait_for_background_agents=True,
         )
+
+    def _agents(self, job: Job) -> dict[str, AgentDefinition]:
+        """Those of the team that Claude Code does not find by itself."""
+        given = {"banco"} if self._trusted else {"banco", "project"}
+        return {
+            agent.name: AgentDefinition(description=agent.description, prompt=agent.prompt)
+            for agent in job.team
+            if agent.source in given
+        }
 
     async def _turn(self, job: Job, sink: Sink, resume: str, errors: deque[str]) -> str:
         client = ClaudeSDKClient(self._options(job, sink, resume, errors))
@@ -401,7 +411,7 @@ class ClaudeEngine(Engine):
     async def _say_hooks(self, sink: Sink) -> None:
         """The model may answer them before the user: they must be seen."""
         if self._hooks:
-            title = _("Before your message, your Claude Code settings (hooks) told the model:")
+            title = _("Before your message, the hooks of Claude Code told the model:")
             await sink.say("\n\n".join([title, *(f"> {text}" for text in self._hooks)]), "Banco")
             self._hooks.clear()
 

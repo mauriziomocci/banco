@@ -204,35 +204,36 @@ def _answered_before(task_id: int, payload: dict[str, Any]) -> bool | None:
 
     A yes holds until the files change; a no is for one conversation, and stays there.
     """
-    asked = Approval.objects.filter(tool=PROJECT_SETTINGS, task__project__tasks=task_id)
-    allowed = {
-        approval.task_id: approval.status == Approval.Status.ALLOWED
-        for approval in asked.exclude(status__in=UNANSWERED).order_by("id")
-        if approval.payload == payload
-    }
+    asked = Approval.objects.filter(
+        tool=PROJECT_SETTINGS, payload=payload, task__project__tasks=task_id
+    )
+    answers = asked.exclude(status__in=UNANSWERED).order_by("id").values_list("task_id", "status")
+    allowed = {task: status == Approval.Status.ALLOWED for task, status in answers}
     return allowed.get(task_id, any(allowed.values()) or None)
 
 
 def _asking_the_same(approval: Approval) -> list[Approval]:
     """The other conversations of the project that wait for an answer to the same files."""
-    waiting = Approval.objects.filter(
-        tool=approval.tool,
-        status=Approval.Status.PENDING,
-        task__project__tasks=approval.task_id,
-    )
-    return [other for other in waiting if other.payload == approval.payload]
+    return [
+        *Approval.objects.filter(
+            tool=approval.tool,
+            payload=approval.payload,
+            status=Approval.Status.PENDING,
+            task__project__tasks=approval.task_id,
+        )
+    ]
 
 
 def _note_settings(approval: Approval, allowed: bool) -> None:
     parts = [
-        _("This conversation goes on without the Claude settings of the project."),
+        _("This conversation goes on without the Claude Code settings of the project."),
         _("A new conversation will ask you again."),
     ]
     if allowed:
         parts = [
             _(
-                "The conversations of this project use its Claude settings, until one of those "
-                "files changes."
+                "The conversations of this project use its Claude Code settings, until one of "
+                "those files changes."
             )
         ]
     _note(approval.task_id, parts)
@@ -349,8 +350,8 @@ def _expire(approvals: QuerySet[Approval]) -> None:
                 approval.task_id,
                 [
                     _(
-                        "The agent stopped before you answered about the Claude settings of this "
-                        "project. At your next message I will ask you again."
+                        "The agent stopped before you answered about the Claude Code settings of "
+                        "this project. At your next message I will ask you again."
                     )
                 ],
             )

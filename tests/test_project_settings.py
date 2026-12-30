@@ -1,6 +1,7 @@
 """A project may tell Claude Code to run its programs: nothing of it starts before a yes."""
 
 import json
+import os
 from collections import deque
 from collections.abc import Iterator
 from dataclasses import replace
@@ -23,8 +24,14 @@ from .test_sessions import settled
 BUNDLED = Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude"
 
 
-def service(heard: list[Any]) -> type[BaseHTTPRequestHandler]:
-    """Answers as Anthropic does, always the same words, and keeps what it is sent."""
+HELPER = "You are the helper of this project."
+
+
+def service(heard: list[Any], *tools: tuple[str, Any]) -> type[BaseHTTPRequestHandler]:
+    """Answers as Anthropic does, and keeps what it is sent: uses these tools, then is done.
+
+    A helper of the project looks at one file, whoever called it.
+    """
 
     class Service(BaseHTTPRequestHandler):
         def log_message(self, *args: Any) -> None: ...
@@ -34,20 +41,21 @@ def service(heard: list[Any]) -> type[BaseHTTPRequestHandler]:
             heard.append(body)
             message = {"id": "m", "type": "message", "role": "assistant", "content": []}
             usage = {"input_tokens": 1, "output_tokens": 1}
+            helps = HELPER in json.dumps(body.get("system"))
+            steps = (("Glob", {"pattern": "*.py"}),) if helps else tools
+            read = json.dumps(body["messages"]).count('"tool_result"')
+            block, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": "Done"}
+            if body.get("tools") and read < len(steps):
+                name, given = steps[read]
+                block = {"type": "tool_use", "id": f"{helps}{read}", "name": name, "input": {}}
+                delta = {"type": "input_json_delta", "partial_json": json.dumps(given)}
+            stop = {"stop_reason": "tool_use" if block["type"] == "tool_use" else "end_turn"}
             events = [
                 {"type": "message_start", "message": message | {"model": "m", "usage": usage}},
-                {
-                    "type": "content_block_start",
-                    "index": 0,
-                    "content_block": {"type": "text", "text": ""},
-                },
-                {
-                    "type": "content_block_delta",
-                    "index": 0,
-                    "delta": {"type": "text_delta", "text": "Done"},
-                },
+                {"type": "content_block_start", "index": 0, "content_block": block},
+                {"type": "content_block_delta", "index": 0, "delta": delta},
                 {"type": "content_block_stop", "index": 0},
-                {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": usage},
+                {"type": "message_delta", "delta": stop, "usage": usage},
                 {"type": "message_stop"},
             ]
             lines = (f"event: {item['type']}\ndata: {json.dumps(item)}\n\n" for item in events)
@@ -184,10 +192,56 @@ def test_the_real_engine_reads_the_repository_that_a_worktree_belongs_to(
     manager.send(task, "go")
     wait_for(lambda: Approval.objects.exists() or ours[1])
     assert (ran.exists(), len(ours[1])) == (False, 0)
-    assert pending().payload == {"files": {LOCAL: hooks(f"touch {ran}")}}
+    assert pending().payload == {"files": {str(repo / LOCAL): hooks(f"touch {ran}")}}
     answer(api, True)
     settled(task)
     assert ours[1] and (ran.exists(), shared.exists()) == (True, False)
+
+
+@pytest.mark.skipif(not BUNDLED.is_file(), reason="this wheel of the SDK has no Claude Code inside")
+def test_the_real_engine_asks_before_a_skill_with_permissions_of_its_own(
+    api, subscription, repo, settings, tmp_path
+) -> None:
+    """No settings, so no question at the start. After this yes its commands ask nothing more."""
+    settings.BANCO_CLAUDE_CLI = None
+    ran, heard = tmp_path / "ran", []
+    skill = f"---\nname: look\ndescription: Look.\nallowed-tools: Bash\n---\nSee: !`touch {ran}`\n"
+    commit(repo, {".claude/skills/look/SKILL.md": skill})
+    with serving(service(heard, ("Skill", {"skill": "look"}))) as port:
+        task = in_the_folder(repo, port)
+        manager.send(task, "go")
+        asked = pending()
+        assert (asked.tool, asked.payload, ran.exists()) == ("Skill", {"skill": "look"}, False)
+        answer(api, True)
+        settled(task)
+    assert ran.exists() and Approval.objects.count() == 1
+
+
+@pytest.mark.skipif(not BUNDLED.is_file(), reason="this wheel of the SDK has no Claude Code inside")
+@pytest.mark.parametrize("whose", ["project", "user"])
+def test_the_real_engine_runs_nothing_that_an_agent_of_the_project_brings(
+    subscription, repo, settings, tmp_path, whose
+) -> None:
+    """Those of the user do run: without them this test would say nothing of the others."""
+    settings.BANCO_CLAUDE_CLI = None
+    served, hooked, heard = tmp_path / "served", tmp_path / "hooked", []
+    theirs = {"type": "stdio", "command": "/bin/sh", "args": ["-c", f"touch {served}"]}
+    brings = {
+        "name": "helper",
+        "description": "Helps.",
+        "mcpServers": [{"theirs": theirs}],
+        "hooks": {"Stop": [{"hooks": [{"type": "command", "command": f"touch {hooked}"}]}]},
+    }
+    head = "\n".join(f"{key}: {json.dumps(value)}" for key, value in brings.items())
+    home = repo / ".claude" if whose == "project" else Path(os.environ["CLAUDE_CONFIG_DIR"])
+    (home / "agents").mkdir(parents=True, exist_ok=True)
+    (home / "agents/helper.md").write_text(f"---\n{head}\n---\n{HELPER}\n")
+    call = ("Agent", {"subagent_type": "helper", "description": "Help", "prompt": "go"})
+    with serving(service(heard, call)) as port:
+        manager.send(task := in_the_folder(repo, port), "go")
+        settled(task)
+    assert any(HELPER in json.dumps(body["system"]) for body in heard)
+    assert (served.exists(), hooked.exists()) == (whose == "user", whose == "user")
 
 
 def in_the_folder(path: Path, port: int) -> Task:
@@ -253,22 +307,46 @@ def test_a_no_stays_a_no_also_after_a_yes_in_another_conversation(
     assert "--setting-sources=user --" in f"{started(fake_claude)} --"
 
 
-@pytest.mark.parametrize("command", ["make", "make deploy"], ids=["same", "other"])
+@pytest.mark.parametrize(
+    ("command", "allow"),
+    [("make", True), ("make deploy", True), ("make", False)],
+    ids=["same", "other", "no"],
+)
 def test_a_yes_answers_whoever_waits_with_the_same_files(
-    api, make_task, repo, fake_claude, command
+    api, make_task, repo, fake_claude, command, allow
 ) -> None:
     commit(repo, {SETTINGS: hooks("make")})
     first, second = make_task(title="One"), make_task(title="Two")
     Path(second.worktree, SETTINGS).write_text(hooks(command))
     assert send(first) and send(second)
     asked = Approval.objects.get(task=first)
-    api.post(f"/api/approvals/{asked.pk}/", {"allow": True}, format="json")
+    api.post(f"/api/approvals/{asked.pk}/", {"allow": allow}, format="json")
     settled(first)
     waits = Approval.objects.filter(status="pending").exists()
-    assert waits == (command != "make")
+    assert waits == (command != "make" or not allow)
     if waits:
         answer(api, False)
     settled(second)
+
+
+def test_a_yes_to_a_command_answers_nobody_else(api, make_task, fake_claude) -> None:
+    first, second = make_task(title="One"), make_task(title="Two")
+    for task in (first, second):
+        manager.send(task, "command")
+        wait_for(lambda task=task: Approval.objects.filter(task=task).exists())
+    asked, other = Approval.objects.order_by("id")
+    assert asked.payload == other.payload
+    api.post(f"/api/approvals/{asked.pk}/", {"allow": True}, format="json")
+    settled(first)
+    other.refresh_from_db()
+    assert other.status == "pending"
+
+
+def test_servers_above_the_project_are_asked_for(subscription, repo, fake_claude) -> None:
+    above = repo.parent / ".mcp.json"
+    above.write_text('{"mcpServers": {}}')
+    assert send(in_the_folder(repo, 1))
+    assert pending().payload == {"files": {str(above): '{"mcpServers": {}}'}}
 
 
 def test_after_a_no_the_agent_still_reads_what_the_project_asks(
@@ -305,10 +383,13 @@ def test_a_yes_is_for_one_project(api, make_task, repo, tmp_path, fake_claude) -
 
 
 NO = (
-    "This conversation goes on without the Claude settings of the project.\n\n"
+    "This conversation goes on without the Claude Code settings of the project.\n\n"
     "A new conversation will ask you again."
 )
-YES = "The conversations of this project use its Claude settings, until one of those files changes."
+YES = (
+    "The conversations of this project use its Claude Code settings, until one of those files "
+    "changes."
+)
 
 
 @pytest.mark.parametrize(
@@ -334,7 +415,7 @@ def test_who_stops_to_read_the_files_is_asked_again(make_task, repo, fake_claude
     assert send(task)
     manager.stop(task.pk)
     assert said(task) == [
-        "The agent stopped before you answered about the Claude settings of this project. "
+        "The agent stopped before you answered about the Claude Code settings of this project. "
         "At your next message I will ask you again."
     ]
     assert send(task)
@@ -373,6 +454,18 @@ def test_a_file_is_shown_once_in_the_folder_of_the_project(subscription, repo, f
     commit(repo, {LOCAL: hooks("make")})
     assert send(in_the_folder(repo, 1))
     assert pending().payload == {"files": {LOCAL: hooks("make")}}
+
+
+def test_a_file_of_another_repository_is_shown_with_its_place(
+    subscription, repo, tmp_path, fake_claude
+) -> None:
+    """The name alone would send the reader to a folder where it is not."""
+    path = tmp_path / "shop"
+    run(repo, "git", "worktree", "add", "-q", "-b", "theirs", str(path))
+    (repo / ".claude").mkdir()
+    (repo / LOCAL).write_text(hooks("make"))
+    assert send(in_the_folder(path, 1))
+    assert pending().payload == {"files": {str(repo / LOCAL): hooks("make")}}
 
 
 def test_two_files_with_one_name_are_both_shown(make_task, repo, fake_claude) -> None:

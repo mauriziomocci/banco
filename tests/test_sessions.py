@@ -166,7 +166,7 @@ def test_what_the_hooks_of_the_user_told_the_model_is_said(task, fake_claude) ->
     settled(task)
     [note] = task.messages.filter(role="system")
     title, *told = note.text.split("\n\n")
-    assert title == "Before your message, your Claude Code settings (hooks) told the model:"
+    assert title == "Before your message, the hooks of Claude Code told the model:"
     assert told == ["> Say first what broke. " + "x" * 177 + "…", "> Plain <b>words</b>"]
     assert note.author == "Banco"
     assert list(task.messages.values_list("role", flat=True))[:2] == ["user", "system"]

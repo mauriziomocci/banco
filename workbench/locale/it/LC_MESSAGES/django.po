@@ -105,8 +105,8 @@ msgid "Banco was closed while the agent worked."
 msgstr "Banco è stato chiuso mentre l'agente lavorava."
 
 #: workbench/services/engines/claude.py
-msgid "Before your message, your Claude Code settings (hooks) told the model:"
-msgstr "Prima del tuo messaggio, le tue impostazioni di Claude Code (gli hook) hanno detto al modello:"
+msgid "Before your message, the hooks of Claude Code told the model:"
+msgstr "Prima del tuo messaggio, gli hook di Claude Code hanno detto al modello:"
 
 #: workbench/services/history.py
 msgid "Before: {label}"
@@ -1431,8 +1431,8 @@ msgid "Cannot write it: {error}"
 msgstr "Non riesco a scriverlo: {error}"
 
 #: workbench/services/sessions.py
-msgid "This conversation goes on without the Claude settings of the project."
-msgstr "Questa conversazione continua senza le impostazioni di Claude del progetto."
+msgid "This conversation goes on without the Claude Code settings of the project."
+msgstr "Questa conversazione continua senza le impostazioni di Claude Code del progetto."
 
 #: workbench/services/sessions.py
 msgid "A new conversation will ask you again."
@@ -1452,9 +1452,9 @@ msgid "I cannot read it as a text. Fix it or remove it, then send the message ag
 msgstr "non riesco a leggerlo come testo. Correggilo o toglilo, poi rimanda il messaggio."
 
 #: workbench/services/sessions.py
-msgid "The conversations of this project use its Claude settings, until one of those files changes."
-msgstr "Le conversazioni di questo progetto usano le sue impostazioni di Claude finché uno di quei file non cambia."
+msgid "The conversations of this project use its Claude Code settings, until one of those files changes."
+msgstr "Le conversazioni di questo progetto usano le sue impostazioni di Claude Code finché uno di quei file non cambia."
 
 #: workbench/services/sessions.py
-msgid "The agent stopped before you answered about the Claude settings of this project. At your next message I will ask you again."
-msgstr "L'agente si è fermato prima della tua risposta sulle impostazioni di Claude di questo progetto. Al prossimo messaggio te lo chiedo di nuovo."
+msgid "The agent stopped before you answered about the Claude Code settings of this project. At your next message I will ask you again."
+msgstr "L'agente si è fermato prima della tua risposta sulle impostazioni di Claude Code di questo progetto. Al prossimo messaggio te lo chiedo di nuovo."

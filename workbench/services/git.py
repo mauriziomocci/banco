@@ -55,10 +55,14 @@ def inspect_repository(path: str) -> tuple[str, str]:
     return root, branch
 
 
+def common_folder(root: str | Path) -> Path:
+    """Where the repository is kept, the same for a folder and for all its worktrees."""
+    return Path(root, git(root, "rev-parse", "--git-common-dir").strip()).resolve()
+
+
 def exclude_locally(root: str, pattern: str) -> None:
     """Ignore a path in this clone only, without touching the tracked .gitignore."""
-    common = Path(root, git(root, "rev-parse", "--git-common-dir").strip())
-    exclude = common / "info" / "exclude"
+    exclude = common_folder(root) / "info" / "exclude"
     exclude.parent.mkdir(exist_ok=True)
     lines = exclude.read_text().splitlines() if exclude.exists() else []
     if pattern not in lines:
