@@ -1,9 +1,11 @@
 """Files of a worktree, the links between modules, and go to definition."""
 
 import ast
+import contextlib
 import posixpath
 import re
 import sys
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -129,17 +131,27 @@ def replace(path: Path, content: bytes, expected: bytes | None) -> bool:
     return True
 
 
+@contextlib.contextmanager
+def _changing(failed: str) -> Iterator[None]:
+    """Creating, moving and removing are refused by the folder, not by the file."""
+    try:
+        yield
+    except PermissionError as error:
+        text = _("You may not change this folder: check its permissions, then try again.")
+        raise WorkbenchError(text) from error
+    except OSError as error:
+        raise WorkbenchError(failed.format(error=error.strerror)) from error
+
+
 def create_file(root: str, relative: str) -> None:
     path = safe_path(root, relative)
     if path == Path(root).resolve() or not relative.strip() or relative.endswith("/"):
         raise WorkbenchError(_("Enter the file name."))
     if path.exists():
         raise WorkbenchError(_("It already exists."))
-    try:
+    with _changing(_("Cannot create it: {error}")):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-    except OSError as error:
-        raise WorkbenchError(_("Cannot create it: {error}").format(error=error.strerror)) from error
 
 
 def rename_file(root: str, relative: str, target: str) -> None:
@@ -148,15 +160,17 @@ def rename_file(root: str, relative: str, target: str) -> None:
         raise WorkbenchError(_("The file does not exist."))
     if destination.exists():
         raise WorkbenchError(_("A file with that name already exists."))
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    source.rename(destination)
+    with _changing(_("Cannot write it: {error}")):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        source.rename(destination)
 
 
 def delete_file(root: str, relative: str) -> None:
     path = safe_path(root, relative)
     if not path.is_file():
         raise WorkbenchError(_("The file does not exist."))
-    path.unlink()
+    with _changing(_("Cannot write it: {error}")):
+        path.unlink()
 
 
 def search(root: str, text: str) -> list[dict[str, Any]]:

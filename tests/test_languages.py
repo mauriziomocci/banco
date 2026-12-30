@@ -1,6 +1,7 @@
 """Banco answers in the language of its user, wherever the words are written."""
 
 import ast
+import os
 import re
 import struct
 from collections.abc import Iterator
@@ -162,6 +163,32 @@ def test_the_history_of_a_file_is_in_the_language_of_who_reads(window, task) -> 
     assert answer.status_code == 200
     with translation.override("de"):
         assert history.versions(task, "old.txt")[0]["label"] == "Vor: Löschung"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"action": "create", "path": "locked/new.py"},
+        {"action": "rename", "path": "locked/a.py", "to": "locked/b.py"},
+        {"action": "delete", "path": "locked/a.py"},
+    ],
+    ids=["create", "rename", "delete"],
+)
+def test_a_folder_closed_to_writing_is_said_in_the_language_of_who_reads(
+    window, task, body
+) -> None:
+    write(task.worktree, {"locked/a.py": "x\n"})
+    folder = Path(task.worktree, "locked")
+    folder.chmod(0o555)
+    try:
+        speak(window, "it")
+        answer = window.post(f"/api/tasks/{task.pk}/files/", body, "application/json")
+    finally:
+        folder.chmod(0o755)
+    assert answer.status_code == 409
+    said = answer.json()["detail"]
+    assert "cartella" in said and "denied" not in said
 
 
 def test_a_language_that_cannot_be_saved_leaves_no_turn_behind(make_task, monkeypatch) -> None:

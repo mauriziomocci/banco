@@ -1474,3 +1474,7 @@ msgstr "Las conversaciones de este proyecto usan sus ajustes de Claude Code hast
 #: workbench/services/sessions.py
 msgid "The agent stopped before you answered about the Claude Code settings of this project. At your next message I will ask you again."
 msgstr "El agente se detuvo antes de tu respuesta sobre los ajustes de Claude Code de este proyecto. En tu próximo mensaje te lo preguntaré otra vez."
+
+#: workbench/services/modules.py
+msgid "You may not change this folder: check its permissions, then try again."
+msgstr "No tienes permiso para modificar esta carpeta: revisa sus permisos y vuelve a intentarlo."
