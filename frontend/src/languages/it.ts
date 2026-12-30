@@ -654,6 +654,8 @@ const it = {
   "Restart {0}/{1}?": "Riavviare {0}/{1}?",
   "Restarting": "Riavvio",
   "Restore": "Ripristina",
+  "Response cut: it is too long. This is its beginning.": "Risposta tagliata, troppo lunga: questo è l'inizio.",
+  "Response interrupted: the server had not finished.": "Risposta interrotta: il server non aveva finito.",
   "Restore files": "Ripristina i file",
   "Restore these lines": "Ripristina queste righe",
   "Restore this version": "Ripristina questa versione",

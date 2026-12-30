@@ -590,7 +590,11 @@ msgstr "Doppelte Haltestelle: {key}"
 msgid "Request"
 msgstr "Anfrage"
 
-#: workbench/services/django_tools.py
+#: workbench/services/requests.py
+msgid "The server did not answer in time."
+msgstr "Der Server hat nicht rechtzeitig geantwortet."
+
+#: workbench/services/requests.py
 msgid "Request failed: {error}"
 msgstr "Anfrage fehlgeschlagen: {error}"
 

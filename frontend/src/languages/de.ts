@@ -655,6 +655,8 @@ const de: Record<Phrase, string> = {
   "Restart {0}/{1}?": "{0}/{1} neu starten?",
   "Restarting": "Neustart",
   "Restore": "Wiederherstellen",
+  "Response cut: it is too long. This is its beginning.": "Antwort gekürzt, zu lang: Dies ist der Anfang.",
+  "Response interrupted: the server had not finished.": "Antwort abgebrochen: Der Server war noch nicht fertig.",
   "Restore files": "Dateien wiederherstellen",
   "Restore these lines": "Diese Zeilen wiederherstellen",
   "Restore this version": "Diese Version wiederherstellen",

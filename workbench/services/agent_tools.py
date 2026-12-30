@@ -17,7 +17,7 @@ import jsonschema
 
 from workbench.errors import WorkbenchError
 from workbench.models import Evidence, Task
-from workbench.services import django_tools, evidence
+from workbench.services import evidence, requests
 from workbench.services.browser import Page
 from workbench.services.debug import STEPS, DebugSession, debugger, language
 from workbench.services.integrations import is_local
@@ -124,9 +124,10 @@ async def http_request(
 
     async def send() -> str:
         values = {str(key): str(value) for key, value in (headers or {}).items()}
-        answer = await in_thread(django_tools.send_request)(method, url, values, body)
+        answer = await in_thread(requests.send)(method, url, values, body)
         lines = [f"{method} {url}", *([body, ""] if body else [])]
         lines += [f"{answer['status']} {answer['reason']} ({answer['ms']} ms)", answer["body"]]
+        lines += ["(answer cut)"] if answer["cut"] else []
         content = "\n".join(lines)
         # An error status may be exactly what is wanted: only the reader can judge it.
         return clip(content) + await save(task, "http", title, clip(content, 60_000))
