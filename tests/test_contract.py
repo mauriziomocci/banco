@@ -8,8 +8,9 @@ its approval, by naming it here: nothing that is there changes. To deliver a new
 then empty `ADDED` and `ADDED_SHAPES`: what they name is delivered.
 
 Not held here: the status of an answer, that the tests of each route hold; the lengths and the
-rules a value is checked with; what is written by hand, without a serializer, except the state of a
-task and the names of the conditions of its commit; what goes through the WebSocket, `/ws/`.
+rules a value is checked with; which serializer a route answers with; what is written by hand, in a
+view or in a method field, except the state of a task and the names of the conditions of its
+commit; what goes through the WebSocket, `/ws/`.
 """
 
 import json
