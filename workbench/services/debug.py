@@ -17,7 +17,6 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services import shell, toolbox
-from workbench.services.evidence import storable
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
 from workbench.services.shell import (
@@ -29,6 +28,7 @@ from workbench.services.shell import (
     stream,
     whole,
 )
+from workbench.text import storable
 
 CONTAINER_PORT = 5678
 CONTAINER_DEBUGPY = "/opt/banco-debugpy"

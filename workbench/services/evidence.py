@@ -13,19 +13,6 @@ LIMIT = 200_000
 MAX_ITEMS = 200
 
 
-def storable(value: Any) -> Any:
-    """A text, or every text of a JSON value, that a database and a request can hold.
-
-    Half an emoji can be in what a program or a model says. It becomes its escape, \\ud83d: a
-    question mark would be something that nobody said.
-    """
-    if isinstance(value, str):
-        return value.encode(errors="backslashreplace").decode()
-    if isinstance(value, dict):
-        return {storable(key): storable(item) for key, item in value.items()}
-    return [storable(item) for item in value] if isinstance(value, list) else value
-
-
 def record(
     task: Task,
     kind: str,
@@ -43,8 +30,8 @@ def record(
     item = Evidence.objects.create(
         task=task,
         kind=kind,
-        title=storable(title).strip()[:200] or Evidence.Kind(kind).label,
-        text=storable(text)[:LIMIT],
+        title=title.strip()[:200] or Evidence.Kind(kind).label,
+        text=text[:LIMIT],
         passed=passed,
         image=image,
         author=author,

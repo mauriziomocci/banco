@@ -92,6 +92,7 @@ from workbench.services.sessions import check_effort, comments_prompt, manager, 
 from workbench.services.shell import capture, project_env
 from workbench.services.terminal import terminals
 from workbench.services.typing_server import type_servers
+from workbench.text import storable
 
 
 @method_decorator(ensure_csrf_cookie, name="dispatch")
@@ -1027,13 +1028,14 @@ class TaskViewSet(
 class ApprovalView(APIView):
     def post(self, request: Request, pk: int) -> Response:
         approval = get_object_or_404(Approval, pk=pk, status=Approval.Status.PENDING)
-        answers = request.data.get("answers")
+        data = storable(request.data)  # the reason and the answers go to the model too
+        answers = data.get("answers")
         manager.decide(
             approval,
             Decision(
-                allowed=request.data.get("allow") is True,
-                always=request.data.get("always") is True,
-                message=str(request.data.get("message", "")),
+                allowed=data.get("allow") is True,
+                always=data.get("always") is True,
+                message=str(data.get("message", "")),
                 answers=answers if isinstance(answers, dict) else None,
             ),
         )

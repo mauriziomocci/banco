@@ -352,6 +352,33 @@ def test_half_an_emoji_of_the_model_does_not_end_the_turn(
     assert "\ud83d" not in json.dumps(endpoint.requests, ensure_ascii=False)
 
 
+def test_half_an_emoji_of_the_user_reaches_the_model(api, make_task, local, endpoint) -> None:
+    """Why the user said no: it goes in the next request, that could not be written."""
+    task = make_task(provider=local)
+    endpoint.script = sequence(reply("", call("run_command", command="make")), reply("ok"))
+    manager.send(task, "go")
+    approval = wait_for(lambda: task.approvals.first())
+    body = json.dumps({"allow": False, "message": "so \ud83d"})
+    api.post(f"/api/approvals/{approval.pk}/", body, content_type="application/json")
+    settled(task)
+    assert SO in endpoint.requests[1]["messages"][-1]["content"]
+
+
+def test_a_reply_too_deep_to_be_read_is_told(make_task, local) -> None:
+    class Deep(HalfAnEmoji):
+        body = b"[" * 200_000 + b"]" * 200_000
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.do_GET()
+
+    with serving(Deep) as port:
+        Provider.objects.filter(pk=local.pk).update(base_url=f"http://127.0.0.1:{port}")
+        task = make_task(provider=local)
+        manager.send(task, "go")
+        assert settled(task, "failed").error.startswith("Invalid response: [[[")
+
+
 def test_plan_mode_changes_nothing(make_task, local, endpoint) -> None:
     endpoint.script = sequence(
         reply("", call("write_file", path="new.py", content="x")), reply("Plan: ...")

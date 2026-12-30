@@ -10,9 +10,9 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
-from workbench.services.evidence import storable
 from workbench.services.interpreters import Interpreter
 from workbench.services.shell import capture, project_env
+from workbench.text import storable
 
 MARK = "@@banco@@"
 SCRIPT = r"""

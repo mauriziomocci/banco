@@ -116,6 +116,39 @@ def test_half_an_emoji_of_claude_does_not_end_the_turn(
     assert task.plan == (half if plan_state else "")
 
 
+@pytest.mark.parametrize(
+    ("asked", "body"),
+    [
+        ("run a command", {"allow": False, "message": "so \ud83d"}),
+        ("ask a question", {"allow": True, "answers": {"so \ud83d": "so \ud83d"}}),
+    ],
+    ids=["reason", "answer"],
+)
+def test_half_an_emoji_of_the_user_in_a_card_does_not_end_the_turn(
+    api, task, fake_claude, asked, body
+) -> None:
+    manager.send(task, asked)
+    approval = wait_for(lambda: Approval.objects.filter(task=task, status="pending").first())
+    url = f"/api/approvals/{approval.pk}/"
+    api.post(url, json.dumps(body), content_type="application/json")
+    settled(task)
+    assert r"so \ud83d" in task.messages.filter(role="system").first().text
+
+
+def test_half_an_emoji_in_a_message_of_the_user_is_saved(api, task, fake_claude) -> None:
+    body = json.dumps({"text": "so \ud83d"})
+    answer = api.post(f"/api/tasks/{task.pk}/messages/", body, content_type="application/json")
+    assert answer.status_code == 200
+    settled(task)
+    assert task.messages.filter(role="user").get().text == r"so \ud83d"
+
+
+def test_half_an_emoji_in_a_plan_of_the_user_is_saved(api, make_task) -> None:
+    task, body = make_task(plan_state="draft"), json.dumps({"plan": "so \ud83d"})
+    answer = api.put(f"/api/tasks/{task.pk}/plan/", body, content_type="application/json")
+    assert answer.status_code == 200 and answer.json()["plan"] == r"so \ud83d"
+
+
 def test_a_turn_that_breaks_with_half_an_emoji_is_closed(make_task, fake_claude) -> None:
     task = make_task()
     manager.send(task, "breaks")

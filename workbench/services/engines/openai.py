@@ -28,10 +28,10 @@ from workbench.services.engines.base import (
     Sink,
     describe_tool,
 )
-from workbench.services.evidence import storable
 from workbench.services.modules import LINE_END, held, inside_git, replace
 from workbench.services.runtime import in_thread
 from workbench.services.shell import capture, project_env, stream
+from workbench.text import storable
 
 MAX_STEPS = 80
 MAX_AGENT_STEPS = 40
@@ -604,7 +604,7 @@ class OpenAIEngine(Engine):
             )
         try:
             return storable(response.json()["choices"][0]["message"])
-        except (ValueError, KeyError, IndexError) as error:
+        except (ValueError, KeyError, IndexError, RecursionError) as error:
             raise EngineError(
                 _("Invalid response: {text}").format(text=response.text[:400])
             ) from error

@@ -24,6 +24,7 @@ from workbench.services.integrations import is_local
 from workbench.services.interpreters import Interpreter, split_words
 from workbench.services.runtime import hub, in_thread
 from workbench.services.shell import project_env, stream
+from workbench.text import storable
 
 PREFIX = "mcp__banco__"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -465,10 +466,10 @@ async def call(task_id: int, permission_mode: str, name: str, arguments: dict[st
     try:
         answer = await TOOLS[name].run(task, **arguments)
     except WorkbenchError as error:  # a debugger repeats what the program said
-        raise WorkbenchError(evidence.storable(str(error))) from error
+        raise WorkbenchError(storable(str(error))) from error
     except TimeoutError as error:
         raise WorkbenchError("The program did not answer in time.") from error
-    return replace(answer, text=evidence.storable(answer.text))
+    return replace(answer, text=storable(answer.text))
 
 
 async def release(task_id: int) -> None:

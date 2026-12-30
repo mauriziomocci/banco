@@ -38,7 +38,6 @@ from workbench.services.engines.base import (
     describe_tool,
     in_front,
 )
-from workbench.services.evidence import storable
 from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import hub, in_thread, runtime
 
@@ -66,7 +65,7 @@ class TaskSink:
         self.was_compacted = False
 
     async def _write(self, operation: Any, *args: Any, **kwargs: Any) -> Any:
-        result = await in_thread(operation)(*args, **storable(kwargs))
+        result = await in_thread(operation)(*args, **kwargs)
         hub.task_changed(self.task_id)
         return result
 
@@ -534,7 +533,7 @@ class SessionManager:
             if status == Task.Status.WORKING
             else AgentRun.Status.STOPPED
         )
-        fields: dict[str, Any] = {"status": status, "error": storable(error)}
+        fields: dict[str, Any] = {"status": status, "error": error}
         if status != Task.Status.WORKING:
             fields["active_prompt"] = ""
         if status == Task.Status.IDLE:
@@ -563,7 +562,7 @@ class SessionManager:
         try:
             await in_thread(self._put_back)(job)
             final = await engine.run(job, sink)
-            await in_thread(plans.settle)(job, storable(final))
+            await in_thread(plans.settle)(job, final)
         finally:
             # Here and not at the end of _run: by then a newer run may have put its own.
             self._engines.pop(job.task_id, None)
