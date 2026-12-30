@@ -17,6 +17,11 @@ from workbench.consumers import WorkbenchConsumer, own_pages_only  # noqa: E402
 from workbench.services import shell  # noqa: E402
 from workbench.services.sessions import manager  # noqa: E402
 
+# Claude Code gets the environment of this process, and the commands of its agent do too. All of
+# it has been read by now; the login of Claude Code stays, `VIRTUAL_ENV` is still to be read.
+for name in shell.PRIVATE_VARIABLES - {"CLAUDE_CODE_OAUTH_TOKEN", "VIRTUAL_ENV"}:
+    os.environ.pop(name, None)
+
 application = ProtocolTypeRouter(
     {
         "http": http_application,

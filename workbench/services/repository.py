@@ -1,6 +1,5 @@
 """Everyday git on the project's own folder: branches, sync, merge, stash, history and blame."""
 
-import os
 import re
 import shlex
 from pathlib import Path
@@ -15,7 +14,7 @@ from workbench.models import Project, Provider, Task
 from workbench.services import git as core
 from workbench.services import history
 from workbench.services.modules import inside_git, safe_path
-from workbench.services.shell import capture
+from workbench.services.shell import capture, public_env
 
 FIELD, RECORD = "\x1f", "\x1e"
 SHA = re.compile(r"[0-9a-f]{7,64}")
@@ -61,7 +60,7 @@ HINTS = (
 
 def run(task: Task, *args: str, timeout: float = 60) -> str:
     """Run git without ever waiting for a password or an editor."""
-    env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"}
+    env = public_env({"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"})
     try:
         return core.git(task.worktree, *args, env=env, timeout=timeout)
     except WorkbenchError as error:

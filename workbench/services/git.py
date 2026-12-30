@@ -1,6 +1,5 @@
 """Git: one worktree per task, a diff to review, and the final commit."""
 
-import os
 import re
 import shutil
 import tempfile
@@ -14,7 +13,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
-from workbench.services.shell import capture
+from workbench.services.shell import capture, public_env
 
 MAX_LINES_PER_FILE = 3000
 READS = 5
@@ -30,7 +29,7 @@ def git(
     timeout: float = 60,
 ) -> str:
     # Banco reads the words of git: in English, whatever the machine speaks.
-    env = {**(os.environ if env is None else env), "LC_ALL": "C.UTF-8"}
+    env = {**(public_env() if env is None else env), "LC_ALL": "C.UTF-8"}
     env.pop("LANGUAGE", None)
     result = capture(["git", *args], cwd, env=env, stdin=stdin, timeout=timeout)
     if result.returncode:
@@ -108,7 +107,7 @@ def remove_worktree(task: Task) -> None:
 def snapshot(task: Task) -> str:
     """Hash of the working tree, untracked files included, without touching the user's index."""
     with tempfile.TemporaryDirectory() as folder:
-        env = os.environ | {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+        env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
         git(task.worktree, "read-tree", "HEAD", env=env)
         _add_all(task.worktree, env)
         return git(task.worktree, "write-tree", env=env).strip()
@@ -133,7 +132,7 @@ def checkpoint(task: Task) -> str:
         for role in ("AUTHOR", "COMMITTER")
         for field, value in (("NAME", "Banco"), ("EMAIL", "banco@localhost"))
     }
-    env = os.environ | identity
+    env = public_env(identity)
     commit = git(
         task.worktree, "commit-tree", tree, "-p", "HEAD", "-m", "checkpoint", env=env
     ).strip()
@@ -157,7 +156,7 @@ def restore(task: Task, commit: str) -> None:
     for name in filter(None, raw.split("\0")):
         Path(task.worktree, name).unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as folder:
-        env = os.environ | {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+        env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
         git(task.worktree, "read-tree", commit, env=env)
         git(task.worktree, "checkout-index", "-a", "-f", env=env, timeout=120)
 
@@ -314,7 +313,7 @@ def commit(
         git(task.worktree, "commit", *options, "-F", "-", stdin=message, timeout=300)
         return head(task)[0]
     with tempfile.TemporaryDirectory() as folder:
-        env = os.environ | {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+        env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
         git(task.worktree, "read-tree", "HEAD", env=env)
         git(task.worktree, "--literal-pathspecs", "add", "-A", "--", *paths, env=env)
         git(task.worktree, "commit", *options, "-F", "-", env=env, stdin=message, timeout=300)
@@ -369,7 +368,7 @@ def push(task: Task) -> str:
         raise WorkbenchError(_("The repository has no remote configured."))
     if task.branch.startswith("HEAD "):
         raise WorkbenchError(_("You are not on a branch: create one before pushing."))
-    env = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
+    env = public_env({"GIT_TERMINAL_PROMPT": "0"})
     follow = [] if _followed(task) else ["-u"]
     git(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
     git(task.worktree, "update-ref", _mark(task), "HEAD")
