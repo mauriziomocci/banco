@@ -294,6 +294,41 @@ def test_undo_does_not_write_over_a_file_that_took_the_old_name(code, do, at) ->
     assert read(code, "shop/models.py") == "OTHER = 1\n"
 
 
+def test_renaming_the_alias_of_a_module_leaves_its_file(code, do, at) -> None:
+    views = "from shop import services as shop_services\n\nshop_services.pay()\n"
+    write(code.worktree, {"shop/services.py": "def pay():\n    pass\n", "shop/views.py": views})
+    found = do(action="rename", name="billing", **at("shop/views.py", "shop_services.pay"))
+    assert not found["notes"]
+    do(action="apply", edits=found["edits"], stamps=found["stamps"])
+    assert read(code, "shop/views.py") == views.replace("shop_services", "billing")
+    assert Path(code.worktree, "shop/services.py").exists()
+    assert not Path(code.worktree, "shop/billing.py").exists()
+
+
+@pytest.mark.parametrize(
+    ("there", "word", "place", "new"),
+    [
+        ("store/keep.py", "package", "shop.models", "store"),
+    ],
+)
+def test_a_rename_onto_a_name_already_taken_writes_nothing(
+    code, do, at, there, word, place, new
+) -> None:
+    write(code.worktree, {there: ""})
+    found = do(action="rename", name=new, **at("shop/views.py", place))
+    do(409, action="apply", edits=found["edits"], stamps=found["stamps"])
+    assert read(code, "shop/views.py") == VIEWS and read(code, "shop/models.py") == MODELS
+
+
+def test_renaming_a_folder_without_init_renames_it_too(code, do, at) -> None:
+    root = Path(code.worktree)
+    (root / "shop/__init__.py").unlink()
+    found = do(action="rename", name="store", **at("shop/views.py", "shop.models"))
+    do(action="apply", edits=found["edits"], stamps=found["stamps"])
+    assert (root / "store/models.py").read_text() == MODELS and not (root / "shop").exists()
+    assert "from store.models import" in read(code, "store/views.py")
+
+
 def test_usages(api, code, at) -> None:
     place = at("shop/models.py", "cheap(ticket")
     data = api.get(f"/api/tasks/{code.pk}/usages/", place).json()

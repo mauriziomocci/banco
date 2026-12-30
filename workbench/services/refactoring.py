@@ -21,6 +21,8 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_noop as noop
 from rope.base.exceptions import RopeError
 from rope.base.project import Project as RopeProject
+from rope.base.pynames import ImportedModule
+from rope.base.pyobjects import AbstractModule
 from rope.refactor import inline, move, rename
 from rope.refactor.extract import ExtractMethod, ExtractVariable
 from rope.refactor.importutils import ImportOrganizer
@@ -151,9 +153,10 @@ class Python:
         name, everywhere = str(data.get("name", "")), self._all()
         match action:
             case "rename":
-                changes = rename.Rename(project, resource, start).get_changes(
-                    name, in_hierarchy=True, resources=everywhere
-                )
+                renaming = rename.Rename(project, resource, start)
+                changes = renaming.get_changes(name, in_hierarchy=True, resources=everywhere)
+                # The words are those of rope, the file or folder to rename is decided here.
+                return self._edits(changes)[0], self._module_move(renaming, name)
             case "extract_variable":
                 changes = ExtractVariable(project, resource, start, end).get_changes(name)
             case "extract_function":
@@ -177,6 +180,38 @@ class Python:
             case _:
                 raise WorkbenchError(_("This operation is not available for Python."))
         return self._edits(changes)
+
+    def _named(self, renaming: Any) -> Any:
+        """The file or folder of the module that the word names, or None."""
+        pyname = renaming.old_pyname
+        found = pyname.get_object()
+        if isinstance(found, AbstractModule):
+            return found.get_resource()
+        if not isinstance(pyname, ImportedModule):
+            return None
+        # A folder without __init__.py is a package to Python, but not to rope.
+        module, folder = pyname.module_name, renaming.resource.parent
+        if pyname.level:
+            return self.project.find_relative_module(module, folder, pyname.level)
+        # From the root first, where Python is started: rope takes such a folder for a source one.
+        found = self.project.find_relative_module(module, self.project.root, 1)
+        return found or self.project.find_module(module, folder)
+
+    def _module_move(self, renaming: Any, name: str) -> list[dict[str, str]]:
+        """The file or folder that a rename takes with it: the one of the module so called.
+
+        Rope also moves a module when only an alias of it is renamed, puts a folder inside the
+        one that already has the new name, and leaves where it is one without __init__.py.
+        """
+        resource = self._named(renaming)
+        if resource is None:
+            return []
+        old, inside = Path(resource.path), f"{resource.path}/"
+        ours = any(path == resource.path or path.startswith(inside) for path in self.paths)
+        if not ours or (old.name if resource.is_folder() else old.stem) != renaming.old_name:
+            return []
+        new = old.with_name(name if resource.is_folder() else name + old.suffix)
+        return [{"from": resource.path, "to": new.as_posix()}]
 
     def _move_file(self, resource: Any, path: str, target: str) -> Any:
         """Edits for the modules that import a file about to be renamed or moved."""
