@@ -85,6 +85,10 @@ The conversation is on the right, and its edge can be dragged: a double click gi
 
 **New task**, in the bar at the top, starts a piece of work from any window. **Task** (⌘2) is the tree of the conversations of every project. A task made with **New task from here…** stays under the one it came from. A coloured dot and a word say who works, who waits for you and what is to be reviewed, and **Answer** replies to a request without leaving the open task. The menu of a row renames, archives and brings back. An archived task keeps its files, its branch and its conversation.
 
+### Backlog
+
+The **Backlog** window (Cmd/Ctrl + 7) keeps what is still to be done in a project, in six columns, from “Backlog” to “Done”. **New item** needs one line. A click on a card opens it: there you correct its text, choose its column and its priority, or delete it. The search looks in titles and descriptions. Before you open a folder, the same board is one button away on the page of the project.
+
 ### Spec Kit
 
 The **Spec Kit** window (Cmd/Ctrl + 4) leads one step at a time: specify, clarify, plan, tasks, analyze, implement, converge. A step opens when the document it needs exists. Documents go to `specs/` and are committed; the scripts stay out of the repository. A project that already has its own Spec Kit keeps using it.
@@ -113,10 +117,11 @@ Files are on the left: double click to open, right click to create, rename or de
 | Alt + F12 | Terminal |
 | Cmd/Ctrl + Alt + R | `manage.py` commands |
 | Cmd/Ctrl + 1, 2, 3, 4, 5 | Project, tasks, conversation, Spec Kit, debug |
+| Cmd/Ctrl + 7 | Backlog |
 
 Banco shows the shortcuts as your keyboard has them. In the terminal, outside the Mac, Ctrl with a letter belongs to the shell: Ctrl + K cuts the line there.
 
-The strip on the left has the windows used most; the three dots at its bottom open the others: endpoints, database, Docker, Kubernetes, evidence. A file changed since the last commit has the letter of git next to its name: M, A or R.
+The strip on the left has the windows used most; the three dots at its bottom open the others: endpoints, backlog, database, Docker, Kubernetes, evidence. A file changed since the last commit has the letter of git next to its name: M, A or R.
 
 Everything is also in the menus at the top, with its shortcut. **Help** lists them.
 

@@ -85,6 +85,10 @@ La conversazione sta a destra e il suo bordo si trascina: con un doppio clic rip
 
 **Nuovo task**, nella barra in alto, comincia un lavoro da qualunque finestra. **Task** (⌘2) è l'albero delle conversazioni di tutti i progetti. Un task creato con **Nuovo task da qui…** resta sotto quello da cui nasce. Un punto colorato e una parola dicono chi lavora, chi aspetta te e che cosa è da rivedere, e **Rispondi** risponde a una richiesta senza lasciare il task aperto. Il menu di una riga rinomina, archivia e riporta. Un task archiviato conserva file, branch e conversazione.
 
+### Backlog
+
+La finestra **Backlog** (Cmd/Ctrl + 7) tiene quello che resta da fare in un progetto, in sei colonne, da «Backlog» a «Fatte». Per una **Nuova voce** basta una riga. Con un clic su una scheda la apri: lì correggi il testo, scegli la colonna e la priorità, oppure la elimini. La ricerca guarda nei titoli e nelle descrizioni. Prima di aprire una cartella, la stessa bacheca si apre con un pulsante dalla pagina del progetto.
+
 ### Spec Kit
 
 La finestra **Spec Kit** (Cmd/Ctrl + 4) guida un passo alla volta: specifica, chiarisci, piano tecnico, attività, controllo di coerenza, realizza, verifica cosa manca. Ogni passo si apre quando esiste il documento che gli serve. I documenti finiscono in `specs/` e si committano; gli script restano fuori dal repository. Se il progetto ha già il suo Spec Kit, Banco usa quello.
@@ -113,10 +117,11 @@ I file stanno a sinistra: doppio clic per aprire, tasto destro per creare, rinom
 | Alt + F12 | Terminale |
 | Cmd/Ctrl + Alt + R | Comandi `manage.py` |
 | Cmd/Ctrl + 1, 2, 3, 4, 5 | Progetto, task, conversazione, Spec Kit, debug |
+| Cmd/Ctrl + 7 | Backlog |
 
 Banco mostra le scorciatoie come sono sulla tua tastiera. Nel terminale, fuori dal Mac, Ctrl con una lettera resta alla shell: Ctrl + K lì taglia la riga.
 
-La striscia a sinistra ha le finestre che servono di più; i tre puntini in fondo aprono le altre: endpoint, database, Docker, Kubernetes, prove. Un file cambiato dall'ultimo commit ha la lettera di git accanto al nome: M, A o R.
+La striscia a sinistra ha le finestre che servono di più; i tre puntini in fondo aprono le altre: endpoint, backlog, database, Docker, Kubernetes, prove. Un file cambiato dall'ultimo commit ha la lettera di git accanto al nome: M, A o R.
 
 Tutto si raggiunge anche dai menu in alto, con la scorciatoia accanto. **Aiuto** le elenca.
 

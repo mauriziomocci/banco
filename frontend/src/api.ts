@@ -88,6 +88,9 @@ export type System = {
 let token = "";
 export const setToken = (value: string) => { token = value; };
 
+export type WorkState = "backlog" | "todo" | "doing" | "blocked" | "review" | "done";
+export type WorkItem = { id: number; title: string; description: string; state: WorkState; priority: string; author: string; created_at: string };
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }

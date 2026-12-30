@@ -8,6 +8,7 @@ import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type Log
 import { type EditAction, Editor, type EditorHandle, placeComment } from "./editor";
 import { beside, closed, Halves, moved, renamed, shown, useOpenFiles, useRoom } from "./halves";
 import { Splitter } from "./splitter";
+import { Backlog } from "./backlog";
 import { Kubernetes } from "./kubernetes";
 import { Preview, previewKind } from "./preview";
 import { FileIcon, Icon } from "./icons";
@@ -276,9 +277,10 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const narrow = () => matchMedia("(max-width: 900px)").matches;
   const hideAll = () => { putLeft(null); putRight(null); putBottom(null); };
   const only = <T,>(put: (next: T | null) => void) => (next: T | null) => { if (next && narrow()) hideAll(); put(next); };
-  // The window of git takes the whole page, unless one came to it from a line or a file: there the code stays in sight.
+  // The board and the window of git take the whole page, unless one came to it from a line or a file: there the code stays in sight.
   const [large, setLarge] = useStored("banco-git-large", false);
-  const tall = large && bottom === "git";
+  const spacious = (window: Bottom | null) => window === "git" || window === "backlog";
+  const tall = large && spacious(bottom);
   const small = <T,>(put: (next: T | null) => void) => (next: T | null) => { setLarge(false); only(put)(next); };
   const setLeft = small(putLeft), setRight = small(putRight), setBottom = small(putBottom);
   const beside = tall ? { left: null, right: null } : { left, right };
@@ -312,7 +314,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [frame, setFrame] = useState(0);
   const [command, setCommand] = useState<ShellCommand | null>(null);
   const [past, setPast] = useState("");
-  const openBottom = (next: Bottom | null) => { if (next === "git") setPast(""); setBottom(next); setLarge(next === "git"); };
+  const openBottom = (next: Bottom | null) => { if (next === "git") setPast(""); setBottom(next); setLarge(spacious(next)); };
   const [commit, setCommit] = useState<LogRow | null>(null);
   const [wrap, setWrap] = useStored("banco-wrap", false);
   const [annotated, setAnnotated] = useState("");
@@ -429,7 +431,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const name = `${mod ? "Mod-" : ""}${event.altKey ? "Alt-" : ""}${event.shiftKey ? "Shift-" : ""}${event.altKey && /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : event.key.length === 1 ? event.key.toLowerCase() : event.key}`;
     const halted = view?.state === "stopped";
     const actions: Record<string, (() => void) | false> = {
-      "Mod-1": () => toggle(beside.left, setLeft, "files"), "Mod-2": () => toggle(beside.left, setLeft, "tasks"), "Mod-3": () => toggle(beside.right, setRight, "agent"), "Mod-4": () => toggle(beside.right, setRight, "spec"), "Mod-5": () => toggle(bottom, openBottom, "debug"), "Mod-w": () => { if (open.active && !wide) open.close(open.active); }, "Mod-9": () => toggle(bottom, openBottom, "git"), "Mod-Shift-k": task.in_place && (() => setDialog("branches")),
+      "Mod-1": () => toggle(beside.left, setLeft, "files"), "Mod-2": () => toggle(beside.left, setLeft, "tasks"), "Mod-3": () => toggle(beside.right, setRight, "agent"), "Mod-4": () => toggle(beside.right, setRight, "spec"), "Mod-5": () => toggle(bottom, openBottom, "debug"), "Mod-w": () => { if (open.active && !wide) open.close(open.active); }, "Mod-7": () => toggle(bottom, openBottom, "backlog"), "Mod-9": () => toggle(bottom, openBottom, "git"), "Mod-Shift-k": task.in_place && (() => setDialog("branches")),
       "Mod-k": () => setLeft("commit"), "Mod-Shift-f": () => setLeft("search"), "Mod-Shift-o": () => setDialog("quick"), "Mod-Shift-n": () => setDialog("quick"), "Alt-F12": () => toggle(bottom, setBottom, "terminal"), "Mod-Shift-F12": () => hideAll(), "Mod-Alt-r": () => setDialog("manage"),
       "Shift-F10": () => start(), "Shift-F9": () => { if (debuggable(config)) act("launch"); }, F9: halted && (() => act("continue")), F8: halted && (() => act("next")), F7: halted && (() => act("step_in")), "Shift-F8": halted && (() => act("step_out")), "Mod-F2": debugging && (() => act("stop")),
     };
@@ -603,7 +605,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     { title: t("View"), items: [
       { label: t("Project"), keys: "⌘1", on: beside.left === "files", run: () => toggle(beside.left, setLeft, "files") }, { label: t("Commit"), keys: "⌘K", on: beside.left === "commit", run: () => toggle(beside.left, setLeft, "commit") }, { label: t("Task"), keys: "⌘2", on: beside.left === "tasks", run: () => toggle(beside.left, setLeft, "tasks") }, { label: t("Endpoints"), on: beside.left === "endpoints", run: () => toggle(beside.left, setLeft, "endpoints") }, "-",
       { label: TITLES.agent, keys: "⌘3", on: beside.right === "agent", run: () => toggle(beside.right, setRight, "agent") }, { label: t("Expand the conversation"), on: wide, off: !open.tabs.length, run: () => { setRight("agent"); setWide(!wide); } }, { label: t("Spec Kit"), keys: "⌘4", on: beside.right === "spec", run: () => toggle(beside.right, setRight, "spec") }, { label: t("Plan"), on: beside.right === "plan", run: () => toggle(beside.right, setRight, "plan") }, { label: t("Subagents"), on: beside.right === "team", run: () => toggle(beside.right, setRight, "team") }, "-",
-      { ...asideEntry(open.active), off: open.tabs.length < 2 || alone }, "-", pane("terminal", t("Terminal"), "⌥F12"), pane("git", t("Git"), "⌘9"), pane("debug", t("Debug"), "⌘5"), pane("checks", t("Checks")), pane("evidence", t("Evidence")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes")), "-",
+      { ...asideEntry(open.active), off: open.tabs.length < 2 || alone }, "-", pane("backlog", t("Backlog"), "⌘7"), pane("terminal", t("Terminal"), "⌥F12"), pane("git", t("Git"), "⌘9"), pane("debug", t("Debug"), "⌘5"), pane("checks", t("Checks")), pane("evidence", t("Evidence")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes")), "-",
       { label: t("Hide all windows"), keys: "⇧⌘F12", run: hideAll }, { label: dark ? t("Light theme") : t("Dark theme"), run: general.theme }] },
     { title: t("Navigate"), items: [
       { label: t("Go to file…"), keys: "⇧⇧", run: () => setDialog("quick") }, { label: t("Go to line…"), keys: "⌘L", off: !text, run: edit("line") }, { label: t("Go to definition"), keys: SHORTCUTS.definition, off: !text, run: () => define() }, { label: t("Find usages"), keys: SHORTCUTS.usages, off: !text, run: usages }, { label: t("Next problem"), keys: "F2", off: !text, run: edit("problem") }] },
@@ -676,10 +678,11 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             {right && <>{!alone && <Splitter axis="x" label={t("Width of {0}", TITLES[right])} min={260} max={900} before {...(right === "agent" ? { onSize: setTalkWidth, onReset: () => setTalkWidth(null) } : { onSize: (right: number) => setSize({ ...size, right }), onReset: () => setSize({ ...size, right: SIZES.right }) })} />}<div ref={rightSide} className={`side ${right === "agent" && !talkWidth ? "free" : ""}`} style={{ width: right !== "agent" ? size.right : talkWidth ?? undefined }}><Talk task={task} files={files} tasks={tasks} providers={providers} agents={agents} dark={dark} shown={right} onShow={setRight} wide={open.tabs.length ? wide : undefined} onWide={setWide} draft={message} setDraft={setMessage} file={open.active} onAsk={askFor} onOpen={go} onPick={onPick} onNew={onNew} onConnections={general.models} /></div></>}
           </div>
           {bottom && <>{!tall && <Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} onReset={() => setSize({ ...size, bottom: SIZES.bottom })} />}<div className={`under ${tall ? "tall" : ""}`} style={{ height: tall ? undefined : size.bottom }}><Window title={TITLES[bottom]} onHide={() => openBottom(null)}
-            extra={bottom === "git" && <button className="icon expand" title={tall ? t("Move back below") : t("Expand")} aria-label={t("Expand the window of git")} aria-pressed={tall} onClick={() => setLarge(!tall)}><Icon name="expand" /></button>}>
+            extra={spacious(bottom) && <button className="icon expand" title={tall ? t("Move back below") : t("Expand")} aria-label={bottom === "git" ? t("Expand the window of git") : t("Expand the backlog")} aria-pressed={tall} onClick={() => setLarge(!tall)}><Icon name="expand" /></button>}>
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
             {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}
+            {bottom === "backlog" && <Backlog project={project} />}
             {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} tall={tall} onBranch={(action, values) => gitAction("git", { action, ...values })} onPush={() => gitAction("push", {})} onManage={(from) => { setAsked(from ?? null); setDialog("branches"); }} onStash={() => setDialog("stash")} />}
             {bottom === "debug" && <Debugger taskId={task.id} project={project} command={config ? `${config.type === "python" ? "python " : ""}${config.command}` : ""} view={view} frame={frame} onAction={act} onFrame={pickFrame} />}
             {bottom === "run" && <div className="window-body"><Docker task={task} onShell={shell} /></div>}
