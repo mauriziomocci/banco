@@ -347,8 +347,8 @@ msgid "File too large for the editor."
 msgstr "Archivo demasiado grande para el editor."
 
 #: workbench/services/modules.py
-msgid "The text was not saved: it is too large. Make it shorter."
-msgstr "El texto no se ha guardado: es demasiado grande. Acórtalo."
+msgid "The text was not saved: it is larger than 1.5 MB. Make it shorter."
+msgstr "El texto no se ha guardado: supera 1,5 MB. Acórtalo."
 
 #: workbench/services/sessions.py
 msgid "Files restored to before an earlier turn."
