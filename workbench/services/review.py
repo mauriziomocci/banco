@@ -33,6 +33,16 @@ and the fix, in the language of the request). Use an empty array if you found no
 ```"""
 BLOCK = re.compile(r"```(?:review|json)\s*\n(.*?)\n\s*```", re.DOTALL)
 MAX_DIFF = 60_000
+MAX_REQUESTS = 10
+
+
+def _requests(task: Task) -> str:
+    """What the user asked: the first request says what was wanted, the last ones what changed."""
+    said = list(task.messages.filter(role=Message.Role.USER).values_list("text", flat=True))
+    if len(said) > MAX_REQUESTS:
+        left_out = f"(Requests left out here: {len(said) - MAX_REQUESTS}.)"
+        said = [said[0], left_out, *said[1 - MAX_REQUESTS :]]
+    return "\n\n".join(said) or task.title
 
 
 class ReviewSink:
@@ -84,11 +94,9 @@ class Reviews:
             raise WorkbenchError(_("There are no changes to review."))
         if len(raw) > MAX_DIFF:
             raw = f"{raw[:MAX_DIFF]}\n... diff cut here: read the files for the rest ..."
-        said = task.messages.filter(role=Message.Role.USER).order_by("-id")
-        requests = reversed(said.values_list("text", flat=True)[:10])  # the last ten, in order
         job = Job(
             task_id=task.pk,
-            prompt=PROMPT.format(request="\n\n".join(requests) or task.title, diff=raw),
+            prompt=PROMPT.format(request=_requests(task), diff=raw),
             worktree=task.worktree,
             project_path=task.project.path,
             branch=task.branch,

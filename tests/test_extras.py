@@ -55,8 +55,21 @@ def test_a_comment_of_the_reviewer_quotes_the_line_of_the_editor(
     assert quoted == [(2, "price = 1"), (3, "print(price)"), (1, "")]
 
 
-def test_the_reviewer_reads_the_last_requests_of_the_user(api, task, local, endpoint) -> None:  # noqa: F811
-    for number in range(1, 13):
+@pytest.mark.parametrize(
+    ("said", "read", "left_out"),
+    [(10, range(1, 11), []), (12, [1, *range(4, 13)], ["2"])],
+)
+def test_the_reviewer_reads_the_first_request_and_the_last_ones(
+    api,
+    task,
+    local,
+    endpoint,
+    said,
+    read,
+    left_out,  # noqa: F811
+) -> None:
+    """The first says what was wanted, the last ones what has changed since."""
+    for number in range(1, said + 1):
         task.messages.create(role="user", text=f"Richiesta {number:02}.")
     write(task.worktree, {"new.py": "X = 1\n"})
     endpoint.script = sequence(reply("```review\n[]\n```"))
@@ -64,7 +77,8 @@ def test_the_reviewer_reads_the_last_requests_of_the_user(api, task, local, endp
     assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").status_code == 200
     wait_for(lambda: task.pk not in reviews.running)
     prompt = endpoint.requests[0]["messages"][-1]["content"]
-    assert re.findall(r"Richiesta (\d\d)\.", prompt) == [f"{number:02}" for number in range(3, 13)]
+    assert re.findall(r"Richiesta (\d\d)\.", prompt) == [f"{number:02}" for number in read]
+    assert re.findall(r"Requests left out here: (\d+)\.", prompt) == left_out
 
 
 def test_a_comment_of_the_reviewer_quotes_the_change_it_read(api, task, local, endpoint) -> None:  # noqa: F811
