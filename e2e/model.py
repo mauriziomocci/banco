@@ -1,4 +1,8 @@
-"""The model of a conversation: one button, the list of its connection, the others, another name."""
+"""The model of a conversation: one button, the list of its connection, the others, another name.
+
+Then what the page remembers and says: the connection and the model proposed again, the one that
+cannot answer, the reviewer chosen last, and a plan that waits, counted and opened from the list.
+"""
 import os, re, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
@@ -28,5 +32,48 @@ with sync_playwright() as pw:
     button.click(); entry('Claude Code locale').click(); expect(button).to_have_text('qwen3-coder-30b'); check('another connection starts from its own model, without level', saved()==(script,'') and level()=='', saved()); button.click(); entry('model-39').wait_for(); check('no level where nobody says which', entry('Extra').count()==0); p.keyboard.press('Escape')
     button.click(); entry('model-39').wait_for(); menu=p.locator('.menu[role=menu]'); m=box(menu); check('forty models stay inside the window', m['y']>=0 and m['y']+m['height']<=900, m); entry('Altro modello').click(); p.fill('#other-model','mio-modello:latest'); p.keyboard.press('Enter'); expect(button).to_have_text('mio-modello:latest'); check('a name of one\'s own', saved()==(script,'mio-modello:latest'), saved())
     p.unroute(f'**/api/providers/{script}/models/'); p.route(f'**/api/providers/{script}/models/',lambda r: r.fulfill(status=409,json={'detail':'Il server non risponde.'})); p.reload(); button.wait_for(); check('no complaint until one asks', p.get_by_text('Il server non risponde.').count()==0); button.click(); entry('Il server non risponde.').wait_for(); check('then it says why the list is empty', True); p.keyboard.press('Escape')
-    p.fill('#message','Deploy di prova'); p.click('.composer .primary'); expect(p.locator('.request').first).to_be_visible(); button.click(); check('at work the model does not change, and it says so', entry('Claude').first.is_disabled() and 'lavor' in menu.inner_text(), menu.inner_text().replace('\n',' | ')); p.keyboard.press('Escape'); b.close()
+    p.fill('#message','Deploy di prova'); p.click('.composer .primary'); expect(p.locator('.request').first).to_be_visible(); button.click(); check('at work the model does not change, and it says so', entry('Claude').first.is_disabled() and 'lavor' in menu.inner_text(), menu.inner_text().replace('\n',' | ')); p.keyboard.press('Escape')
+    def until(seen):
+        for _ in range(150):
+            if seen(): return True
+            p.wait_for_timeout(200)
+        return False
+    def window(name, inside):
+        if not p.locator(inside).count(): p.locator(f'.stripe [title^="{name}"]').click()
+        p.locator(inside).first.wait_for()
+    def shut(): p.locator('dialog header button').click(); expect(p.locator('dialog[open]')).to_have_count(0)
+    def proposed():
+        p.click('#new-task'); p.locator('#prompt').wait_for(); seen=(int(p.input_value('#provider')),p.input_value('#model')); shut(); return seen
+    def go(number): p.goto(f'http://localhost:8799/#task-{number}'); p.reload(); button.wait_for()
+    add=lambda name, **more: call('providers/','POST',{'name':name,'kind':'anthropic_compatible','base_url':'http://localhost:1298','model':'m',**more})['id']
+    call(f'tasks/{task}/stop/','POST'); until(lambda: call(f'tasks/{task}/')['status']=='idle')
+    usual=add('Predefinito',is_default=True); second=add('Seconda'); plans=add('Piani',base_url='http://localhost:1299'); bare=call('providers/','POST',{'name':'Senza chiave','kind':'anthropic'})['id']
+    go(task); seen=proposed(); check('with another default set since, that one is proposed', seen==(usual,''), seen)
+    button.click(); entry('Altro modello').click(); p.fill('#other-model','scelto-nel-menu'); p.keyboard.press('Enter'); until(lambda: saved()==(script,'scelto-nel-menu'))
+    seen=proposed(); check('the model chosen in the conversation is proposed', seen==(script,'scelto-nel-menu'), seen)
+    button.click(); entry('Seconda').click(); until(lambda: saved()==(second,''))
+    seen=proposed(); check('the connection chosen in the conversation is proposed', seen==(second,''), seen)
+    before={t['id'] for t in call('tasks/')}
+    p.click('#new-task'); p.select_option('#provider',str(plans)); p.fill('#model','scelto-alla-nascita'); p.check('#planning'); p.fill('#prompt','Aggiungi i rimborsi'); p.locator('dialog .primary').click()
+    until(lambda: {t['id'] for t in call('tasks/')}-before); planned=max(t['id'] for t in call('tasks/')); expect(p.locator('dialog[open]')).to_have_count(0)
+    seen=proposed(); check('the choice of a new task is proposed at the next', seen==(plans,'scelto-alla-nascita'), seen)
+    state=lambda: next(t for t in call('tasks/') if t['id']==planned)['state']; check('the new task comes to its plan', until(lambda: state()=='plan'), state())
+    go(task); window('Task','.window-body.tasks'); strip=p.locator('.tasks .waiting'); badge=p.locator('.stripe [title^="Task"] .badge')
+    check('a plan waits in the strip, to open', until(lambda: strip.locator('button').all_inner_texts()==['Apri']), strip.all_inner_texts())
+    check('the icon counts it', badge.all_inner_texts()==['1'], badge.all_inner_texts()); check('and so does the title of the tab', p.title()=='(1) Banco', p.title())
+    row=p.locator('.forest [role=treeitem].group').first; row.click(); check('a closed list says that somebody waits', 'Aspetta te' in row.inner_text(), row.inner_text()); row.click()
+    strip.locator('button').click(); check('«Apri» goes to its plan', until(lambda: p.locator('.plan .page').count()==1), p.url); window('Task','.window-body.tasks')
+    check('open, it leaves the strip and the icon', until(lambda: strip.count()==0 and badge.count()==0), badge.all_inner_texts()); check('not the title of the tab', p.title()=='(1) Banco', p.title())
+    said='Senza chiave (non collegato)'
+    p.click('#new-task'); offered=p.locator(f'#provider option[value="{bare}"]').text_content(); shut(); check('who cannot answer says so in a new task', offered==said, offered)
+    button.click(); told=entry('Senza chiave').inner_text(); p.keyboard.press('Escape'); check('and in the menu of the conversation', said in told, told)
+    folder=call(f'projects/{one}/open/','POST')['id']; call(f'tasks/{folder}/files/','POST',{'action':'create','path':'nota.txt'}); reviewer=p.locator('#reviewer')
+    def review(number): go(number); window('Commit','.window-body.commit'); reviewer.wait_for()
+    review(folder); offered=reviewer.locator(f'option[value="{bare}"]').text_content(); check('and at the review', offered==said, offered)
+    chosen=next(x for x in (second,script) if str(x)!=reviewer.input_value()); reviewer.select_option(str(chosen)); review(folder)
+    check('the reviewer chosen last is proposed again', reviewer.input_value()==str(chosen), reviewer.input_value())
+    mine=call('tasks/','POST',{'project':one,'provider':chosen,'prompt':''})['id']; call(f'tasks/{mine}/files/','POST',{'action':'create','path':'nota.txt'})
+    review(mine); check('who wrote the task is not proposed from memory', reviewer.input_value()!=str(chosen), reviewer.input_value())
+    reviewer.select_option(str(chosen)); check('but can be picked', reviewer.input_value()==str(chosen), reviewer.input_value())
+    b.close()
 print('failed:',failed); sys.exit(1 if failed else 0)
