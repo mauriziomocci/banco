@@ -41,6 +41,18 @@ def test_a_program_of_banco_is_not_given_a_null_either(tmp_path) -> None:
         shell.capture(["/bin/echo", "A\0 B"], tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("folder", "variables"), [("a\0b", None), (".", {"A": "a\0b"})], ids=["folder", "variable"]
+)
+@pytest.mark.parametrize("how", ["capture", "start"])
+def test_a_null_in_the_folder_or_a_variable_is_said_too(how, folder, variables) -> None:
+    with pytest.raises(WorkbenchError, match="Cannot start: true"):
+        if how == "capture":
+            shell.capture(["true"], folder, env=variables)
+        else:
+            runtime.run(shell.start(["true"], cwd=folder, env=variables))
+
+
 def test_a_command_that_did_not_run_leaves_no_evidence(task) -> None:
     arguments = {"command": LINE, "title": "Says A and B"}
     with pytest.raises(WorkbenchError, match=REFUSED):
