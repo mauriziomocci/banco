@@ -213,6 +213,11 @@ WRONG = [
     for item in FUNCTIONS
     for key in item["parameters"]["properties"]
 ]
+TEXTS = [
+    case
+    for case in WRONG
+    if case.values[0]["parameters"]["properties"][case.values[1]]["type"] == "string"
+]
 
 
 def right(item: dict) -> dict:
@@ -243,13 +248,11 @@ def test_an_argument_that_does_not_exist_is_refused_before_the_card(task, item) 
     assert "'colour'" in refusal(task, item["name"], right(item) | {"colour": "x"})
 
 
-@pytest.mark.parametrize("item", ALL)
-def test_a_text_that_no_tool_can_use_is_refused_before_the_card(task, item) -> None:
+@pytest.mark.parametrize(("item", "key"), TEXTS)
+def test_a_text_that_no_tool_can_use_is_refused_before_the_card(task, item, key) -> None:
     """A null cuts a command after the part that runs. Half a character cannot be saved."""
-    kinds = item["parameters"]["properties"]
-    for key in [key for key in kinds if kinds[key]["type"] == "string"]:
-        for text in ("a\0b", "\ud800"):
-            assert f"'{key}'" in refusal(task, item["name"], right(item) | {key: text})
+    for text in ("a\0b", "\ud800"):
+        assert f"'{key}'" in refusal(task, item["name"], right(item) | {key: text})
 
 
 @pytest.mark.parametrize("headers", [{"A": "b\0"}, {"\ud800": "b"}, {"\ud800": 5}])

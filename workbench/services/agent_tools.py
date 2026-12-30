@@ -9,6 +9,7 @@ import contextlib
 import re
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -153,11 +154,11 @@ def describe(session: DebugSession) -> str:
     if session.reason:
         lines.append(session.reason)
     if frame["path"]:
-        with contextlib.suppress(OSError):
-            source = Path(session.root, frame["path"]).read_text(errors="replace").splitlines()
-            first = max(frame["line"] - 5, 1)
-            for number, line in enumerate(source[first - 1 : frame["line"] + 4], first):
-                lines.append(f"{'->' if number == frame['line'] else '  '} {number}\t{line}")
+        path, first = Path(session.root, frame["path"]), max(frame["line"] - 5, 1)
+        with contextlib.suppress(OSError), path.open(errors="replace") as source:
+            for number, line in enumerate(islice(source, first - 1, frame["line"] + 4), first):
+                mark = "->" if number == frame["line"] else "  "
+                lines.append(f"{mark} {number}\t{line.removesuffix('\n')}")
     lines += ["", "Variables of the innermost frame:"]
     lines += [f"  {row['name']} = {row['value'][:400]}" for row in session.variables[:40]]
     lines += ["", "Stack:"]

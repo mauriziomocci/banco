@@ -28,15 +28,13 @@ from workbench.services.engines.base import (
     Sink,
     describe_tool,
 )
-from workbench.services.modules import held, inside_git, replace
+from workbench.services.modules import LINE_END, held, inside_git, replace
 from workbench.services.runtime import in_thread
 from workbench.services.shell import capture, project_env, stream
 
 MAX_STEPS = 80
 MAX_AGENT_STEPS = 40
 TOOL_OUTPUT_LIMIT = 16_000
-# As one group that is never tried again: the two halves of `\r\n` are not two ends.
-LINE_END = re.compile(r"(?>\r\n|\r|\n)")
 # No tool needs more than four levels, and the database cannot save a thousand.
 MAX_DEPTH = 20
 OMITTED = "[Old output removed to save context. Read it again if you need it.]"

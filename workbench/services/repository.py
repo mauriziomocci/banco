@@ -211,7 +211,7 @@ def branches(task: Task) -> dict[str, Any]:
         "refs/remotes",
     )
     local, remote = [], []
-    for line in raw.splitlines():
+    for line in filter(None, raw.split("\n")):
         ref, follows, track, date = line.split(FIELD)
         item = {"upstream": follows, "track": track, "date": date}
         if ref.startswith("refs/heads/"):
@@ -220,7 +220,7 @@ def branches(task: Task) -> dict[str, Any]:
             remote.append(item | {"name": ref.removeprefix("refs/remotes/")})
     stashes = []
     listed = core.git(task.worktree, "stash", "list", f"--format=%gd{FIELD}%gs{FIELD}%cI")
-    for line in listed.splitlines():
+    for line in filter(None, listed.split("\n")):
         ref, text, date = line.split(FIELD)
         stashes.append({"ref": ref, "text": text, "date": date})
     return {"current": task.branch, "local": local, "remote": remote, "stashes": stashes}

@@ -16,6 +16,8 @@ from workbench.services.git import git
 from workbench.services.shell import capture
 
 MAX_FILE_BYTES = 1_500_000
+# As one group that is never tried again: the two halves of `\r\n` are not two ends.
+LINE_END = re.compile(r"(?>\r\n|\r|\n)")
 SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
 SCRIPT_IMPORT = re.compile(
     r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bimport\s+)["']([^"'\n]+)["']"""
@@ -331,7 +333,8 @@ def definition(root: str, path: str, line: int, column: int) -> dict[str, Any] |
                 target = str(Path(name.module_path).relative_to(base))
                 return {"path": target, "line": name.line or 1}
         return None
-    text = source.splitlines()[line - 1] if 0 < line <= source.count("\n") + 1 else ""
+    lines = LINE_END.split(source)
+    text = lines[line - 1] if 0 < line <= len(lines) else ""
     word = next((m[0] for m in re.finditer(r"[\w$]+", text) if m.start() <= column <= m.end()), "")
     if not word:
         return None
@@ -340,7 +343,7 @@ def definition(root: str, path: str, line: int, column: int) -> dict[str, Any] |
     linked = [item["path"] for item in links(root, path)["uses"]]
     for candidate in dict.fromkeys([path, *linked]):
         try:
-            lines = read_file(root, candidate).splitlines()
+            lines = LINE_END.split(read_file(root, candidate))
         except WorkbenchError:  # a linked module that is gone or is not text: look in the next one
             continue
         for number, content in enumerate(lines, 1):

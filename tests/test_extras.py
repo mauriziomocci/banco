@@ -39,6 +39,21 @@ def test_reviewer_leaves_draft_comments(api, task, local, endpoint) -> None:  # 
     assert "+def validate(ticket):" in prompt
 
 
+def test_a_comment_of_the_reviewer_quotes_the_line_of_the_editor(
+    api, task, local, endpoint
+) -> None:
+    """A form feed does not end a line, and a line past the end is the last one."""
+    write(task.worktree, {"odd.py": "# a\fb\nprice = 1\nprint(price)\n", "empty.py": ""})
+    items = [{"path": "odd.py", "line": line, "body": "x"} for line in (2, 99)]
+    items.append({"path": "empty.py", "line": 1, "body": "x"})
+    endpoint.script = sequence(reply(f"```review\n{json.dumps(items)}\n```"))
+    body = {"provider": local.pk}
+    assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").status_code == 200
+    wait_for(lambda: task.pk not in reviews.running)
+    quoted = list(task.comments.order_by("pk").values_list("line", "line_text"))
+    assert quoted == [(2, "price = 1"), (3, "print(price)"), (1, "")]
+
+
 def test_review_needs_changes(api, task, local) -> None:  # noqa: F811
     response = api.post(f"/api/tasks/{task.pk}/review/", {"provider": local.pk}, format="json")
     assert response.status_code == 409
