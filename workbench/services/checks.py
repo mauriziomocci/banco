@@ -106,8 +106,10 @@ def place_command(task: Task, command: str) -> list[str]:
 
 # Which task each run is for. A new one may start while the last takes its snapshot: two for a task.
 _working: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
-# The tasks that are going away: whoever starts checks for them, none begins.
-_leaving: set[int] = set()
+# Those that the end of a turn is about to start, in a thread: it reads the copy until its end.
+_starting: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
+# The tasks that are going away, once for each window that asked: none of their checks begins.
+_leaving: list[int] = []
 
 
 def start(task: Task) -> None:
@@ -131,13 +133,17 @@ def start(task: Task) -> None:
 def ended(task_id: int) -> Iterator[None]:
     """End the checks of a task that goes away, and let none begin meanwhile."""
 
+    def of_it(works: WeakKeyDictionary[Any, int]) -> list[Any]:
+        return [work for work, of in works.items() if of == task_id]
+
     async def end() -> None:
-        works = [work for work, of in _working.items() if of == task_id]
-        for work in works:
-            work.cancel()
+        await asyncio.gather(*of_it(_starting), return_exceptions=True)
+        for work in (works := of_it(_working)):
+            if not work.cancelling():  # Again it would stop what is ending the command.
+                work.cancel()
         await asyncio.gather(*works, return_exceptions=True)
 
-    _leaving.add(task_id)
+    _leaving.append(task_id)
     try:
         try:
             runtime.run(end())
@@ -147,9 +153,7 @@ def ended(task_id: int) -> Iterator[None]:
             ) from error
         yield
     finally:
-        # When the task stays, those that were cut would be taken for still at work.
-        CheckRun.objects.filter(task=task_id, status=CheckRun.Status.RUNNING).delete()
-        _leaving.discard(task_id)
+        _leaving.remove(task_id)
 
 
 async def run_after_turn(task_id: int) -> None:
@@ -171,13 +175,22 @@ async def run_after_turn(task_id: int) -> None:
     for pk in [task_id, *(row[0] for row in await companions())]:
         # Deleted meanwhile: nothing to check, and the turn went well.
         with contextlib.suppress(Task.DoesNotExist):
-            await in_thread(begin)(pk)
+            work = asyncio.ensure_future(in_thread(begin)(pk))
+            _starting[work] = pk
+            await asyncio.shield(work)
 
 
 async def _execute(task: Task, project: Project, run_ids: list[int]) -> None:
-    if task.pk in _leaving:
-        return
+    """Run the checks one after the other. Those that do not reach the end leave no result."""
     _working[asyncio.current_task()] = task.pk
+    try:
+        if task.pk not in _leaving:
+            await _run_all(task, project, run_ids)
+    finally:
+        await in_thread(CheckRun.objects.filter(pk__in=run_ids, tree="").delete)()
+
+
+async def _run_all(task: Task, project: Project, run_ids: list[int]) -> None:
     env = project_env(project.path, task.worktree, {"PYTHONUNBUFFERED": "1", "NO_COLOR": "1"})
     save = in_thread(lambda pk, **values: CheckRun.objects.filter(pk=pk).update(**values))
     commands = await in_thread(

@@ -1,12 +1,16 @@
 """What a task runs is the code of its own copy, and it ends with the task."""
 
+import asyncio
+import contextlib
 import os
 import shutil
 import time
 import venv
 from collections import deque
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event, Timer
 
 import pytest
 
@@ -239,12 +243,114 @@ def test_a_companion_deleted_meanwhile_does_not_fail_the_turn(task, make_task, m
 
 
 def test_a_task_that_could_not_be_deleted_can_run_its_checks_again(api, task, leaving, begun):
+    task.project.checks = ["true", *task.project.checks]
+    task.project.save()
     api.post(f"/api/tasks/{task.pk}/checks/run/")
     wait_for(begun.exists)
     assert leaving(lambda: None, WorkbenchError("The folder is in use.")) == 409
+    # Also the first, that had passed: without the end it says nothing of the code.
+    assert detail(api, task)["gate"]["checks"]["state"] == "missing"
     begun.unlink()
     assert api.post(f"/api/tasks/{task.pk}/checks/run/").status_code == 200
     wait_for(begun.exists)
+
+
+def test_a_companion_deleted_while_it_is_read_does_not_fail_the_turn(
+    api, task, make_task, begun, monkeypatch
+) -> None:
+    lead = make_task(title="Lead")
+    Task.objects.filter(pk=task.pk).update(lead=lead)
+    snapshot, entered, may_go = git.snapshot, Event(), Event()
+
+    def held(asked: Task) -> str:
+        if asked.pk == task.pk:
+            entered.set()
+            may_go.wait(20)
+        return snapshot(asked)
+
+    monkeypatch.setattr(checks.git, "snapshot", held)
+    turn = runtime.submit(checks.run_after_turn(lead.pk))
+    assert entered.wait(20)
+    Timer(0.5, may_go.set).start()
+    assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
+    turn.result(20)
+    assert not begun.exists()
+
+
+def test_the_folder_goes_after_the_last_who_reads_it(api, task, begun, monkeypatch) -> None:
+    """Deleting stops the turn, and not the thread that was about to start the checks."""
+    snapshot, remove, order = git.snapshot, git.remove_worktree, []
+    entered, removed = Event(), Event()
+
+    def slow(asked: Task) -> str:
+        entered.set()
+        removed.wait(3)  # who deletes has the time to be the first
+        order.append("read")
+        return snapshot(asked)
+
+    def noted(asked: Task) -> None:
+        order.append("removed")
+        removed.set()
+        remove(asked)
+
+    monkeypatch.setattr(checks.git, "snapshot", slow)
+    monkeypatch.setattr("workbench.views.git.remove_worktree", noted)
+    turn = runtime.submit(checks.run_after_turn(task.pk))
+    assert entered.wait(20)
+    turn.cancel()
+    assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
+    assert order == ["read", "removed"] and not begun.exists()
+
+
+def test_checks_without_a_last_reading_do_not_stay_at_work(api, task, monkeypatch) -> None:
+    def broken(_task: Task) -> str:
+        raise WorkbenchError("The folder is in use.")
+
+    task.project.checks = ["true"]
+    task.project.save()
+    monkeypatch.setattr(checks.git, "snapshot", broken)
+    checks.start(task)
+    wait_for(lambda: not task.check_runs.exists())
+
+
+def test_who_deletes_a_task_for_the_second_time_waits_too(task, monkeypatch) -> None:
+    """Two windows, or one that tries again: the folder never goes before the program."""
+    begins, ending, over = Event(), Event(), Event()
+
+    async def program(*_line, **_options) -> tuple[int, str]:
+        begins.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            ending.set()
+            await asyncio.sleep(1)
+            over.set()
+        return 0, ""
+
+    monkeypatch.setattr(checks, "stream", program)
+    task.project.checks = ["x"]
+    checks.start(task)
+    assert begins.wait(20)
+
+    def delete() -> bool:
+        with checks.ended(task.pk):
+            return over.is_set()
+
+    with ThreadPoolExecutor(2) as windows:
+        first = windows.submit(delete)
+        assert ending.wait(20)
+        assert delete() and first.result(20)
+
+
+def test_the_second_window_that_fails_does_not_let_checks_begin(task, begun) -> None:
+    with checks.ended(task.pk):
+        with contextlib.suppress(WorkbenchError), checks.ended(task.pk):
+            raise WorkbenchError("The folder is in use.")
+        checks.start(task)
+        time.sleep(0.5)
+        assert not begun.exists()
+        # The task may stay: a row that nobody runs would be taken for one at work.
+        assert not task.check_runs.exists()
 
 
 def test_checks_that_take_too_long_to_end_are_told(task, monkeypatch) -> None:
