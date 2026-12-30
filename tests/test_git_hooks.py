@@ -1,4 +1,4 @@
-"""What Banco asks git by itself runs no hook of the project: what the person asks for does."""
+"""What Banco asks git by itself runs no hook file of the project: what the person asks for does."""
 
 import ast
 from collections.abc import Callable
@@ -44,7 +44,7 @@ def sign(root: Path) -> None:
 
 @pytest.fixture
 def ran(task, tmp_path) -> Callable[[], set[str]]:
-    """The programs of the project that git has started, for a project that names them all."""
+    """Which programs git has started, in a project with hook files, a monitor and a verifier."""
     seen, root = tmp_path / "ran", Path(task.worktree)
     folder = root / ".husky"
     folder.mkdir()

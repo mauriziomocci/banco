@@ -200,7 +200,7 @@ def test_the_hooks_of_a_project_do_not_see_the_secrets_of_banco(
 def test_the_filters_of_a_project_do_not_see_the_secrets_of_banco(
     task, tmp_path, secrets, read
 ) -> None:
-    """Git starts them when Banco only reads: there the hooks are off, and the filters are not."""
+    """Git starts them when Banco only reads: there the hook files are off, the filters are not."""
     seen = tmp_path / "seen"
     Path(task.worktree, ".gitattributes").write_text("*.py filter=spy\n")
     Path(task.worktree, "shop/services.py").write_text("changed = True\n")
