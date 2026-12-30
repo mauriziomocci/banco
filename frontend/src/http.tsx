@@ -4,16 +4,16 @@ import { evidenceOf } from "./http-evidence";
 import { RequestForm } from "./http-request";
 import { t } from "./i18n";
 import type { PostmanRequest } from "./postman";
-import { type Ready, prepare } from "./postman-send";
+import { type Ready, type Refusal, prepare } from "./postman-send";
 import { useAction } from "./ui";
 
 const CUT: Record<HttpAnswer["cut"], string> = { "": "", size: t("Response cut: it is too long. This is its beginning."), time: t("Response interrupted: the server had not finished.") };
 
-/** Why a request does not leave, if so. */
-function refusal({ problem, missing }: Ready): string {
+/** Why a request does not leave. */
+function refusal({ problem, missing }: Refusal): string {
   if (problem === "address") return t("Write the address of the request.");
   if (problem === "twice") return t("Not sent: two headers have the same name.");
-  return missing.length ? t("Not sent. Without a value: {0}.", missing.join(", ")) : "";
+  return t("Not sent. Without a value: {0}.", missing.join(", "));
 }
 
 /** `sent` is the request that had this answer: the one in the form may have changed since then. */
@@ -32,9 +32,9 @@ export function HttpClient({ taskId, request, setRequest }: { taskId: number; re
   const { busy, run } = useAction();
   const [last, setLast] = useState<{ sent: Ready; answer: HttpAnswer } | null>(null);
   const send = () => run(async () => {
-    const sent = prepare(request), refused = refusal(sent), { method, url, headers, body } = sent;
-    if (refused) throw new Error(refused);
-    setLast({ sent, answer: await api<HttpAnswer>(`tasks/${taskId}/http/`, "POST", { method, url, headers, body }) });
+    const { ready, ...why } = prepare(request);
+    if (!ready) throw new Error(refusal(why));
+    setLast({ sent: ready, answer: await api<HttpAnswer>(`tasks/${taskId}/http/`, "POST", ready) });
   });
   return (
     <div className="split">

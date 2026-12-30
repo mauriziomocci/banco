@@ -1,8 +1,8 @@
 import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { type Body, type Pair, type PostmanRequest, addressOf, isOn, withAddress } from "./postman";
-import { headerRows, sendsBody } from "./postman-send";
+import { type Body, type Pair, type PostmanRequest, addressOf, isOn, kindOf, ofKind, withAddress } from "./postman";
+import { pastedRows, sendsBody } from "./postman-send";
 import { Field } from "./ui";
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -13,7 +13,7 @@ function switched({ disabled: _, ...row }: Pair, on: boolean): Pair {
 }
 
 /** A name and a value on each row, and one more to write in. `fixed` keeps the names, which come from the address. */
-function Pairs({ rows, fresh = "", fixed, onChange }: { rows: Pair[]; /** What the last row, still empty, is. */ fresh?: string; fixed?: boolean; onChange: (rows: Pair[]) => void }) {
+function Pairs({ rows, fresh = "", fixed, headers, onChange }: { rows: Pair[]; /** What a row still without a name is. */ fresh?: string; fixed?: boolean; headers?: boolean; onChange: (rows: Pair[]) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const put = (index: number, ...found: Pair[]) => onChange(rows.toSpliced(index, 1, ...found));
   /** The keyboard stays in the list: on the row that took the place, or on the one still empty. */
@@ -27,14 +27,14 @@ function Pairs({ rows, fresh = "", fixed, onChange }: { rows: Pair[]; /** What t
   };
   const shown = fixed ? rows : [...rows, { key: "", value: "" }];
   return <div className="pairs" ref={box} onKeyDown={next}>{shown.map((row, index) => {
-    const isNew = index === rows.length;
+    const isNew = index === rows.length, name = row.key || fresh;
     return (
-      <div className="pair" key={index} role="group" aria-label={isNew ? fresh : row.key}>
-        {isNew || fixed ? <span /> : <label><input type="checkbox" aria-label={t("Send {0}", row.key)} checked={isOn(row)} onChange={(e) => put(index, switched(row, e.target.checked))} /></label>}
+      <div className="pair" key={index} role="group" aria-label={name}>
+        {isNew || fixed ? <span /> : <label><input type="checkbox" aria-label={t("Send {0}", name)} checked={isOn(row)} onChange={(e) => put(index, switched(row, e.target.checked))} /></label>}
         <input className="mono" aria-label={t("Name")} placeholder={t("Name")} readOnly={fixed} value={row.key} onChange={(e) => put(index, { ...row, key: e.target.value })}
-          onPaste={(e) => { const found = headerRows(e.clipboardData.getData("text")); if (!fixed && found.length > 1) { e.preventDefault(); put(index, ...found); } }} />
+          onPaste={(e) => { const found = pastedRows(e.clipboardData.getData("text"), !!headers && isNew); if (!fixed && found.length) { e.preventDefault(); put(index, ...found); } }} />
         <input className="mono value" aria-label={t("Value")} placeholder={t("Value")} autoComplete="off" value={row.value ?? ""} onChange={(e) => put(index, { ...row, value: e.target.value })} />
-        {isNew || fixed ? <span /> : <button type="button" className="icon" title={t("Remove")} aria-label={t("Remove {0}", row.key)} onClick={() => drop(index)}><Icon name="close" /></button>}
+        {isNew || fixed ? <span /> : <button type="button" className="icon" title={t("Remove")} aria-label={t("Remove {0}", name)} onClick={() => drop(index)}><Icon name="close" /></button>}
       </div>);
   })}</div>;
 }
@@ -48,18 +48,14 @@ function Part({ title, more, open, children }: { title: string; more: string; op
 const counted = (rows: Pair[]) => { const on = rows.filter(isOn).length; return !rows.length ? "" : on === rows.length ? String(on) : t("{0} of {1}", on, rows.length); };
 
 const BODIES: Record<string, string> = { "": t("None|body"), json: "JSON", text: t("Text"), urlencoded: t("Form") };
-const kindOf = (body: Body | undefined) => !body ? "" : body.mode === "raw" ? body.options?.raw?.language ?? "text" : body.mode;
-
-/** Going from JSON to a form and back finds what was written there. */
-const ofKind = (body: Body | undefined, kind: string): Body | undefined => !kind ? undefined : kind === "urlencoded" ? { ...body, mode: kind } : { ...body, mode: "raw", options: { raw: { language: kind } } };
 
 function BodyPart({ body, onChange }: { body: Body | undefined; onChange: (body: Body | undefined) => void }) {
   const kind = kindOf(body);
   return (
-    <Part title={t("Body")} more={body ? BODIES[kind] : t("none|body")} open>
+    <Part title={t("Body")} more={kind ? BODIES[kind] : t("none|body")} open>
       <Field label={t("Type")}><select id="http-body-kind" value={kind} onChange={(e) => onChange(ofKind(body, e.target.value))}>{Object.entries(BODIES).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></Field>
-      {body?.mode === "raw" && <textarea id="http-body" className="mono" rows={6} spellCheck={false} aria-label={t("Body")} placeholder={kind === "json" ? t("{\"field\": \"value\"}") : ""} value={body.raw ?? ""} onChange={(e) => onChange({ ...body, raw: e.target.value })} />}
-      {body?.mode === "urlencoded" && <Pairs rows={body.urlencoded ?? []} fresh={t("New field")} onChange={(urlencoded) => onChange({ ...body, urlencoded })} />}
+      {kind && body?.mode === "raw" && <textarea id="http-body" className="mono" rows={6} spellCheck={false} aria-label={t("Body")} placeholder={kind === "json" ? t("{\"field\": \"value\"}") : ""} value={body.raw ?? ""} onChange={(e) => onChange({ ...body, raw: e.target.value })} />}
+      {kind && body?.mode === "urlencoded" && <Pairs rows={body.urlencoded ?? []} fresh={t("New field")} onChange={(urlencoded) => onChange({ ...body, urlencoded })} />}
     </Part>);
 }
 
@@ -75,7 +71,7 @@ export function RequestForm({ request, action, onChange, onSend }: { request: Po
         {variable.length > 0 && <Pairs fixed rows={variable} onChange={(variable) => onChange({ ...request, url: { ...url, variable } })} />}
         <Pairs rows={query} fresh={t("New parameter")} onChange={(query) => onChange({ ...request, url: { ...url, query } })} />
       </Part>
-      <Part title={t("Headers")} more={counted(header)} open={header.length > 0}><Pairs rows={header} fresh={t("New header")} onChange={(header) => onChange({ ...request, header })} /></Part>
+      <Part title={t("Headers")} more={counted(header)} open={header.length > 0}><Pairs headers rows={header} fresh={t("New header")} onChange={(header) => onChange({ ...request, header })} /></Part>
       {sendsBody(method) && <BodyPart body={request.body} onChange={(body) => onChange({ ...request, body })} />}
     </form>);
 }
