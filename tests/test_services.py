@@ -151,15 +151,19 @@ def test_a_comment_that_fails_after_the_move_says_so(api, ticketed, service) -> 
     assert "was moved" not in detail and "Too long." in detail
 
 
-@pytest.mark.parametrize("silence", [1, 0], ids=["silent", "hangs up"])
+@pytest.mark.parametrize(
+    "instead",
+    [(None, 1), (None, 0), (502, None), (504, None)],
+    ids=["silent", "hangs up", "bad gateway", "gateway timeout"],
+)
 @pytest.mark.parametrize("lost", ["/transitions", "/comment"])
 def test_an_answer_of_jira_that_is_lost_does_not_ask_to_send_again(
-    api, ticketed, service, monkeypatch, lost, silence
+    api, ticketed, service, monkeypatch, lost, instead
 ) -> None:
     """What was asked may be done already: a second time would leave the comment twice."""
     monkeypatch.setattr(integrations, "WAIT", 0.2)
     done = {("POST", "/transitions"): (204, None), ("POST", "/comment"): (201, {"id": "1"})}
-    service.answers = done | {("POST", lost): (None, silence)}
+    service.answers = done | {("POST", lost): instead}
     url = f"/api/tasks/{ticketed.pk}/ticket/"
     failed = api.post(url, {"text": "Done", "transition": "5"}, format="json")
     detail = failed.json()["detail"]
@@ -177,6 +181,24 @@ def test_a_jira_that_was_not_reached_was_asked_nothing(api, ticketed, monkeypatc
     url = f"/api/tasks/{ticketed.pk}/ticket/"
     detail = api.post(url, {"text": "Done", "transition": "5"}, format="json").json()["detail"]
     assert "not responding" in detail and "Look at the ticket" not in detail
+
+
+@pytest.mark.parametrize("status", [500, 503])
+def test_an_error_of_jira_itself_is_told_as_a_refusal(api, ticketed, service, status) -> None:
+    service.answers = {("POST", "/comment"): (status, None)}
+    url = f"/api/tasks/{ticketed.pk}/ticket/"
+    detail = api.post(url, {"text": "Done"}, format="json").json()["detail"]
+    assert f"replied {status}" in detail and "Look at the ticket" not in detail
+
+
+def test_a_gateway_in_front_of_jira_that_fails_a_read_is_told_as_it_is(
+    api, ticketed, service
+) -> None:
+    """Nothing was asked to change, so there is no ticket to look at."""
+    service.answers = {("GET", "/issue/POL-1"): (504, None)}
+    failed = api.get("/api/projects/tickets/?key=POL-1")
+    assert failed.status_code == 409
+    assert failed.json()["detail"] == "Jira replied 504: Gateway Timeout"
 
 
 def test_merge_request(task, service) -> None:

@@ -16,10 +16,12 @@ SHARED = {Integration.Kind.JIRA, Integration.Kind.GITLAB}
 WAIT = 30  # Seconds, for each wait of a request.
 # With these the request never left. With any other error it may have.
 UNSENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.InvalidURL)
+# A gateway replies with these when the service behind it gave no good answer, or none.
+NOT_ANSWERED = {502, 504}
 
 
 class Unconfirmed(WorkbenchError):
-    """No answer came, and the request may have left: it may have been carried out."""
+    """The service itself did not answer, and may have carried out the request all the same."""
 
 
 def vault_key(item: Integration) -> str:
@@ -123,7 +125,8 @@ def call(item: Integration, method: str, path: str, **options: Any) -> Any:
             )
         )
     if not answer.is_success:
-        raise WorkbenchError(
+        kind = Unconfirmed if answer.status_code in NOT_ANSWERED else WorkbenchError
+        raise kind(
             _("{label} replied {status}: {reason}").format(
                 label=label, status=answer.status_code, reason=reason(answer)
             )
