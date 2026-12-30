@@ -17,7 +17,7 @@ from websockets.exceptions import ConnectionClosed
 
 from workbench.errors import WorkbenchError
 from workbench.services.integrations import is_local
-from workbench.services.shell import kill_group, start
+from workbench.services.shell import kill_group, private_folders, start
 
 MAC_BROWSERS = (
     "Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -94,6 +94,7 @@ class Page:
 
     async def start(self) -> None:
         self._profile = tempfile.mkdtemp(prefix="banco-browser-")
+        private_folders.add(self._profile)
         self._process = await start(
             [
                 executable(),
