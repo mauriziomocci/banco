@@ -18,6 +18,7 @@ from workbench.services.shell import capture, public_env
 MAX_LINES_PER_FILE = 3000
 READS = 5
 PUSHED = "refs/banco/pushed/"
+OWN_BRANCH = "task/"  # followed by the name of the folder of the copy
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$")
 
 
@@ -70,7 +71,7 @@ def exclude_locally(root: str, pattern: str) -> None:
 
 def create_worktree(project: Project, title: str, key: str) -> dict[str, str]:
     slug = f"{slugify(title)[:40].strip('-') or 'task'}-{key}"
-    branch = f"task/{slug}"
+    branch = OWN_BRANCH + slug
     folder = settings.BANCO_HOME / "worktrees" / f"{project.pk}-{slugify(project.name)}" / slug
     folder.parent.mkdir(parents=True, exist_ok=True)
     base = git(project.path, "rev-parse", project.base_branch).strip()
@@ -93,7 +94,10 @@ def share_untracked_files(project: Project, folder: Path) -> None:
 
 
 def remove_worktree(task: Task) -> None:
-    """Remove the folder. The branch stays when it holds commits."""
+    """Remove the folder and the branch made with it, unless it holds commits.
+
+    The copy may be on another branch by now: that one is not Banco's to delete.
+    """
     root = task.project.path
     if task.in_place or Path(task.worktree).resolve() == Path(root).resolve():
         # The user's own folder and branch: only Banco's private refs go away.
@@ -103,9 +107,10 @@ def remove_worktree(task: Task) -> None:
         git(root, "worktree", "remove", "--force", task.worktree, timeout=300)
     capture(["git", "worktree", "prune"], root)
     forget_checkpoints(task)
-    tip = capture(["git", "rev-parse", "--verify", "-q", f"refs/heads/{task.branch}"], root)
+    own = OWN_BRANCH + Path(task.worktree).name
+    tip = capture(["git", "rev-parse", "--verify", "-q", f"refs/heads/{own}"], root)
     if tip.stdout.strip() == task.base_commit:
-        capture(["git", "branch", "-D", task.branch], root)
+        capture(["git", "branch", "-D", own], root)
 
 
 def snapshot(task: Task) -> str:
@@ -388,7 +393,9 @@ def push(task: Task) -> str:
         raise WorkbenchError(_("You are not on a branch: create one before pushing."))
     env = public_env({"GIT_TERMINAL_PROMPT": "0"})
     follow = [] if _followed(task) else ["-u"]
-    git(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
+    # What is on the disk, not what a name says: a copy may be on no branch.
+    place = f"HEAD:refs/heads/{task.branch}"
+    git(task.worktree, "push", *follow, remote, place, env=env, timeout=180)
     git(task.worktree, "update-ref", _mark(task), "HEAD")
     return remote
 

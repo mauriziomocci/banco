@@ -90,17 +90,22 @@ def open_folder(project: Project) -> Task:
 
 
 def sync(task: Task) -> None:
-    """Follow the branch and the commit the folder is on: they may change outside Banco."""
-    if not task.in_place:
-        return
-    head = capture(["git", "rev-parse", "HEAD"], task.worktree)
-    if head.returncode:
+    """Follow the branch the folder is on, and in the user's one the commit: both change outside.
+
+    In the copy of a task the commit it started from stays. On no branch, as halfway through a
+    rebase, it keeps the last one.
+    """
+    head = Path(task.worktree).is_dir() and capture(["git", "rev-parse", "HEAD"], task.worktree)
+    if not head or head.returncode:
         return
     commit = head.stdout.strip()
     name = capture(["git", "symbolic-ref", "--short", "-q", "HEAD"], task.worktree).stdout.strip()
-    values = {"branch": name or f"HEAD {commit[:8]}", "base_commit": commit}
+    if task.in_place:
+        values = {"branch": name or f"HEAD {commit[:8]}", "base_commit": commit}
+    else:
+        values = {"branch": name or task.branch}
     if values["branch"] != task.branch:
-        values |= {"commit_sha": "", "pushed_sha": ""}
+        values |= {"pushed_sha": ""} | ({"commit_sha": ""} if task.in_place else {})
     if any(getattr(task, field) != value for field, value in values.items()):
         Task.objects.filter(pk=task.pk).update(**values)
         for field, value in values.items():

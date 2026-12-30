@@ -367,15 +367,19 @@ def gate(task: Task) -> dict[str, Any]:
             and not task.branch.startswith("HEAD "),
             "ready": changed and not task.is_busy,
         }
-    unsent = not changed and commit != task.pushed_sha
+    undoable = not changed and commit == task.commit_sha
     return {
         "checks": result,
         "open_comments": open_comments,
         "changed": changed,
         "tree": tree,
         "committed": not changed and commit != task.base_commit,
-        "can_undo": unsent and commit == task.commit_sha and not git.is_merged(task),
-        "can_push": unsent and commit != task.base_commit and git.has_remote(task),
+        "can_undo": undoable and not git.is_pushed(task) and not git.is_merged(task),
+        "can_push": (
+            not changed
+            and commit not in {task.base_commit, task.pushed_sha}
+            and git.has_remote(task)
+        ),
         "ready": (
             changed
             and not task.is_busy

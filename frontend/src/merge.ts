@@ -4,12 +4,13 @@ import { t } from "./i18n";
 /** What stays in sight is what the reader still has to act on. */
 export type News = { text: string; stays: boolean };
 
-/** The task this branch was made for. The list does not tell the branches: they are asked for one at a time, the newest first. */
+/** The task this branch was made for: its copy has the same name, whatever branch it is on now. The list does not tell it: tasks are read one at a time, the newest first. */
 async function taskOf(branch: string, tasks: TaskItem[]): Promise<Task | null> {
-  if (!branch.startsWith("task/")) return null;
+  const [kind, copy] = branch.split("/");
+  if (kind !== "task" || !copy) return null;
   for (const { id } of tasks.filter((item) => !item.in_place && item.state !== "missing").sort((a, b) => b.id - a.id)) {
     const task = await api<Task>(`tasks/${id}/`);
-    if (task.branch === branch) return task;
+    if (task.worktree.split(/[\\/]/).pop() === copy) return task;
   }
   return null;
 }
