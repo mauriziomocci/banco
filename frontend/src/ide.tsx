@@ -353,8 +353,9 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   }, [annotated, task.gate.tree, task.base_commit]);
   // The branch a merge is bringing, also while it waits on its conflicts, and what to say when it is over.
   const [merging, setMerging] = useStored(`banco-merging-${task.id}`, "");
-  const news = useRef<News | null>(null);
-  const tell = () => { if (news.current) say(news.current.text, false, news.current.stays); news.current = null; };
+  const news = useRef<Promise<News> | null>(null);
+  // Said after the command has ended, which takes away the notice of before. The search may be long: nobody waits for it.
+  const tell = () => { void news.current?.then(({ text, stays }) => say(text, false, stays)); news.current = null; };
   const gitAction = async (path: string, body: { action?: string; name?: string }): Promise<string> => {
     const before = new Set(files);
     try {
@@ -362,7 +363,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       const after = await api<Task>(`tasks/${task.id}/${path}/`, "POST", body);
       const from = body.action === "merge" ? body.name! : merging, waits = !!after.repository?.operation;
       setMerging(waits ? from : "");
-      if (!waits && (body.action === "merge" || (body.action === "continue" && task.repository?.operation === "merge"))) news.current = await mergeNews(task, after, from, tasks);
+      if (!waits && (body.action === "merge" || (body.action === "continue" && task.repository?.operation === "merge"))) news.current = mergeNews(task, after, from, tasks);
       return "";
     } catch (reason) { return (reason as Error).message; } finally {
       await onRefresh();

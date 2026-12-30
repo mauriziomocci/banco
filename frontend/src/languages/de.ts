@@ -786,6 +786,7 @@ const de: Record<Phrase, string> = {
   "The agent waits for your answer.": "Der Agent wartet auf deine Antwort.",
   "The agent writes: “{0}”": "Der Agent schreibt: „{0}“",
   "The branch goes back to how it was before. What you corrected so far stays in the local history of each file.": "Der Branch wird auf den vorherigen Stand zurückgesetzt. Was du bisher korrigiert hast, bleibt im lokalen Verlauf jeder Datei.",
+  "The branch {0} is in {1}.": "Der Branch {0} ist in {1}.",
   "The browser did not let Banco copy.": "Der Browser hat Banco das Kopieren nicht erlaubt.",
   "The changes are not saved yet. They are rolled back automatically in 5 minutes.": "Die Änderungen sind noch nicht gespeichert. In 5 Minuten werden sie automatisch verworfen.",
   "The changes set aside will be lost.": "Die beiseitegelegten Änderungen gehen verloren.",

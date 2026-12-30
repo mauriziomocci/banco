@@ -785,6 +785,7 @@ const it = {
   "The agent waits for your answer.": "L'agente aspetta la tua risposta.",
   "The agent writes: “{0}”": "L'agente scrive: «{0}»",
   "The branch goes back to how it was before. What you corrected so far stays in the local history of each file.": "Il branch torna com'era prima. Quello che hai corretto finora resta nella storia locale di ogni file.",
+  "The branch {0} is in {1}.": "Il branch {0} è in {1}.",
   "The browser did not let Banco copy.": "Il browser non ha permesso a Banco di copiare.",
   "The changes are not saved yet. They are rolled back automatically in 5 minutes.": "Le modifiche non sono ancora salvate. Tra 5 minuti si annullano da sole.",
   "The changes set aside will be lost.": "Le modifiche messe da parte si perdono.",

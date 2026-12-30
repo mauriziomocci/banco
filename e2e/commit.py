@@ -97,5 +97,6 @@ with sync_playwright() as pw:
     said=merge(); check('a merge that leaves the last commit out says so, and where it is', 'Unito' not in said and "L'ultimo commit del task non è in sviluppo. Si trova qui: altro." in said and not (S/'later.txt').exists(), said); look('left-out')
     g('branch','-qf',own,'altro'); said=merge(); check('a merge says it is done, and where', 'Unito in sviluppo.' in said and (S/'later.txt').exists(), said); look('merged')
     said=merge(); check('with nothing to merge it does not say so', 'Unito' not in said and 'sviluppo ha già questi commit' in said, said)
+    p.route(re.compile(r'/log/'),lambda route: route.abort()); said=merge(); check('a merge whose work cannot be looked for is not a failed merge', f'Il branch {own} è in sviluppo.' in said, said); p.unroute(re.compile(r'/log/'))
     p.select_option('#task',value=task); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); window('Commit') if not p.locator('.commit').count() else None; expect(p.locator('.commit >> text="Push"')).to_be_visible(); check('once merged the commit is not offered to undo', undo.count()==0); b.close()
 print('failed:',failed); sys.exit(1 if failed else 0)
