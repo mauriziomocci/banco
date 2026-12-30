@@ -340,7 +340,8 @@ class SessionManager:
     async def _cancel(self, task_id: int) -> None:
         run = self._runs.get(task_id)
         if run and not run.done():
-            run.cancel()
+            if not run.cancelling():  # Again it would stop what is ending the work of the agent.
+                run.cancel()
             try:
                 await asyncio.wait_for(asyncio.shield(run), STOP_WAIT)
             except asyncio.CancelledError:

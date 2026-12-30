@@ -5,6 +5,7 @@ import os
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -204,6 +205,41 @@ def test_a_command_stopped_while_it_starts_leaves_no_child(tmp_path, monkeypatch
             shell.kill_group(process)
 
 
+class Slow:
+    """A debugger that takes long to close, and a page that is closed after it."""
+
+    def __init__(self) -> None:
+        self.done, self.closed, self.state = asyncio.Event(), [], "running"
+
+    async def close(self) -> None:
+        await self.done.wait()
+        self.closed.append("debugger")
+
+    async def shut(self) -> None:
+        self.closed.append("page")
+
+
+def test_a_second_stop_waits_for_the_first(api, task, monkeypatch) -> None:
+    class Endless:
+        async def run(self, job, sink) -> str:
+            return await asyncio.Event().wait()
+
+    kept: list[int] = []
+    monkeypatch.setattr(sessions, "engine_for", lambda kind: Endless())
+    monkeypatch.setattr(sessions, "STOP_WAIT", 0.1)
+    monkeypatch.setattr(manager, "_keep", kept.append)
+    manager.send(task, "go")
+    wait_for(lambda: Task.objects.get(pk=task.pk).status == "working" and manager._engines)
+    slow, space = Slow(), agent_tools.workspace(task.pk)
+    space.debug, space.page = slow, SimpleNamespace(close=slow.shut)
+    for _click in range(3):
+        answer = api.post(f"/api/tasks/{task.pk}/stop/")
+        assert (answer.status_code, answer.json()["detail"][:14]) == (409, "Still stopping")
+    runtime.loop.call_soon_threadsafe(slow.done.set)
+    settled(task)
+    assert slow.closed == ["debugger", "page"] and kept == [task.pk]
+
+
 def test_a_stop_that_takes_too_long_is_said(api, task, monkeypatch) -> None:
     done = asyncio.Event()
 
@@ -216,7 +252,7 @@ def test_a_stop_that_takes_too_long_is_said(api, task, monkeypatch) -> None:
             return ""
 
     monkeypatch.setattr(sessions, "engine_for", lambda kind: Stubborn())
-    monkeypatch.setattr(sessions, "STOP_WAIT", 0.1, raising=False)
+    monkeypatch.setattr(sessions, "STOP_WAIT", 0.1)
     manager.send(task, "go")
     wait_for(lambda: Task.objects.get(pk=task.pk).status == "working" and manager._engines)
     answer = api.post(f"/api/tasks/{task.pk}/stop/")
