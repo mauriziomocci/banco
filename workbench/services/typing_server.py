@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -46,8 +47,7 @@ RULES = (
 
 # Django builds the attributes of a model while it runs: who reads its code finds a field, not the
 # number that it holds. Without its types nothing is said of it, and the rest is still checked.
-IMPORTS = "replace-imports-with-any"
-NOTHING_OF_DJANGO = f'{IMPORTS} = ["django", "django.*"]\n'
+DJANGO = ["django", "django.*"]
 
 
 def _toml(value: Any) -> str:
@@ -58,17 +58,26 @@ def _toml(value: Any) -> str:
     return json.dumps(value, default=str, ensure_ascii=False)
 
 
-def _rules(root: Path) -> str:
+def _rules(root: Path) -> dict[str, Any]:
     """How the project wants its types checked, without the rest of its configuration."""
     for name, section in (("pyrefly.toml", ()), ("pyproject.toml", ("tool", "pyrefly"))):
         try:
             table: Any = tomllib.loads((root / name).read_text())
             for key in section:
                 table = table[key]
-            return "".join(f"{rule} = {_toml(table[rule])}\n" for rule in RULES if rule in table)
+            rules = {rule: table[rule] for rule in RULES if rule in table}
+            json.dumps(rules, default=str, allow_nan=False)  # What cannot be written is refused.
+            return rules
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             continue
-    return ""
+    return {}
+
+
+def _silent_on(modules: list[str], rules: dict[str, Any]) -> dict[str, Any]:
+    """The rules of the project, and nothing said of what comes from these modules."""
+    given = rules.get("replace-imports-with-any", [])
+    silent = {"replace-imports-with-any": [*given, *modules]} if isinstance(given, list) else {}
+    return rules | silent
 
 
 def _outermost(root: Path, file: Path) -> Path:
@@ -113,7 +122,7 @@ class TypeServer:
         self._lock = asyncio.Lock()
         self._roots: dict[Path, set[str]] = {}
         # What Banco said when the server started, and the rules of the project.
-        self._configuration = "", ""
+        self._configuration: tuple[str, dict[str, Any]] = "", {}
         self._folder: tempfile.TemporaryDirectory[str] | None = None
 
     @property
@@ -159,7 +168,7 @@ class TypeServer:
             raise WorkbenchError(_("Type checking is not active."))
         return tempfile.TemporaryDirectory(prefix="banco-types-", dir=parent)
 
-    def _configure(self, file: str) -> tuple[str, str]:
+    def _configure(self, file: str) -> tuple[str, dict[str, Any]]:
         """The only configuration that Pyrefly will read, for this file.
 
         It looks for one in every folder, at any time, and runs the programs that it names: a file
@@ -182,19 +191,25 @@ class TypeServer:
         """
         own, rules = self._configuration
         self._file.write_text(own)
-        django = NOTHING_OF_DJANGO if "[untyped-import]" in self._look("import django\n")[1] else ""
-        self._file.write_text(own + ("" if IMPORTS in rules else django) + rules)
-        if rules and self._look("")[0]:
-            self._file.write_text(own + django)
+        modules = [] if self._has_types("django") else DJANGO
+        for table in (rules, {}):
+            given = _silent_on(modules, table)
+            lines = [f"{rule} = {_toml(value)}\n" for rule, value in given.items()]
+            self._file.write_text(own + "".join(lines))
+            if self._check("", "--skip-interpreter-query").returncode == 0:
+                return
 
-    def _look(self, text: str) -> tuple[int, str]:
-        """What Pyrefly says of a file of one line, under the configuration written so far."""
+    def _has_types(self, package: str) -> bool:
+        """In the environment of the project. One that is not there says nothing wrong."""
+        done = self._check(f"import {package}\n", "--python-interpreter-path", self.python)
+        return '"untyped-import"' not in done.stdout
+
+    def _check(self, text: str, *options: str) -> subprocess.CompletedProcess[str]:
+        """A file with this text, under the configuration written so far."""
         file = self._file.with_name("nothing.py")
         file.write_text(text)
-        look = [PYREFLY, "check", "--output-format", "min-text", "-c", str(self._file)]
-        look += ["--python-interpreter-path", self.python] if text else ["--skip-interpreter-query"]
-        done = capture([*look, str(file)], str(file.parent))
-        return done.returncode, done.stdout
+        look = [PYREFLY, "check", "--output-format", "json", "-c", str(self._file), *options]
+        return capture([*look, str(file)], str(file.parent))
 
     def _options(self) -> dict[str, Any]:
         own = {"displayTypeErrors": "force-on", "configPath": str(self._file)}

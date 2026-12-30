@@ -207,6 +207,7 @@ def test_the_configuration_of_the_project_counts(project, name, section) -> None
         "[errors]\nno-such-error = false",
         "[errors]\nmissing-attribute = 7",
         "preset = nan",
+        "replace-imports-with-any = 3",
         'python-version = "\\u007f"',
         'replace-imports-with-any = [{ name = "a" }]',
         'replace-imports-with-any = ["\U0001f6d2.*"]',
@@ -221,6 +222,15 @@ def test_a_strange_rule_does_not_take_the_others_away(project, rule) -> None:
     wrong = text.replace("sell", "refund")
     assert len(type_servers.problems(project, path, wrong)) == 1
     assert len(type_servers.problems(project, "caller.py", wrong)) == 1
+
+
+def test_the_server_stays_while_nothing_changes(project) -> None:
+    """The value of this rule is not equal to itself."""
+    (Path(project.worktree) / "pyrefly.toml").write_text("preset = nan\n")
+    missing(project)
+    process = type_servers._servers[project.worktree]._process
+    missing(project)
+    assert type_servers._servers[project.worktree]._process is process
 
 
 @pytest.mark.parametrize("home", ["", "src", "services/shop"])
@@ -348,6 +358,7 @@ def soon() -> list[Event]:
 def wrong() -> int:
     return "three" - 1
 """
+WRONG = MODELS.splitlines().index('    return "three" - 1') + 1
 
 
 def lines(task, text: str = MODELS) -> list[int]:
@@ -357,17 +368,26 @@ def lines(task, text: str = MODELS) -> list[int]:
 def test_a_model_is_not_wrong_because_django_has_no_types(project) -> None:
     """To who reads its code a field is a field, not the number that it holds."""
     (Path(project.worktree) / ".venv").symlink_to(sys.prefix)
-    assert lines(project) == [MODELS.splitlines().index('    return "three" - 1') + 1]
+    assert lines(project) == [WRONG]
 
 
 @pytest.mark.parametrize(
-    "rule", ['replace-imports-with-any = ["shop.*"]', 'preset = "no such one"']
+    "rule",
+    ['replace-imports-with-any = ["shop.*"]', 'preset = "no such one"'],
+    ids=["other-imports", "unknown"],
 )
-def test_what_the_project_says_of_its_imports_comes_first(project, rule) -> None:
+def test_nor_when_the_project_has_rules_of_its_own(project, rule) -> None:
     root = Path(project.worktree)
     (root / ".venv").symlink_to(sys.prefix)
     (root / "pyrefly.toml").write_text(rule + "\n")
-    assert (len(lines(project)) > 1) is ("shop" in rule)
+    assert lines(project) == [WRONG]
+
+
+def test_what_the_project_says_of_its_imports_still_counts(project) -> None:
+    root = Path(project.worktree)
+    (root / ".venv").symlink_to(sys.prefix)
+    (root / "pyrefly.toml").write_text('replace-imports-with-any = ["desk"]\n')
+    assert not missing(project)
 
 
 def test_the_types_of_django_are_used_when_they_are_there(project) -> None:
