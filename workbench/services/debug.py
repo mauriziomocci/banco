@@ -15,7 +15,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
-from workbench.services import toolbox
+from workbench.services import shell, toolbox
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
 from workbench.services.shell import (
@@ -28,6 +28,7 @@ from workbench.services.shell import (
     stream,
     whole,
 )
+from workbench.text import storable
 
 CONTAINER_PORT = 5678
 CONTAINER_DEBUGPY = "/opt/banco-debugpy"
@@ -100,7 +101,7 @@ class Channel:
     async def _message(reader: asyncio.StreamReader) -> dict[str, Any]:
         header = await reader.readuntil(b"\r\n\r\n")
         fields = dict(line.split(": ", 1) for line in header.decode().strip().split("\r\n"))
-        return json.loads(await reader.readexactly(int(fields["Content-Length"])))
+        return storable(json.loads(await reader.readexactly(int(fields["Content-Length"]))))
 
     def _dispatch(self, body: dict[str, Any]) -> None:
         if body["type"] == "response":
@@ -268,10 +269,12 @@ class DebugSession:
 
     # --- what the adapter says ---------------------------------------------------
     async def _pump_output(self, process: asyncio.subprocess.Process) -> None:
-        assert process.stdout
-        while data := await process.stdout.read(4096):
-            self.output.append(data.decode(errors="replace"))
+        def tell(text: str) -> None:
+            self.output.append(text)
             self._changed()
+
+        assert process.stdout
+        await shell.follow(process.stdout, tell)
         await process.wait()
 
     def _lost(self, channel: Channel) -> None:

@@ -125,13 +125,13 @@ class Reviews:
             path = (root / item["path"]).resolve()
             if not path.is_relative_to(root) or not path.is_file():
                 continue
-            lines = path.read_text(errors="replace").splitlines()
-            line = min(max(item["line"], 1), max(len(lines), 1))
+            lines = path.read_text(errors="replace").removesuffix("\n").split("\n")
+            line = min(max(item["line"], 1), len(lines))
             Comment.objects.create(
                 task_id=job.task_id,
                 path=str(path.relative_to(root)),
                 line=line,
-                line_text=lines[line - 1] if lines else "",
+                line_text=lines[line - 1],
                 body=item["body"],
                 author=_("Reviewer"),
             )

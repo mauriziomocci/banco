@@ -19,7 +19,8 @@ from django.test import Client
 from tests.conftest import wait_for
 from workbench.errors import WorkbenchError
 from workbench.services import git, repository
-from workbench.services.engines.openai import Toolbox, ToolError
+from workbench.services.agent_tools import ToolError
+from workbench.services.engines.openai import Toolbox
 from workbench.services.modules import safe_path
 from workbench.services.runtime import runtime
 from workbench.services.shell import capture, project_env, start

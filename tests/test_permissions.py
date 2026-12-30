@@ -120,10 +120,13 @@ def test_claude_does_not_ask_what_a_plan_refuses(api, task, fake_claude) -> None
 
 @pytest.mark.parametrize("name", [item.name for item in agent_tools.TOOLS.values() if item.asks])
 def test_no_tool_of_banco_is_asked_for_during_a_plan(task, name) -> None:
+    schema = agent_tools.TOOLS[name].schema
+    kinds = {key: schema["properties"][key]["type"] for key in schema["required"]}
+    given = {key: [] if kind == "array" else "x" for key, kind in kinds.items()}
     Task.objects.filter(pk=task.pk).update(permission_mode="plan", queue=["x"])
     sink = TaskSink(task.pk, Answers(always=False))
     options = ClaudeEngine()._options(manager._next_job(task.pk), sink, "", deque())
-    answer = runtime.run(options.can_use_tool(agent_tools.PREFIX + name, {}, None))
+    answer = runtime.run(options.can_use_tool(agent_tools.PREFIX + name, given, None))
     assert answer.behavior == "allow" and not Approval.objects.exists()
 
 

@@ -121,6 +121,26 @@ def test_a_definition_is_found_past_a_module_that_cannot_be_read(task, monkeypat
     assert found == {"path": "web/b.ts", "line": 1}
 
 
+@pytest.mark.parametrize("odd", ["\f", "\v", "\x1c", "\x85", "\u2028"])
+def test_a_definition_is_on_the_line_of_the_editor(task, odd) -> None:
+    """Python ends a line at these characters too, and the editor does not."""
+    app = f"// a{odd}b\nconst price = 1;\r\nprice();\n"
+    write(task.worktree, {"web/app.ts": app})
+    assert modules.definition(task.worktree, "web/app.ts", 3, 2) == {
+        "path": "web/app.ts",
+        "line": 2,
+    }
+
+
+@pytest.mark.parametrize(
+    ("end", "line"), [("\n", 2), ("", 2), ("", 0)], ids=["empty", "past", "zero"]
+)
+def test_a_line_without_words_has_no_definition(api, task, end, line) -> None:
+    write(task.worktree, {"web/app.ts": f"const price = 1;{end}"})
+    url = f"/api/tasks/{task.pk}/definition/?path=web/app.ts&line={line}&column=6"
+    assert api.get(url).status_code == 409
+
+
 def test_python_definition(task) -> None:
     found = modules.definition(task.worktree, "tests/test_services.py", 7, 12)
     assert found == {"path": "shop/services.py", "line": 4}

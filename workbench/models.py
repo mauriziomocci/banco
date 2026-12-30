@@ -7,6 +7,8 @@ from uuid import uuid4
 
 from django.db import models
 
+from workbench.fields import CharField, JSONField, TextField, URLField
+
 
 class TimeStampedModel(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
@@ -25,10 +27,10 @@ class Provider(TimeStampedModel):
         OPENAI = "openai", "OpenAI compatible API or LM Studio"
         ANTHROPIC_COMPATIBLE = "anthropic_compatible", "Anthropic compatible endpoint"
 
-    name = models.CharField(max_length=80, unique=True)
+    name = CharField(max_length=80, unique=True)
     kind = models.CharField(max_length=24, choices=Kind.choices)
-    base_url = models.URLField(blank=True)
-    model = models.CharField(max_length=160, blank=True)
+    base_url = URLField(blank=True)
+    model = CharField(max_length=160, blank=True)
     context_tokens = models.PositiveIntegerField(default=32_000)
     is_default = models.BooleanField(default=False)
 
@@ -50,20 +52,20 @@ class Provider(TimeStampedModel):
 
 
 class Project(TimeStampedModel):
-    name = models.CharField(max_length=120)
-    path = models.CharField(max_length=1024, unique=True)
-    base_branch = models.CharField(max_length=255)
-    checks = models.JSONField(default=list, blank=True)
+    name = CharField(max_length=120)
+    path = CharField(max_length=1024, unique=True)
+    base_branch = CharField(max_length=255)
+    checks = JSONField(default=list, blank=True)
     auto_checks = models.BooleanField(default=True)
-    instructions = models.TextField(blank=True)
-    setup_command = models.TextField(blank=True)
+    instructions = TextField(blank=True)
+    setup_command = TextField(blank=True)
     # "local", "compose:<service>" or "image:<name>"
-    interpreter = models.CharField(max_length=300, default="local")
-    interpreter_python = models.CharField(max_length=200, default="python", blank=True)
+    interpreter = CharField(max_length=300, default="local")
+    interpreter_python = CharField(max_length=200, default="python", blank=True)
     # Each one has a name, a type ("python" or "shell"), a command and maybe its own interpreter.
-    run_configs = models.JSONField(default=list, blank=True)
-    debug_attach = models.CharField(max_length=255, blank=True)
-    debug_remote_root = models.CharField(max_length=512, default="/app", blank=True)
+    run_configs = JSONField(default=list, blank=True)
+    debug_attach = CharField(max_length=255, blank=True)
+    debug_remote_root = CharField(max_length=512, default="/app", blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -80,12 +82,12 @@ class Database(models.Model):
         SQLITE = "sqlite", "SQLite"
 
     project = models.ForeignKey(Project, models.CASCADE, related_name="databases")
-    name = models.CharField(max_length=80)
+    name = CharField(max_length=80)
     engine = models.CharField(max_length=16, choices=Engine.choices)
-    database = models.CharField(max_length=1024)
-    host = models.CharField(max_length=255, blank=True)
+    database = CharField(max_length=1024)
+    host = CharField(max_length=255, blank=True)
     port = models.PositiveIntegerField(default=0)
-    user = models.CharField(max_length=255, blank=True)
+    user = CharField(max_length=255, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -99,9 +101,9 @@ class FileVersion(models.Model):
 
     project = models.ForeignKey(Project, models.CASCADE, related_name="versions")
     # The project folder or the worktree of a task: they hold different files.
-    root = models.CharField(max_length=1024)
-    path = models.CharField(max_length=1024)
-    label = models.CharField(max_length=120)
+    root = CharField(max_length=1024)
+    path = CharField(max_length=1024)
+    label = CharField(max_length=120)
     content = models.BinaryField()
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -126,9 +128,9 @@ class Integration(models.Model):
         Project, models.CASCADE, null=True, blank=True, related_name="integrations"
     )
     kind = models.CharField(max_length=16, choices=Kind.choices)
-    name = models.CharField(max_length=80, blank=True)
-    url = models.CharField(max_length=500)
-    user = models.CharField(max_length=255, blank=True)
+    name = CharField(max_length=80, blank=True)
+    url = CharField(max_length=500)
+    user = CharField(max_length=255, blank=True)
 
     class Meta:
         ordering = ["kind", "name"]
@@ -174,37 +176,37 @@ class Task(TimeStampedModel):
 
     project = models.ForeignKey(Project, models.CASCADE, related_name="tasks")
     provider = models.ForeignKey(Provider, models.PROTECT, related_name="tasks")
-    model = models.CharField(max_length=160, blank=True)
+    model = CharField(max_length=160, blank=True)
     # Empty: the level the model has by itself.
     effort = models.CharField(max_length=8, choices=Effort.choices, blank=True)
-    title = models.CharField(max_length=200)
-    branch = models.CharField(max_length=255)
-    worktree = models.CharField(max_length=1024)
-    base_commit = models.CharField(max_length=64)
+    title = CharField(max_length=200)
+    branch = CharField(max_length=255)
+    worktree = CharField(max_length=1024)
+    base_commit = CharField(max_length=64)
     # Works in the project folder itself, on its current branch, instead of a worktree.
     in_place = models.BooleanField(default=False)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.IDLE)
-    error = models.TextField(blank=True)
+    error = TextField(blank=True)
     permission_mode = models.CharField(
         max_length=16, choices=PermissionMode.choices, default=PermissionMode.ACCEPT_EDITS
     )
-    team = models.JSONField(default=list, blank=True)
-    session_id = models.CharField(max_length=64, blank=True)
-    history = models.JSONField(default=list, blank=True)
-    queue = models.JSONField(default=list, blank=True)
-    active_prompt = models.TextField(blank=True)
-    commit_message = models.TextField(blank=True)
-    commit_sha = models.CharField(max_length=64, blank=True)
-    pushed_sha = models.CharField(max_length=64, blank=True)
+    team = JSONField(default=list, blank=True)
+    session_id = CharField(max_length=64, blank=True)
+    history = JSONField(default=list, blank=True)
+    queue = JSONField(default=list, blank=True)
+    active_prompt = TextField(blank=True)
+    commit_message = TextField(blank=True)
+    commit_sha = CharField(max_length=64, blank=True)
+    pushed_sha = CharField(max_length=64, blank=True)
     # The merge request, once Banco has opened it.
-    request_url = models.CharField(max_length=500, blank=True)
-    breakpoints = models.JSONField(default=dict, blank=True)
+    request_url = CharField(max_length=500, blank=True)
+    breakpoints = JSONField(default=dict, blank=True)
     # The Jira issue it comes from: key, url and summary.
-    ticket = models.JSONField(default=dict, blank=True)
-    plan = models.TextField(blank=True)
+    ticket = JSONField(default=dict, blank=True)
+    plan = TextField(blank=True)
     plan_state = models.CharField(max_length=16, choices=PlanState.choices, blank=True)
     # Tasks with the same group are attempts at the same job.
-    group = models.CharField(max_length=32, blank=True, db_index=True)
+    group = CharField(max_length=32, blank=True, db_index=True)
     # The task whose agent also works here: one change over several repositories.
     lead = models.ForeignKey(
         "self", models.SET_NULL, null=True, blank=True, related_name="companions"
@@ -216,7 +218,7 @@ class Task(TimeStampedModel):
     archived = models.BooleanField(default=False)
     # What tells its containers and volumes from those of another Banco, which numbers its tasks
     # from one too. Empty in the tasks from before: a new name would leave their volumes behind.
-    docker_mark = models.CharField(max_length=8, blank=True, default=new_mark, editable=False)
+    docker_mark = CharField(max_length=8, blank=True, default=new_mark, editable=False)
 
     class Meta:
         ordering = ["-in_place", "-created_at"]
@@ -251,9 +253,9 @@ class Message(models.Model):
 
     task = models.ForeignKey(Task, models.CASCADE, related_name="messages")
     role = models.CharField(max_length=16, choices=Role.choices)
-    author = models.CharField(max_length=120, blank=True)
-    text = models.TextField()
-    checkpoint = models.CharField(max_length=64, blank=True)
+    author = CharField(max_length=120, blank=True)
+    text = TextField()
+    checkpoint = CharField(max_length=64, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -271,11 +273,11 @@ class AgentRun(TimeStampedModel):
         STOPPED = "stopped", "Stopped"
 
     task = models.ForeignKey(Task, models.CASCADE, related_name="agent_runs")
-    call_id = models.CharField(max_length=120)
-    sdk_task_id = models.CharField(max_length=120, blank=True)
-    name = models.CharField(max_length=120)
-    description = models.TextField(blank=True)
-    activity = models.CharField(max_length=300, blank=True)
+    call_id = CharField(max_length=120)
+    sdk_task_id = CharField(max_length=120, blank=True)
+    name = CharField(max_length=120)
+    description = TextField(blank=True)
+    activity = CharField(max_length=300, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.RUNNING)
 
     class Meta:
@@ -296,8 +298,8 @@ class Approval(models.Model):
         EXPIRED = "expired"
 
     task = models.ForeignKey(Task, models.CASCADE, related_name="approvals")
-    tool = models.CharField(max_length=120)
-    payload = models.JSONField(default=dict)
+    tool = CharField(max_length=120)
+    payload = JSONField(default=dict)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -315,12 +317,12 @@ class Comment(models.Model):
         RESOLVED = "resolved", "Resolved"
 
     task = models.ForeignKey(Task, models.CASCADE, related_name="comments")
-    path = models.CharField(max_length=1024)
+    path = CharField(max_length=1024)
     line = models.PositiveIntegerField()
     side = models.CharField(max_length=3, choices=[("new", "new"), ("old", "old")], default="new")
-    line_text = models.TextField(blank=True)
-    body = models.TextField()
-    author = models.CharField(max_length=120, blank=True)
+    line_text = TextField(blank=True)
+    body = TextField()
+    author = CharField(max_length=120, blank=True)
     state = models.CharField(max_length=16, choices=State.choices, default=State.DRAFT)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -339,12 +341,12 @@ class CheckRun(models.Model):
 
     task = models.ForeignKey(Task, models.CASCADE, related_name="check_runs")
     position = models.PositiveSmallIntegerField(default=0)
-    command = models.TextField()
+    command = TextField()
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.RUNNING)
-    output = models.TextField(blank=True)
+    output = TextField(blank=True)
     exit_code = models.IntegerField(null=True)
     seconds = models.FloatField(default=0)
-    tree = models.CharField(max_length=64, blank=True)
+    tree = CharField(max_length=64, blank=True)
 
     class Meta:
         ordering = ["position"]
@@ -365,13 +367,13 @@ class Evidence(models.Model):
 
     task = models.ForeignKey(Task, models.CASCADE, related_name="evidence")
     kind = models.CharField(max_length=16, choices=Kind.choices)
-    title = models.CharField(max_length=200)
+    title = CharField(max_length=200)
     passed = models.BooleanField(null=True)
-    text = models.TextField(blank=True)
+    text = TextField(blank=True)
     image = models.BinaryField(null=True)
-    author = models.CharField(max_length=20, default="agent")
+    author = CharField(max_length=20, default="agent")
     # The state of the code when it was recorded.
-    tree = models.CharField(max_length=64)
+    tree = CharField(max_length=64)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

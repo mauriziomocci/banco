@@ -1048,3 +1048,16 @@ def test_the_draft_starts_from_the_remote_base(repo, remote, folder) -> None:
     add(repo, "b.txt", "b", "feat: mine")
     repository.sync(folder)
     assert gitlab.draft(folder)["title"] == "feat: mine"
+
+
+@pytest.mark.parametrize("odd", ["\f", "\x1c", "\x85", "\u2028"])
+def test_a_character_that_only_python_takes_for_a_line_end_hides_no_branch(
+    api, folder, repo, odd
+) -> None:
+    sh(repo, "branch", "one\u2028two")
+    (repo / "shop/models.py").write_text("X = 1\n")
+    sh(repo, "stash", "push", "-qm", f"a{odd}b")
+    found = api.get(f"/api/tasks/{folder.pk}/git/")
+    assert found.status_code == 200
+    assert "one\u2028two" in [item["name"] for item in found.json()["local"]]
+    assert [item["text"] for item in found.json()["stashes"]] == [f"On main: a{odd}b"]

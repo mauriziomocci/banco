@@ -149,6 +149,22 @@ def turn(prompt):
     elif "slow" in asked:
         assistant({"type": "text", "text": "Working"})
         time.sleep(60)
+    elif "own tool" in asked:
+        answer = ask(
+            "mcp__banco__" + asked.split()[-1], json.loads(os.environ["FAKE_CLAUDE_INPUT"])
+        )
+        assistant({"type": "text", "text": json.dumps(answer)})
+        result("ok")
+    elif "breaks" in asked:
+        result("so \ud83d", error=True)
+    elif "half" in asked:
+        inside = {"subagent_type": "tester", "description": "so \ud83d", "prompt": "x"}
+        assistant({"type": "tool_use", "id": "a1", "name": "Agent", "input": inside})
+        run = {"command": "echo so \ud83d"}
+        assistant({"type": "tool_use", "id": "b1", "name": "Bash", "input": run})
+        ask("Bash", run | {"so \ud83d": 1})
+        assistant({"type": "text", "text": "so \ud83d"})
+        result("so \ud83d")
     elif "command" in asked:
         answer = ask("Bash", {"command": "make deploy"})
         kept = answer.get("updatedPermissions") or "none"

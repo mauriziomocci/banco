@@ -8,6 +8,7 @@ import re
 import time
 from collections import deque
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -270,30 +271,6 @@ class ClaudeEngine(Engine):
             raise EngineError(("\n".join(errors) or str(error))[-2000:]) from error
 
     def _options(self, job: Job, sink: Sink, resume: str, errors: deque[str]) -> ClaudeAgentOptions:
-        async def can_use_tool(
-            tool: str, payload: dict[str, Any], _context: ToolPermissionContext
-        ) -> PermissionResultAllow | PermissionResultDeny:
-            own = tool.removeprefix(agent_tools.PREFIX)
-            # During a plan Banco refuses them by itself: a yes would be asked for nothing.
-            in_plan_mode = job.permission_mode == "plan"
-            if own != tool and (in_plan_mode or not agent_tools.needs_approval(own, payload)):
-                return PermissionResultAllow(updated_input=payload)
-            if tool == "ExitPlanMode" and job.planning:
-                # The plan is read and edited in Banco, not in a permission prompt.
-                plan = str(payload.get("plan", ""))
-                if plan.strip():
-                    await in_thread(agent_tools.store_plan)(job.task_id, plan)
-                return PermissionResultDeny(
-                    message="The user has the plan and will answer later.", interrupt=True
-                )
-            decision = await sink.ask(tool, payload)
-            if not decision.allowed:
-                return PermissionResultDeny(message=decision.message or "The user said no.")
-            updated = payload
-            if decision.answers is not None:
-                updated = payload | {"answers": decision.answers}
-            return PermissionResultAllow(updated_input=updated)
-
         environment = project_env(job.project_path)
         preset = {
             "type": "preset",
@@ -306,7 +283,7 @@ class ClaudeEngine(Engine):
         common: dict[str, Any] = {
             "cwd": job.worktree,
             "model": job.model or None,
-            "can_use_tool": can_use_tool,
+            "can_use_tool": partial(self._allowed, job, sink),
             "env": {"PATH": environment["PATH"]} | credentials,
             "settings": json.dumps({"env": address}),
             "cli_path": settings.BANCO_CLAUDE_CLI,
@@ -333,6 +310,41 @@ class ClaudeEngine(Engine):
             add_dirs=list(job.companions),
             wait_for_background_agents=True,
         )
+
+    async def _allowed(
+        self,
+        job: Job,
+        sink: Sink,
+        tool: str,
+        payload: dict[str, Any],
+        _context: ToolPermissionContext,
+    ) -> PermissionResultAllow | PermissionResultDeny:
+        """What Claude Code asks before a tool that its settings do not allow by themselves."""
+        own = tool.removeprefix(agent_tools.PREFIX)
+        if own != tool:
+            try:
+                payload = agent_tools.checked(payload, agent_tools.TOOLS[own].schema)
+            except WorkbenchError as error:
+                return PermissionResultDeny(message=str(error))
+            # During a plan Banco refuses them by itself: a yes would be asked for nothing.
+            in_plan_mode = job.permission_mode == "plan"
+            if in_plan_mode or not agent_tools.needs_approval(own, payload):
+                return PermissionResultAllow(updated_input=payload)
+        if tool == "ExitPlanMode" and job.planning:
+            # The plan is read and edited in Banco, not in a permission prompt.
+            plan = str(payload.get("plan", ""))
+            if plan.strip():
+                await in_thread(agent_tools.store_plan)(job.task_id, plan)
+            return PermissionResultDeny(
+                message="The user has the plan and will answer later.", interrupt=True
+            )
+        decision = await sink.ask(tool, payload)
+        if not decision.allowed:
+            return PermissionResultDeny(message=decision.message or "The user said no.")
+        updated = payload
+        if decision.answers is not None:
+            updated = payload | {"answers": decision.answers}
+        return PermissionResultAllow(updated_input=updated)
 
     def _agents(self, job: Job) -> dict[str, AgentDefinition]:
         """Those of the team that Claude Code does not find by itself."""

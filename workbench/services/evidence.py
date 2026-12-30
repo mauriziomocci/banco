@@ -13,14 +13,6 @@ LIMIT = 200_000
 MAX_ITEMS = 200
 
 
-def storable(text: str) -> str:
-    """Half an emoji can be in what a program says, and not in a database or in a request.
-
-    It becomes its escape, \\ud83d: a question mark would be something that nobody said.
-    """
-    return text.encode(errors="backslashreplace").decode()
-
-
 def record(
     task: Task,
     kind: str,

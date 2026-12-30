@@ -68,7 +68,8 @@ def test_tokens_stay_with_their_host(api, project) -> None:
     assert kept["has_token"]
     moved = api.post(url, body | {"token": "", "url": "https://b.example"}, format="json").json()
     assert not moved[0]["has_token"]
-    assert api.post(url, body | {"url": "http://a.example"}, format="json").status_code == 409
+    for wrong in ("http://a.example", "https://[a.example", "https://a.example]"):
+        assert api.post(url, body | {"url": wrong}, format="json").status_code == 409
 
 
 def test_a_ticket_becomes_a_task_and_gets_an_answer(api, project, subscription, service) -> None:

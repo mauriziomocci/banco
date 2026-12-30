@@ -1,5 +1,6 @@
 """Connections to Jira, GitLab and RabbitMQ. Tokens go only to the host they were saved for."""
 
+import contextlib
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -36,10 +37,11 @@ def listing(project: Project) -> list[dict[str, Any]]:
 
 def clean_url(value: str) -> str:
     url = value.strip().rstrip("/")
-    parts = urlsplit(url)
-    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username:
-        raise WorkbenchError(_("Invalid address: enter, for example, https://company.example"))
-    return url
+    with contextlib.suppress(ValueError):  # an address that is not closed: http://[::1
+        parts = urlsplit(url)
+        if parts.scheme in {"http", "https"} and parts.hostname and not parts.username:
+            return url
+    raise WorkbenchError(_("Invalid address: enter, for example, https://company.example"))
 
 
 def is_local(url: str) -> bool:

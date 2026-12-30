@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
+from workbench.errors import WorkbenchError
 from workbench.models import Task
+from workbench.services.agent_tools import ToolError
 from workbench.services.engines.base import Decision
-from workbench.services.engines.openai import TOOLS, Toolbox, ToolError
+from workbench.services.engines.openai import TOOLS, Toolbox
 from workbench.services.runtime import runtime
 from workbench.services.sessions import manager
 
@@ -98,7 +100,7 @@ def test_no_edit_changes_more_places_than_the_card_shows(task, file) -> None:
     file.write_text("two\ntwo\n")
     person = Person()
     edit = {"path": "notes.txt", "old_text": "two", "new_text": "2"}
-    with pytest.raises(ToolError, match="replace_all"):
+    with pytest.raises(WorkbenchError, match="replace_all"):
         use(task, person, "edit_file", **edit, replace_all=True)
     with pytest.raises(ToolError, match="2 times: add context"):
         use(task, person, "edit_file", **edit)
@@ -212,6 +214,11 @@ WRONG = [
     for item in FUNCTIONS
     for key in item["parameters"]["properties"]
 ]
+TEXTS = [
+    case
+    for case in WRONG
+    if case.values[0]["parameters"]["properties"][case.values[1]]["type"] == "string"
+]
 
 
 def right(item: dict) -> dict:
@@ -224,7 +231,7 @@ def right(item: dict) -> dict:
 def refusal(task: Task, name: str, arguments: dict) -> str:
     """What the model is told, before the user is asked."""
     person = Person()
-    with pytest.raises(ToolError, match="Wrong arguments: ") as error:
+    with pytest.raises(WorkbenchError, match="Wrong arguments: ") as error:
         use(task, person, name, **arguments)
     assert not person.asked
     return str(error.value)
@@ -242,13 +249,11 @@ def test_an_argument_that_does_not_exist_is_refused_before_the_card(task, item) 
     assert "'colour'" in refusal(task, item["name"], right(item) | {"colour": "x"})
 
 
-@pytest.mark.parametrize("item", ALL)
-def test_a_text_that_no_tool_can_use_is_refused_before_the_card(task, item) -> None:
+@pytest.mark.parametrize(("item", "key"), TEXTS)
+def test_a_text_that_no_tool_can_use_is_refused_before_the_card(task, item, key) -> None:
     """A null cuts a command after the part that runs. Half a character cannot be saved."""
-    kinds = item["parameters"]["properties"]
-    for key in [key for key in kinds if kinds[key]["type"] == "string"]:
-        for text in ("a\0b", "\ud800"):
-            assert f"'{key}'" in refusal(task, item["name"], right(item) | {key: text})
+    for text in ("a\0b", "\ud800"):
+        assert f"'{key}'" in refusal(task, item["name"], right(item) | {key: text})
 
 
 @pytest.mark.parametrize("headers", [{"A": "b\0"}, {"\ud800": "b"}, {"\ud800": 5}])

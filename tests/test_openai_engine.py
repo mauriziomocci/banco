@@ -12,7 +12,7 @@ import pytest
 from tests.conftest import reply, serving, wait_for
 from tests.test_sessions import settled
 from workbench.errors import WorkbenchError
-from workbench.models import AgentRun, Approval, Evidence, Provider, Task
+from workbench.models import AgentRun, Approval, Evidence, Message, Provider, Task
 from workbench.services import agent_tools
 from workbench.services.browser import Page
 from workbench.services.engines.openai import OMITTED, fit, repair, strip_reasoning
@@ -137,6 +137,7 @@ def test_wrong_arguments_do_not_end_the_turn(make_task, local, endpoint) -> None
         f"Error: Wrong arguments: 'job': {impossible}",
     ]
     assert long.startswith("Error: Wrong arguments: $: ") and len(long) < 16_100
+    assert Message.objects.filter(task=task, text=r"read_file: \ud800").exists()
     assert not AgentRun.objects.filter(task=task).exists()
 
 
@@ -221,11 +222,13 @@ def test_a_null_or_an_infinity_does_not_end_the_turn(
 
 
 class HalfAnEmoji(BaseHTTPRequestHandler):
+    body = b'{"mood": "so \\ud83d"}'
+
     def do_GET(self) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(b'{"mood": "so \\ud83d"}')
+        self.wfile.write(self.body)
 
     def log_message(self, *_: object) -> None:
         """Quiet."""
@@ -319,6 +322,61 @@ def test_half_an_emoji_in_a_program_does_not_end_the_turn(
     agent_tools.workspace(task.pk).debug = Stopped()
     assert heard(task, endpoint, ask, api if asks else None) == said
     assert proved(task) == saved
+
+
+RAW = call("write_file", path="so \ud83d.txt", content="x")
+RAW["function"]["arguments"] = '{"path": "so \ud83d.txt", "content": "x"}'
+
+
+@pytest.mark.parametrize(
+    ("text", "calls", "said"),
+    [
+        ("so \ud83d", [], SO),
+        ("so \ud83d\ude00", [], "so \U0001f600"),
+        ("so \ud83d", [call("list_files")], SO),
+        ("", [RAW], f"write_file: {SO}.txt"),
+    ],
+    ids=["half", "both halves", "with a call", "in a call"],
+)
+def test_half_an_emoji_of_the_model_does_not_end_the_turn(
+    make_task, local, endpoint, text, calls, said
+) -> None:
+    task = make_task(provider=local, permission_mode="acceptEdits")
+    endpoint.script = sequence(reply(text, *calls), reply("ok"), reply("Bye"), reply("Bye"))
+    manager.send(task, "go")
+    settled(task)
+    manager.send(task, "Thanks")
+    settled(task)
+    assert Message.objects.filter(task=task, text=said).exists()
+    assert endpoint.requests[-1]["messages"][-1]["content"] == "Thanks"
+    assert "\ud83d" not in json.dumps(endpoint.requests, ensure_ascii=False)
+
+
+def test_half_an_emoji_of_the_user_reaches_the_model(api, make_task, local, endpoint) -> None:
+    """Why the user said no: it goes in the next request, that could not be written."""
+    task = make_task(provider=local)
+    endpoint.script = sequence(reply("", call("run_command", command="make")), reply("ok"))
+    manager.send(task, "go")
+    approval = wait_for(lambda: task.approvals.first())
+    body = json.dumps({"allow": False, "message": "so \ud83d"})
+    api.post(f"/api/approvals/{approval.pk}/", body, content_type="application/json")
+    settled(task)
+    assert SO in endpoint.requests[1]["messages"][-1]["content"]
+
+
+def test_a_reply_too_deep_to_be_read_is_told(make_task, local) -> None:
+    class Deep(HalfAnEmoji):
+        body = b"[" * 200_000 + b"]" * 200_000
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.do_GET()
+
+    with serving(Deep) as port:
+        Provider.objects.filter(pk=local.pk).update(base_url=f"http://127.0.0.1:{port}")
+        task = make_task(provider=local)
+        manager.send(task, "go")
+        assert settled(task, "failed").error.startswith("Invalid response: [[[")
 
 
 def test_plan_mode_changes_nothing(make_task, local, endpoint) -> None:

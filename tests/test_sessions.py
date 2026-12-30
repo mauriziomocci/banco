@@ -64,6 +64,97 @@ def test_turn_edits_files_runs_checks_and_proposes_a_commit(api, task, fake_clau
     assert gate["ready"]
 
 
+@pytest.mark.parametrize(
+    ("name", "given", "said"),
+    [
+        ("record_command", {"command": "echo"}, "$: 'title' is a required property"),
+        ("record_command", {"command": 5, "title": "x"}, "$.command: expected type: string"),
+        ("record_command", {"command": "rm a\0b", "title": "x"}, "'command': a text holds a null"),
+        ("browser_open", {"url": "http://localhost", "colour": 1}, "'colour' was unexpected"),
+    ],
+    ids=["missing", "kind", "null", "without a card"],
+)
+def test_claude_is_told_of_wrong_arguments_before_the_user_is_asked(
+    task, fake_claude, monkeypatch, name, given, said
+) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE_INPUT", json.dumps(given))
+    manager.send(task, f"own tool {name}")
+    wait_for(lambda: Approval.objects.filter(task=task).exists() or task.pk not in manager._runs)
+    assert not Approval.objects.filter(task=task).exists()
+    settled(task)
+    answer = json.loads(task.messages.filter(role="assistant").last().text)
+    assert answer["behavior"] == "deny" and answer["message"].startswith("Wrong arguments: ")
+    assert said in answer["message"]
+
+
+def test_a_null_of_claude_stands_for_an_argument_left_out(task, fake_claude, monkeypatch) -> None:
+    given = {"url": "http://localhost", "title": None}
+    monkeypatch.setenv("FAKE_CLAUDE_INPUT", json.dumps(given))
+    manager.send(task, "own tool browser_open")
+    settled(task)
+    answer = json.loads(task.messages.filter(role="assistant").last().text)
+    assert answer == {"behavior": "allow", "updatedInput": {"url": "http://localhost"}}
+
+
+@pytest.mark.parametrize("plan_state", ["", "writing"], ids=["turn", "plan"])
+def test_half_an_emoji_of_claude_does_not_end_the_turn(
+    api, make_task, fake_claude, plan_state
+) -> None:
+    """Its text, its operations, its agents, its plan, and the card that waits for the user."""
+    task = make_task(plan_state=plan_state)
+    manager.send(task, "half")
+    approval = wait_for(lambda: Approval.objects.filter(task=task).first() or not manager._runs)
+    assert approval is not True, Task.objects.get(pk=task.pk).error
+    shown = api.get(f"/api/tasks/{task.pk}/")
+    assert shown.status_code == 200 and r"echo so \\ud83d" in shown.content.decode()
+    api.post(f"/api/approvals/{approval.pk}/", {"allow": True}, format="json")
+    settled(task)
+    half = r"so \ud83d"
+    texts = list(task.messages.exclude(role="user").values_list("text", flat=True))
+    assert f"Bash: echo {half}" in texts and half in texts
+    assert task.agent_runs.get().description == half
+    assert task.plan == (half if plan_state else "")
+
+
+@pytest.mark.parametrize(
+    ("asked", "body"),
+    [
+        ("run a command", {"allow": False, "message": "so \ud83d"}),
+        ("ask a question", {"allow": True, "answers": {"so \ud83d": "so \ud83d"}}),
+    ],
+    ids=["reason", "answer"],
+)
+def test_half_an_emoji_of_the_user_in_a_card_does_not_end_the_turn(
+    api, task, fake_claude, asked, body
+) -> None:
+    manager.send(task, asked)
+    approval = wait_for(lambda: Approval.objects.filter(task=task, status="pending").first())
+    url = f"/api/approvals/{approval.pk}/"
+    api.post(url, json.dumps(body), content_type="application/json")
+    settled(task)
+    assert r"so \ud83d" in task.messages.filter(role="system").first().text
+
+
+def test_half_an_emoji_in_a_message_of_the_user_is_saved(api, task, fake_claude) -> None:
+    body = json.dumps({"text": "so \ud83d"})
+    answer = api.post(f"/api/tasks/{task.pk}/messages/", body, content_type="application/json")
+    assert answer.status_code == 200
+    settled(task)
+    assert task.messages.filter(role="user").get().text == r"so \ud83d"
+
+
+def test_half_an_emoji_in_a_plan_of_the_user_is_saved(api, make_task) -> None:
+    task, body = make_task(plan_state="draft"), json.dumps({"plan": "so \ud83d"})
+    answer = api.put(f"/api/tasks/{task.pk}/plan/", body, content_type="application/json")
+    assert answer.status_code == 200 and answer.json()["plan"] == r"so \ud83d"
+
+
+def test_a_turn_that_breaks_with_half_an_emoji_is_closed(make_task, fake_claude) -> None:
+    task = make_task()
+    manager.send(task, "breaks")
+    assert settled(task, "failed").error == r"so \ud83d"
+
+
 def test_second_turn_resumes_the_same_session(task, fake_claude: Path) -> None:
     manager.send(task, "Fix the bug")
     settled(task)
@@ -268,8 +359,10 @@ def test_the_note_is_read_as_the_request_was(task) -> None:
     payload = {"note": "Perché \u202eno", "half": "\ud83d", "name": "bui\ufe0fld\u3164"}
     runtime.run(TaskSink(task.pk, Refused()).ask("mcp__servers__run", payload))
     told = task.messages.get().text
+    # Half an emoji is saved as its escape, a text like the others: the card reads the same.
+    assert Approval.objects.get().payload["half"] == "\\ud83d"
     assert (
-        '```\n{"note": "Perché \\u202eno", "half": "\\ud83d", "name": "bui\\ufe0fld\\u3164"}'
+        '```\n{"note": "Perché \\u202eno", "half": "\\\\ud83d", "name": "bui\\ufe0fld\\u3164"}'
         in told
     )
 
