@@ -70,7 +70,8 @@ def _console_key(api_key: str) -> dict[str, str]:
 # choose where the requests go. Its skills, its agents and its instructions are read, or asked for.
 LOCAL, SERVERS = ".claude/settings.local.json", ".mcp.json"
 OBEYED = (".claude/settings.json", LOCAL, SERVERS)
-LONGEST = 64 * 1024
+# The permissions that a person gives one at a time make files of 160 KB: this is far above.
+LONGEST = 1024 * 1024
 OFFICIAL = "https://api.anthropic.com"
 
 
@@ -100,7 +101,7 @@ def _shown(path: Path) -> str:
     try:
         if path.stat().st_size <= LONGEST:
             return path.read_text()
-        why = _("it is longer than 64 KB. Shorten it or remove it, then send the message again.")
+        why = _("it is longer than 1 MB. Shorten it or remove it, then send the message again.")
     except (OSError, UnicodeDecodeError):
         why = _("I cannot read it as a text. Fix it or remove it, then send the message again.")
     raise EngineError(
@@ -248,8 +249,8 @@ class ClaudeEngine(Engine):
         self._guide = ""
 
     async def run(self, job: Job, sink: Sink) -> str:
-        if job.reach == Reach.ALL and (files := await in_thread(project_settings)(job)):
-            self._trusted = (await sink.ask(PROJECT_SETTINGS, {"files": files})).allowed
+        if job.reach == Reach.ALL:
+            self._trusted = await self._agreed(job, sink)
             if not self._trusted:
                 # Without the settings of the project Claude Code does not read this either.
                 self._guide = await in_thread(guide)(job.worktree)
@@ -269,6 +270,20 @@ class ClaudeEngine(Engine):
             if isinstance(error, EngineError):
                 raise
             raise EngineError(("\n".join(errors) or str(error))[-2000:]) from error
+
+    @staticmethod
+    async def _agreed(job: Job, sink: Sink) -> bool:
+        """Whether Claude Code may obey the files of the project, which it reads by itself.
+
+        A yes is for what was read: after it the files are read again, since they can change while
+        the question waits.
+        """
+        read: dict[str, str] = {}
+        while (files := await in_thread(project_settings)(job)) and files != read:
+            if not (await sink.ask(PROJECT_SETTINGS, {"files": files})).allowed:
+                return False
+            read = files
+        return True
 
     def _options(self, job: Job, sink: Sink, resume: str, errors: deque[str]) -> ClaudeAgentOptions:
         environment = project_env(job.project_path, job.worktree)
