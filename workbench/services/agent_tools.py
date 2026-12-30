@@ -189,9 +189,6 @@ async def debug_outcome(space: Workspace, seconds: float) -> str:
 async def debug_start(
     task: Task, program: str, breakpoints: list[dict[str, Any]], wait: float = 20
 ) -> Answer:
-    space = workspace(task.pk)
-    if debugger.is_busy(task.pk, but=space.debug):
-        raise WorkbenchError("The user is debugging right now: ask them to stop first.")
     points: dict[str, list[int]] = {}
     root = Path(task.worktree).resolve()
     for item in breakpoints:
@@ -201,8 +198,11 @@ async def debug_start(
         points.setdefault(str(path.relative_to(root)), []).append(int(item["line"]))
     # Only for this session: the breakpoints of the user stay as they are.
     task.breakpoints = points
+    space, words = workspace(task.pk), split_words(program)
+    await end_debugger(space)
+    if debugger.view(task.pk)["state"] not in {"off", "ended"}:
+        raise WorkbenchError("The user is debugging right now: ask them to stop first.")
     # Kept before it starts: a stop closes this one, and never what the task has by then.
-    words = split_words(program)
     space.debug = new_session(task, words)
     if language(words):
         await in_thread(debugger.start_other)(task, program, session=space.debug)
@@ -236,9 +236,10 @@ async def debug_evidence(task: Task, title: str) -> Answer:
 
 
 async def end_debugger(space: Workspace) -> None:
-    if space.debug:
-        await space.debug.close()
-        space.debug = None
+    while session := space.debug:
+        await session.close()
+        if space.debug is session:  # Meanwhile another request may have started one.
+            space.debug = None
 
 
 async def debug_stop(task: Task) -> Answer:

@@ -21,7 +21,7 @@ from workbench.models import Task
 from workbench.services import toolbox
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
-from workbench.services.shell import capture, kill_group, project_env, start, stream
+from workbench.services.shell import kill_group, project_env, start, stream
 
 CONTAINER_PORT = 5678
 CONTAINER_DEBUGPY = "/opt/banco-debugpy"
@@ -139,7 +139,7 @@ class DebugSession:
     def __init__(self, task_id: int, root: str, remote_root: str = "") -> None:
         self.task_id, self.root, self.remote_root = task_id, root, remote_root
         self.breakpoints: dict[str, list[int]] = {}
-        self.state = "starting"
+        self.state = "ended"  # "starting" when it takes its place: a refused start never does.
         self.error = ""
         self.reason = ""
         self.container = ""
@@ -152,7 +152,9 @@ class DebugSession:
         self._process: asyncio.subprocess.Process | None = None
         self._jobs: set[asyncio.Task[Any]] = set()
         self._opening: asyncio.Task[None] | None = None
-        self.given_up = False
+        self._ending: asyncio.Task[None] | None = None
+        # Whose place it took. It may take long to close, and nobody else can reach it any more.
+        self.before: DebugSession | None = None
 
     # --- state ---------------------------------------------------------------
     def view(self) -> dict[str, Any]:
@@ -176,7 +178,7 @@ class DebugSession:
     # --- lifecycle -----------------------------------------------------------
     async def begin(self, opening: Coroutine[Any, Any, None]) -> None:
         """Open the session. Closing it meanwhile gives the opening up: it may last minutes."""
-        self._opening = asyncio.create_task(opening)
+        self._opening = asyncio.create_task(self._in_turn(opening))
         if self.given_up:
             self._opening.cancel()
         try:
@@ -185,6 +187,17 @@ class DebugSession:
             if not self.given_up:
                 raise
             raise WorkbenchError(_("The debug session has ended.")) from None
+        finally:
+            opening.close()  # Given up while it waited, it never started.
+
+    async def _in_turn(self, opening: Coroutine[Any, Any, None]) -> None:
+        await self._close_before()
+        await opening
+
+    async def _close_before(self) -> None:
+        if self.before:
+            await self.before.close()
+            self.before = None
 
     async def _start_process(self, command: list[str], env: dict[str, str]) -> None:
         self._process = await start(
@@ -256,8 +269,18 @@ class DebugSession:
             self.state = "running"
         self._changed()
 
+    @property
+    def given_up(self) -> bool:
+        """Somebody closed it: what has not started yet never does."""
+        return self._ending is not None
+
     async def close(self) -> None:
-        self.given_up = True
+        """It goes on when who asked leaves. Asked again later, it tries what did not work."""
+        if self._ending is None or self._ending.done():
+            self._ending = asyncio.create_task(self._close_all())
+        await asyncio.shield(self._ending)
+
+    async def _close_all(self) -> None:
         if self._opening and not self._opening.done():
             self._opening.cancel()
             await asyncio.wait({self._opening}, timeout=5)
@@ -270,10 +293,13 @@ class DebugSession:
             await self._process.wait()
         if self.container:
             # Killing the docker client leaves the container alive. After it, or it may start late.
-            env = os.environ.copy()
-            await stream(["docker", "rm", "-f", self.container], self.root, env, timeout=30)
+            command = ["docker", "rm", "-f", self.container]
+            failed, _said = await stream(command, self.root, os.environ.copy(), timeout=30)
+            if not failed:
+                self.container = ""
         for job in tuple(self._jobs):
             job.cancel()
+        await self._close_before()
 
     async def _say_goodbye(self, channel: Channel) -> None:
         if channel.closed:
@@ -551,8 +577,8 @@ class JavaSession(DebugSession):
         if self._adapter:
             kill_group(self._adapter)
 
-    async def close(self) -> None:
-        await super().close()
+    async def _close_all(self) -> None:
+        await super()._close_all()
         if self._adapter and self._adapter.returncode is None:
             kill_group(self._adapter)
 
@@ -613,7 +639,7 @@ def _launching(task: Task, place: Interpreter, session: DebugSession, command: s
     port = free_port()
     env = project_env(task.project.path, {"PYTHONUNBUFFERED": "1"})
     if place.is_container:
-        options = _in_container(session, port, env)
+        options = _in_container(session, port)
         # Run by path, so the PYTHONPATH of the image stays as it is.
         debugpy = [f"{CONTAINER_DEBUGPY}/debugpy"]
         listen, patience = f"0.0.0.0:{CONTAINER_PORT}", 170.0
@@ -628,10 +654,11 @@ def _launching(task: Task, place: Interpreter, session: DebugSession, command: s
     return session.launch(line, port, env, task.breakpoints, patience), patience + 40
 
 
-def _in_container(session: DebugSession, port: int, env: dict[str, str]) -> Options:
-    session.container = f"banco-{session.task_id}-debug"
-    # One may be left over if Banco was killed during a session.
-    capture(["docker", "rm", "-f", session.container], session.root, env=env)
+def _in_container(session: DebugSession, port: int) -> Options:
+    if not shutil.which("docker"):
+        raise WorkbenchError(_("Docker is not installed."))
+    # A name of its own: closed late, this session must not remove the container of the next.
+    session.container = f"banco-{session.task_id}-debug-{uuid4().hex[:8]}"
     return Options(
         ports=True,
         publish=[f"127.0.0.1:{port}:{CONTAINER_PORT}"],
@@ -655,11 +682,6 @@ class DebugManager:
     def view(self, task_id: int) -> dict[str, Any]:
         session = self._sessions.get(task_id)
         return session.view() if session else {"state": "off", "frames": [], "variables": []}
-
-    def is_busy(self, task_id: int, but: DebugSession | None) -> bool:
-        """Whether something else than that session is being debugged."""
-        session = self._sessions.get(task_id)
-        return session is not None and session is not but and session.state != "ended"
 
     def start_other(
         self,
@@ -707,18 +729,26 @@ class DebugManager:
 
     def _open(self, session: DebugSession, prepare: Callable[[], Opening]) -> None:
         """Open a session in the place of the one before. What goes wrong stays written in it."""
-        self.stop(session.task_id)
-        if session.given_up:  # Meanwhile the task may have another, which is not to be replaced.
-            raise WorkbenchError(_("The debug session has ended."))
-        self._sessions[session.task_id] = session
+        runtime.run(self._take_place(session))
         try:
             opening, patience = prepare()
-            runtime.run(session.begin(opening), patience)
+            runtime.run(session.begin(opening), CLOSE_WAIT + patience)
         except (WorkbenchError, TimeoutError, OSError) as error:
             session.error = str(error) or _("The debugger is not responding.")
             with contextlib.suppress(WorkbenchError):  # It goes on closing: this error says more.
                 _close(session)
             raise WorkbenchError(session.error) from error
+
+    async def _take_place(self, session: DebugSession) -> None:
+        """At once, and the one before with it: a stop reaches them both.
+
+        On the loop, where sessions close: one that is already closed never gets here.
+        """
+        if session.given_up:
+            raise WorkbenchError(_("The debug session has ended."))
+        session.before = self._sessions.get(session.task_id)
+        session.state = "starting"
+        self._sessions[session.task_id] = session
 
     def stop(self, task_id: int) -> None:
         if session := self._sessions.get(task_id):

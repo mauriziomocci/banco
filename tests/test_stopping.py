@@ -1,6 +1,7 @@
 """A stop that arrives while a program is being born: nothing of it stays."""
 
 import asyncio
+import contextlib
 import os
 import threading
 from collections.abc import Iterator
@@ -14,7 +15,7 @@ from tests.test_openai_engine import call, sequence
 from tests.test_sessions import settled
 from workbench.errors import WorkbenchError
 from workbench.models import Approval, Project, Task
-from workbench.services import agent_tools, debug, sessions, shell, toolbox
+from workbench.services import agent_tools, debug, django_tools, sessions, shell, toolbox
 from workbench.services.debug import DebugSession, NodeSession, debugger
 from workbench.services.runtime import runtime
 from workbench.services.sessions import manager
@@ -163,9 +164,9 @@ def of_the_person(task, monkeypatch) -> DebugSession:
     return session
 
 
-def ask_to_debug(task) -> object:
+def ask_to_debug(task, program: str = "prog.py") -> object:
     Path(task.worktree, "prog.py").write_text("print('x')\n")
-    wanted = {"program": "prog.py", "breakpoints": []}
+    wanted = {"program": program, "breakpoints": []}
     return runtime.run(agent_tools.call(task.pk, "default", "debug_start", wanted))
 
 
@@ -235,10 +236,13 @@ class Slow:
 
     def __init__(self) -> None:
         self.done, self.closed, self.state = asyncio.Event(), [], "running"
-        self.asked = False
+        self.asked = 0
+
+    def view(self) -> dict[str, str]:
+        return {"state": self.state}
 
     async def close(self) -> None:
-        self.asked = True
+        self.asked += 1
         await self.done.wait()
         self.closed.append("debugger")
 
@@ -267,27 +271,227 @@ def test_a_second_stop_waits_for_the_first(api, task, monkeypatch) -> None:
     assert slow.closed == ["debugger", "page"] and kept == [task.pk]
 
 
-def test_a_start_given_up_while_it_waits_does_not_take_the_place(task) -> None:
-    """It waits for the debugger before to close, and meanwhile the person starts another."""
-    before, of_the_person = Slow(), DebugSession(task.pk, task.worktree)
-    debugger._sessions[task.pk] = before
-    given_up = debug.new_session(task, ["prog.py"])
-    failures: list[Exception] = []
-
-    def start() -> None:
-        try:
-            debugger.start(task, False, "prog.py", session=given_up)
-        except WorkbenchError as error:
-            failures.append(error)
-
-    starting = threading.Thread(target=start)
-    starting.start()
-    wait_for(lambda: before.asked)
-    runtime.run(given_up.close())
+def test_the_person_may_start_while_the_agent_closes_its_own(task, nobody_answers) -> None:
+    own, of_the_person = Slow(), DebugSession(task.pk, task.worktree)
+    agent_tools.workspace(task.pk).debug = debugger._sessions[task.pk] = own
+    Path(task.worktree, "prog.py").write_text("print('x')\n")
+    wanted = {"program": "prog.py", "breakpoints": []}
+    asked = runtime.submit(agent_tools.call(task.pk, "default", "debug_start", wanted))
+    wait_for(lambda: own.asked)
+    of_the_person.state = "running"
     debugger._sessions[task.pk] = of_the_person
+    runtime.loop.call_soon_threadsafe(own.done.set)
+    wait_for(lambda: asked.done() or debugger._sessions[task.pk] is not of_the_person)
+    runtime.run(agent_tools.release(task.pk))
+    with pytest.raises(WorkbenchError, match="The user is debugging right now"):
+        asked.result(20)
+    assert debugger._sessions.pop(task.pk) is of_the_person and of_the_person.state == "running"
+
+
+class Together(dict):
+    """The sessions of two threads that look for the one before in the same moment."""
+
+    both = threading.Barrier(2)
+
+    def get(self, *words):
+        found = super().get(*words)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            self.both.wait(0.5)
+        return found
+
+
+def in_thread(work, *words, **options) -> tuple[threading.Thread, list[str]]:
+    said: list[str] = []
+
+    def run() -> None:
+        try:
+            work(*words, **options)
+        except WorkbenchError as error:
+            said.append(str(error))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, said
+
+
+def test_of_two_starts_together_none_is_lost(
+    task, program, nobody_answers, born, monkeypatch
+) -> None:
+    """Both wait for the debugger before to close. The stop reaches what is left."""
+    before = Slow()
+    monkeypatch.setattr(debugger, "_sessions", Together({task.pk: before}))
+    starts = [in_thread(debugger.start, task, False, program) for _person in range(2)]
+    wait_for(lambda: before.asked)
     runtime.loop.call_soon_threadsafe(before.done.set)
-    starting.join(10)
-    assert debugger._sessions[task.pk] is of_the_person and "has ended" in str(failures)
+    wait_for(lambda: born and any(said for _thread, said in starts), 5)
+    debugger.stop(task.pk)
+    for thread, said in starts:
+        thread.join(20)
+        assert not thread.is_alive() and said == ["The debug session has ended."]
+    assert not [process.pid for process in born if alive(process.pid)]
+
+
+def test_a_stop_reaches_the_start_that_waits(task, program, nobody_answers, born) -> None:
+    before = debugger._sessions[task.pk] = Slow()
+    starting, said = in_thread(debugger.start, task, False, program)
+    wait_for(lambda: before.asked)
+    stopping, _said = in_thread(debugger.stop, task.pk)
+    runtime.run(asyncio.sleep(0.3))
+    assert stopping.is_alive()  # It says that all is over only when the one before is too.
+    runtime.loop.call_soon_threadsafe(before.done.set)
+    stopping.join(20)
+    wait_for(lambda: born or not starting.is_alive())
+    debugger.stop(task.pk)
+    starting.join(20)
+    assert not born and said == ["The debug session has ended."]
+
+
+@pytest.fixture
+def removed(monkeypatch) -> list[str]:
+    """The containers that the debugger removes."""
+    names: list[str] = []
+
+    async def noted(command, *_words, **_options) -> tuple[int, str]:
+        names.append(command[-1])
+        return 0, ""
+
+    monkeypatch.setattr(debug, "stream", noted)
+    return names
+
+
+def test_the_agent_does_not_remove_the_container_of_the_person(task, removed, monkeypatch) -> None:
+    monkeypatch.setattr("shutil.which", lambda name, **_options: f"/bin/{name}")
+    own, of_the_person = (DebugSession(task.pk, task.worktree) for _who in range(2))
+    for session in (own, of_the_person):
+        debug._in_container(session, 1)
+    agent_tools.workspace(task.pk).debug = own
+    debugger._sessions[task.pk] = of_the_person
+    of_the_person.state = "running"
+    with pytest.raises(WorkbenchError, match="The user is debugging right now"):
+        ask_to_debug(task)
+    runtime.run(agent_tools.release(task.pk))
+    assert removed and of_the_person.container not in removed
+
+
+@pytest.mark.filterwarnings(
+    "error::pytest.PytestUnraisableExceptionWarning", "error::RuntimeWarning"
+)
+def test_a_start_closed_while_it_prepares_opens_nothing(task, program, born, monkeypatch) -> None:
+    session = DebugSession(task.pk, task.worktree)
+    port = debug.free_port
+
+    def closed_meanwhile() -> int:
+        runtime.run(session.close())
+        return port()
+
+    monkeypatch.setattr(debug, "free_port", closed_meanwhile)
+    with pytest.raises(WorkbenchError, match="has ended"):
+        debugger.start(task, False, program, session=session)
+    assert not born and debugger.view(task.pk)["state"] == "ended"
+
+
+def test_a_close_goes_on_when_who_asked_for_it_leaves(task, monkeypatch) -> None:
+    go_on, removed = asyncio.Event(), []
+
+    async def slow(command, *_words, **_options) -> tuple[int, str]:
+        await go_on.wait()
+        removed.append(command[-1])
+        return 0, ""
+
+    monkeypatch.setattr(debug, "stream", slow)
+    session = DebugSession(task.pk, task.worktree)
+    session.container = "banco-test-none"
+    leaves, stays = runtime.submit(session.close()), runtime.submit(session.close())
+    runtime.run(asyncio.sleep(0.1))
+    leaves.cancel()
+    runtime.run(asyncio.sleep(0.1))
+    runtime.loop.call_soon_threadsafe(go_on.set)
+    stays.result(10)
+    assert removed == ["banco-test-none"]
+
+
+def test_a_container_that_was_not_removed_is_asked_for_again(task, monkeypatch) -> None:
+    """Docker may be stuck for a moment. Once it is gone nobody asks any more."""
+    asked, answers = [], iter([(1, "no docker"), (0, "")])
+
+    async def once_broken(command, *_words, **_options) -> tuple[int, str]:
+        asked.append(command[-1])
+        return next(answers)
+
+    monkeypatch.setattr(debug, "stream", once_broken)
+    session = DebugSession(task.pk, task.worktree)
+    session.container = "banco-test-none"
+    for _stop in range(3):
+        runtime.run(session.close())
+    assert asked == ["banco-test-none"] * 2
+
+
+def test_without_docker_the_start_says_it_and_the_next_one_works(
+    task, program, nobody_answers, born, monkeypatch
+) -> None:
+    Project.objects.update(interpreter="image:none")
+    monkeypatch.setenv("PATH", "/nonexistent")
+    with pytest.raises(WorkbenchError, match="Docker is not installed"):
+        debugger.start(Task.objects.get(pk=task.pk), False, program)
+    assert debugger.view(task.pk)["state"] == "ended"
+    monkeypatch.undo()
+    debugger.stop(task.pk)
+
+
+def test_a_start_closed_before_its_turn_leaves_the_debugger_of_the_person(task, program) -> None:
+    """The turn of the agent ended while its start was still on the way."""
+    of_the_person = debugger._sessions[task.pk] = Slow()
+    late = debug.new_session(task, ["prog.py"])
+    runtime.run(late.close())
+    with pytest.raises(WorkbenchError, match="has ended"):
+        debugger.start(task, False, program, session=late)
+    assert debugger._sessions.pop(task.pk) is of_the_person and not of_the_person.asked
+    assert late.state == "ended"
+
+
+@pytest.mark.parametrize("second", ["debug_stop", "debug_start"])
+def test_two_requests_of_the_agent_together_lose_nothing(
+    task, program, nobody_answers, born, second
+) -> None:
+    own, wanted = Slow(), {"program": program, "breakpoints": []}
+    agent_tools.workspace(task.pk).debug = debugger._sessions[task.pk] = own
+    asked = []
+    for name in ("debug_start", second):
+        words = wanted if name == "debug_start" else {}
+        asked.append(runtime.submit(agent_tools.call(task.pk, "default", name, words)))
+        wait_for(lambda: own.asked == len(asked))
+    own.state = "ended"
+    runtime.loop.call_soon_threadsafe(own.done.set)
+    wait_for(lambda: born or all(one.done() for one in asked))
+    runtime.run(asyncio.sleep(0.5))
+    runtime.run(agent_tools.release(task.pk))
+    for one in asked:
+        assert isinstance(one.exception(20), WorkbenchError | None)
+    assert len(born) == (second == "debug_start")
+    assert not [process.pid for process in born if alive(process.pid)]
+
+
+def test_a_refused_start_does_not_hold_the_requests_of_the_agent(task, monkeypatch) -> None:
+    answer = {"status": 200, "reason": "OK", "ms": 1, "body": "whole"}
+    monkeypatch.setattr(django_tools, "send_request", lambda *_words: answer)
+    Project.objects.update(interpreter="image:node:22")
+    with pytest.raises(WorkbenchError, match="only on this machine"):
+        ask_to_debug(Task.objects.get(pk=task.pk), "node app.js")
+    said = runtime.run(agent_tools.http_request(task, "GET", "http://localhost:1/"))
+    assert said.text == "GET http://localhost:1/\n200 OK (1 ms)\nwhole"
+
+
+def test_a_refused_start_does_not_lose_the_debugger_of_the_agent(task, born) -> None:
+    """Without a debugger of the agent in sight, the end of the turn would leave it there."""
+    session = DebugSession(task.pk, task.worktree)
+    runtime.run(session._start_process(["/bin/sleep", "1000"], {}))
+    session.state = "running"
+    agent_tools.workspace(task.pk).debug = debugger._sessions[task.pk] = session
+    Project.objects.update(interpreter="image:node:22")
+    with pytest.raises(WorkbenchError, match="only on this machine"):
+        ask_to_debug(Task.objects.get(pk=task.pk), "node app.js")
+    runtime.run(agent_tools.release(task.pk))
+    assert not alive(session._process.pid)
 
 
 def test_a_debugger_that_takes_too_long_to_close_is_said(api, task, monkeypatch) -> None:
