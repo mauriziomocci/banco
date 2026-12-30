@@ -21,7 +21,7 @@ import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
 import { ReadAgain } from "./reread";
 import { readConflicts } from "./conflicts";
-import { Branches, MergeRequest, StashDialog } from "./branches";
+import { Branches, MergeRequest, StashDialog, mergeNews } from "./branches";
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
@@ -269,6 +269,7 @@ export function Ide(props: Props) {
 
 function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onNew, onProject, onProjectChange, onRefresh, menu, general, notice }: Props & { task: Task; onRefresh: () => Promise<void> }) {
   const { busy, run } = useAction();
+  const say = useContext(Notice);
   const [left, putLeft] = useStored<Left | null>("banco-left", "files");
   const [right, putRight] = useStored<Right | null>("banco-right", "agent");
   const [bottom, putBottom] = useStored<Bottom | null>("banco-bottom", null);
@@ -349,11 +350,12 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (annotated) void api<BlameLine[]>(`tasks/${task.id}/blame/?path=${encodeURIComponent(annotated)}`).then((lines) => { if (current) setBlame(lines); }).catch(() => setBlame(null)); else setBlame(null);
     return () => { current = false; };
   }, [annotated, task.gate.tree, task.base_commit]);
-  const gitAction = async (path: string, body: object): Promise<string> => {
+  const gitAction = async (path: string, body: { action?: string }): Promise<string> => {
     const before = new Set(files);
     try {
       await Promise.all(open.tabs.map(open.flush));
-      await api(`tasks/${task.id}/${path}/`, "POST", body);
+      const after = await api<Task>(`tasks/${task.id}/${path}/`, "POST", body);
+      if (body.action === "merge") say(mergeNews(task, after));
       return "";
     } catch (reason) { return (reason as Error).message; } finally {
       await onRefresh();
@@ -619,7 +621,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       flow("continue", t("Resume"), "F9"), flow("next", t("Step over"), "F8"), flow("step_in", t("Step into"), "F7"), flow("step_out", t("Step out"), "⇧F8"), { label: t("Toggle breakpoint"), off: !text, run: () => { const place = here(); if (place) togglePoint(open.active, place.line); } }, "-",
       { label: t("Run checks"), off: working || task.gate.checks.state === "none", run: () => { setBottom("checks"); void run(() => api(`tasks/${task.id}/checks/run/`, "POST")); } }, { label: t("Edit configurations…"), run: () => setDialog("configs") }] },
     { title: t("Git"), items: [
-      ...(task.in_place ? [] : [{ label: t("Push, branches, merges and stashes are made from the project folder"), off: true, note: "git-of-a-copy", run: () => undefined }]),
+      ...(task.in_place ? [] : [{ label: t("Branches, merges and stashes are made from the project folder"), off: true, note: "git-of-a-copy", run: () => undefined }]),
       { label: t("Commit…"), keys: "⌘K", run: () => setLeft("commit") }, ...(task.in_place ? [{ label: t("Push…"), keys: "⇧⌘K", run: () => setDialog("branches") }] : []), { label: t("Pull"), off: !task.repository?.upstream || working, run: () => void git("pull", {}, t("Branch updated.")) }, "-",
       ...(task.in_place ? [{ label: t("Branch…"), run: () => setDialog("branches") }, { label: t("Merge…"), run: () => setDialog("merge") }, { label: t("Stash…"), run: () => setDialog("stash") }] : []), ...(task.gitlab && task.branch !== project.base_branch ? [{ label: t("Open merge request…"), run: () => setDialog("request") }] : []), { label: t("Next conflict"), off: !text || !conflictIn(open.active), run: edit("conflict") }, { label: t("Git window"), run: () => openBottom("git") }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
     { title: t("Tools"), items: [
