@@ -7,6 +7,7 @@ for command in (['init','-q','-b','main'],['config','user.name','Dev'],['config'
 LONG='a'*6000
 with sqlite3.connect(R/'app.db') as db: db.execute('create table note (id integer primary key, body text, other text)'); db.executemany('insert into note values (?,?,?)',[(1,LONG,'one'),(2,'short','two')]); db.execute('create table many (id integer primary key)'); db.executemany('insert into many values (?)',[(n,) for n in range(450)])
 sqlite3.connect(R/'empty.db').execute('create table blank (id integer)')
+if not AXE: print('axe is not measured: AXE is not set')
 def blanks():
     with sqlite3.connect(R/'empty.db') as db: return db.execute('select count(*) from blank').fetchone()[0]
 def bodies():
@@ -36,7 +37,7 @@ with sync_playwright() as pw:
                 p.set_viewport_size({'width':width,'height':900}); p.wait_for_timeout(200); expect(p.locator('.database')).to_be_visible(); p.screenshot(path=OUT/f'database-{name}-{theme}-{width}.png')
                 wide=p.evaluate("() => { const box = document.querySelector('.database'); return Math.max(box.scrollWidth - box.clientWidth, box.getBoundingClientRect().right - innerWidth); }"); cut=p.evaluate("() => [...document.querySelectorAll('.notice button')].filter((item) => { const box = item.getBoundingClientRect(); return box.width && (box.right > innerWidth + 1 || box.left < 0); }).length")
                 if wide>0 or cut: check(f'{name}, {theme}, {width}: everything is in the window',False,(wide,cut))
-                if AXE: p.evaluate(AXE); bad_rules=p.evaluate("() => axe.run('.database, .notice', { runOnly: ['wcag2a','wcag2aa'] }).then((found) => found.violations.map((item) => `${item.id}: ${item.nodes.map((node) => node.target).join(' ')}`))"); bad_rules and check(f'{name}, {theme}, {width}: axe',False,bad_rules)
+                if AXE: p.evaluate(AXE); bad_rules=p.evaluate("() => axe.run('.database, .notice', { runOnly: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa'] }).then((found) => found.violations.map((item) => `${item.id}: ${item.nodes.map((node) => node.target).join(' ')}`))"); bad_rules and check(f'{name}, {theme}, {width}: axe',False,bad_rules)
         p.emulate_media(color_scheme='light'); p.set_viewport_size({'width':1440,'height':900}); p.locator('.bar [aria-label^="Conversazione"]').click(); p.wait_for_timeout(300); check(f'{name}: looked at in light and dark, from 320 to 1440',True)
     show(); add('Note','app.db'); p.locator('.db-table').first.wait_for()
     # A cell longer than what is shown.
@@ -93,6 +94,23 @@ with sync_playwright() as pw:
     if pending.count(): p.click('.pending .primary'); expect(pending).to_have_count(0)
     check('and it is',bodies()[2]=='full',bodies()[2]); run("update note set body='undone' where id=2"); there(pending) and p.click('.pending button:has-text("Annulla")'); expect(pending).to_have_count(0); check('or it is discarded',bodies()[2]=='full',bodies()[2])
     p.reload(); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); p.locator('.db-table').first.wait_for(); run("update note set body='gone' where id=2 or "+' or '.join(['id=2']*400)); expect(pending).to_be_visible(); size=p.evaluate("() => Math.max(...Object.keys(localStorage).filter((key) => key.startsWith('banco-db-changes')).map((key) => localStorage.getItem(key).length))"); check('of the query only what is shown is kept',size<300,size); p.click('.pending .primary'); expect(pending).to_have_count(0)
+    # The page is read again while the query runs: its change is in the hands of the server, and must not stay there.
+    def again(): p.reload(); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); p.locator('.db-table').first.wait_for()
+    slow=lambda name: f"update note set body='{name}' where id=2; with recursive c(n) as (select 1 union all select n+1 from c where n<12000000) select max(n) from c; update note set other='{name}' where id=2"
+    run(slow('cut')); p.wait_for_timeout(500); again(); check('a query whose page went away is there',there(pending) and 'cut' in pending.inner_text(),pending.all_inner_texts()); check('and it is said that no answer came',there(pending.filter(has_text='Nessuna risposta'),1)); look('cut')
+    if pending.count(): p.click('.pending .primary'); expect(pending).to_have_count(0)
+    check('it can be saved, also while it runs',bodies()[2]=='cut',bodies()[2])
+    run(slow('stop')); p.wait_for_timeout(500); again()
+    if there(pending): p.click('.pending button:has-text("Annulla")'); expect(pending).to_have_count(0)
+    run("update note set body='free' where id=2"); check('or discarded, and the database is free',there(pending),bad.all_inner_texts()); pending.count() and p.click('.pending button:has-text("Annulla")'); expect(pending).to_have_count(0); check('with nothing changed',bodies()[2]=='cut',bodies()[2])
+    p.route('**/databases/',lambda route: (route.fetch(),route.abort()) if (route.request.post_data_json or {}).get('action')=='run' else route.continue_()); run("update note set body='gone' where id=2"); check('so it is when the answer is lost on the way',there(pending)); p.unroute('**/databases/')
+    if pending.count(): p.click('.pending .primary'); expect(pending).to_have_count(0)
+    check('a change that is saved is said',there(p.locator('.notice',has_text='Modifiche salvate'),1)); look('both')
+    run('select * from missing'); bad.filter(has_text='missing').wait_for(); check('a query that fails leaves nothing that waits',not pending.count()); hide(); show(); p.wait_for_timeout(300); check('neither later',not pending.count())
+    # After its 5 minutes the notice goes away by itself, and says so.
+    soon=lambda left: p.evaluate("(left) => { const key = Object.keys(localStorage).find((name) => name.startsWith('banco-db-changes-')); localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).map((change) => ({ ...change, until: Date.now() + left })))); }",left)
+    run("update note set body='late' where id=2"); expect(pending).to_be_visible(); hide(); soon(3000); show(); check('before its time it is asked',there(pending,1)); p.wait_for_timeout(4000); check('after its time it is not',not pending.count(),pending.all_inner_texts()); check('and that is said',there(p.locator('.notice',has_text='Modifiche annullate'),1)); check('and true',bodies()[2]=='gone',bodies()[2])
+    pending.count() and p.click('.pending button:has-text("Annulla")'); expect(pending).to_have_count(0)
     # Two changes at once, on two databases: each has its own buttons.
     hold('sql','first'); run("update note set body='first' where id=2"); held_one(); hide(); show(); p.select_option('#db-connection',label='Vuoto'); p.locator('.db-table',has_text='blank').wait_for(); p.click('#db-write'); expect(p.locator('#db-write')).to_be_checked()
     run('insert into blank values (1)'); expect(pending).to_have_count(1); route,answer=held_one(); route.fulfill(response=answer); expect(pending).to_have_count(2); p.unroute('**/databases/'); check('two changes wait, each with its query','blank' in pending.nth(0).inner_text() and 'first' in pending.nth(1).inner_text(),pending.all_inner_texts()); look('two')

@@ -38,7 +38,7 @@ function Console({ value, dark, tables, engine, onRun, onChange }: { value: { te
       parts.current.language.of(language()), codeColours, parts.current.theme.of(theme()),
       Prec.highest(keymap.of([{ key: "Mod-Enter", run }])), keymap.of([indentWithTab, ...completionKeymap, ...defaultKeymap, ...historyKeymap]),
       EditorView.updateListener.of((update) => { if (update.docChanged) latest.current.onChange(update.state.doc.toString()); }),
-      EditorView.contentAttributes.of({ "aria-label": t("SQL query") }),
+      EditorView.contentAttributes.of({ "aria-label": t("SQL query"), tabindex: "0" }),
     ] }) });
     return () => view.current!.destroy();
   }, []);
@@ -64,20 +64,24 @@ function Grid({ result, view, onOrder, onEdit }: { result: Result; view: View | 
 
 const BLANK = { connection: "", name: "", engine: "postgres", host: "localhost", port: 5432, user: "", password: "", database: "" };
 
-/** A change that waits to be saved. `sent` says that saving was asked: without an answer nobody knows if it happened. */
-type Change = { token: string; query: string; until: number; sent?: boolean };
+/** A change that waits to be saved. `sent` says that saving was asked: without an answer nobody knows if it happened. `lost` says that the query had no answer: it may still run, or have changed nothing. */
+type Change = { token: string; query: string; until: number; sent?: boolean; lost?: boolean };
 
 /** The lists that the storage did not take: they last as long as the page. */
 const unstored = new Map<string, Change[]>();
 
+/** The queries of this page that have no answer yet. The tab keeps them too: one that is there and not here was asked by the page before. */
+const asked = new Set<string>();
+
 /** The changes that wait. The server keeps each for 5 minutes, whatever happens to this window: every other one, open now or later, asks for them too. */
 function useChanges(taskId: number) {
-  const place = `banco-db-changes-${taskId}`;
+  const place = `banco-db-changes-${taskId}`, unanswered = `banco-db-asked-${taskId}`;
   const read = () => (unstored.get(place) ?? JSON.parse(stored(place) || "[]") as Change[]).filter((change) => change.until > Date.now());
   const [changes, setChanges] = useState(read);
   useEffect(() => {
     const reread = (event: Event) => { if (!(event instanceof StorageEvent) || event.key === place) setChanges(read()); };
     window.addEventListener(place, reread); window.addEventListener("storage", reread);
+    claim();
     return () => { window.removeEventListener(place, reread); window.removeEventListener("storage", reread); };
   }, [place]);
   // Always from what is stored: another window may have changed it.
@@ -86,9 +90,25 @@ function useChanges(taskId: number) {
     if (store(place, JSON.stringify(all))) unstored.delete(place); else unstored.set(place, all);
     window.dispatchEvent(new Event(place));
   };
+  const add = (token: string, query: string, lost = false) => write((all) => [...all.filter((change) => change.token !== token), { token, query, until: Date.now() + PENDING_MS, lost }]);
+  const open = () => JSON.parse(stored(unanswered, true) || "[]") as { token: string; query: string }[];
+  const claim = () => open().filter(({ token }) => !asked.has(token)).forEach(({ token, query }) => { answered(token); add(token, query, true); });
+  const answered = (token: string) => { asked.delete(token); store(unanswered, JSON.stringify(open().filter((item) => item.token !== token)), true); };
   return {
     changes,
-    add: (token: string, query: string) => write((all) => [...all, { token, query: query.trim().replace(/\s+/g, " ").slice(0, 80), until: Date.now() + PENDING_MS }]),
+    /** Run a query that may leave a change. Its token is kept before asking: the server has the change also when the answer does not come. */
+    run: async <T extends { pending: string }>(token: string, text: string, ask: () => Promise<T>) => {
+      const query = text.trim().replace(/\s+/g, " ").slice(0, 80);
+      asked.add(token); store(unanswered, JSON.stringify([...open(), { token, query }]), true);
+      try {
+        const found = await ask();
+        if (found.pending) add(token, query);
+        return found;
+      } catch (error) {
+        if (!(error as ApiError).status) add(token, query, true);
+        throw error;
+      } finally { answered(token); }
+    },
     send: (token: string) => write((all) => all.map((change) => change.token === token ? { ...change, sent: true } : change)),
     drop: (token: string) => write((all) => all.filter((change) => change.token !== token)),
   };
@@ -109,7 +129,14 @@ function Waiting({ change, url, onSend, onDrop }: { change: Change; url: string;
     }
     onDrop();
   }, action === "commit" ? t("Changes saved to the database.") : t("Changes discarded."));
-  return <div className="notice pending"><span className="grow">{change.sent && !busy ? t("This change may have been saved already: no answer came. Press “Save to database” again to know.") : t("The changes are not saved yet. They are rolled back automatically in 5 minutes.")} <code>{change.query}</code></span>
+  // The server gives up too: whoever comes first, the change is undone and it is said.
+  useEffect(() => {
+    const left = change.until - Date.now();
+    if (busy || left <= 0) return;
+    const timer = setTimeout(() => void settle("rollback"), left);
+    return () => clearTimeout(timer);
+  }, [busy, change.until]);
+  return <div className="notice pending"><span className="grow">{change.lost && !change.sent ? t("No answer came for this query, and it may still be running. If it changes data, save it now: in 5 minutes it is rolled back automatically.") : change.sent && !busy ? t("This change may have been saved already: no answer came. Press “Save to database” again to know.") : t("The changes are not saved yet. They are rolled back automatically in 5 minutes.")} <code>{change.query}</code></span>
     <button disabled={busy} onClick={() => void settle("rollback")}>{t("Discard")}</button><button className="primary" disabled={busy} onClick={() => void settle("commit")}>{t("Save to database")}</button></div>;
 }
 
@@ -150,7 +177,8 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
     if (pending) return;
     const id = crypto.randomUUID();
     setToken(id);
-    void run(async () => { const found = await send<Omit<Answer, "sql">>("run", { sql: query, token: id }); if (found.pending) waiting.add(found.pending, query); setView(null); setAnswer({ ...found, sql: query }); }).finally(() => setToken(""));
+    const ask = () => send<Omit<Answer, "sql">>("run", { sql: query, token: id });
+    void run(async () => { const found = await (active?.writable ? waiting.run(id, query, ask) : ask()); setView(null); setAnswer({ ...found, sql: query }); }).finally(() => setToken(""));
   };
   const show = (next: View, opened = false) => { if (pending) return; void run(async () => { setAnswer(await send<Answer>("table", next)); setView(next); if (opened) setWhere(""); }); };
   const open = (item: Table) => show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 }, true);

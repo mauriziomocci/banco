@@ -473,6 +473,7 @@ const it = {
   "Next conflict": "Prossimo conflitto",
   "Next problem": "Prossimo problema",
   "Next|match": "Successivo",
+  "No answer came for this query, and it may still be running. If it changes data, save it now: in 5 minutes it is rolled back automatically.": "Nessuna risposta per questa query, che può essere ancora in corso. Se modifica i dati, salvala adesso: tra 5 minuti si annulla da sola.",
   "No branches": "Nessun branch",
   "No changes": "Nessuna modifica",
   "No checks configured": "Nessuna verifica configurata",

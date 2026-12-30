@@ -474,6 +474,7 @@ const de: Record<Phrase, string> = {
   "Next conflict": "Nächster Konflikt",
   "Next problem": "Nächstes Problem",
   "Next|match": "Nächster",
+  "No answer came for this query, and it may still be running. If it changes data, save it now: in 5 minutes it is rolled back automatically.": "Für diese Abfrage kam keine Antwort, vielleicht läuft sie noch. Wenn sie Daten ändert, speichere sie jetzt: In 5 Minuten wird sie automatisch zurückgenommen.",
   "No branches": "Keine Branches",
   "No changes": "Keine Änderungen",
   "No checks configured": "Keine Prüfungen konfiguriert",

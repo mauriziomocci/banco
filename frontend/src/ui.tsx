@@ -199,13 +199,13 @@ export function Rich({ text, opener }: { text: string; opener?: Opener }) {
 }
 
 /** What the browser keeps for the next visit: a browser that keeps nothing is not an error. */
-export function stored(key: string) {
-  try { return localStorage.getItem(key) ?? ""; } catch { return ""; }
+export function stored(key: string, tab = false) {
+  try { return (tab ? sessionStorage : localStorage).getItem(key) ?? ""; } catch { return ""; }
 }
 
-/** Whether it was kept: the storage may be full or off. */
-export function store(key: string, value: string) {
-  try { localStorage.setItem(key, value); return true; } catch { return false; }
+/** Whether it was kept: the storage may be full or off. With "tab" only this tab sees it, also after the page is read again. */
+export function store(key: string, value: string, tab = false) {
+  try { (tab ? sessionStorage : localStorage).setItem(key, value); return true; } catch { return false; }
 }
 
 /** State that comes back at the next visit. */
