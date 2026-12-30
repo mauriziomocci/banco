@@ -272,6 +272,36 @@ def test_a_new_signature_tells_the_file_it_could_not_read(
     assert f"shop/other.py: {why}" in found["notes"]
 
 
+CURRENCY = [{"name": "currency", "new": True, "value": '"EUR"'}, {"name": "ticket"}]
+
+
+@pytest.mark.parametrize(("doubts", "left_out"), [(99, 0), (100, 1), (103, 4)])
+def test_the_file_not_read_comes_before_a_long_list_of_doubts(
+    code, do, at, doubts, left_out
+) -> None:
+    write(code.worktree, {"shop/a.py": "x.cheap(1)\n" * doubts})
+    Path(code.worktree, "shop/other.py").write_bytes(b"\xff\xfe")
+    place = at("shop/models.py", "cheap(ticket")
+    notes = do(action="signature", parameters=CURRENCY, **place)["notes"]
+    assert notes[0] == "shop/other.py: The file is not UTF-8."
+    assert notes[100:] == ([f"Other places not listed here: {left_out}."] if left_out else [])
+
+
+def test_a_new_signature_passes_a_file_with_a_syntax_error(code, do, at) -> None:
+    broken = "from shop.models import cheap\n\ncheap(1)\n\nif\n"
+    write(code.worktree, {"shop/other.py": broken})
+    found = do(action="signature", parameters=CURRENCY, **at("shop/models.py", "cheap(ticket"))
+    assert {edit["path"] for edit in found["edits"]} == {"shop/models.py", "shop/views.py"}
+    assert found["notes"][0].startswith("shop/other.py: The code has a syntax error: ")
+
+
+def test_a_rename_names_the_file_it_cannot_read(code, do, at) -> None:
+    old = "# coding: latin-1\nfrom shop.models import cheap\n\nword = 'perché'\ncheap(1)\n"
+    Path(code.worktree, "shop/old.py").write_bytes(old.encode("latin-1"))
+    found = do(409, action="rename", name="is_cheap", **at("shop/models.py", "cheap(ticket"))
+    assert found["detail"] == "Cannot read shop/old.py. The file is not UTF-8."
+
+
 def test_renaming_a_module_updates_its_imports(api, code) -> None:
     body = {"action": "rename", "path": "shop/models.py", "to": "shop/entities.py", "imports": True}
     assert api.post(f"/api/tasks/{code.pk}/files/", body, format="json").status_code == 200

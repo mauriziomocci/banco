@@ -46,6 +46,7 @@ from workbench.services.shell import capture, project_env
 
 SCRIPTS = tuple(end for end in SCRIPT_SUFFIXES if end != ".vue")
 MAX_LOOSE = 400
+MAX_NOTES = 100
 # Before a key of the stamps: not a file that was read, but one that the apply has to rename.
 MOVE = "move:"
 
@@ -131,7 +132,12 @@ class Python:
                 moves += moved
             elif hasattr(change, "new_contents"):
                 path = change.resource.path
-                edits += difference(path, normalized(self.root, path), change.new_contents)
+                try:
+                    old = normalized(self.root, path)
+                except WorkbenchError as error:  # Not skipped: half a rename breaks the code.
+                    text = _("Cannot read {path}. {error}").format(path=path, error=error)
+                    raise WorkbenchError(text) from error
+                edits += difference(path, old, change.new_contents)
             elif hasattr(change, "new_resource"):
                 moves.append({"from": change.resource.path, "to": change.new_resource.path})
         return edits, moves
@@ -424,7 +430,7 @@ def preview(task: Task, action: str, path: str, data: dict[str, Any]) -> dict[st
         "edits": rows,
         "stamps": {name: fingerprint(root, name) for name in changed}
         | {MOVE + move["from"]: move["to"] for move in moves},
-        "notes": [*map(move_note, moves), *notes][:100],
+        "notes": [*map(move_note, moves), *notes],
         "files": diff(root, [edit for edit in edits if edit.sure]) if action != "rename" else [],
     }
 
@@ -549,17 +555,17 @@ def signature_edits(
         places[name[0]].add(name[1])
     opened, closed = definition.source.parenthesis(first)
     edits = [Edit(path, opened, closed, plan.header())]
-    notes = []
+    unread, notes = [], []
     word = source[first:last]
     for other in [name for name in list_files(root) if name.endswith(".py")]:
+        found, doubts = [], []
         try:
             text = normalized(root, other)
+            if places[other]:
+                found, doubts = signatures.rewrite_calls(text, places[other], plan)
         except WorkbenchError as error:  # it may call the function: the user is told to look
-            notes.append(f"{other}: {error}")
+            unread.append(f"{other}: {error}")
             continue
-        found, doubts = [], []
-        if places[other]:
-            found, doubts = signatures.rewrite_calls(text, places[other], plan)
         edits += [Edit(other, *item) for item in found]
         for place in words(text, word):
             if place not in places[other] and text[place + len(word) :].lstrip(" ")[:1] == "(":
@@ -567,7 +573,14 @@ def signature_edits(
                 reason = _("another definition with the same name") if "def " in before else ""
                 doubts.append((place, reason or _("not sure it is this function")))
         notes += [f"{other}:{spot(text, place)[0]}, {why}" for place, why in sorted(doubts)]
-    return edits, notes
+    return edits, shortened(unread + notes)
+
+
+def shortened(notes: list[str]) -> list[str]:
+    more = len(notes) - MAX_NOTES
+    if more <= 0:
+        return notes
+    return [*notes[:MAX_NOTES], _("Other places not listed here: {count}.").format(count=more)]
 
 
 def still_valid(root: str, edits: list[Edit]) -> None:

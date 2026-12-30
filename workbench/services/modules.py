@@ -4,6 +4,7 @@ import ast
 import posixpath
 import re
 import sys
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -62,7 +63,11 @@ def read_file(root: str, relative: str) -> str:
         raise WorkbenchError(_("The file does not exist."))
     if path.stat().st_size > MAX_FILE_BYTES:
         raise WorkbenchError(_("File too large for the editor."))
-    data = path.read_bytes()
+    try:
+        data = path.read_bytes()
+    except PermissionError as error:
+        text = _("You may not read this file: check its permissions, then try again.")
+        raise WorkbenchError(text) from error
     if b"\0" in data[:8000]:
         raise WorkbenchError(_("Binary file: it cannot be shown."))
     try:
@@ -321,7 +326,8 @@ def links(root: str, path: str) -> dict[str, Any]:
         try:
             found = (Path(root) / name).stat()
             return _links(root, name, found.st_mtime_ns, files) if found.st_size < 500_000 else ()
-        except FileNotFoundError:  # deleted since the list was made, by the agent or by the user
+        # Deleted since the list was made, by the agent or by the user, or not theirs to read.
+        except (FileNotFoundError, NotADirectoryError, PermissionError):
             return ()
 
     uses = [{"line": line, "path": target} for line, target in of(path)] if path in files else []
@@ -360,15 +366,24 @@ def definition(root: str, path: str, line: int, column: int) -> dict[str, Any] |
     word = next((m[0] for m in re.finditer(r"[\w$]+", text) if m.start() <= column <= m.end()), "")
     if not word:
         return None
+    linked = [item["path"] for item in links(root, path)["uses"]]
+    return _declaration(root, word, dict.fromkeys([path, *linked]))
+
+
+def _declaration(root: str, word: str, paths: Iterable[str]) -> dict[str, Any] | None:
     keyword = r"\b(?:class|interface|enum|record|type|function\*?|const|let|var)\s+"
     pattern = re.compile(keyword + re.escape(word) + r"(?![\w$])")
-    linked = [item["path"] for item in links(root, path)["uses"]]
-    for candidate in dict.fromkeys([path, *linked]):
+    unread = []
+    for candidate in paths:
         try:
             lines = LINE_END.split(read_file(root, candidate))
-        except WorkbenchError:  # a linked module that is gone or is not text: look in the next one
+        except WorkbenchError as error:  # it is gone or is not text: look in the next one
+            unread.append(f"{candidate}: {error}")
             continue
         for number, content in enumerate(lines, 1):
             if pattern.search(content):
                 return {"path": candidate, "line": number}
+    if unread:
+        text = _("Definition not found, but some files could not be read. {files}")
+        raise WorkbenchError(text.format(files=" ".join(unread)))
     return None

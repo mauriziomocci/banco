@@ -1458,6 +1458,14 @@ msgstr "Questa conversazione continua senza le impostazioni di Claude Code del p
 msgid "A new conversation will ask you again."
 msgstr "Una conversazione nuova te lo chiederà di nuovo."
 
+#: workbench/services/refactoring.py
+msgid "Cannot read {path}. {error}"
+msgstr "Impossibile leggere {path}. {error}"
+
+#: workbench/services/modules.py
+msgid "Definition not found, but some files could not be read. {files}"
+msgstr "Definizione non trovata, ma alcuni file non si sono potuti leggere. {files}"
+
 #: workbench/services/engines/claude.py
 #, python-brace-format
 msgid "{path} tells Claude what to run, and I cannot show it to you: {why}"
@@ -1471,6 +1479,10 @@ msgstr "supera i 64 KB. Accorcialo o toglilo, poi rimanda il messaggio."
 msgid "I cannot read it as a text. Fix it or remove it, then send the message again."
 msgstr "non riesco a leggerlo come testo. Correggilo o toglilo, poi rimanda il messaggio."
 
+#: workbench/services/refactoring.py
+msgid "Other places not listed here: {count}."
+msgstr "Altri punti che qui non sono elencati: {count}."
+
 #: workbench/services/sessions.py
 msgid "The conversations of this project use its Claude Code settings, until one of those files changes."
 msgstr "Le conversazioni di questo progetto usano le sue impostazioni di Claude Code finché uno di quei file non cambia."
@@ -1482,3 +1494,7 @@ msgstr "L'agente si è fermato prima della tua risposta sulle impostazioni di Cl
 #: workbench/services/refactoring.py
 msgid "When you apply, {old} becomes {new}."
 msgstr "Quando applichi, {old} diventa {new}."
+
+#: workbench/services/modules.py
+msgid "You may not read this file: check its permissions, then try again."
+msgstr "Non hai il permesso di leggere questo file: controlla i suoi permessi, poi riprova."
