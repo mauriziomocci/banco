@@ -123,6 +123,14 @@ def test_a_merged_commit_is_not_offered_to_undo(api, task, repo, moved) -> None:
     assert not detail(api, task)["gate"]["can_undo"]
 
 
+def test_a_commit_on_another_branch_of_the_copy_is_not_merged(api, task) -> None:
+    """The agent may change branch in the copy: the one of the task then lacks the commit."""
+    run(Path(task.worktree), "git", "switch", "-qc", "aside")
+    assert committed(api, task)["can_undo"]
+    run(Path(task.worktree), "git", "branch", "-qf", task.branch, "aside")
+    assert not detail(api, task)["gate"]["can_undo"]  # now that one has it too
+
+
 def test_code_edited_after_the_checks_makes_them_stale(api, task) -> None:
     fix(task)
     check(api, task)

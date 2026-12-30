@@ -337,11 +337,13 @@ def is_pushed(task: Task) -> bool:
 
 
 def is_merged(task: Task) -> bool:
-    """Whether another branch here has the last commit too: undoing it would leave it there."""
-    found = git(
-        task.worktree, "for-each-ref", "--format=%(refname)", "--contains=HEAD", "refs/heads"
-    )
-    return bool({*found.split()} - {f"refs/heads/{task.branch}"})
+    """Whether another branch here has the last commit too: undoing it would leave it there.
+
+    The star is on the branch the folder is on, which the agent may have changed.
+    """
+    form = "--format=%(HEAD)%(refname)"
+    found = git(task.worktree, "for-each-ref", form, "--contains=HEAD", "refs/heads")
+    return any(not line.startswith("*") for line in found.splitlines())
 
 
 def has_remote(task: Task) -> bool:
