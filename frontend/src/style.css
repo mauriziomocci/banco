@@ -212,3 +212,10 @@ form { display: flex; flex-direction: column; gap: 12px; } form.row { flex-direc
 /* On a narrow window a row of Docker or Kubernetes has its name on a line of its own, and every button whole. */
 .rows li > button { flex: none; }
 @media (max-width: 900px) { .rows li { flex-wrap: wrap; } .rows li > .grow { flex: 1 1 auto; } } @media (max-width: 700px) { .rows .of-row, .stack > .row > h3.grow { flex: 1 1 100%; } .rows .ports { min-width: 0; } .versions { grid-template-columns: minmax(0, 1fr); } .versions .folders { height: auto; max-height: 30vh; } }
+
+/* --- the HTTP client: a request in rows --- */
+.http-ask .part > summary { padding: 4px 0; } .http-ask .part[open] > summary { margin-bottom: 8px; } .http-ask .part > summary .muted { margin-left: 8px; } .http-ask .field select { width: auto; }
+.pair { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.4fr) 28px; gap: 8px; align-items: center; } .pair + .pair { margin-top: 8px; } .pair > label { display: grid; place-items: center; min-height: 28px; }
+@media (max-width: 520px) { .pair { grid-template-columns: 24px minmax(0, 1fr) 28px; } .pair > .value { grid-column: 2; grid-row: 2; } }
+@media (pointer: coarse) { .pair > label { min-height: 44px; } .pair { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1.4fr) 44px; } .http-ask .part > summary { padding: 12px 0; } }
+@media (pointer: coarse) and (max-width: 520px) { .pair { grid-template-columns: 44px minmax(0, 1fr) 44px; } }
