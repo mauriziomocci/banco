@@ -240,6 +240,27 @@ def test_a_second_stop_waits_for_the_first(api, task, monkeypatch) -> None:
     assert slow.closed == ["debugger", "page"] and kept == [task.pk]
 
 
+def test_a_container_stopped_at_its_birth_is_removed(tmp_path, monkeypatch) -> None:
+    """Its client may have asked Docker for it already: ending the client is not enough."""
+    go_on, removed = asyncio.Event(), []
+    start = asyncio.create_subprocess_exec
+
+    async def slow(*_words, **options) -> asyncio.subprocess.Process:
+        process = await start("/bin/sleep", "1000", **options)
+        await go_on.wait()
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", slow)
+    monkeypatch.setattr(shell, "_remove_containers", removed.append)
+    command = ["docker", "run", *shell.container_flags(), "none"]
+    running = runtime.submit(shell.stream(command, tmp_path, dict(os.environ)))
+    runtime.run(asyncio.sleep(0.3))
+    running.cancel()
+    runtime.loop.call_soon_threadsafe(go_on.set)
+    wait_for(lambda: removed, 5)
+    assert removed[0].startswith("banco.run=")
+
+
 def test_a_stop_that_takes_too_long_is_said(api, task, monkeypatch) -> None:
     done = asyncio.Event()
 
