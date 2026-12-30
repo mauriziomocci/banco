@@ -13,7 +13,6 @@ from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
 from workbench.services import git
 from workbench.services.modules import safe_path
-from workbench.services.shell import capture
 
 ENVIRONMENTS = {
     "prod": "prod",
@@ -145,7 +144,7 @@ def known_versions(service: str, image: str) -> list[str]:
     for project in Project.objects.all():
         names = {project.name.lower(), Path(project.path).name.lower()}
         if names & {name.lower() for name in wanted} and Path(project.path).is_dir():
-            tags = capture(["git", "tag", "--sort=-creatordate"], project.path).stdout.split()
+            tags = git.ask(project.path, "tag", "--sort=-creatordate").stdout.split()
             return newest_first([tag for tag in tags[:200] if NUMBERS.search(tag)])[:20]
     return []
 

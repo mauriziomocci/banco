@@ -30,9 +30,10 @@ from workbench.services.engines.base import (
     describe_tool,
     guide,
 )
+from workbench.services.git import ask
 from workbench.services.modules import LINE_END, held, inside_git, replace
 from workbench.services.runtime import in_thread
-from workbench.services.shell import capture, project_env, stream
+from workbench.services.shell import project_env, stream
 from workbench.text import storable
 
 MAX_STEPS = 80
@@ -213,8 +214,7 @@ class Toolbox:
     async def list_files(self, contains: str = "") -> str:
         files = []
         for root in self.roots:
-            command = ["git", "ls-files", "-co", "--exclude-standard"]
-            result = await in_thread(capture)(command, root)
+            result = await in_thread(ask)(root, "ls-files", "-co", "--exclude-standard")
             names = [
                 item for item in result.stdout.splitlines() if contains.lower() in item.lower()
             ]
@@ -226,8 +226,8 @@ class Toolbox:
         place = self.path(path)
         root = self.owner(place)
         target = str(place.relative_to(root))
-        command = ["git", "grep", "-nIE", "--untracked", "-e", pattern, "--", target]
-        result = await in_thread(capture)(command, root)
+        command = "grep", "-nIE", "--untracked", "-e", pattern, "--", target
+        result = await in_thread(ask)(root, *command)
         if result.returncode > 1:
             raise ToolError(result.stderr.strip())
         return result.stdout or "No matches."

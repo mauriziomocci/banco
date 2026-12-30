@@ -17,6 +17,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
+from workbench.services.git import ask
 from workbench.services.runtime import in_thread, runtime
 from workbench.services.shell import capture, kill_group, project_env, start
 
@@ -271,9 +272,7 @@ class TypeServer:
 
     def _stamps(self) -> dict[str, int]:
         """When each Python file of the project was last written."""
-        listed = capture(
-            ["git", "ls-files", "-z", "-co", "--exclude-standard", "*.py", "*.pyi"], str(self.root)
-        )
+        listed = ask(self.root, "ls-files", "-z", "-co", "--exclude-standard", "*.py", "*.pyi")
         found = {}
         for name in filter(None, listed.stdout.split("\0")):
             with contextlib.suppress(OSError):

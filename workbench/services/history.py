@@ -15,8 +15,8 @@ from django.utils.translation import gettext_noop as noop
 
 from workbench.errors import WorkbenchError
 from workbench.models import FileVersion, Message, Task
+from workbench.services import git
 from workbench.services.modules import MAX_FILE_BYTES, read_file, safe_path
-from workbench.services.shell import capture
 
 KEEP_DAYS, KEEP_VERSIONS = 60, 150
 # Autosave writes every second: one version per minute of typing is enough.
@@ -65,8 +65,8 @@ def versions(task: Task, path: str) -> list[dict[str, Any]]:
     seen = ""
     turns = Message.objects.filter(task=task).exclude(checkpoint="").order_by("-id")[:60]
     for message in turns:
-        command = ["git", "rev-parse", "-q", "--verify", f"{message.checkpoint}:{path}"]
-        blob = capture(command, task.worktree).stdout.strip()
+        place = f"{message.checkpoint}:{path}"
+        blob = git.ask(task.worktree, "rev-parse", "-q", "--verify", place).stdout.strip()
         if blob and blob != seen:
             label = (
                 _("Before: {text}").format(text=message.text.strip().splitlines()[0][:80])
@@ -99,7 +99,7 @@ def content(task: Task, path: str, version: str) -> str:
         if item:
             return zlib.decompress(bytes(item.content)).decode(errors="replace")
     elif Message.objects.filter(task=task, checkpoint=version[1:]).exclude(checkpoint="").exists():
-        result = capture(["git", "show", f"{version[1:]}:{path}"], task.worktree)
+        result = git.ask(task.worktree, "show", f"{version[1:]}:{path}")
         if not result.returncode:
             return result.stdout
     raise WorkbenchError(_("This version is gone."))

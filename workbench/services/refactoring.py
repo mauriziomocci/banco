@@ -31,7 +31,7 @@ from rope.refactor.importutils import ImportOrganizer
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services import history, signatures, toolbox
-from workbench.services.git import git, parse_diff
+from workbench.services.git import ask, git, parse_diff
 from workbench.services.modules import (
     SCRIPT_SUFFIXES,
     list_files,
@@ -328,7 +328,7 @@ def existing(root: str, path: str, *endings: str) -> str:
 
 def loose(root: str, word: str, name: str, known: set[tuple[str, int]]) -> list[Edit]:
     """The same word elsewhere: templates, strings, comments, code that could not be resolved."""
-    result = capture(["git", "grep", "-lIwFz", "--untracked", "-e", word], root)
+    result = ask(root, "grep", "-lIwFz", "--untracked", "-e", word)
     edits: list[Edit] = []
     for path in sorted(filter(None, result.stdout.split("\0"))):
         try:

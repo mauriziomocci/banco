@@ -3,7 +3,9 @@
 import re
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from subprocess import CompletedProcess
 from typing import Any
 from urllib.parse import quote
 
@@ -18,23 +20,50 @@ from workbench.services.shell import capture, public_env
 MAX_LINES_PER_FILE = 3000
 READS = 5
 PUSHED = "refs/banco/pushed/"
+SILENT = (
+    *("-c", "core.hooksPath=/dev/null"),
+    *("-c", "core.fsmonitor=false"),
+    *("-c", "log.showSignature=false"),
+)
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$")
 
 
-def git(
-    cwd: str | Path,
-    *args: str,
-    env: dict[str, str] | None = None,
-    stdin: str | None = None,
-    timeout: float = 60,
-) -> str:
-    # Banco reads the words of git: in English, whatever the machine speaks.
+def ask(cwd: str | Path, *args: str, **options: Any) -> CompletedProcess[str]:
+    """What Banco asks git by itself, whatever git answers.
+
+    It starts no hook file, no file monitor and no verifier of signatures: the settings of the
+    repository may name a program of the project, and opening a page would run it. This is not a
+    cage. Those settings can still start a program with a filter, a converter (`textconv`), a hook
+    declared by name (`hook.<name>.command`, git 2.54) or the transport of a partial clone.
+    """
+    return _start(cwd, *SILENT, *args, **options)
+
+
+def git(cwd: str | Path, *args: str, env: dict[str, str] | None = None, **options: Any) -> str:
+    """As ask, but in English, and git has to succeed."""
+    return _words(ask(cwd, *args, env=_english(env), **options), args[0])
+
+
+def act(cwd: str | Path, *args: str, env: dict[str, str] | None = None, **options: Any) -> str:
+    """What the person asks for: with the hooks of the project, as from a terminal."""
+    return _words(_start(cwd, *args, env=_english(env), **options), args[0])
+
+
+def _start(cwd: str | Path, *args: str, **options: Any) -> CompletedProcess[str]:
+    return capture(["git", *args], cwd, **options)
+
+
+def _english(env: dict[str, str] | None) -> dict[str, str]:
+    """Banco reads the words of git: in English, whatever the machine speaks."""
     env = {**(public_env() if env is None else env), "LC_ALL": "C.UTF-8"}
     env.pop("LANGUAGE", None)
-    result = capture(["git", *args], cwd, env=env, stdin=stdin, timeout=timeout)
+    return env
+
+
+def _words(result: CompletedProcess[str], command: str) -> str:
     if result.returncode:
         detail = (result.stderr or result.stdout).strip()
-        raise WorkbenchError(detail[-2000:] or _("git {command} failed").format(command=args[0]))
+        raise WorkbenchError(detail[-2000:] or _("git {command} failed").format(command=command))
     return result.stdout
 
 
@@ -74,7 +103,7 @@ def create_worktree(project: Project, title: str, key: str) -> dict[str, str]:
     folder = settings.BANCO_HOME / "worktrees" / f"{project.pk}-{slugify(project.name)}" / slug
     folder.parent.mkdir(parents=True, exist_ok=True)
     base = git(project.path, "rev-parse", project.base_branch).strip()
-    git(project.path, "worktree", "add", "-b", branch, str(folder), base, timeout=300)
+    act(project.path, "worktree", "add", "-b", branch, str(folder), base, timeout=300)
     share_untracked_files(project, folder)
     return {"branch": branch, "worktree": str(folder), "base_commit": base}
 
@@ -87,7 +116,7 @@ def share_untracked_files(project: Project, folder: Path) -> None:
         (folder / "node_modules").symlink_to(modules)
     dotenv = Path(project.path) / ".env"
     if dotenv.is_file() and not (folder / ".env").exists():
-        ignored = capture(["git", "check-ignore", "-q", ".env"], project.path)
+        ignored = ask(project.path, "check-ignore", "-q", ".env")
         if ignored.returncode == 0:
             shutil.copy2(dotenv, folder / ".env")
 
@@ -100,12 +129,13 @@ def remove_worktree(task: Task) -> None:
         forget_checkpoints(task)
         return
     if Path(task.worktree).exists():
-        git(root, "worktree", "remove", "--force", task.worktree, timeout=300)
-    capture(["git", "worktree", "prune"], root)
+        act(root, "worktree", "remove", "--force", task.worktree, timeout=300)
+    ask(root, "worktree", "prune")
     forget_checkpoints(task)
-    tip = capture(["git", "rev-parse", "--verify", "-q", f"refs/heads/{task.branch}"], root)
+    tip = ask(root, "rev-parse", "--verify", "-q", f"refs/heads/{task.branch}")
     if tip.stdout.strip() == task.base_commit:
-        capture(["git", "branch", "-D", task.branch], root)
+        # As act, but git may refuse: another worktree may have it open.
+        _start(root, "branch", "-D", task.branch)
 
 
 def snapshot(task: Task) -> str:
@@ -113,15 +143,15 @@ def snapshot(task: Task) -> str:
     with tempfile.TemporaryDirectory() as folder:
         env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
         git(task.worktree, "read-tree", "HEAD", env=env)
-        _add_all(task.worktree, env)
+        _add_all(git, task.worktree, env)
         return git(task.worktree, "write-tree", env=env).strip()
 
 
-def _add_all(folder: str, env: dict[str, str] | None) -> None:
+def _add_all(run: Callable[..., str], folder: str, env: dict[str, str] | None) -> None:
     """Git gives up when a file it has listed is gone before it reads it: then it lists again."""
     for left in reversed(range(READS)):
         try:
-            git(folder, "add", "-A", env=env, timeout=120)
+            run(folder, "add", "-A", env=env, timeout=120)
             return
         except WorkbenchError as error:
             if not left or "No such file or directory" not in str(error):
@@ -161,17 +191,15 @@ def restore(task: Task, commit: str) -> None:
         Path(task.worktree, name).unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
-        git(task.worktree, "read-tree", commit, env=env)
-        git(task.worktree, "checkout-index", "-a", "-f", env=env, timeout=120)
+        act(task.worktree, "read-tree", commit, env=env)
+        act(task.worktree, "checkout-index", "-a", "-f", env=env, timeout=120)
 
 
 def forget_checkpoints(task: Task) -> None:
-    listed = capture(
-        ["git", "for-each-ref", "--format=delete %(refname)", f"refs/banco/{task.pk}/"],
-        task.project.path,
-    ).stdout
+    refs = f"refs/banco/{task.pk}/"
+    listed = ask(task.project.path, "for-each-ref", "--format=delete %(refname)", refs).stdout
     if listed:
-        capture(["git", "update-ref", "--stdin"], task.project.path, stdin=listed)
+        ask(task.project.path, "update-ref", "--stdin", stdin=listed)
 
 
 def remote_project(task: Task) -> tuple[str, str]:
@@ -180,7 +208,7 @@ def remote_project(task: Task) -> tuple[str, str]:
 
 
 def _project_at(task: Task, remote: str) -> tuple[str, str]:
-    result = capture(["git", "ls-remote", "--get-url", remote], task.worktree)
+    result = ask(task.worktree, "ls-remote", "--get-url", remote)
     match = re.match(
         r"(?:https?://(?:[^@/]+@)?|(?:ssh://)?git@)([^:/]+)(?::\d+)?[:/](.+?)(?:\.git)?/?$",
         result.stdout.strip(),
@@ -228,7 +256,7 @@ def diff(task: Task, tree: str) -> list[dict[str, Any]]:
 
 def original(task: Task, path: str) -> str:
     """The file as it was when the task started, or nothing if it is new."""
-    result = capture(["git", "show", f"{task.base_commit}:{path}"], task.worktree)
+    result = ask(task.worktree, "show", f"{task.base_commit}:{path}")
     return result.stdout if result.returncode == 0 else ""
 
 
@@ -291,12 +319,12 @@ def stage(task: Task, paths: list[str] | None) -> None:
     A file that a merge deleted is neither on disk nor in the index: git refuses its name.
     """
     if paths is None:
-        _add_all(task.worktree, None)
+        _add_all(act, task.worktree, None)
         return
     literal = ("--literal-pathspecs",)
     listed = git(task.worktree, *literal, "ls-files", "-zco", "--", *paths) if paths else ""
     if known := sorted({*listed.split("\0")} - {""}):
-        git(task.worktree, *literal, "add", "-A", "--", *known)
+        act(task.worktree, *literal, "add", "-A", "--", *known)
 
 
 def commit(
@@ -314,14 +342,14 @@ def commit(
     options = ["--amend"] if amend else []
     if paths is None or unfinished:
         stage(task, paths)
-        git(task.worktree, "commit", *options, "-F", "-", stdin=message, timeout=300)
+        act(task.worktree, "commit", *options, "-F", "-", stdin=message, timeout=300)
         return head(task)[0]
     with tempfile.TemporaryDirectory() as folder:
         env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
-        git(task.worktree, "read-tree", "HEAD", env=env)
-        git(task.worktree, "--literal-pathspecs", "add", "-A", "--", *paths, env=env)
-        git(task.worktree, "commit", *options, "-F", "-", env=env, stdin=message, timeout=300)
-    git(task.worktree, "--literal-pathspecs", "reset", "-q", "--", *paths)
+        act(task.worktree, "read-tree", "HEAD", env=env)
+        act(task.worktree, "--literal-pathspecs", "add", "-A", "--", *paths, env=env)
+        act(task.worktree, "commit", *options, "-F", "-", env=env, stdin=message, timeout=300)
+    act(task.worktree, "--literal-pathspecs", "reset", "-q", "--", *paths)
     return head(task)[0]
 
 
@@ -346,8 +374,7 @@ def is_sent(task: Task) -> bool:
 
 
 def _is_in(task: Task, place: str) -> bool:
-    command = ["git", "merge-base", "--is-ancestor", "HEAD", place]
-    return capture(command, task.worktree).returncode == 0
+    return ask(task.worktree, "merge-base", "--is-ancestor", "HEAD", place).returncode == 0
 
 
 def _mark(task: Task) -> str:
@@ -363,7 +390,7 @@ def undo_commit(task: Task) -> None:
         raise WorkbenchError(
             _("The commit has already been pushed to the remote: undo it with a revert.")
         )
-    git(task.worktree, "reset", "--soft", "HEAD~1")
+    act(task.worktree, "reset", "--soft", "HEAD~1")
 
 
 def push(task: Task) -> str:
@@ -374,7 +401,7 @@ def push(task: Task) -> str:
         raise WorkbenchError(_("You are not on a branch: create one before pushing."))
     env = public_env({"GIT_TERMINAL_PROMPT": "0"})
     follow = [] if _followed(task) else ["-u"]
-    git(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
+    act(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
     git(task.worktree, "update-ref", _mark(task), "HEAD")
     return remote
 
@@ -419,4 +446,4 @@ def _followed(task: Task) -> str:
 
 def _setting(task: Task, name: str) -> str:
     """What the user wrote in the settings of git, or nothing."""
-    return capture(["git", "config", "--get", name], task.worktree).stdout.strip()
+    return ask(task.worktree, "config", "--get", name).stdout.strip()
