@@ -1,5 +1,6 @@
 """Things with a position: GeoJSON and GTFS files, SIRI vehicle positions, PostGIS queries."""
 
+import asyncio
 import csv
 import io
 import json
@@ -19,9 +20,12 @@ from workbench.models import Task
 from workbench.services import databases
 from workbench.services.git import git
 from workbench.services.modules import safe_path
+from workbench.services.runtime import runtime
 
 MAX_FEATURES = 20_000
 MAX_BYTES = 200_000_000
+MAX_SECONDS = 300  # For a download, all of it.
+WAIT = 30  # Seconds, for each wait of a download.
 GEOMETRY = re.compile(r"(?:\w+\.)?(geometry|geography)")
 Feature = dict[str, Any]
 
@@ -213,15 +217,37 @@ def siri(data: bytes) -> list[dict[str, Any]]:
 
 def download(url: str) -> list[dict[str, Any]]:
     try:
-        with httpx.Client(timeout=30, follow_redirects=True) as client:
-            answer = client.get(url).raise_for_status()
+        # A little more than the limit inside, which must be the one to end the exchange.
+        data, encoding = runtime.run(_fetch(url), timeout=MAX_SECONDS + 30)
+    except (TimeoutError, httpx.TimeoutException) as error:
+        raise WorkbenchError(_("The server did not answer in time.")) from error
     except (httpx.HTTPError, httpx.InvalidURL) as error:
         raise WorkbenchError(
             _("The service is not responding: {error}").format(error=error)
         ) from error
-    if answer.content.lstrip()[:1] in {b"{", b"["}:
-        return geojson(answer.text, "GeoJSON")
-    return siri(answer.content)
+    if data.lstrip().startswith((b"{", b"[")):
+        return geojson(data.decode(encoding, "replace"), "GeoJSON")
+    return siri(data)
+
+
+async def _fetch(url: str) -> tuple[bytes, str]:
+    """The body and its encoding, with the limit of a file.
+
+    On the loop because only there the whole exchange can have an end: the timeout of httpx is
+    for each wait, and a server that sends one byte at a time never reaches it.
+    """
+    data = bytearray()
+    async with (
+        asyncio.timeout(MAX_SECONDS),
+        httpx.AsyncClient(timeout=WAIT, follow_redirects=True) as client,
+        client.stream("GET", url) as answer,
+    ):
+        answer.raise_for_status()
+        async for chunk in answer.aiter_bytes():
+            data += chunk
+            if len(data) > MAX_BYTES:
+                raise WorkbenchError(_("The file is too large for the map."))
+    return bytes(data), answer.encoding or "utf-8"
 
 
 # --- PostGIS ----------------------------------------------------------------------------------

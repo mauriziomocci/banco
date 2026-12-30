@@ -89,16 +89,36 @@ def issue(key: str) -> dict[str, Any]:
 
 
 def answer(task: Task, text: str, transition: str) -> None:
-    """Comment the ticket of the task, and move it when the user chose where."""
+    """Comment the ticket of the task, and move it when the user chose where.
+
+    The move goes first because Jira often refuses it, for a field that is required or a step that
+    is not allowed from there. Who tries again must not leave the same comment twice.
+    """
     if not (key := task.ticket.get("key")):
         raise WorkbenchError(_("This task does not come from a ticket."))
     if not text.strip():
         raise WorkbenchError(_("Write the comment."))
     item, path = connection(), f"/rest/api/2/issue/{quote(checked(key))}"
-    integrations.call(item, "POST", f"{path}/comment", json={"body": wiki(text)})
-    if transition:
-        body = {"transition": {"id": transition}}
-        integrations.call(item, "POST", f"{path}/transitions", json=body)
+    moved = False
+    try:
+        if transition:
+            body = {"transition": {"id": transition}}
+            integrations.call(item, "POST", f"{path}/transitions", json=body)
+            moved = True
+        integrations.call(item, "POST", f"{path}/comment", json={"body": wiki(text)})
+    except integrations.Unconfirmed as error:
+        raise WorkbenchError(
+            _(
+                "Jira did not confirm, and may have done it all the same. "
+                "Look at the ticket before you try again. {error}"
+            ).format(error=error)
+        ) from error
+    except WorkbenchError as error:
+        if not moved:
+            raise
+        raise WorkbenchError(
+            _("The ticket was moved, send only the comment again: {error}").format(error=error)
+        ) from error
 
 
 # --- text formats ------------------------------------------------------------------------

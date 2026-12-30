@@ -1,12 +1,17 @@
 """Jira, GitLab, releases, migrations, queues, maps and Word documents."""
 
+import contextlib
 import io
 import json
 import os
+import threading
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 from docx import Document
 
@@ -43,6 +48,9 @@ def service():
             for (method, part), answer in state.answers.items():
                 if method == self.command and part in self.path:
                     status, data = answer
+            if status is None:  # no answer: silent for so many seconds, then it hangs up
+                time.sleep(data)
+                return
             payload = b"" if data is None else json.dumps(data).encode()
             self.send_response(status)
             self.send_header("Content-Length", str(len(payload)))
@@ -72,10 +80,22 @@ def test_tokens_stay_with_their_host(api, project) -> None:
         assert api.post(url, body | {"url": wrong}, format="json").status_code == 409
 
 
-def test_a_ticket_becomes_a_task_and_gets_an_answer(api, project, subscription, service) -> None:
+@pytest.fixture
+def ticketed(project, subscription, service) -> Task:
+    """A task born from a ticket of the fake Jira."""
     integrations.save(
         project, {"kind": "jira", "url": service.url, "user": "me@x.it", "token": "t"}
     )
+    return Task.objects.create(
+        project=project,
+        provider=subscription,
+        title="x",
+        ticket={"key": "POL-1"},
+        **git.create_worktree(project, "x", "aa"),
+    )
+
+
+def test_a_ticket_becomes_a_task_and_gets_an_answer(api, ticketed, service) -> None:
     fields = {
         "summary": "Doppia validazione",
         "status": {"name": "To Do"},
@@ -94,20 +114,91 @@ def test_a_ticket_becomes_a_task_and_gets_an_answer(api, project, subscription, 
     assert api.get("/api/projects/tickets/?text=").json()[0]["key"] == "POL-1"
     issue = api.get("/api/projects/tickets/?key=pol-1").json()
     assert issue["description"] == "## Problema\n- uno\n  - due\n```python\nx = 1\n```\n`a`"
-    task = Task.objects.create(
-        project=project,
-        provider=subscription,
-        title="x",
-        ticket={"key": "POL-1"},
-        **git.create_worktree(project, "x", "aa"),
-    )
     body = {"text": "## Fatto\n- **uno** `b`\n[mr](https://g.it/1)", "transition": "5"}
-    assert api.post(f"/api/tasks/{task.pk}/ticket/", body, format="json").status_code == 204
+    assert api.post(f"/api/tasks/{ticketed.pk}/ticket/", body, format="json").status_code == 204
     sent = [row[2] for row in service.seen if row[0] == "POST"]
-    assert sent[0]["body"] == "h2. Fatto\n* *uno* {{b}}\n[mr|https://g.it/1]"
-    assert sent[1] == {"transition": {"id": "5"}}
+    assert sent[0] == {"transition": {"id": "5"}}
+    assert sent[1]["body"] == "h2. Fatto\n* *uno* {{b}}\n[mr|https://g.it/1]"
     with pytest.raises(WorkbenchError, match="Invalid"):
         jira.issue("../x")
+
+
+def test_a_move_that_fails_leaves_no_comment(api, ticketed, service) -> None:
+    refused = {"errorMessages": [], "errors": {"resolution": "Resolution is required."}}
+    service.answers = {
+        ("POST", "/comment"): (201, {"id": "1"}),
+        ("POST", "/transitions"): (400, refused),
+    }
+    url, body = f"/api/tasks/{ticketed.pk}/ticket/", {"text": "Done", "transition": "5"}
+    failed = api.post(url, body, format="json")
+    assert failed.status_code == 409 and "Resolution is required." in failed.json()["detail"]
+    service.answers["POST", "/transitions"] = (204, None)
+    assert api.post(url, body, format="json").status_code == 204
+    sent = [path for _, path, _, _ in service.seen]
+    assert len([path for path in sent if path.endswith("/comment")]) == 1
+
+
+def test_a_comment_that_fails_after_the_move_says_so(api, ticketed, service) -> None:
+    service.answers = {
+        ("POST", "/comment"): (400, {"errorMessages": ["Too long."]}),
+        ("POST", "/transitions"): (204, None),
+    }
+    url = f"/api/tasks/{ticketed.pk}/ticket/"
+    detail = api.post(url, {"text": "Done", "transition": "5"}, format="json").json()["detail"]
+    assert "was moved" in detail and "Too long." in detail
+    # Nothing was moved here: only the reason.
+    detail = api.post(url, {"text": "Done"}, format="json").json()["detail"]
+    assert "was moved" not in detail and "Too long." in detail
+
+
+@pytest.mark.parametrize(
+    "instead",
+    [(None, 1), (None, 0), (502, None), (504, None)],
+    ids=["silent", "hangs up", "bad gateway", "gateway timeout"],
+)
+@pytest.mark.parametrize("lost", ["/transitions", "/comment"])
+def test_an_answer_of_jira_that_is_lost_does_not_ask_to_send_again(
+    api, ticketed, service, monkeypatch, lost, instead
+) -> None:
+    """What was asked may be done already: a second time would leave the comment twice."""
+    monkeypatch.setattr(integrations, "WAIT", 0.2)
+    done = {("POST", "/transitions"): (204, None), ("POST", "/comment"): (201, {"id": "1"})}
+    service.answers = done | {("POST", lost): instead}
+    url = f"/api/tasks/{ticketed.pk}/ticket/"
+    failed = api.post(url, {"text": "Done", "transition": "5"}, format="json")
+    detail = failed.json()["detail"]
+    assert failed.status_code == 409 and "Look at the ticket before" in detail
+    assert "again:" not in detail
+    assert service.seen[-1][1].endswith(lost)
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout, httpx.InvalidURL])
+def test_a_jira_that_was_not_reached_was_asked_nothing(api, ticketed, monkeypatch, error) -> None:
+    def fail(*args: object, **options: object) -> None:
+        raise error("no way there")
+
+    monkeypatch.setattr(httpx.Client, "request", fail)
+    url = f"/api/tasks/{ticketed.pk}/ticket/"
+    detail = api.post(url, {"text": "Done", "transition": "5"}, format="json").json()["detail"]
+    assert "not responding" in detail and "Look at the ticket" not in detail
+
+
+@pytest.mark.parametrize("status", [500, 503])
+def test_an_error_of_jira_itself_is_told_as_a_refusal(api, ticketed, service, status) -> None:
+    service.answers = {("POST", "/comment"): (status, None)}
+    url = f"/api/tasks/{ticketed.pk}/ticket/"
+    detail = api.post(url, {"text": "Done"}, format="json").json()["detail"]
+    assert f"replied {status}" in detail and "Look at the ticket" not in detail
+
+
+def test_a_gateway_in_front_of_jira_that_fails_a_read_is_told_as_it_is(
+    api, ticketed, service
+) -> None:
+    """Nothing was asked to change, so there is no ticket to look at."""
+    service.answers = {("GET", "/issue/POL-1"): (504, None)}
+    failed = api.get("/api/projects/tickets/?key=POL-1")
+    assert failed.status_code == 409
+    assert failed.json()["detail"] == "Jira replied 504: Gateway Timeout"
 
 
 def test_merge_request(task, service) -> None:
@@ -254,20 +345,107 @@ def test_gtfs_and_its_problems(task) -> None:
     assert stops["total"] == 1 and stops["problem_count"] == 4
 
 
+SIRI = (
+    '<s:Siri xmlns:s="http://www.siri.org.uk/siri"><s:VehicleActivity>'
+    "<s:MonitoredVehicleJourney><s:LineRef>7</s:LineRef><s:VehicleRef>B12</s:VehicleRef>"
+    "<s:VehicleLocation><s:Longitude>9.1</s:Longitude><s:Latitude>39.2</s:Latitude>"
+    "</s:VehicleLocation></s:MonitoredVehicleJourney></s:VehicleActivity></s:Siri>"
+)
+
+
 def test_siri_positions(task) -> None:
-    body = (
-        '<s:Siri xmlns:s="http://www.siri.org.uk/siri"><s:VehicleActivity>'
-        "<s:MonitoredVehicleJourney><s:LineRef>7</s:LineRef><s:VehicleRef>B12</s:VehicleRef>"
-        "<s:VehicleLocation><s:Longitude>9.1</s:Longitude><s:Latitude>39.2</s:Latitude>"
-        "</s:VehicleLocation></s:MonitoredVehicleJourney></s:VehicleActivity></s:Siri>"
-    )
-    Path(task.worktree, "vm.xml").write_text(body)
+    Path(task.worktree, "vm.xml").write_text(SIRI)
     bus = maps.read_file(task, "vm.xml")[0]["features"][0]
     assert bus["properties"] == {"name": "B12", "LineRef": "7"}
     bomb = '<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>'
     Path(task.worktree, "vm.xml").write_text(bomb)
     with pytest.raises(WorkbenchError, match="cannot be read"):
         maps.read_file(task, "vm.xml")
+
+
+def test_a_map_from_an_address_has_a_limit(api, task, monkeypatch) -> None:
+    place = {"type": "Point", "coordinates": [9.1, 39.2]}
+    stop = {"type": "Feature", "geometry": place, "properties": {"name": "Città"}}
+    whole = json.dumps(stop, ensure_ascii=False).encode("latin-1")
+    left = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=latin-1")
+            self.end_headers()
+            self.wfile.write(whole)
+            try:
+                while self.path == "/endless":
+                    self.wfile.write(b" " * 1000)
+            except OSError:
+                left.set()
+
+        def log_message(self, *args: object) -> None: ...
+
+    url = f"/api/tasks/{task.pk}/map/"
+    with serving(Handler) as port:
+        monkeypatch.setattr(maps, "MAX_BYTES", len(whole))
+        shown = api.post(url, {"url": f"http://127.0.0.1:{port}/whole"}, format="json")
+        assert shown.json()[0]["features"] == [stop]
+        monkeypatch.setattr(maps, "MAX_BYTES", len(whole) - 1)
+        refused = api.post(url, {"url": f"http://127.0.0.1:{port}/whole"}, format="json")
+        assert refused.status_code == 409 and "too large" in refused.json()["detail"]
+        monkeypatch.setattr(maps, "MAX_BYTES", 100_000)
+        refused = api.post(url, {"url": f"http://127.0.0.1:{port}/endless"}, format="json")
+        assert refused.status_code == 409 and "too large" in refused.json()["detail"]
+        assert left.wait(5)  # the connection is closed, not left to run
+
+
+@pytest.mark.parametrize("slow", ["head", "body"])
+def test_a_map_from_an_address_has_a_time(api, task, monkeypatch, slow) -> None:
+    """Each byte comes well before the thirty seconds of a wait, the whole takes too long."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            end = b"" if slow == "body" else b"x\r\n\r\n"
+            self.wfile.write(b"HTTP/1.0 200 OK\r\n" + (b"X-Slow: " if end else b"\r\n"))
+            with contextlib.suppress(OSError):
+                for _ in range(30):
+                    time.sleep(0.1)
+                    self.wfile.write(b" ")
+                self.wfile.write(end + b'{"type": "Point", "coordinates": [9.1, 39.2]}')
+
+        def log_message(self, *args: object) -> None: ...
+
+    monkeypatch.setattr(maps, "MAX_SECONDS", 0.5)
+    with serving(Handler) as port:
+        started = time.monotonic()
+        body = {"url": f"http://127.0.0.1:{port}/"}
+        refused = api.post(f"/api/tasks/{task.pk}/map/", body, format="json")
+        assert refused.status_code == 409 and "in time" in refused.json()["detail"]
+        assert time.monotonic() - started < 2
+
+
+def test_a_map_from_an_address_tells_how_it_went(api, task, monkeypatch) -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/silent":
+                time.sleep(1)
+                return
+            self.send_response(200 if self.path == "/siri" else 404)
+            self.end_headers()
+            self.wfile.write(SIRI.encode())
+
+        def log_message(self, *args: object) -> None: ...
+
+    def shown(address: str) -> Any:
+        return api.post(f"/api/tasks/{task.pk}/map/", {"url": address}, format="json")
+
+    monkeypatch.setattr(maps, "WAIT", 0.2)
+    with serving(Handler) as port:
+        bus = shown(f"http://127.0.0.1:{port}/siri").json()[0]["features"][0]
+        assert bus["properties"] == {"name": "B12", "LineRef": "7"}
+        silent, missing = (shown(f"http://127.0.0.1:{port}/{path}") for path in ("silent", "no"))
+    assert silent.status_code == 409 and "in time" in silent.json()["detail"]
+    assert missing.status_code == 409 and "404" in missing.json()["detail"]
+    wrong = shown("http://[::1")
+    assert wrong.status_code == 409 and "not responding" in wrong.json()["detail"]
 
 
 @pytest.mark.skipif(not POSTGRES, reason="needs PostGIS")

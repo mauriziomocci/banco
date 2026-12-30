@@ -467,6 +467,10 @@ msgid "JavaScript and TypeScript require Node to be installed."
 msgstr "Per JavaScript e TypeScript serve Node installato."
 
 #: workbench/services/jira.py
+msgid "Jira did not confirm, and may have done it all the same. Look at the ticket before you try again. {error}"
+msgstr "Jira non ha confermato e potrebbe averlo fatto lo stesso. Guarda il ticket prima di riprovare. {error}"
+
+#: workbench/services/jira.py
 msgid "Jira is not connected: add it from the integrations."
 msgstr "Jira non è collegato: aggiungilo dalle integrazioni."
 
@@ -973,6 +977,10 @@ msgid "The selected environments already have this version."
 msgstr "Gli ambienti scelti hanno già questa versione."
 
 #: workbench/services/maps.py
+msgid "The server did not answer in time."
+msgstr "Il server non ha risposto in tempo."
+
+#: workbench/services/maps.py
 msgid "The service is not responding: {error}"
 msgstr "Il servizio non risponde: {error}"
 
@@ -1003,6 +1011,10 @@ msgstr "Il task non è approvabile: controlla verifiche e commenti."
 #: workbench/services/checks.py
 msgid "The task is already running."
 msgstr "Il task è già al lavoro."
+
+#: workbench/services/jira.py
+msgid "The ticket was moved, send only the comment again: {error}"
+msgstr "Il ticket è stato spostato, invia di nuovo solo il commento: {error}"
 
 #: workbench/services/databases.py
 msgid "The transaction is no longer open: after 5 minutes it is rolled back automatically."
