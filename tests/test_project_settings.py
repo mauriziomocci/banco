@@ -449,6 +449,20 @@ def test_the_folder_a_worktree_comes_from_counts_too(make_task, repo, fake_claud
     assert pending().payload == {"files": {LOCAL: hooks("make")}}
 
 
+def test_a_yes_in_the_folder_holds_in_a_worktree(api, make_task, repo, fake_claude) -> None:
+    """The same files, found in another order: one of them is only in the folder."""
+    commit(repo, {".mcp.json": '{"mcpServers": {}}'})
+    folder, worktree = make_task(), make_task(title="Another one")
+    (repo / ".claude").mkdir()
+    (repo / LOCAL).write_text(hooks("make"))
+    Task.objects.filter(pk=folder.pk).update(worktree=str(repo), in_place=True)
+    folder.refresh_from_db()
+    assert send(folder)
+    assert set(answer(api, allow=True).payload["files"]) == {".mcp.json", LOCAL}
+    settled(folder)
+    assert not send(worktree)
+
+
 def test_a_file_is_shown_once_in_the_folder_of_the_project(subscription, repo, fake_claude) -> None:
     """There the repository of the folder is the folder."""
     commit(repo, {LOCAL: hooks("make")})

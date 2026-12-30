@@ -90,7 +90,8 @@ def project_settings(job: Job) -> dict[str, str]:
     for name, path in places:
         if path.exists() and shown.get(name) != (text := _shown(path)):
             shown[str(path) if name in shown else name] = text
-    return shown
+    # A yes is found again by comparing texts: one order for the same files, wherever they are.
+    return dict(sorted(shown.items()))
 
 
 def _shown(path: Path) -> str:
