@@ -6,7 +6,7 @@ const anything = () => new Proxy(function () {}, { get: (_, name) => name === "t
 class BrowserWindow { constructor() { return new Proxy(this, { get: (_, name) => name === "on" ? (what, act) => { events[what] = act; } : anything() }); } }
 BrowserWindow.getAllWindows = () => [];
 const app = { getPath: () => process.env.HOME, requestSingleInstanceLock: () => true, on() {}, quit() {}, setName() {}, whenReady: () => Promise.resolve() };
-const child = { spawn: (_, [command]) => { launched.push(command); return { stdout: { on() {}, setEncoding() {} }, stderr: { on() {}, setEncoding() {} }, on: (what, act) => what === "exit" && act(0) }; } };
+const child = { spawn: (_, [command]) => { launched.push(command); return { stdout: { on() {}, setEncoding() {} }, stderr: { on() {}, setEncoding() {} }, on: (what, act) => what === "close" && act(0) }; } };
 const dialog = { showMessageBox: (_, { detail }) => { console.log(JSON.stringify(detail)); process.exit(0); } };
 const real = Module._load;
 Module._load = (name, ...rest) => name === "electron" ? { app, BrowserWindow, Menu: anything(), dialog, ipcMain: anything(), screen: { getAllDisplays: () => [] }, session: anything(), shell: anything() }

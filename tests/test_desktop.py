@@ -37,9 +37,14 @@ def test_coming_to_the_front_starts_only_a_server_that_is_not_there(tmp_path, an
     assert _run(tmp_path, "banco", ANSWERS=answers) == launched
 
 
-def test_why_the_server_does_not_start_is_read_as_it_was_written(tmp_path) -> None:
-    """The first half of a letter with an accent comes in one block, the second in the next."""
+@pytest.mark.parametrize(
+    ("then", "read"),
+    [("(sleep 0.3; printf '\\240') &", "città"), ("", "citt\ufffd")],
+    ids=["after its end", "never"],
+)
+def test_why_the_server_does_not_start_is_read_to_its_end(tmp_path, then, read) -> None:
+    """The first half of a letter comes in one block, the second in the next, or never."""
     launcher = tmp_path / "banco"
-    launcher.write_text("#!/bin/sh\nprintf 'citt\\303'\nsleep 0.3\nprintf '\\240'\nexit 1\n")
+    launcher.write_text(f"#!/bin/sh\nprintf 'citt\\303'\nsleep 0.3\n{then}\nexit 1\n")
     launcher.chmod(0o755)
-    assert _run(tmp_path, str(launcher), REALLY="1") == "città"
+    assert _run(tmp_path, str(launcher), REALLY="1") == read

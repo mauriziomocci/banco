@@ -21,7 +21,7 @@ function banco(command) {
     // A character may be cut by the end of a block: each stream waits for its other half.
     for (const stream of [child.stdout, child.stderr]) { stream.setEncoding("utf8"); stream.on("data", keep); }
     child.on("error", (error) => resolve({ ok: false, output: error.message }));
-    child.on("exit", (code) => resolve({ ok: code === 0, output }));
+    child.on("close", (code) => resolve({ ok: code === 0, output }));
   });
 }
 

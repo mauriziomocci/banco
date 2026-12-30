@@ -142,10 +142,6 @@ def allows(reach: Reach, name: str) -> bool:
     return reach == Reach.ALL or (reach == Reach.READ and name in READING)
 
 
-class ToolError(WorkbenchError):
-    """Returned to the model as the result of the call."""
-
-
 class Toolbox:
     """Executes tool calls, confined to the worktree and subject to the user's approval."""
 
@@ -159,7 +155,7 @@ class Toolbox:
         for root in self.roots:
             if target.is_relative_to(root) and not inside_git(target.relative_to(root)):
                 return root
-        raise ToolError("Path outside the working directory.")
+        raise WorkbenchError("Path outside the working directory.")
 
     def path(self, value: str) -> Path:
         target = (self.root / value).resolve()
@@ -169,12 +165,12 @@ class Toolbox:
     async def allow(self, name: str, payload: dict[str, Any], *, edits: bool) -> None:
         mode = self.job.permission_mode
         if mode == "plan":
-            raise ToolError("Plan mode: do not change anything, describe the plan instead.")
+            raise WorkbenchError("Plan mode: do not change anything, describe the plan instead.")
         if edits and mode == "acceptEdits":
             return
         decision = await self.sink.ask(name, payload)
         if not decision.allowed:
-            raise ToolError(decision.message or "The user did not allow this action.")
+            raise WorkbenchError(decision.message or "The user did not allow this action.")
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
         handlers: dict[str, Callable[..., Awaitable[str]]] = {
@@ -187,16 +183,16 @@ class Toolbox:
             "ask_user": self.ask_user,
         }
         if name not in SCHEMAS or not allows(self.job.reach, name):
-            raise ToolError(f"Unknown tool: {name}")
+            raise WorkbenchError(f"Unknown tool: {name}")
         arguments = agent_tools.checked(arguments, SCHEMAS[name])
         if name in agent_tools.TOOLS:
             return await self.banco_tool(name, arguments)
         try:
             return await handlers[name](**arguments)
         except OSError as error:
-            raise ToolError(f"{type(error).__name__}: {error.strerror}") from error
+            raise WorkbenchError(f"{type(error).__name__}: {error.strerror}") from error
         except UnicodeDecodeError as error:
-            raise ToolError("The file is not UTF-8 text.") from error
+            raise WorkbenchError("The file is not UTF-8 text.") from error
 
     async def banco_tool(self, name: str, arguments: dict[str, Any]) -> str:
         if agent_tools.needs_approval(name, arguments):
@@ -209,7 +205,7 @@ class Toolbox:
         payload = {"questions": [{"question": question, "options": choices}]}
         decision = await self.sink.ask("AskUserQuestion", payload)
         if not decision.allowed:
-            raise ToolError("The user did not answer.")
+            raise WorkbenchError("The user did not answer.")
         return "\n".join((decision.answers or {}).values()) or "No preference."
 
     async def list_files(self, contains: str = "") -> str:
@@ -231,7 +227,7 @@ class Toolbox:
         command = ["git", "grep", "-nIE", "--untracked", "-e", pattern, "--", target]
         result = await in_thread(capture)(command, root)
         if result.returncode > 1:
-            raise ToolError(result.stderr.strip())
+            raise WorkbenchError(result.stderr.strip())
         return result.stdout or "No matches."
 
     async def read_file(self, path: str, start: int = 1, limit: int = 400) -> str:
@@ -261,7 +257,7 @@ class Toolbox:
 
     def put(self, target: Path, content: bytes, before: bytes | None) -> None:
         if not replace(target, content, before):
-            raise ToolError("The file has changed in the meantime. Read it again.")
+            raise WorkbenchError("The file has changed in the meantime. Read it again.")
 
     async def run_command(self, command: str) -> str:
         await self.allow("run_command", {"command": command}, edits=False)
@@ -276,18 +272,18 @@ def read_arguments(text: str) -> dict[str, Any]:
     try:
         arguments = json.loads(text or "{}")
     except RecursionError as error:
-        raise ToolError(deep) from error
+        raise WorkbenchError(deep) from error
     except ValueError as error:  # a number of too many digits is not a JSONDecodeError
-        raise ToolError(f"invalid JSON arguments ({error}).") from error
+        raise WorkbenchError(f"invalid JSON arguments ({error}).") from error
     if not isinstance(arguments, dict):
-        raise ToolError("Arguments must be a JSON object.")
+        raise WorkbenchError("Arguments must be a JSON object.")
     level: list[Any] = [arguments]
     for _depth in range(MAX_DEPTH):
         if any(isinstance(item, float) and not math.isfinite(item) for item in level):
-            raise ToolError("Arguments hold a number that is not finite.")
+            raise WorkbenchError("Arguments hold a number that is not finite.")
         level = [child for item in level for child in agent_tools.inside(item)]
     if level:
-        raise ToolError(deep)
+        raise WorkbenchError(deep)
     return arguments
 
 
@@ -300,9 +296,9 @@ def edited(content: bytes, old: str, new: str) -> bytes:
     lines = map(re.escape, LINE_END.split(old))
     places = list(re.finditer(LINE_END.pattern.join(lines), text)) if old else []
     if not places:
-        raise ToolError("old_text not found. Read the file and copy the exact text.")
+        raise WorkbenchError("old_text not found. Read the file and copy the exact text.")
     if len(places) > 1:
-        raise ToolError(f"old_text appears {len(places)} times: add context.")
+        raise WorkbenchError(f"old_text appears {len(places)} times: add context.")
     place = places[0]
     ends = place[0] if LINE_END.search(place[0]) else text
     return f"{text[: place.start()]}{like(new, ends)}{text[place.end() :]}".encode()
@@ -538,7 +534,7 @@ class OpenAIEngine(Engine):
         spec = next((item for item in job.team if item.name == arguments["agent"]), None)
         assignment = arguments["job"]
         if spec is None or not assignment:
-            raise ToolError("Unknown agent or empty job.")
+            raise WorkbenchError("Unknown agent or empty job.")
         await sink.agent_started(call_id, spec.name, assignment[:300])
         await sink.agent_linked(call_id, call_id)
         system = f"{RULES}\n\n{spec.prompt}\n\nReport your result to the coordinator."

@@ -9,7 +9,7 @@ import pytest
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.engines.base import Decision
-from workbench.services.engines.openai import TOOLS, Toolbox, ToolError
+from workbench.services.engines.openai import TOOLS, Toolbox
 from workbench.services.runtime import runtime
 from workbench.services.sessions import manager
 
@@ -52,27 +52,27 @@ def test_an_edit_keeps_what_others_wrote_meanwhile(task, file) -> None:
 @pytest.mark.parametrize("now", ["one\nthree\n", "two\n" + BEFORE])
 def test_an_edit_that_no_longer_has_one_place_is_refused(task, file, now) -> None:
     person = Person(lambda: file.write_text(now))
-    with pytest.raises(ToolError, match="old_text"):
+    with pytest.raises(WorkbenchError, match="old_text"):
         use(task, person, "edit_file", path="notes.txt", old_text="two", new_text="2")
     assert file.read_text() == now
 
 
 def test_a_file_that_changed_meanwhile_is_not_replaced(task, file) -> None:
     person = Person(lambda: file.write_text("mine\n"))
-    with pytest.raises(ToolError, match="Read it again"):
+    with pytest.raises(WorkbenchError, match="Read it again"):
         use(task, person, "write_file", path="notes.txt", content="all new\n")
     assert file.read_text() == "mine\n"
 
 
 def test_a_file_born_meanwhile_is_not_replaced(task) -> None:
     path = Path(task.worktree, "new.txt")
-    with pytest.raises(ToolError, match="Read it again"):
+    with pytest.raises(WorkbenchError, match="Read it again"):
         use(task, Person(lambda: path.touch()), "write_file", path="new.txt", content="x")
     assert path.read_text() == ""
 
 
 def test_a_file_gone_meanwhile_is_not_written_again(task, file) -> None:
-    with pytest.raises(ToolError, match="Read it again"):
+    with pytest.raises(WorkbenchError, match="Read it again"):
         use(task, Person(file.unlink), "write_file", path="notes.txt", content="x")
     assert not file.exists()
 
@@ -81,7 +81,7 @@ def test_a_refused_file_leaves_no_folder(task) -> None:
     folder = Path(task.worktree, "folder")
     folder.mkdir()
     (folder / "notes.txt").write_text(BEFORE)
-    with pytest.raises(ToolError, match="Read it again"):
+    with pytest.raises(WorkbenchError, match="Read it again"):
         gone = Person(lambda: shutil.rmtree(folder))
         use(task, gone, "write_file", path="folder/notes.txt", content="x")
     assert not folder.exists()
@@ -101,7 +101,7 @@ def test_no_edit_changes_more_places_than_the_card_shows(task, file) -> None:
     edit = {"path": "notes.txt", "old_text": "two", "new_text": "2"}
     with pytest.raises(WorkbenchError, match="replace_all"):
         use(task, person, "edit_file", **edit, replace_all=True)
-    with pytest.raises(ToolError, match="2 times: add context"):
+    with pytest.raises(WorkbenchError, match="2 times: add context"):
         use(task, person, "edit_file", **edit)
     assert file.read_text() == "two\ntwo\n" and not person.asked
 
@@ -178,7 +178,7 @@ def test_a_replaced_file_does_not_take_the_ends_of_windows(task, file) -> None:
 
 def test_one_line_end_of_windows_is_not_two(task, file) -> None:
     file.write_bytes(b"one\r\ntwo\r\n")
-    with pytest.raises(ToolError, match="not found"):
+    with pytest.raises(WorkbenchError, match="not found"):
         use(task, Person(), "edit_file", path="notes.txt", old_text="one\n\ntwo", new_text="x")
 
 
@@ -199,7 +199,7 @@ def test_an_empty_file_has_no_lines(task, file) -> None:
 
 def test_a_file_that_is_not_text_is_not_edited(task, file) -> None:
     file.write_bytes(b"two \xff")
-    with pytest.raises(ToolError, match="not UTF-8"):
+    with pytest.raises(WorkbenchError, match="not UTF-8"):
         use(task, Person(), "edit_file", path="notes.txt", old_text="two", new_text="2")
     assert file.read_bytes() == b"two \xff"
 
