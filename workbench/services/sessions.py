@@ -30,6 +30,7 @@ from workbench.services.engines import engine_for
 from workbench.services.engines.base import (
     HANDOFF,
     PLANNING,
+    PROJECT_SETTINGS,
     RESTORED,
     Decision,
     Engine,
@@ -132,6 +133,10 @@ class TaskSink:
     async def ask(self, tool: str, payload: dict[str, Any]) -> Decision:
         if _what(tool, payload) in self._granted:
             return Decision(True)
+        if tool == PROJECT_SETTINGS:
+            before = await in_thread(_answered_before)(self.task_id, payload)
+            if before is not None:
+                return Decision(before)
         future: asyncio.Future[Decision] = asyncio.get_running_loop().create_future()
         written: list[int] = []
 
@@ -191,10 +196,27 @@ def _what(tool: str, payload: dict[str, Any]) -> str:
     return f"{tool} {json.dumps(same, sort_keys=True)}"
 
 
+def _answered_before(task_id: int, payload: dict[str, Any]) -> bool | None:
+    """A yes to the settings of a project holds until they change, a no for one conversation."""
+    asked = Approval.objects.filter(tool=PROJECT_SETTINGS, task__project__tasks=task_id)
+    for approval in asked.order_by("-id"):
+        if approval.payload == payload:
+            if approval.status == Approval.Status.ALLOWED:
+                return True
+            if approval.status == Approval.Status.DENIED and approval.task_id == task_id:
+                return False
+    return None
+
+
 def _note_denied(approval: Approval, reason: str) -> None:
     """Among the operations of the turn, a command that was refused looks like one that ran."""
     parts = [_("Plan not approved.")]
-    if approval.tool != PLAN:
+    if approval.tool == PROJECT_SETTINGS:
+        parts = [
+            _("This conversation goes on without the Claude settings of the project."),
+            _("A new conversation will ask you again."),
+        ]
+    elif approval.tool != PLAN:
         parts = [_("Not run, because you denied it:"), _quoted(approval)]
     if reason.strip():
         parts.append(_("You told the agent: “{reason}”").format(reason=reason.strip()))

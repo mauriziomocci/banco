@@ -199,6 +199,8 @@ Si gestiscono da **Modelli**. Ogni task può usarne uno diverso.
 
 Il motore di Banco ha strumenti per file, ricerca, comandi, subagenti, debugger, richieste e browser. Server MCP e skill ci sono solo con Claude Code, che usa anche i tuoi `CLAUDE.md` e i permessi già impostati.
 
+Un progetto può portare le sue impostazioni per Claude Code: `.claude/settings.json`, `.claude/settings.local.json` e `.mcp.json`. Possono eseguire comandi e avviare programmi, quindi Banco te le mostra e le usa solo dopo il tuo sì. Senza, la conversazione continua con le istruzioni e gli agenti del progetto. Il sì vale per tutto il progetto finché uno di quei file non cambia, il no per una sola conversazione. Qualunque cosa dicano, il tuo login va solo all'indirizzo della connessione che hai scelto.
+
 Banco ignora `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` e `ANTHROPIC_BASE_URL` della shell, così l'abbonamento non diventa un addebito a consumo per sbaglio. Le chiavi stanno in `~/.banco/keys.json`, leggibile solo da te.
 
 ## Su un server

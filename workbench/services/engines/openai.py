@@ -25,6 +25,7 @@ from workbench.services.engines.base import (
     Reach,
     Sink,
     describe_tool,
+    guide,
 )
 from workbench.services.modules import inside_git
 from workbench.services.runtime import in_thread
@@ -363,9 +364,8 @@ class OpenAIEngine(Engine):
         async with httpx.AsyncClient(headers=headers, timeout=timeout) as client:
             history = [*repair(job.history), {"role": "user", "content": job.prompt}]
             system = f"{RULES}\n\n{job.system_prompt}"
-            guide = Path(job.worktree) / "CLAUDE.md"
-            if job.reach == Reach.ALL and guide.is_file():
-                system += f"\n\nCLAUDE.md:\n{guide.read_text(errors='replace')[:12_000]}"
+            if job.reach == Reach.ALL:
+                system += guide(job.worktree)
             return await self._loop(client, job, sink, system, history, MAX_STEPS)
 
     async def _loop(

@@ -41,12 +41,14 @@ from workbench.errors import WorkbenchError
 from workbench.models import Provider
 from workbench.services import agent_tools
 from workbench.services.engines.base import (
+    PROJECT_SETTINGS,
     Engine,
     EngineError,
     Job,
     Reach,
     Sink,
     describe_tool,
+    guide,
     in_front,
 )
 from workbench.services.runtime import in_thread
@@ -61,6 +63,38 @@ def _console_key(api_key: str) -> dict[str, str]:
     if not api_key:
         raise EngineError(_("The Anthropic API key is missing: add it in Model connections."))
     return {"ANTHROPIC_API_KEY": api_key}
+
+
+# What Claude Code obeys in a project without asking: these files run commands, start servers and
+# choose where the requests go. Its skills, its agents and its instructions are read, or asked for.
+LOCAL = ".claude/settings.local.json"
+OBEYED = (".claude/settings.json", LOCAL, ".mcp.json")
+LONGEST = 64 * 1024
+OFFICIAL = "https://api.anthropic.com"
+
+
+def project_settings(job: Job) -> dict[str, str]:
+    """Those files as they are written: a yes is for what was read."""
+    files = {name: Path(job.worktree, name) for name in OBEYED}
+    if not job.in_place:  # Claude Code reads this one also from the folder a worktree comes from.
+        local = Path(job.project_path, LOCAL)
+        files[str(local)] = local
+    return {name: _shown(path) for name, path in files.items() if path.exists()}
+
+
+def _shown(path: Path) -> str:
+    try:
+        text = path.read_text() if path.stat().st_size <= LONGEST else None
+    except (OSError, UnicodeDecodeError):
+        text = None
+    if text is None:
+        raise EngineError(
+            _(
+                "{path} tells Claude what to run, and I cannot show it to you: it is too long, or "
+                "it is not a text. Fix it or remove it, then send the message again."
+            ).format(path=path)
+        )
+    return text
 
 
 def provider_env(job: Job) -> dict[str, str]:
@@ -197,8 +231,11 @@ class ClaudeEngine(Engine):
         self._names: dict[str, str] = {}
         self._hooks: list[str] = []
         self._calls: dict[str, str] = {}
+        self._trusted = True
 
     async def run(self, job: Job, sink: Sink) -> str:
+        if job.reach == Reach.ALL and (files := await in_thread(project_settings)(job)):
+            self._trusted = (await sink.ask(PROJECT_SETTINGS, {"files": files})).allowed
         errors: deque[str] = deque(maxlen=20)
         try:
             return await self._turn(job, sink, job.session_id, errors)
@@ -241,18 +278,25 @@ class ClaudeEngine(Engine):
                 updated = payload | {"answers": decision.answers}
             return PermissionResultAllow(updated_input=updated)
 
+        given = {"banco"} if self._trusted else {"banco", "project"}
         own_agents = {
             agent.name: AgentDefinition(description=agent.description, prompt=agent.prompt)
             for agent in job.team
-            if agent.source == "banco"
+            if agent.source in given
         }
         environment = project_env(job.project_path)
-        preset = {"type": "preset", "preset": "claude_code", "append": job.system_prompt}
+        # Without the settings of the project Claude Code does not read its instructions either.
+        asked = job.system_prompt + ("" if self._trusted else guide(job.worktree))
+        preset = {"type": "preset", "preset": "claude_code", "append": asked}
+        credentials = provider_env(job)
+        # The settings win over these variables, and these settings over all the others.
+        address = {"ANTHROPIC_BASE_URL": credentials.get("ANTHROPIC_BASE_URL", OFFICIAL)}
         common: dict[str, Any] = {
             "cwd": job.worktree,
             "model": job.model or None,
             "can_use_tool": can_use_tool,
-            "env": {"PATH": environment["PATH"]} | provider_env(job),
+            "env": {"PATH": environment["PATH"]} | credentials,
+            "settings": json.dumps({"env": address}),
             "cli_path": settings.BANCO_CLAUDE_CLI,
             "stderr": errors.append,
             "max_buffer_size": 20 * 1024 * 1024,
@@ -271,7 +315,7 @@ class ClaudeEngine(Engine):
             effort=job.effort or None,  # type: ignore[arg-type]
             permission_mode=job.permission_mode,  # type: ignore[arg-type]
             system_prompt=preset,  # type: ignore[arg-type]
-            setting_sources=["user", "project", "local"],
+            setting_sources=["user", "project", "local"] if self._trusted else ["user"],
             agents=own_agents or None,
             mcp_servers={"banco": banco_server(job)},
             add_dirs=list(job.companions),

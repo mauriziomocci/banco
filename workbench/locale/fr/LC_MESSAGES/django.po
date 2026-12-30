@@ -1429,3 +1429,16 @@ msgstr "Vous n'avez pas le droit d'écrire ce fichier : vérifiez ses permission
 
 msgid "Cannot write it: {error}"
 msgstr "Impossible de l'écrire : {error}"
+
+#: workbench/services/sessions.py
+msgid "This conversation goes on without the Claude settings of the project."
+msgstr "Cette conversation continue sans les réglages de Claude du projet."
+
+#: workbench/services/sessions.py
+msgid "A new conversation will ask you again."
+msgstr "Une nouvelle conversation vous le demandera à nouveau."
+
+#: workbench/services/engines/claude.py
+#, python-brace-format
+msgid "{path} tells Claude what to run, and I cannot show it to you: it is too long, or it is not a text. Fix it or remove it, then send the message again."
+msgstr "{path} indique à Claude ce qu'il doit exécuter et je ne peux pas vous le montrer : il est trop long, ou ce n'est pas un texte. Corrigez-le ou supprimez-le, puis renvoyez le message."
