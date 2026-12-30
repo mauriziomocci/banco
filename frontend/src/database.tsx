@@ -96,16 +96,16 @@ function useChanges(taskId: number) {
   const answered = (token: string) => { asked.delete(token); store(unanswered, JSON.stringify(open().filter((item) => item.token !== token)), true); };
   return {
     changes,
-    /** Run a query that may leave a change. Its token is kept before asking: the server has the change also when the answer does not come. */
-    run: async <T extends { pending: string }>(token: string, text: string, ask: () => Promise<T>) => {
+    /** Run a query and keep the change that the server says it left. With `writes` its token is kept before asking: the server has the change also when the answer does not come. */
+    run: async <T extends { pending: string }>(token: string, text: string, writes: boolean, ask: () => Promise<T>) => {
       const query = text.trim().replace(/\s+/g, " ").slice(0, 80);
-      asked.add(token); store(unanswered, JSON.stringify([...open(), { token, query }]), true);
+      if (writes) { asked.add(token); store(unanswered, JSON.stringify([...open(), { token, query }]), true); }
       try {
         const found = await ask();
         if (found.pending) add(token, query);
         return found;
       } catch (error) {
-        if (!(error as ApiError).status) add(token, query, true);
+        if (writes && !(error as ApiError).status) add(token, query, true);
         throw error;
       } finally { answered(token); }
     },
@@ -178,7 +178,8 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
     const id = crypto.randomUUID();
     setToken(id);
     const ask = () => send<Omit<Answer, "sql">>("run", { sql: query, token: id });
-    void run(async () => { const found = await (active?.writable ? waiting.run(id, query, ask) : ask()); setView(null); setAnswer({ ...found, sql: query }); }).finally(() => setToken(""));
+    // Another tab may have turned writing on: whether a change waits, only the server knows.
+    void run(async () => { const found = await waiting.run(id, query, !!active?.writable, ask); setView(null); setAnswer({ ...found, sql: query }); }).finally(() => setToken(""));
   };
   const show = (next: View, opened = false) => { if (pending) return; void run(async () => { setAnswer(await send<Answer>("table", next)); setView(next); if (opened) setWhere(""); }); };
   const open = (item: Table) => show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 }, true);

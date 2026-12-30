@@ -54,8 +54,15 @@ with sync_playwright() as pw:
     p.route('**/databases/',lambda route: route.fulfill(status=409,json={'detail':'No.'}) if (route.request.post_data_json or {}).get('action')=='table' else route.continue_())
     rows('note'); p.wait_for_timeout(500); cell('199').dblclick(); expect(p.locator('.sql')).to_contain_text('UPDATE many'); check('a table that cannot be read does not lend its name to these rows','UPDATE many' in query()); p.unroute('**/databases/')
     add('Vuoto','empty.db'); p.select_option('#db-connection',label='Vuoto'); p.locator('.db-table',has_text='blank').wait_for(); check('another connection does not keep these rows',not p.locator('.grid').count()); p.select_option('#db-connection',label='Note'); p.locator('.db-table',has_text='note').wait_for()
+    # Another tab turned writing on: this one does not know it, and the server has its change all the same.
+    q=c.new_page(); q.goto(p.url); q.locator('.menubar').wait_for(); q.wait_for_timeout(800)
+    if not q.locator('.database').count(): q.click('.menubar >> text=Vista'); q.locator('.menu [role=menuitem]',has_text='Database').click()
+    q.locator('.db-table',has_text='note').wait_for(); p.click('#db-write'); expect(p.locator('#db-write')).to_be_checked()
+    q.locator('.sql .cm-content').click(); q.keyboard.press('ControlOrMeta+a'); q.keyboard.insert_text("update note set body='unseen' where id=2"); q.click('.db-tools >> text=Esegui'); check('a tab that believes it only reads asks for its change too',there(q.locator('.pending')) and not q.locator('#db-write').is_checked())
+    if q.locator('.pending').count(): q.click('.pending button:has-text("Annulla")'); expect(q.locator('.pending')).to_have_count(0)
+    check('and can discard it',bodies()[2]=='short',bodies()[2]); q.close()
     # A change that waits outlives the window.
-    p.click('#db-write'); expect(p.locator('#db-write')).to_be_checked(); run("update note set body='kept' where id=2 returning *"); expect(pending).to_be_visible(); cell('kept').wait_for(); check('its rows have no CSV: it would have those of before',p.locator('.db-tools >> text=CSV').is_disabled()); hide(); show(); check('a change that waits is there again',there(pending))
+    run("update note set body='kept' where id=2 returning *"); expect(pending).to_be_visible(); cell('kept').wait_for(); check('its rows have no CSV: it would have those of before',p.locator('.db-tools >> text=CSV').is_disabled()); hide(); show(); check('a change that waits is there again',there(pending))
     if pending.count(): p.click('.pending .primary'); expect(pending).to_have_count(0)
     check('and can be saved',bodies()[2]=='kept',bodies()[2]); hide(); show(); p.wait_for_timeout(500); check('once saved it is not asked again',not pending.count())
     run("update note set body='lost' where id=2"); there(pending); p.reload(); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); check('it is there also after the page is read again',there(pending))
