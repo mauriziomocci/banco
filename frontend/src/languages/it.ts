@@ -862,6 +862,7 @@ const it = {
   "View": "Vista",
   "View outside the project": "View esterna al progetto",
   "Waiting for a free session": "In attesa di una sessione libera",
+  "Waiting for the running action to finish.": "Aspetto che finisca l'azione in corso.",
   "Waiting for you": "Aspetta te",
   "Waiting for your answer": "Aspetta una tua risposta",
   "What is needed and why, without talking about technology.": "Cosa serve e perché, senza parlare di tecnologia.",

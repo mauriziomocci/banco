@@ -9,7 +9,6 @@ import tempfile
 from collections import deque
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.utils.translation import gettext as _
@@ -17,7 +16,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
 from workbench.errors import WorkbenchError
-from workbench.services.integrations import LOCAL_HOSTS
+from workbench.services.integrations import is_local
 from workbench.services.shell import kill_group, start
 
 MAC_BROWSERS = (
@@ -74,8 +73,7 @@ def executable() -> str:
 
 
 def local_url(value: str) -> str:
-    parts = urlsplit(value.strip())
-    if parts.scheme not in {"http", "https"} or parts.hostname not in LOCAL_HOSTS:
+    if not is_local(value.strip()):
         raise WorkbenchError("Only pages on localhost are allowed.")
     return value.strip()
 

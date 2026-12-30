@@ -16,6 +16,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+COPY LICENSE ./
 COPY manage.py ./
 COPY config ./config
 COPY workbench ./workbench

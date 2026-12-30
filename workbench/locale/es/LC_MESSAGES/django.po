@@ -670,6 +670,10 @@ msgstr "El IDE solo se puede abrir desde la máquina donde se ejecuta Banco."
 msgid "The Python code cannot be parsed: {error}"
 msgstr "No se puede analizar el código Python: {error}"
 
+#: workbench/services/modules.py
+msgid "The text has a damaged character, which you may not see. It came in after the last save: undo or rewrite what you added since then, then try again."
+msgstr "El texto tiene un carácter dañado, que quizá no se vea. Entró después del último guardado: deshaz o reescribe lo que has añadido desde entonces e inténtalo de nuevo."
+
 #: workbench/services/maps.py
 msgid "The XML file cannot be read: {error}"
 msgstr "No se puede leer el archivo XML: {error}"

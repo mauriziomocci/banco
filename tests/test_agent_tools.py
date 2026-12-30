@@ -5,6 +5,7 @@ import socket
 from functools import partial
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -139,6 +140,29 @@ def test_the_agent_looks_at_a_page(task, site, settings) -> None:
             call(task, "browser_open", url="https://example.com")
     finally:
         runtime.run(agent_tools.release(task.pk))
+
+
+@pytest.mark.parametrize("defect", [TypeError, KeyError, ValueError])
+def test_a_defect_of_banco_is_not_told_as_a_mistake_of_the_agent(task, monkeypatch, defect) -> None:
+    async def broken(*_: object) -> None:
+        raise defect("ours")
+
+    monkeypatch.setattr(agent_tools, "stopped", lambda _: SimpleNamespace(step=broken))
+    with pytest.raises(defect, match="ours"):
+        call(task, "debug_step", action="next")
+
+
+def test_an_address_that_cannot_be_read_is_refused(task) -> None:
+    with pytest.raises(WorkbenchError, match="Only requests to localhost"):
+        call(task, "http_request", method="GET", url="http://[localhost")
+
+
+@pytest.mark.parametrize(
+    "url", ["file://localhost/etc/hosts", "http://localhost.example", "http://[localhost"]
+)
+def test_only_a_web_page_of_this_machine_is_opened(url) -> None:
+    with pytest.raises(WorkbenchError, match="Only pages on localhost"):
+        browser.local_url(url)
 
 
 def test_limits(task) -> None:

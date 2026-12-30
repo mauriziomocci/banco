@@ -1,5 +1,6 @@
 """From repository to commit, through the HTTP API."""
 
+import json
 import stat
 from pathlib import Path
 
@@ -98,6 +99,17 @@ def test_code_edited_after_the_checks_makes_them_stale(api, task) -> None:
     assert api.put(url, body, format="json").status_code == 200
     assert detail(api, task)["gate"]["checks"]["state"] == "stale"
     assert api.put(url, body, format="json").status_code == 409
+
+
+@pytest.mark.parametrize("field", ["path", "content", "expected"])
+def test_a_text_that_cannot_be_saved_is_refused(api, task, field) -> None:
+    """Half a character is valid JSON, and the file stays as it was."""
+    url, path = f"/api/tasks/{task.pk}/file/", "shop/models.py"
+    opened = api.get(url, {"path": path}).json()["content"]
+    body = {"path": path, "content": "x = 1\n", "expected": opened} | {field: "\ud800"}
+    answer = api.put(url, json.dumps(body), content_type="application/json")
+    assert answer.status_code == 409 and set(answer.json()) == {"detail"}
+    assert api.get(url, {"path": path}).json()["content"] == opened
 
 
 def test_comments_block_until_resolved(api, task, fake_claude) -> None:

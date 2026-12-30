@@ -32,7 +32,8 @@ export function SpecKit({ task, onOpen, onNew }: { task: Task; onOpen: (path: st
   const has = (name: string) => data.documents.some((path) => path === `${data.feature}/${name}`);
   const made: Record<string, string> = { specify: "spec.md", plan: "plan.md", tasks: "tasks.md" };
   // The next step to take is the first main one whose document is missing.
-  const next = !has("spec.md") ? "specify" : !has("plan.md") ? "plan" : !has("tasks.md") ? "tasks" : data.done < data.total ? "implement" : "converge";
+  // With a specification still to choose, no step is the next one.
+  const next = data.features.length > 1 && !data.feature ? "" : !has("spec.md") ? "specify" : !has("plan.md") ? "plan" : !has("tasks.md") ? "tasks" : data.done < data.total ? "implement" : "converge";
   const start = (name: string) => run(async () => { await api(url, "POST", { step: name, text }); setStep(""); setText(""); await reload(); });
   const row = (name: string) => {
     const [label, hint, placeholder] = STEPS[name], info = data.steps.find((item) => item.name === name)!;
