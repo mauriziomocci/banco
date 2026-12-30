@@ -506,6 +506,10 @@ msgstr "Non exécuté, car l'agent s'est arrêté avant votre réponse :"
 msgid "Not run, because you denied it:"
 msgstr "Non exécuté, car vous l'avez refusé :"
 
+#: workbench/services/shell.py
+msgid "Nothing ran: the command has a null character, which you may not see, and the system would run only a part of it. Write it again by hand, without that character: a copy would bring it back."
+msgstr "Rien n'a été lancé : la commande contient un caractère nul, peut-être invisible, et le système n'en exécuterait qu'une partie. Réécrivez-la à la main, sans ce caractère : une copie le ramènerait."
+
 #: workbench/services/migrations.py
 msgid "Nothing uses it."
 msgstr "Personne ne l'utilise."

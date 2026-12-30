@@ -19,7 +19,7 @@ from workbench.models import Task
 from workbench.services import toolbox
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
-from workbench.services.shell import capture, kill_group, project_env, start, stream
+from workbench.services.shell import capture, kill_group, project_env, start, stream, whole
 
 CONTAINER_PORT = 5678
 CONTAINER_DEBUGPY = "/opt/banco-debugpy"
@@ -572,6 +572,7 @@ class DebugManager:
 
     def start_other(self, task: Task, command: str, interpreter: str = "") -> None:
         """Node and Java programs, on this machine."""
+        whole([command])  # Before the session of now is closed, and an adapter starts the program.
         if Interpreter(task, interpreter).is_container and not command.startswith(HOST_PREFIX):
             raise WorkbenchError(
                 _(
@@ -600,6 +601,8 @@ class DebugManager:
             raise WorkbenchError(session.error) from error
 
     def start(self, task: Task, attach: bool, command: str = "", interpreter: str = "") -> None:
+        if not attach:
+            whole([command])  # Before the session of now is closed.
         self.stop(task.pk)
         project = task.project
         place = Interpreter(task, interpreter)
