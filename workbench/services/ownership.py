@@ -3,12 +3,15 @@
 The name is not enough: another Banco on this machine counts its tasks from one too. The answer
 is true only when it is given: ask right before the command that needs it.
 
-Only the tasks from before may share a name. For them, this is not covered:
+Only the tasks from before may share a name. For them, this is not covered, and both READMEs say it:
 - the same folder opened by two Bancos, and containers without the label we look for;
 - volumes and images that `docker compose down --rmi local` finds without a container;
 - a Banco not yet updated, which asks nothing before it touches what is ours;
 - another Banco that takes the name while one `docker compose up` downloads its images;
 - the commands that the user or an agent writes by hand.
+
+For every task, the Database window asks first for the port of the services that the user started
+by hand with `docker compose`, whatever their folder.
 """
 
 import os

@@ -172,7 +172,7 @@ class Containers:
     ) -> None:
         await self._halt(task_id)
         self._logs[task_id] = deque(maxlen=3000)
-        if steps:
+        if steps is not None:  # to cancel is only to stop what was going on
             self._labels[task_id] = action
             self._jobs[task_id] = asyncio.create_task(self._follow(task_id, cwd, steps, env))
 

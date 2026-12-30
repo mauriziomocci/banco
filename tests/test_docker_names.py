@@ -368,7 +368,6 @@ def test_the_terminal_says_why_also_when_docker_is_off(
     stand_in(tmp_path, monkeypatch, answer)
     monkeypatch.setattr("workbench.services.ownership.PATIENCE", 0.5)
     config = {"type": "shell", "command": "ls"}
-    monkeypatch.setattr(Interpreter, "_ports", lambda _place: [])
     answer = api.post(f"/api/tasks/{inside.pk}/run-line/", config, format="json")
     assert (answer.status_code, answer.json()["text"]) == (200, f"echo '{said}'")
 
