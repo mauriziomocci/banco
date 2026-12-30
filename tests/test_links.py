@@ -14,9 +14,11 @@ pytestmark = pytest.mark.django_db(transaction=True)
 PLACES = ["inside", "outside", "broken", "loop"]
 
 
-@pytest.fixture(autouse=True)
-def resolve_of_python_3_12(monkeypatch) -> None:
-    """The oldest Python that Banco supports refuses to follow a link that leads to itself."""
+@pytest.fixture(autouse=True, params=["as it is", "3.12"])
+def resolve(request, monkeypatch) -> None:
+    """Python 3.12, the oldest that Banco supports, does not follow a link that leads to itself."""
+    if request.param == "as it is":
+        return
     resolve = Path.resolve
 
     def strict_with_loops(path: Path, strict: bool = False) -> Path:
@@ -85,7 +87,8 @@ def test_renaming_a_link_leaves_its_file(api, base, link, untouched, imports) ->
 @pytest.mark.parametrize("link", ["broken", "loop"], indirect=True)
 def test_a_link_that_leads_to_no_file_is_not_read(api, base, link) -> None:
     for path in ("link.txt", "link.txt/below.txt"):
-        assert api.get(f"{base}/file/", {"path": path}).status_code == 409
+        answer = api.get(f"{base}/file/", {"path": path})
+        assert (answer.status_code, answer.json()["detail"]) == (409, "The file does not exist.")
 
 
 @pytest.mark.parametrize("link", ["broken"], indirect=True)
@@ -99,6 +102,21 @@ def test_a_name_taken_by_a_broken_link_is_taken(api, task, base, link, action) -
     assert api.post(f"{base}/files/", body, format="json").status_code == 409
     assert str(link.readlink()) == "nothing.txt" and not link.exists()
     assert Path(task.worktree, "mine.txt").read_text() == "mine"
+
+
+@pytest.mark.parametrize("leads", ["real.py", "outside"])
+@pytest.mark.parametrize(("to", "module"), [("other.py", "other"), ("pack/link.py", "pack.link")])
+def test_the_imports_through_a_link_follow_it(api, task, tmp_path, base, leads, to, module) -> None:
+    before = "import {0}\nfrom {0} import price\n\nprint({0}.price, price)\n"
+    files = {"real.py": "price = 1\n", "pack/__init__.py": "", "user.py": before.format("link")}
+    write(task.worktree, files)
+    away = tmp_path / "away.py"
+    away.write_text("price = 1\n")
+    Path(task.worktree, "link.py").symlink_to(away if leads == "outside" else leads)
+    body = {"action": "rename", "path": "link.py", "to": to, "imports": True}
+    assert api.post(f"{base}/files/", body, format="json").status_code == 200
+    assert Path(task.worktree, "user.py").read_text() == before.format(module)
+    assert Path(task.worktree, "real.py").read_text() == away.read_text() == "price = 1\n"
 
 
 def test_a_taken_name_leaves_the_imports_alone(api, task, base) -> None:

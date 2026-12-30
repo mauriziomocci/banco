@@ -64,10 +64,11 @@ def own_path(root: str, relative: str) -> Path:
 
 @contextmanager
 def _refusing_the_impossible() -> Iterator[None]:
-    """A name with a null or half a character, or, in Python 3.12, a link that leads to itself."""
     try:
         yield
-    except (ValueError, RuntimeError) as error:
+    except RuntimeError as error:  # Python 3.12 does not follow a link that leads to itself
+        raise WorkbenchError(_("The file does not exist.")) from error
+    except ValueError as error:  # a null, or half a character: no file has such a name
         raise WorkbenchError(_("Path outside the worktree.")) from error
 
 
