@@ -513,6 +513,7 @@ const de: Record<Phrase, string> = {
   "Not connected: in the Banco folder run ./banco login": "Nicht verbunden: führe im Banco-Ordner ./banco login aus",
   "Not created": "Nicht erstellt",
   "The last command did not start: the one before was still running. If you still need it, give it again.": "Der letzte Befehl wurde nicht gestartet: Der vorherige lief noch. Wenn du ihn noch brauchst, wiederhole ihn.",
+  "The last commit of the task is not in {0}. It is here: {1}.": "Der letzte Commit der Aufgabe ist nicht in {0}. Er ist hier: {1}.",
   "Not saved": "Nicht gespeichert",
   "Not sent yet": "Noch zu senden",
   "Nothing to merge: {0} already has these commits.": "Nichts zusammenzuführen: {0} hat diese Commits schon.",

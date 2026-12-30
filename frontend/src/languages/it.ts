@@ -512,6 +512,7 @@ const it = {
   "Not connected: in the Banco folder run ./banco login": "Non collegato: nella cartella di Banco esegui ./banco login",
   "Not created": "Non creato",
   "The last command did not start: the one before was still running. If you still need it, give it again.": "L'ultimo comando non è partito: quello prima era ancora in corso. Se ti serve ancora, ripetilo.",
+  "The last commit of the task is not in {0}. It is here: {1}.": "L'ultimo commit del task non è in {0}. Si trova qui: {1}.",
   "Not saved": "Non salvato",
   "Not sent yet": "Da inviare",
   "Nothing to merge: {0} already has these commits.": "Niente da unire: {0} ha già questi commit.",

@@ -21,7 +21,8 @@ import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
 import { ReadAgain } from "./reread";
 import { readConflicts } from "./conflicts";
-import { Branches, MergeRequest, StashDialog, mergeNews } from "./branches";
+import { Branches, MergeRequest, StashDialog } from "./branches";
+import { type News, mergeNews } from "./merge";
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
@@ -350,12 +351,18 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (annotated) void api<BlameLine[]>(`tasks/${task.id}/blame/?path=${encodeURIComponent(annotated)}`).then((lines) => { if (current) setBlame(lines); }).catch(() => setBlame(null)); else setBlame(null);
     return () => { current = false; };
   }, [annotated, task.gate.tree, task.base_commit]);
-  const gitAction = async (path: string, body: { action?: string }): Promise<string> => {
+  // The branch a merge is bringing, also while it waits on its conflicts, and what to say when it is over.
+  const [merging, setMerging] = useStored(`banco-merging-${task.id}`, "");
+  const news = useRef<News | null>(null);
+  const tell = () => { if (news.current) say(news.current.text, false, news.current.stays); news.current = null; };
+  const gitAction = async (path: string, body: { action?: string; name?: string }): Promise<string> => {
     const before = new Set(files);
     try {
       await Promise.all(open.tabs.map(open.flush));
       const after = await api<Task>(`tasks/${task.id}/${path}/`, "POST", body);
-      if (body.action === "merge") say(mergeNews(task, after));
+      const from = body.action === "merge" ? body.name! : merging, waits = !!after.repository?.operation;
+      setMerging(waits ? from : "");
+      if (!waits && (body.action === "merge" || (body.action === "continue" && task.repository?.operation === "merge"))) news.current = await mergeNews(task, after, from, tasks);
       return "";
     } catch (reason) { return (reason as Error).message; } finally {
       await onRefresh();
@@ -364,7 +371,12 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       open.tabs.forEach((item) => { if (before.has(item) && !after.has(item)) void open.close(item); });
     }
   };
-  const git: GitAction = (action, values = {}, done) => run(async () => { const failure = await gitAction("git", { action, ...values }); if (failure) throw new Error(failure); }, done);
+  const git: GitAction = async (action, values = {}, done) => {
+    const well = await run(async () => { const failure = await gitAction("git", { action, ...values }); if (failure) throw new Error(failure); }, done);
+    tell();
+    return well;
+  };
+  const onBranch = async (action: string, values?: object) => { const failure = await gitAction("git", { action, ...values }); tell(); return failure; };
   const askFor = (text: string) => {
     setMessage((old) => old ? `${old}\n\n${text}` : text); setRight("agent");
     setTimeout(() => { const box = document.getElementById("message") as HTMLTextAreaElement | null; box?.focus(); box?.setSelectionRange(box.value.length, box.value.length); }, 60);
@@ -682,7 +694,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
             {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}
-            {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} tall={tall} onBranch={(action, values) => gitAction("git", { action, ...values })} onPush={() => gitAction("push", {})} onManage={(from) => { setAsked(from ?? null); setDialog("branches"); }} onStash={() => setDialog("stash")} />}
+            {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} tall={tall} onBranch={onBranch} onPush={() => gitAction("push", {})} onManage={(from) => { setAsked(from ?? null); setDialog("branches"); }} onStash={() => setDialog("stash")} />}
             {bottom === "debug" && <Debugger taskId={task.id} project={project} command={config ? `${config.type === "python" ? "python " : ""}${config.command}` : ""} view={view} frame={frame} onAction={act} onFrame={pickFrame} />}
             {bottom === "run" && <div className="window-body"><Docker task={task} onShell={shell} /></div>}
             {bottom === "kubernetes" && <div className="window-body"><Kubernetes task={task} onOpen={(path) => go(path)} /></div>}
@@ -701,8 +713,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {menuAt && <ContextMenu at={menuAt} items={menuAt.items} onClose={closeMenu} />}
       {older && (reviewed ? <ReadAgain task={task} {...olderProps} /> : <LocalHistory taskId={task.id} {...olderProps} />)}
       {dialog === "deleted" && <Deleted taskId={task.id} onClose={() => setDialog(null)} onPick={(path) => { setDialog(null); setOlder(path); }} />}
-      {dialog === "stash" && task.in_place && <StashDialog task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
-      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches about={dialog} task={task} from={asked} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
+      {dialog === "stash" && task.in_place && <StashDialog task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={onBranch} />}
+      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches about={dialog} task={task} from={asked} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={onBranch} />}
       {dialog === "request" && <MergeRequest task={task} onClose={() => setDialog(null)} />}
       {dialog === "quick" && <QuickOpen files={listing.data} problem={listing.error} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
       {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}

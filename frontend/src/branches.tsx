@@ -11,12 +11,6 @@ type Kind = "local" | "remote";
 type Work = { task: Task; onAct: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string> };
 type Action = { label: string; run: () => void; primary?: boolean };
 
-/** What a merge did, and in which branch. One that stopped halfway has its own strip, which says what is left to do. */
-export function mergeNews(before: Task, { branch, base_commit, repository }: Task) {
-  if (repository?.operation) return "";
-  return base_commit === before.base_commit ? t("Nothing to merge: {0} already has these commits.", branch) : t("Merged into {0}.", branch);
-}
-
 /** The branches of the repository and what can be done with them: the dialog and the window of git show them in two ways.
  * Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
 function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate: (from: string) => void, merging = false) {

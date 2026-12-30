@@ -513,6 +513,7 @@ const es: Record<Phrase, string> = {
   "Not connected: in the Banco folder run ./banco login": "No conectado: en la carpeta de Banco ejecuta ./banco login",
   "Not created": "No creado",
   "The last command did not start: the one before was still running. If you still need it, give it again.": "El último comando no se ha iniciado: el anterior aún estaba en curso. Si todavía lo necesitas, repítelo.",
+  "The last commit of the task is not in {0}. It is here: {1}.": "El último commit de la tarea no está en {0}. Está aquí: {1}.",
   "Not saved": "Sin guardar",
   "Not sent yet": "Por enviar",
   "Nothing to merge: {0} already has these commits.": "Nada que fusionar: {0} ya tiene estos commits.",
