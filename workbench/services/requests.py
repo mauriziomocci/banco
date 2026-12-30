@@ -1,7 +1,6 @@
 """The HTTP client: a request leaves from the server, so no CORS and the network of the project."""
 
 import asyncio
-import codecs
 import contextlib
 import json
 import time
@@ -26,6 +25,8 @@ def send(method: str, url: str, headers: dict[str, str], body: str) -> dict[str,
     started = time.monotonic()
     try:
         content = body.encode() or None
+        if not 0 <= (httpx.URL(url).port or 0) <= 65535:  # The loop raises it in a group.
+            raise httpx.InvalidURL("port must be 0-65535")
         work = runtime.submit(_exchange(method, url, headers, content))
         response, data, cut = work.result(TOTAL + MARGIN)
     except TimeoutError as error:  # The loop is stuck: the request must not leave later.
@@ -79,6 +80,9 @@ def _text(response: httpx.Response, data: bytes, whole: bool) -> str:
     if "json" in response.headers.get("content-type", ""):
         with contextlib.suppress(ValueError, RecursionError):
             return json.dumps(json.loads(data), indent=2, ensure_ascii=False)
+    try:
+        text = data.decode(response.encoding or "utf-8", "replace")
+    except (LookupError, UnicodeError):  # Python knows the name, but it does not write text.
+        text = data.decode("utf-8", "replace")
     # A letter of two bytes may be cut in the middle: it is left out.
-    decoder = codecs.getincrementaldecoder(response.encoding or "utf-8")("replace")
-    return decoder.decode(data, final=whole)
+    return text if whole else text.removesuffix("\ufffd")

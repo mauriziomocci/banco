@@ -13,6 +13,7 @@ import pytest
 
 from tests.conftest import serving
 from tests.test_agent_tools import call
+from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services import requests
 from workbench.services.runtime import runtime
@@ -198,6 +199,31 @@ def test_a_request_given_up_by_a_stuck_loop_does_not_leave_later(send, web, monk
     assert answer.json()["detail"] == "The server did not answer in time."
     runtime.run(asyncio.sleep(0.5))
     assert left == []
+
+
+PORTS = ["http://127.0.0.1:80000/", "http://[::1]:65536/", "http://127.0.0.1:-1/"]
+
+
+@pytest.mark.parametrize("url", PORTS)
+def test_a_port_that_cannot_exist_is_said(send, task, url) -> None:
+    answer = send(url)
+    assert answer.status_code == 409
+    assert "0-65535" in answer.json()["detail"]
+    with pytest.raises(WorkbenchError, match="0-65535"):
+        call(task, "http_request", method="GET", url=url, title="t")
+
+
+def test_a_whole_answer_shows_that_its_last_letter_is_broken(send, web) -> None:
+    web.answer = whole("così".encode()[:-1])
+    assert send(web.url).json()["body"] == "cos\ufffd"
+
+
+@pytest.mark.parametrize("charset", ["utf-16", "hex", "rot13", "idna"])
+def test_a_charset_that_cannot_be_used_does_not_hide_the_answer(send, web, charset) -> None:
+    web.answer = whole("caffè".encode(), f"text/plain; charset={charset}")
+    answer = send(web.url)
+    assert answer.status_code == 200
+    assert charset == "utf-16" or answer.json()["body"] == "caffè"
 
 
 def test_a_redirect_is_shown_and_not_followed(send, web) -> None:

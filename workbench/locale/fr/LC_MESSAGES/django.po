@@ -1152,6 +1152,10 @@ msgstr "Trop de terminaux ouverts : fermez-en un."
 msgid "Too much evidence for this task: delete some of it."
 msgstr "Trop de preuves pour cette tâche : supprimez-en quelques-unes."
 
+#: workbench/services/evidence.py
+msgid "Only the first {count} characters are kept."
+msgstr "Seuls les {count} premiers caractères sont conservés."
+
 #: workbench/services/maps.py
 msgid "Trip {trip} with a nonexistent route: {route}"
 msgstr "Course {trip} avec une ligne inexistante : {route}"
