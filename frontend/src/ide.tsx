@@ -29,7 +29,7 @@ import { Confirm, Dialog, Field, Notice, useAction, useNarrow, useStored, Window
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
-  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string; /** Why the last save was refused. */ refused: string;
+  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string; /** The answer that refused the last save. */ refused: ApiError | null;
   uses: string[]; usedBy: string[];
 };
 
@@ -98,7 +98,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const began = ++count.current;
     const old = buffers.current.get(path);
     const change = latestFiles.current.find((item) => item.path === path);
-    const base = { text: "", disk: "", original: "", diff: wantDiff ?? (old ? old.diff && !old.deleted : false), deleted: false, error: "", conflict: "" as const, why: "", refused: "", uses: [] as string[], usedBy: [] as string[] };
+    const base = { text: "", disk: "", original: "", diff: wantDiff ?? (old ? old.diff && !old.deleted : false), deleted: false, error: "", conflict: "" as const, why: "", refused: null, uses: [] as string[], usedBy: [] as string[] };
     if (previewKind(path) === "media") {
       buffers.current.set(path, { ...base, loaded: { text: "" } });
       refresh();
@@ -137,7 +137,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   };
   const save = async (path: string, buffer: Buffer): Promise<void> => {
     const { text } = buffer;
-    buffer.refused = "";
+    buffer.refused = null;
     try {
       await api(url, "PUT", { path, content: text, expected: buffer.disk });
       buffer.disk = text;
@@ -150,7 +150,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       } catch (reason) {
         if (!(reason instanceof ApiError && reason.status)) return;  // no server: it is tried again
       }
-      if (!buffer.conflict && unsavedIn(buffer)) buffer.refused = (error as Error).message;
+      if (!buffer.conflict && unsavedIn(buffer)) buffer.refused = error as ApiError;
     }
   };
   const schedule = (path: string) => {
@@ -163,7 +163,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     if (!buffer) return;
     const before = unsavedIn(buffer);
     buffer.text = text;
-    if (!before) buffer.refused = "";  // that was about another text
+    if (!before) buffer.refused = null;  // that was about another text
     schedule(path);
     if (before !== unsavedIn(buffer) || previewKind(path)) refresh();
   };
@@ -560,7 +560,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const orphans = buffer.diff ? task.comments.filter((c) => c.path === path && c.state !== "resolved" && !placeComment(c, buffer.loaded.text.split("\n"))) : [];
     return <>{crumbsOf(path, buffer)}
       {buffer.conflict && <div className="notice bad" role="alert"><span className="grow">{buffer.conflict === "unread" ? `${buffer.why} ${t("What you wrote is still here.")}` : t("The file changed on disk while you were editing it.")}</span><button onClick={() => buffer.conflict === "unread" ? setDiscarding(path) : void run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Delete my text…") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
-      {buffer.refused && unsavedIn(buffer) && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad" role="alert"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused)}</span><button onClick={() => setDiscarding(path)}>{t("Delete my text…")}</button><button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
+      {buffer.refused && unsavedIn(buffer) && !buffer.conflict && !working && task.gate.checks.state !== "running" && <div className="notice bad" role="alert"><span className="grow">{t("What you wrote is not saved. {0}", buffer.refused.message)}</span>{/* Only what the server decided stays: a passing failure is to be tried again. */}{buffer.refused.status === 409 && <button onClick={() => setDiscarding(path)}>{t("Delete my text…")}</button>}<button onClick={() => void open.retry(path)}>{t("Try again")}</button></div>}
       {/* As it was read from the disk: a choice made here takes the marks away before the server knows. */}
       {!buffer.deleted && !readConflicts(buffer.loaded.text.split("\n")).length && !/^<{7,} /m.test(buffer.loaded.text) && version(previewKind(path) !== "media")}
       {orphans.length > 0 && <div className="orphans">{orphans.map((comment) => <Note key={comment.id} comment={comment} task={task} />)}</div>}</>;

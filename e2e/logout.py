@@ -52,6 +52,10 @@ with sync_playwright() as pw:
     p.unroute_all(behavior='ignoreErrors'); again.click(); p.wait_for_timeout(3000); leave()
     check('saved, one leaves', left() and on_disk(SAMPLE,'# narrow'))
 
+    broken=('**/api/tasks/*/file/',lambda route: route.fulfill(status=500,body='') if route.request.method=='PUT' else route.continue_())
+    fresh(home,broken); write('# passing\n'); again.wait_for(); check('a passing failure of the server offers to try again, not to delete the text', p.get_by_role('button',name='Elimina il mio testo…').count()==0)
+    p.unroute_all(behavior='ignoreErrors'); again.click(); p.wait_for_timeout(3000); leave(); check('once the server is well, the text is saved', left() and on_disk(SAMPLE,'# passing'))
+
     fresh(home,refuse); write('# for good\n'); p.wait_for_timeout(2500); drop=p.get_by_role('button',name='Elimina il mio testo…')
     check('a text refused for good can be deleted',shows(drop))
     if drop.count(): drop.click(); p.get_by_role('button',name='Elimina il mio testo',exact=True).click(); leave(); check('and then one leaves', left() and not on_disk(SAMPLE,'# for good'))
