@@ -408,7 +408,7 @@ ALIKE = {
     "wrapped": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", "\nrm -rf ~/projects"),
     "wrapped-indented": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", "\n  rm -rf ~/projects"),
     "wrapped-spaces": ends("Bash", "command", f"# {COMMENT}", " rm -rf ~/projects", " " * 30 + "rm -rf ~/projects"),
-    "sign": ends("Bash", "command", "# \u26a0", " Attention", "\ufe0f Attention"),
+    "sign": ends("Bash", "command", "rm \u2705", "", "\ufe0f"),
     "wrapped-field": [("mcp__servers__run", {"note": f"{COMMENT[8:]} host: production"}), ("mcp__servers__run", {"note": COMMENT[8:], "host": "production"})],
     "field": [("Bash", MAKE), ("Bash", MAKE | {"dangerouslyDisableSandbox": True})],
     "machine": [("mcp__servers__run", MAKE | {"host": host}) for host in ("staging", "production")],

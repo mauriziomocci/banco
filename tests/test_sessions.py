@@ -255,10 +255,13 @@ def test_a_tool_of_somebody_else_nobody_answered_is_written_whole(task, foreign)
 
 def test_the_note_is_read_as_the_request_was(task) -> None:
     """The letters of a language stay as they are, and what nobody sees is written out."""
-    payload = {"note": "Perché \u202eno", "half": "\ud83d"}
+    payload = {"note": "Perché \u202eno", "half": "\ud83d", "name": "bui\ufe0fld\u3164"}
     runtime.run(TaskSink(task.pk, Refused()).ask("mcp__servers__run", payload))
     told = task.messages.get().text
-    assert '```\n{"note": "Perché \\u202eno", "half": "\\ud83d"}\n```' in told
+    assert (
+        '```\n{"note": "Perché \\u202eno", "half": "\\ud83d", "name": "bui\\ufe0fld\\u3164"}'
+        in told
+    )
 
 
 def test_an_expression_that_was_not_given_is_not_quoted(task) -> None:

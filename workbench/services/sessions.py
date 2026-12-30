@@ -210,10 +210,21 @@ def _note_answers(approval: Approval, answers: dict[str, str]) -> None:
     _note(approval.task_id, [_("You answered:"), *blocks])
 
 
+# Letters and signs that draw nothing. The page has the same list, in `UNSEEN` of review.tsx.
+BLANK = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f"
+    "\uffa0\U000e0100-\U000e01ef]"
+)
+
+
 def _in_sight(value: object) -> str:
     """As JSON, with what nobody sees written out: a letter with an accent is not one of those."""
+
+    def hidden(char: str) -> bool:
+        return unicodedata.category(char)[0] in "CZ" or bool(BLANK.match(char))
+
     return "".join(
-        char if char == " " or unicodedata.category(char)[0] not in "CZ" else json.dumps(char)[1:-1]
+        json.dumps(char)[1:-1] if char != " " and hidden(char) else char
         for char in json.dumps(value, ensure_ascii=False)
     )
 

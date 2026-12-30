@@ -55,9 +55,8 @@ const place = (task: Task) => task.in_place ? t("Works in the project folder, on
 /** `file_path` reads "file path", `WebFetch` reads "Web Fetch". */
 const words = (name: string) => name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
 
-/** What nobody sees in a text: a control, a special space, a sign that turns its direction, a character that says to ignore it.
- * After a sign U+FE0F is seen: it gives it its colours. */
-const UNSEEN = /\p{C}|[^\P{Z} ]|(?!(?<=\p{Extended_Pictographic})\ufe0f)\p{DI}|\u2800/u;
+/** What nobody sees in a text: a control, a special space, a sign that turns its direction, a character that says to ignore it. */
+const UNSEEN = /\p{C}|[^\P{Z} ]|\p{DI}|\u2800/u;
 /** JSON where also the characters that nobody sees are written out. */
 const exact = (value: unknown) => JSON.stringify(value).replace(new RegExp(UNSEEN, "gu"), (hidden) => hidden.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
 const isJson = (text: string) => { try { JSON.parse(text); return true; } catch { return false; } };
@@ -94,8 +93,8 @@ const filled = (value: unknown): value is string => typeof value === "string" &&
  * the one of somebody else may have a command too, that runs elsewhere. */
 function wordsOf(tool: string, payload: Approval["payload"]): { title: ReactNode; told: string[]; text?: string; why?: string; yes?: string; always?: string } {
   if (tool === "ExitPlanMode" && filled(payload.plan)) {
-    // As it was written: a page would leave out what follows the start of a block of code. The spaces that end a line only break it.
-    return { title: t("The plan is ready"), told: ["plan"], text: payload.plan.split("\n").map((line) => commandText(line.replace(/ +$/, ""))).join("\n"), yes: t("Approve and proceed") };
+    // As it was written: a page would leave out what follows the start of a block of code. Without what nobody runs: the spaces that end a line, and the colours of a sign.
+    return { title: t("The plan is ready"), told: ["plan"], text: payload.plan.split("\n").map((line) => commandText(line.replace(/ +$|(?<=\p{Extended_Pictographic})\ufe0f/gu, ""))).join("\n"), yes: t("Approve and proceed") };
   }
   if (COMMAND.test(tool.replace(/^mcp__banco__/, "")) && filled(payload.command)) {
     const command = { title: t("May I run this command?"), text: commandText(payload.command), always: t("Allow this command for the whole turn") };
