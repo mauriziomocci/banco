@@ -261,7 +261,11 @@ class ProjectViewSet(viewsets.ModelViewSet):
             raise WorkbenchError(_("First delete the project's tasks. Your files are not touched."))
         for task in project.tasks.all():
             discard(task)
+        owners = [databases.vault_key(item) for item in project.databases.all()]
+        owners += [integrations.vault_key(item) for item in project.integrations.all()]
         project.delete()
+        for owner in owners:
+            vault.put(owner, "")
 
     @action(detail=True, methods=["post"])
     def open(self, request: Request, pk: str) -> Response:
