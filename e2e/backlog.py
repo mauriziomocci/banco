@@ -156,9 +156,64 @@ with sync_playwright() as pw:
     check('it is copied as it was written', copied == f'{named}\n\nUn testo **mai** salvato', copied)
     sound(p, 'gone', 'dialog.work-sheet')
     p.keyboard.press('Escape')
-    expect(search).to_be_focused()
+    expect(lane('Da rivedere').get_by_role('group')).to_be_focused()
     left = p.evaluate("Object.entries(localStorage).filter(([name, text]) => name.startsWith('banco-item-') && text !== 'null')")
     check('once closed, the page forgets it', left == [], left)
+
+    # Deleted, an item leaves the keyboard on the one beside it, whichever comes first: the list read again or the answer.
+    def slow_list(route):
+        if route.request.method == 'GET':
+            p.wait_for_timeout(400)
+        route.continue_()
+
+    def slow_answer(route):
+        if route.request.method != 'DELETE':
+            return route.continue_()
+        answer = route.fetch()
+        p.wait_for_timeout(800)
+        route.fulfill(response=answer)
+
+    def delete(title):
+        card(title).focus()
+        p.keyboard.press('Enter')
+        button('Elimina…').click()
+        button('Elimina', p.get_by_role('dialog', name='Eliminare questa voce?')).click()
+        expect(p.locator('dialog')).to_have_count(0)
+        expect(card(title)).to_have_count(0)
+        p.wait_for_timeout(300)
+
+    def keyboard(name, where):
+        check(name, where.count() == 1 and where.evaluate('(e) => e === document.activeElement'), p.evaluate('document.activeElement.outerHTML.slice(0, 80)'))
+
+    def left_alone(name, title):
+        """The board changes by itself: who has put the keyboard nowhere does not find it on a card."""
+        p.evaluate('document.activeElement.blur()')
+        call(address, 'POST', {'title': title, 'state': 'done'})
+        expect(card(title)).to_be_visible()
+        p.wait_for_timeout(300)
+        check(name, p.evaluate('document.activeElement === document.body'), p.evaluate('document.activeElement.outerHTML.slice(0, 80)'))
+        call(f"{address}{next(i['id'] for i in items() if i['title'] == title)}/", 'DELETE')
+        expect(card(title)).to_have_count(0)
+
+    for order, wait in (('the answer first', slow_list), ('the list first', slow_answer)):
+        for title in ('Terza', 'Seconda', 'Prima'):
+            call(address, 'POST', {'title': title, 'state': 'blocked'})
+        expect(card('Prima')).to_be_visible()
+        p.route(f'**/api/{address}**', wait)
+        delete('Seconda')
+        keyboard(f'{order}: the keyboard is on the next item', card('Terza'))
+        delete('Terza')
+        keyboard(f'{order}: after the last one, on the one before', card('Prima'))
+        delete('Prima')
+        keyboard(f'{order}: with none left, on the column', lane('Bloccate').get_by_role('group'))
+        p.unroute(f'**/api/{address}**')
+    left_alone('after a deletion, a change of the board does not take the keyboard', 'Di un altro')
+    card('Esportare').click()
+    expect(sheet.locator('h2')).to_be_focused()
+    p.keyboard.press('Escape')
+    expect(p.locator('dialog')).to_have_count(0)  # the browser gives the keyboard back before the page has closed it
+    expect(card('Esportare')).to_be_focused()
+    left_alone('nor does it after a card is only read', 'Di un altro ancora')
 
     # Deleting asks first, and Esc on the question leaves the card open.
     card('Esportare').click()
@@ -170,6 +225,8 @@ with sync_playwright() as pw:
     button('Elimina', p.get_by_role('dialog', name='Eliminare questa voce?')).click()
     expect(board).to_contain_text('Il backlog è vuoto')
     check('and it is gone', items() == [] and p.locator('dialog').count() == 0)
+    p.wait_for_timeout(300)
+    keyboard('with nothing on the board, on «Nuova voce»', button('Nuova voce', board))
 
     # In a conversation: the shortcut, the menu, and the whole page for the board.
     call(address, 'POST', {'title': 'Avvisare quando un rimborso è pagato, anche se il cliente non ha lasciato un indirizzo', 'state': 'todo', 'priority': 'P2'})
