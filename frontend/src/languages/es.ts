@@ -458,6 +458,7 @@ const es: Record<Phrase, string> = {
   "The backlog is empty": "El backlog está vacío",
   "These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project.": "Estos ajustes pueden ejecutar comandos en este ordenador sin preguntarte. Si los usas, valen para todas las conversaciones del proyecto hasta que uno de estos archivos cambie. Los scripts que inician pueden cambiar sin una nueva pregunta. Sin ellos, a esta conversación le faltan las skills y los servidores MCP del proyecto.",
   "This item is not on the board any more: somebody deleted it.": "Este elemento ya no está en el tablero: alguien lo ha eliminado.",
+  "Below is your text, which was not saved: copy it before you close.": "Aquí abajo está tu texto, que no se había guardado: cópialo antes de cerrar.",
   "Titles and descriptions were searched.": "Se ha buscado en los títulos y en las descripciones.",
   "To do": "Por hacer",
   "To review|items": "Por revisar",

@@ -176,22 +176,22 @@ export function useResource<T>(path: string | null, matches: (event: LiveEvent) 
   const [state, setState] = useState<{ path: string | null; data: T | null; error: string }>(
     { path: null, data: null, error: "" });
   const timer = useRef<number>(undefined);
-  const running = useRef(false);
-  const again = useRef(false);
+  const running = useRef<Promise<void> | null>(null);
+  const again = useRef<Promise<void> | null>(null);
 
-  const reload = useCallback(async () => {
-    if (!path) return;
-    if (running.current) { again.current = true; return; }
-    running.current = true;
+  const read = async (path: string) => {
     try {
       const data = await api<T>(path);
       setState({ path, data, error: "" });
     } catch (error) {
       setState((old) => ({ path, data: old.path === path ? old.data : null, error: (error as Error).message }));
-    } finally {
-      running.current = false;
-      if (again.current) { again.current = false; void latest.current(); }
-    }
+    } finally { running.current = null; }
+  };
+  /** One reading at a time. The one under way may have left before what the caller has just done: who asks meanwhile waits for the next one. */
+  const reload = useCallback((): Promise<void> => {
+    if (!path) return Promise.resolve();
+    if (!running.current) return running.current = read(path);
+    return again.current ??= running.current.then(() => { again.current = null; return latest.current(); });
   }, [path]);
   const latest = useRef(reload);
   latest.current = reload;

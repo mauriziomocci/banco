@@ -430,7 +430,6 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       shift.current = event.timeStamp;
       return;
     }
-    shift.current = 0;
     const mod = event.metaKey || event.ctrlKey;
     const name = `${mod ? "Mod-" : ""}${event.altKey ? "Alt-" : ""}${event.shiftKey ? "Shift-" : ""}${event.altKey && /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : event.key.length === 1 ? event.key.toLowerCase() : event.key}`;
     const halted = view?.state === "stopped";
@@ -447,6 +446,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     // take before it only what no shell uses, that is function keys, Cmd, and Ctrl with Shift or a digit.
     const inShell = (event: KeyboardEvent) => event.target instanceof Element && !!event.target.closest(".shell");
     const early = (event: KeyboardEvent) => {
+      // Any other key parts two Shifts, also one that a menu or a card keeps for itself.
+      if (event.key !== "Shift") shift.current = 0;
       if (!inShell(event) || !(/^F\d+$/.test(event.key) || event.metaKey || (event.ctrlKey && (event.shiftKey || /^Digit/.test(event.code))))) return;
       pressed.current(event);
       if (event.defaultPrevented) event.stopPropagation();

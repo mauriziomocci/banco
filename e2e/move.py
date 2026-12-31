@@ -56,7 +56,7 @@ with sync_playwright() as pw:
     check('it goes above another one, and stays there', titles('Da fare') == ['Terza', 'Prima'], titles('Da fare'))
     first = lane('Da fare').locator('.card').first
     lift('Prima', 'Da fare', 'Terza')
-    over = first.evaluate("(e) => e.getBoundingClientRect().top - 5 - e.closest('.cards').getBoundingClientRect().top")
+    over = first.evaluate("(e) => e.getBoundingClientRect().top + parseFloat(getComputedStyle(e.closest('li'), '::before').top) - e.closest('.cards').getBoundingClientRect().top")
     check('the line above the first card is not cut', over >= 0, over)
 
     # What moves nothing.
@@ -139,6 +139,27 @@ with sync_playwright() as pw:
     check('a second move waits for the first', len(waiting) == 1 and titles('Bloccate') == ['Prima'], len(waiting))
     waiting[0].continue_()
     p.unroute(f'**/api/{address}*/')
+    settled()
+
+    # A reading that left before the move knows nothing of it: the board waits for the next one.
+    late, second = [], next(i['id'] for i in call(address)['items'] if i['title'] == 'Seconda')
+    def hold(route):
+        if route.request.method != 'GET' or late: return route.continue_()
+        late.append((route, route.fetch()))
+    p.route(f'**/api/{address}', hold)
+    call(f'{address}{second}/', 'PATCH', {'priority': 'P1'})
+    for _ in range(50):
+        if late: break
+        p.wait_for_timeout(100)
+    card('Prima').focus()
+    with p.expect_response(lambda r: r.request.method == 'PATCH' and '/backlog/' in r.url): p.keyboard.press('Alt+ArrowLeft')
+    p.wait_for_timeout(300)
+    check('a card does not go back while the board is read again', len(late) == 1 and titles('Bloccate') == [] and board.locator('.lanes').get_attribute('aria-busy') == 'true', titles('Bloccate'))
+    late[0][0].fulfill(response=late[0][1])
+    settled()
+    p.unroute(f'**/api/{address}')
+    check('and it is where it was put', titles('Bloccate') == [])
+    p.keyboard.press('Alt+ArrowRight')
     settled()
 
     # Where one column at a time fits, the keyboard is not lost with the card.
