@@ -133,7 +133,7 @@ class TypeServer:
         """One that starts badly is closed: nobody else knows of its process."""
         try:
             await self._start(path)
-        except Exception:
+        except Exception:  # taste-exempt: closes it and raises the same again
             await self.close()
             raise
 
