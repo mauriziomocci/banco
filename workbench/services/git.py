@@ -424,7 +424,7 @@ def why_not_undo(task: Task, commit: str) -> str:
         return _("The last commit of the branch is not the one created by Banco.")
     if commit == task.pushed_sha or is_pushed(task):
         return _("The commit has already been pushed to the remote: undo it with a revert.")
-    # In the folder of the project a branch may be a bookmark: there the page warns, and no more.
+    # In the folder of the project a branch may be a bookmark: there it is left to the user.
     if not task.in_place and is_merged(task):
         return _("The commit is in another branch too: undo it with a revert.")
     return ""
