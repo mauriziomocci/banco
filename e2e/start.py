@@ -28,9 +28,9 @@ CASES = [
     ("a list of packages", LIST, ["mancano 2 pacchetti", "-m venv .venv", "pip install -r requirements.txt", "banco-neither>=2"]),
     ("pyproject.toml", {"pyproject.toml": '[project]\ndependencies = ["banco-not-there"]\n'}, ["manca banco-not-there", "pip install -e ."]),
     ("a lock file of uv", LIST | {"uv.lock": ""}, ["uv sync"]),
-    ("the usual Compose file", LIST | {"compose.yaml": COMPOSE}, ["il progetto ha compose.yaml", "web, worker", "Senza Docker"]),
+    ("the usual Compose file", LIST | {"compose.yaml": COMPOSE}, ["Il progetto ha compose.yaml", "web, worker", "Senza Docker"]),
     ("a Compose file for this machine", LIST | {"docker-compose.local.yml": COMPOSE}, ["docker-compose.local.yml", "web, worker"]),
-    ("two Compose files", LIST | {"docker-compose.local.yml": COMPOSE, "docker-compose.dev.yml": COMPOSE}, ["docker-compose.dev.yml, docker-compose.local.yml"]),
+    ("two Compose files", LIST | {"docker-compose.local.yml": COMPOSE, "docker-compose.dev.yml": COMPOSE}, ["docker-compose.dev.yml, docker-compose.local.yml", "chiamalo compose.yaml"]),
     ("the Python of the Dockerfile", LIST | {"Dockerfile": "FROM python:3.4-slim\n"}, ["Python 3.4 (Dockerfile)", "python3.4 -m venv"]),
     ("no list", {}, None),
     ("a Compose file of production", {"docker-compose.prod.yml": COMPOSE}, None),
@@ -42,6 +42,12 @@ def check(name, ok, seen=""):
     print(("ok   " if ok else "FAIL ") + name + (f" ({seen})" if seen != "" else ""), flush=True)
     if not ok:
         failed.append(name)
+
+
+def within(part, whole):
+    """How many pixels of the part are under the edge of what contains it."""
+    inside, around = part.bounding_box(), whole.bounding_box()
+    return round(inside["y"] + inside["height"] - around["y"] - around["height"])
 
 
 def folder(files):
@@ -90,6 +96,7 @@ with sync_playwright() as pw:
     dialog = p.locator("dialog[open]")
     run = p.locator('.icon.go[aria-label="Esegui"]')
     screen = p.locator(".xterm-rows:visible")
+    choice = dialog.locator("button", has_text="Scegli dove gira")
 
     def ends(python=r"\d+, \d+"):
         """In the terminal: the line of the command does not have these words."""
@@ -97,17 +104,21 @@ with sync_playwright() as pw:
 
     for name, files, said in CASES:
         folder(files)
-        run.click()
         if said is None:
+            run.click()
             ends()
             check(f"{name}: it starts", dialog.count() == 0)
             p.reload()
             p.locator("#message").wait_for()
             continue
+        with p.expect_response("**/interpreters/"):
+            run.click()
         expect(dialog.locator("h2")).to_have_text("Il progetto non può ancora partire")
         text = dialog.inner_text()
         check(f"{name}: what is missing and what to do", all(x in text for x in said), [x for x in said if x not in text] or "")
         check(f"{name}: no words of the interpreter", "Traceback" not in text and "No module" not in text)
+        p.wait_for_timeout(200)
+        check(f"{name}: a place is offered only when there is one", choice.count() == ("web, worker" in said))
         p.keyboard.press("Escape")
         expect(dialog).to_have_count(0)
         check(f"{name}: the keyboard goes back to the button", run.evaluate("(e) => e === document.activeElement"))
@@ -128,15 +139,18 @@ with sync_playwright() as pw:
     # Every width and both themes, with a list as long as a real one.
     folder({"requirements.txt": "".join(f"banco-nobody-{n}=={n}.0\n" for n in range(80)), "docker-compose.local.yml": COMPOSE, "Dockerfile": "FROM ubuntu:24.04\n"})
     run.click()
-    dialog.wait_for()
+    choice.wait_for()
+    titles = dialog.locator("strong").all_inner_texts()
+    check("the two ways have a title", titles == ["Con Docker", "Senza Docker", "Pacchetti che mancano"], titles)
+    labels = [item.get_attribute("aria-label") for item in dialog.locator(".code button").all()]
+    check("the two texts to copy have different names", labels == ["Copia i comandi", "Copia l'elenco"], labels)
     for theme in ("light", "dark"):
         p.emulate_media(color_scheme=theme)
         for width in (320, 375, 768, 1024, 1280, 1440):
             p.set_viewport_size({"width": width, "height": 800})
             p.wait_for_timeout(150)
             check(f"{theme} {width}: nothing is cut", not (cut := p.evaluate(CUT)), cut or "")
-            choose = dialog.locator(".primary").bounding_box()
-            check(f"{theme} {width}: the way on is in sight", choose["y"] + choose["height"] <= 800, round(choose["y"]))
+            check(f"{theme} {width}: the way on is in sight", within(choice, dialog) <= 0, within(choice, dialog))
             if width in (375, 1440):
                 p.screenshot(path=OUT / f"start-{theme}-{width}.png")
         if AXE:
@@ -150,7 +164,7 @@ with sync_playwright() as pw:
     folder(LIST)
     p.click('[aria-label="Altre finestre"]')
     p.click('.menu [role=menuitem]:has-text("Endpoint")')
-    window = p.locator(".window", has=p.locator("text=banco-neither>=2")).last
+    window = p.locator(".window", has=p.locator("header", has_text="Endpoint"))
     expect(window).to_contain_text("mancano 2 pacchetti")
     text = window.inner_text()
     check("Endpoints explains, then gives the error", text.index("mancano 2") < text.index("No module named 'banco_not_there'") and "Traceback" not in text)
@@ -161,19 +175,31 @@ with sync_playwright() as pw:
     expect(p.locator("details.warn")).to_contain_text("mancano 2 pacchetti")
     check("Database explains", "Traceback" not in p.locator("details.warn").inner_text())
     p.screenshot(path=OUT / "start-database.png")
+    side, last = p.locator(".db-side"), p.locator("details.warn .explained > :last-child")
+    for width in (1024, 1280, 1440):
+        p.set_viewport_size({"width": width, "height": 900})
+        side.hover()
+        p.mouse.wheel(0, 4000)
+        p.wait_for_timeout(200)
+        check(f"Database {width}: the wheel gets to the last line", within(last, side) <= 0, within(last, side))
+    folder(LIST | {"docker-compose.local.yml": COMPOSE})
+    p.locator("details.warn button", has_text="Riprova").click()
+    expect(p.locator("details.warn")).to_contain_text("Con Docker")
+    window.locator("button", has_text="Riprova").click()
+    expect(window).to_contain_text("Con Docker")
 
     # From the explanation to a program that runs, in a real container.
-    folder(LIST | {"docker-compose.local.yml": COMPOSE})
-    p.reload()
-    p.locator("#message").wait_for()
     run.click()
-    dialog.locator("button", has_text="Scegli dove gira").click()
+    choice.click()
     where = p.locator("#p-interpreter")
     check("the choice is where the keyboard is", where.evaluate("(e) => e === document.activeElement"))
     expect(where.locator("option", has_text="servizio web")).to_have_count(1)
     where.select_option("compose:web")
     dialog.locator(".primary").first.click()
     expect(dialog).to_have_count(0)
+    expect(window).not_to_contain_text("mancano 2 pacchetti", timeout=60000)
+    expect(p.locator("details.warn")).not_to_contain_text("mancano 2 pacchetti", timeout=60000)
+    check("the windows ask again where it was chosen", True)
     with p.expect_response("**/run-line/") as answer:
         run.click()
     line = answer.value.json()["text"]

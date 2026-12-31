@@ -142,9 +142,9 @@ export function Problem({ text }: { text: string }) {
   if (!explains(text)) return <pre className="bad">{text}</pre>;
   return (
     <div className="rich explained">{text.split("\n\n").map((part, index) => {
-      if (!part.startsWith("    ")) return <p key={index}>{part}</p>;
+      if (!part.startsWith("    ")) return <p key={index}>{inline(part)}</p>;
       const lines = part.replace(/^ {4}/gm, "");
-      return <div key={index} className="code">{/* A long list scrolls, from the keyboard too. */}<pre tabIndex={0}>{lines}</pre><Copy text={lines} label={t("Copy")} /></div>;
+      return <div key={index} className="code">{/* A long list scrolls, from the keyboard too. */}<pre tabIndex={0}>{lines}</pre><Copy text={lines} label={lines.startsWith("cd ") ? t("Copy the commands") : t("Copy the list")} /></div>;
     })}</div>
   );
 }

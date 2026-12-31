@@ -71,7 +71,7 @@ function Grid({ result, view, onOrder, onEdit }: { result: Result; view: View | 
 
 const BLANK = { connection: "", name: "", engine: "postgres", host: "localhost", port: 5432, user: "", password: "", database: "" };
 
-export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: number; dark: boolean; onAsk: (text: string) => void; onMigrate: () => void }) {
+export function DatabaseWindow({ taskId, interpreter, dark, onAsk, onMigrate }: { taskId: number; interpreter: string; dark: boolean; onAsk: (text: string) => void; onMigrate: () => void }) {
   const { busy, run } = useAction();
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [problem, setProblem] = useState("");
@@ -94,7 +94,8 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
     setConnections(data.connections); setProblem(data.problem);
     if (!data.connections.some((item) => item.key === key)) setKey(data.connections[0]?.key ?? "");
   };
-  useEffect(() => { void run(async () => take(await api(url))); }, [taskId]);
+  const read = () => run(async () => take(await api(url)));
+  useEffect(() => { void read(); }, [taskId, interpreter]);
   const loadSchema = () => run(async () => setTables(await send<Table[]>("schema")));
   useEffect(() => { setTables(null); setView(null); if (!key || !connections) return; store(`banco-db-${taskId}`, key); void loadSchema(); }, [key, connections === null]);
   const write = (value: string) => { current.current = value; store(`banco-sql-${taskId}`, value); };
@@ -141,7 +142,7 @@ export function DatabaseWindow({ taskId, dark, onAsk, onMigrate }: { taskId: num
           <button className="icon" title={t("Add connection")} aria-label={t("Add connection")} onClick={() => setForm(BLANK)}><Icon name="plus" /></button><button className="icon" title={t("Refresh schema")} aria-label={t("Refresh schema")} disabled={busy || !key} onClick={() => void loadSchema()}><Icon name="refresh" /></button></div>
         {active && <div className="row db-state">{active.production && <span className="production">{t("Production")}</span>}<label className="check"><input id="db-write" type="checkbox" checked={active.writable} onChange={(e) => e.target.checked ? active.production ? setConfirming("write") : void setWritable(true) : void setWritable(false)} /> {t("Write")}</label>
           {active.origin === "saved" && <><button className="link" onClick={() => setForm({ ...BLANK, ...active, connection: active.key })}>{t("Edit")}</button><button className="link" onClick={() => setConfirming("remove")}>{t("Delete")}</button></>}</div>}
-        {problem && <details className="warn"><summary>{t("Django databases cannot be read")}</summary><Problem text={problem} /></details>}
+        {problem && <details className="warn"><summary>{t("Django databases cannot be read")}</summary><Problem text={problem} /><button disabled={busy} onClick={() => void read()}>{t("Retry")}</button></details>}
         <input id="db-filter" aria-label={t("Filter tables")} placeholder={t("Filter tables")} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <div className="db-tables">{schemas.map((name) => <div key={name}>{schemas.length > 1 && <b>{name}</b>}{shown.filter((item) => item.schema === name).map((item) => (
           <div key={item.name} className="db-table"><details><summary onDoubleClick={() => show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 })}><span className={item.kind === "view" ? "muted" : ""}>{item.name}</span>{item.rows > 0 && <small>{item.rows.toLocaleString(language)}</small>}</summary>

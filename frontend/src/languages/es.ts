@@ -200,6 +200,8 @@ const es: Record<Phrase, string> = {
   "Copy path": "Copiar ruta",
   "Copy the answer": "Copiar la respuesta",
   "Copy the code": "Copiar el código",
+  "Copy the commands": "Copiar los comandos",
+  "Copy the list": "Copiar la lista",
   "Create": "Crear",
   "Create account": "Crear cuenta",
   "Create an account": "Crear una cuenta",

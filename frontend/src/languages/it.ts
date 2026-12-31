@@ -199,6 +199,8 @@ const it = {
   "Copy path": "Copia percorso",
   "Copy the answer": "Copia la risposta",
   "Copy the code": "Copia il codice",
+  "Copy the commands": "Copia i comandi",
+  "Copy the list": "Copia l'elenco",
   "Create": "Crea",
   "Create account": "Crea account",
   "Create an account": "Crea un account",
