@@ -213,6 +213,7 @@ const de: Record<Phrase, string> = {
   "Copy path": "Pfad kopieren",
   "Copy the answer": "Antwort kopieren",
   "Copy the code": "Code kopieren",
+  "Copy your text": "Deinen Text kopieren",
   "Create": "Erstellen",
   "Create account": "Konto erstellen",
   "Create an account": "Ein Konto erstellen",

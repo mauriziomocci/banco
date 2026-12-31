@@ -1610,3 +1610,17 @@ msgstr "Un élément écrit à la main n'est pas dans une spécification."
 #: workbench/services/board.py
 msgid "This conversation is no longer in the project."
 msgstr "Cette conversation n’est plus dans le projet."
+
+#: workbench/serializers.py
+msgid "Write a title."
+msgstr "Écrivez un titre."
+
+#: workbench/serializers.py
+#, python-brace-format
+msgid "The title can have at most {max_length} characters."
+msgstr "Le titre peut avoir au plus {max_length} caractères."
+
+#: workbench/serializers.py
+#, python-brace-format
+msgid "The description can have at most {max_length} characters."
+msgstr "La description peut avoir au plus {max_length} caractères."

@@ -238,6 +238,23 @@ def test_an_item_that_makes_no_sense_is_not_written(api, project, board, values)
     assert not project.work_items.exists()
 
 
+@pytest.mark.parametrize(
+    ("values", "said"),
+    [
+        ({"title": " "}, {"title": ["Write a title."]}),
+        ({"description": "a"}, {"title": ["Write a title."]}),
+        ({"title": "x" * 201}, {"title": ["The title can have at most 200 characters."]}),
+        (
+            {"title": "a", "description": "x" * 20_001},
+            {"description": ["The description can have at most 20000 characters."]},
+        ),
+    ],
+)
+def test_what_is_refused_names_its_field(api, board, values, said) -> None:
+    # The page shows the sentence alone, and the window has two fields.
+    assert api.post(board, values, format="json").data == said
+
+
 def test_items_are_written_only_in_a_project_that_exists(api, project) -> None:
     url = f"/api/projects/{project.pk + 1}/backlog/"
     assert api.post(url, {"title": "Export"}, format="json").status_code == 404

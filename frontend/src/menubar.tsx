@@ -41,7 +41,7 @@ export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number
     else if (event.key === "ArrowDown") step(inside(menu.current!), 1);
     else if (event.key === "ArrowUp") step(inside(menu.current!), -1);
   };
-  return <div className="menu" role="menu" ref={menu} style={place} onKeyDown={press}><Items items={items} onDone={leave} /></div>;
+  return <div className="menu" role="menu" tabIndex={-1} ref={menu} style={place} onKeyDown={press}><Items items={items} onDone={leave} /></div>;
 }
 
 /** The menus of a desktop program: click to open, then move with the mouse or the arrows. On a narrow page one button lists them. */

@@ -2,7 +2,7 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "rea
 import { type Project, type WorkItem, api } from "./api";
 import { COLUMNS, PRIORITIES } from "./board";
 import { t } from "./i18n";
-import { Confirm, Dialog, Field, Rich, moment, useAction, useStored } from "./ui";
+import { Confirm, Copy, Dialog, Field, Rich, moment, useAction, useStored } from "./ui";
 
 type Text = { title: string; description: string };
 
@@ -59,7 +59,7 @@ export function ItemCard({ project, item, gone, onClose }: { project: Project; i
           {draft && !gone
             ? <Writing text={draft} rows={9} onChange={write} onSave={() => void save()}><button className="primary" disabled={busy}>{t("Save")}</button><button type="button" onClick={() => write(null)}>{t("Cancel")}</button></Writing>
             : <>
-              <div className="headline"><h2 tabIndex={-1} data-first>{text.title}</h2>{!gone && <button className="text" onClick={() => write({ title: item.title, description: item.description })}>{t("Edit")}</button>}</div>
+              <div className="headline"><h2 tabIndex={-1} data-first>{text.title}</h2>{gone && draft && <Copy text={`${text.title}\n\n${text.description}`} label={t("Copy your text")} />}{!gone && <button className="text" onClick={() => write({ title: item.title, description: item.description })}>{t("Edit")}</button>}</div>
               <div className="do"><Choice label={t("Column")} options={COLUMNS} disabled={gone} value={item.state} onChange={(state) => void run(() => api(base, "PATCH", { state }))} /></div>
               <section><h3>{t("Description")}</h3>{text.description ? <Rich text={text.description} /> : <p className="muted">{t("None yet.")}</p>}</section></>}
         </div>

@@ -5,6 +5,7 @@ from board import OUT, URL, check, done, sound, start
 with sync_playwright() as pw:
     expect.set_options(timeout=10000)
     p, noise, call, project = start(pw)
+    p.context.grant_permissions(['clipboard-read', 'clipboard-write'])
     address = f'projects/{project}/backlog/'
     board = p.locator('.backlog')
     sheet = p.locator('dialog.work-sheet')
@@ -60,17 +61,28 @@ with sync_playwright() as pw:
     button('Crea', p.locator('dialog')).click()
     p.wait_for_timeout(500)
     kept, told = field.input_value() if field.count() else titles('Da fare')[0], ''.join(refused.all_inner_texts())
-    check('a title too long stays whole, and one is told', kept == long and '200' in told, (len(kept), told))
+    check('a title too long stays whole, and one is told', kept == long and '200' in told and 'titolo' in told, (len(kept), told))
     if not field.count():
         call(f"{address}{items()[0]['id']}/", 'DELETE')
         button('Nuova voce', board).click()
     field.fill('   ')
     button('Crea', p.locator('dialog')).click()
     p.wait_for_timeout(500)
-    check('and so is one of spaces only', refused.count() == 1 and '200' not in refused.inner_text(), refused.all_inner_texts())
+    check('and so is one of spaces only', refused.count() == 1 and '200' not in refused.inner_text() and 'titolo' in refused.inner_text(), refused.all_inner_texts())
+    field.fill('Una voce')
+    area = p.locator('dialog textarea')
+    area.focus()
+    p.keyboard.insert_text('riga ' * 4001)
+    button('Crea', p.locator('dialog')).click()
+    p.wait_for_timeout(500)
+    kept, told = len(area.input_value()) if area.count() else 0, ''.join(refused.all_inner_texts())
+    check('a description too long stays whole, and one is told', kept == 20005 and '20000' in told and 'descrizione' in told, (kept, told))
+    area.fill('')
     field.fill('')
     p.keyboard.press('Escape')
-    noise[:] = [line for line in noise if '400 (Bad Request)' not in line]  # the two refusals just asked for
+    refusals = [line for line in noise if '400 (Bad Request)' in line]
+    check('nothing else was refused', len(refusals) == 3, len(refusals))
+    noise[:] = [line for line in noise if line not in refusals]
 
     # The search.
     search.fill('csv')
@@ -131,15 +143,22 @@ with sync_playwright() as pw:
 
     # Somebody else deletes it while it is open, and written in.
     button('Modifica').click()
-    sheet.locator('textarea').fill('Un testo mai salvato')
+    sheet.locator('textarea').fill('Un testo **mai** salvato')
+    named = sheet.get_by_label('Titolo', exact=True).input_value()
     key = next(i['id'] for i in items() if 'pulsante' in i['title'])
     call(f'{address}{key}/', 'DELETE')
-    expect(sheet.get_by_role('status')).to_contain_text('qualcuno l’ha eliminata')
+    expect(sheet.locator('.notice[role=status]')).to_contain_text('qualcuno l’ha eliminata')
     check('what is gone can be read, not changed', button('Modifica').count() == 0 and button('Elimina…').count() == 0 and sheet.locator('select:enabled').count() == 0)
-    check('what was being written is still there, and one is told', 'Un testo mai salvato' in sheet.locator('.sheet-main').inner_text() and 'il tuo testo' in sheet.get_by_role('status').inner_text(), sheet.get_by_role('status').inner_text())
+    check('what was being written is still there, and one is told', 'Un testo mai salvato' in sheet.locator('.sheet-main').inner_text() and 'il tuo testo' in sheet.locator('.notice[role=status]').inner_text(), sheet.locator('.notice[role=status]').inner_text())
+    copy = button('Copia il tuo testo')
+    copy.click() if copy.count() else None
+    copied = p.evaluate('navigator.clipboard.readText()') if copy.count() else ''
+    check('it is copied as it was written', copied == f'{named}\n\nUn testo **mai** salvato', copied)
     sound(p, 'gone', 'dialog.work-sheet')
     p.keyboard.press('Escape')
     expect(search).to_be_focused()
+    left = p.evaluate("Object.entries(localStorage).filter(([name, text]) => name.startsWith('banco-item-') && text !== 'null')")
+    check('once closed, the page forgets it', left == [], left)
 
     # Deleting asks first, and Esc on the question leaves the card open.
     card('Esportare').click()
@@ -193,7 +212,7 @@ with sync_playwright() as pw:
 
     # Many items, and a long one: what one needs stays in sight.
     for number in range(8): call(address, 'POST', {'title': f'Voce {number}', 'state': 'todo'})
-    call(address, 'POST', {'title': 'Lunga', 'state': 'todo', 'description': '\n\n'.join(['Il cliente chiede il rimborso e la banca risponde dopo qualche giorno. ' * 6] * 14)})
+    call(address, 'POST', {'title': 'Lunga', 'state': 'todo', 'description': '\n\n'.join(['Il cliente chiede il rimborso e la banca risponde dopo qualche giorno. ' * 6] * 14) + '\n\n```\nprint(1)\n```'})
     p.evaluate("localStorage.setItem('banco-theme', 'dark')")
     p.reload()
     expect(card('Lunga')).to_be_visible()
@@ -204,6 +223,9 @@ with sync_playwright() as pw:
     check('dark: a card answers to the mouse', ground() != still, still)
     p.set_viewport_size({'width': 320, 'height': 256})
     board.locator('.pick').select_option('todo')
+    for _ in range(100):  # Until the page has taken its new shape.
+        if board.evaluate('(e) => e.clientHeight') > 100: break
+        p.wait_for_timeout(50)
     lane('Da fare').locator('.card').first.focus()
     cut = []
     for _ in range(9):
@@ -211,9 +233,9 @@ with sync_playwright() as pw:
         cut.append(p.evaluate('''() => {
           const e = document.activeElement, { outlineOffset, outlineWidth } = getComputedStyle(e), out = parseFloat(outlineOffset) + parseFloat(outlineWidth);
           const ring = e.getBoundingClientRect(), box = document.querySelector('.backlog').getBoundingClientRect();
-          return Math.round(Math.max(ring.bottom + out - box.bottom, box.top - ring.top + out));
+          return [Math.round(Math.max(ring.bottom + out - box.bottom, box.top - ring.top + out)), e.getAttribute('aria-label') ?? e.textContent.slice(0, 20)];
         }'''))
-    check('at 400% the ring of the keyboard is whole', max(cut) <= 0, cut)
+    check('at 400% the ring of the keyboard is whole', max(cut)[0] <= 0, cut)
     for width in (375, 1440):
         p.set_viewport_size({'width': width, 'height': 800})
         if width == 375: board.locator('.pick').select_option('todo')
@@ -224,11 +246,13 @@ with sync_playwright() as pw:
             down = button(name).bounding_box()['y'] - sheet.bounding_box()['y']
             check(f'{width}: at the end of a long card «{name}» is still there', 0 <= down <= 20, round(down))
         shape = sheet.evaluate('''(e) => {
-          const p = e.querySelector('.rich p'), lines = p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight);
+          const p = e.querySelector('.rich p'), one = document.createRange(), lines = {};
+          for (let at = 0; at < p.firstChild.length; at++) { one.setStart(p.firstChild, at); one.setEnd(p.firstChild, at + 1); const top = Math.round(one.getBoundingClientRect().top); lines[top] = (lines[top] ?? 0) + 1; }
+          const wide = (name) => e.querySelector(name).getBoundingClientRect().width;
           const facts = e.querySelector('.facts').getBoundingClientRect(), born = e.querySelector('aside > p').getBoundingClientRect();
-          return { line: Math.round(p.textContent.length / lines), gap: Math.round(born.top - facts.bottom), weight: getComputedStyle(e.querySelector('h3')).fontWeight };
+          return { line: Math.max(...Object.values(lines)), code: Math.round(wide('.rich') - wide('.rich .code')), gap: Math.round(born.top - facts.bottom), weight: getComputedStyle(e.querySelector('h3')).fontWeight };
         }''')
-        check(f'{width}: short lines, room between the facts, one weight for the titles', shape['line'] <= 85 and shape['gap'] == 16 and shape['weight'] == '600', shape)
+        check(f'{width}: short lines, the code as wide as it can be, room between the facts, one weight for the titles', shape['line'] <= 80 and shape['code'] == 0 and shape['gap'] == 16 and shape['weight'] == '600', shape)
         p.keyboard.press('Escape')
 
     # Every width, both themes, every language.

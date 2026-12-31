@@ -212,6 +212,7 @@ const it = {
   "Copy path": "Copia percorso",
   "Copy the answer": "Copia la risposta",
   "Copy the code": "Copia il codice",
+  "Copy your text": "Copia il tuo testo",
   "Create": "Crea",
   "Create account": "Crea account",
   "Create an account": "Crea un account",

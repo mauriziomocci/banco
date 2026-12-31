@@ -16,4 +16,6 @@ with sync_playwright() as pw:
     # Without pauses: a key must never act on the menu that the previous one has already left.
     for _ in range(10):
         p.focus('.menubar [data-menu="0"]'); p.keyboard.press('ArrowRight'); p.keyboard.press('ArrowDown'); p.keyboard.press('ArrowRight'); expect(p.locator('[data-menu="2"]')).to_have_attribute('aria-expanded','true'); p.keyboard.press('Escape'); expect(p.locator('[data-menu="2"]')).to_be_focused()
+    # The menu of a file has the keyboard, like every other one.
+    p.locator('.tree [role=treeitem]',has_text='manage.py').click(button='right'); expect(p.locator('.menu [role=menuitem]').first).to_be_focused(); p.keyboard.press('Shift+F10'); p.keyboard.press('Escape'); expect(p.locator('.menu[role=menu]')).to_have_count(0); expect(p.locator('.tree')).to_be_focused()
     p.click('.menubar >> text=Vista') ; p.click('.menubar >> text=Refactor') ; p.click('.menubar >> text=Refactor'); p.click('.menubar >> text=Esegui >> nth=0'); p.wait_for_timeout(200); p.screenshot(path='/tmp/menu.png'); print(errors,'ok')

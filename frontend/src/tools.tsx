@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
 import { IN_A_FILE, firstOf } from "./hits";
 import { FileIcon, Icon, type IconName } from "./icons";
+import { ContextMenu, type MenuItem } from "./menubar";
 import { Dialog, Letter, Problem, Window, useAction, moveInTree } from "./ui";
 
 // --- project files --------------------------------------------------------------------
@@ -56,13 +57,6 @@ export function Files({ title, onHide, name, files, status, active, locked, reve
   };
   useEffect(() => { reveal(active); }, [active]);
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [selected]);
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    window.addEventListener("click", close);
-    window.addEventListener("blur", close);
-    return () => { window.removeEventListener("click", close); window.removeEventListener("blur", close); };
-  }, [menu]);
   const rows: { node: Node; depth: number; open?: boolean }[] = [];
   const walk = (nodes: Node[], depth: number) => nodes.forEach((node) => {
     rows.push({ node, depth, open: node.children ? open.has(node.path) : undefined });
@@ -73,6 +67,16 @@ export function Files({ title, onHide, name, files, status, active, locked, reve
   const toggle = (path: string, value = !open.has(path)) => setOpen((old) => { const next = new Set(old); if (value) next.add(path); else next.delete(path); return next; });
   const activate = (node: Node) => node.children ? toggle(node.path) : onOpen(node.path);
   const parentOf = (path: string) => { const node = rows.find((row) => row.node.path === path)?.node; return node?.children ? `${path}/` : path.includes("/") ? `${path.slice(0, path.lastIndexOf("/"))}/` : ""; };
+  const choices = ({ path, children }: Node): MenuItem[] => {
+    const act = (label: string, action: Parameters<typeof onAction>[0], off = false) => ({ label, off, run: () => onAction(action, path) });
+    return [
+      ...children ? [] : [{ label: t("Open"), run: () => onOpen(path) }, { label: t("Open beside"), run: () => onAside(path) }],
+      { label: t("New file"), off: locked, run: () => onAction("create", parentOf(path)) },
+      ...children ? [] : [act(t("Rename or move"), "rename", locked), act(t("Delete"), "delete", locked), act(t("Git history"), "history"), act(t("Local history"), "local")],
+      ...revertible && status.has(path) ? [act(t("Discard changes"), "rollback", locked)] : [],
+      { label: t("Copy path"), run: () => void navigator.clipboard.writeText(path) },
+    ];
+  };
   const key = (event: React.KeyboardEvent) => {
     const row = rows.find((item) => item.node.path === selected);
     const file = row && !row.node.children ? row.node.path : "";
@@ -89,7 +93,7 @@ export function Files({ title, onHide, name, files, status, active, locked, reve
           <div key={node.path} role="treeitem" aria-selected={selected === node.path} aria-expanded={node.children ? open.has(node.path) : undefined} aria-level={depth + 1}
             className={node.children ? dirtyFolders.has(node.path) ? "modified" : "" : status.get(node.path) ?? ""} style={{ paddingLeft: 8 + depth * 16 }}
             onClick={(e) => { setSelected(node.path); if ((e.nativeEvent as PointerEvent).pointerType === "touch") activate(node); }} onDoubleClick={() => activate(node)}
-            onContextMenu={(e) => { e.preventDefault(); setSelected(node.path); setMenu({ x: Math.min(e.clientX, innerWidth - 200), y: Math.min(e.clientY, innerHeight - 180), node }); }}>
+            onContextMenu={(e) => { e.preventDefault(); setSelected(node.path); setMenu({ x: e.clientX, y: e.clientY, node }); }}>
             {node.children ? <span className={`arrow ${open.has(node.path) ? "open" : ""}`} onClick={(e) => { e.stopPropagation(); toggle(node.path); }}><Icon name="chevron" /></span> : <span className="arrow" />}
             {node.children ? <Icon name="files" /> : <FileIcon path={node.path} />}<span>{node.name}</span>
             {!node.children && status.has(node.path) && <><span className="grow" /><Letter status={status.get(node.path)!} since={CHANGED} /></>}
@@ -97,16 +101,7 @@ export function Files({ title, onHide, name, files, status, active, locked, reve
         ))}
         {!files.length && <p className="empty">{t("No files")}</p>}
       </div>
-      {menu && <div className="menu" role="menu" style={{ left: menu.x, top: menu.y }}>
-        {!menu.node.children && <><button role="menuitem" onClick={() => onOpen(menu.node.path)}>{t("Open")}</button><button role="menuitem" onClick={() => onAside(menu.node.path)}>{t("Open beside")}</button></>}
-        <button role="menuitem" disabled={locked} onClick={() => onAction("create", parentOf(menu.node.path))}>{t("New file")}</button>
-        {!menu.node.children && <><button role="menuitem" disabled={locked} onClick={() => onAction("rename", menu.node.path)}>{t("Rename or move")}</button>
-          <button role="menuitem" disabled={locked} onClick={() => onAction("delete", menu.node.path)}>{t("Delete")}</button></>}
-        {!menu.node.children && <button role="menuitem" onClick={() => onAction("history", menu.node.path)}>{t("Git history")}</button>}
-        {!menu.node.children && <button role="menuitem" onClick={() => onAction("local", menu.node.path)}>{t("Local history")}</button>}
-        {revertible && status.has(menu.node.path) && <button role="menuitem" disabled={locked} onClick={() => onAction("rollback", menu.node.path)}>{t("Discard changes")}</button>}
-        <button role="menuitem" onClick={() => void navigator.clipboard.writeText(menu.node.path)}>{t("Copy path")}</button>
-      </div>}
+      {menu && <ContextMenu at={menu} items={choices(menu.node)} onClose={() => setMenu(null)} />}
     </Window>
   );
 }

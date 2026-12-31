@@ -125,9 +125,29 @@ with sync_playwright() as pw:
     press('Alt+ArrowUp')
     p.keyboard.press('Shift+F10')
     expect(menu.get_by_role('menuitem', name='Sposta su')).to_be_disabled()
+    menu.get_by_role('menuitem', name='Sposta su').click(force=True)
     p.keyboard.press('Escape')
+    p.wait_for_timeout(200)
+    shut = menu.count() == 0
+    check('a click on what cannot be chosen leaves the keyboard to the menu', shut)
+    if not shut:
+        p.mouse.click(5, 5)
+        card('Prima').focus()
     expect(card('Prima')).to_be_focused()
     check('nothing goes over the first', not calls, calls)
+    p.keyboard.press('Shift+F10')
+    there = menu.get_by_role('menuitem', name='Bloccate')
+    for _ in range(10):
+        if there.evaluate('(e) => e === document.activeElement'): break
+        p.keyboard.press('ArrowDown')
+    p.keyboard.press('Enter')
+    p.wait_for_timeout(500)
+    moved = titles('Bloccate') == ['Prima']
+    check('in the menu, arrows and Enter are enough', moved, titles('Bloccate'))
+    if moved:
+        settled()
+        press('Alt+ArrowLeft')
+    else: p.keyboard.press('Escape')
 
     # One at a time: until the server has answered, the card stays where it was put.
     waiting = []
@@ -151,6 +171,7 @@ with sync_playwright() as pw:
     for _ in range(50):
         if late: break
         p.wait_for_timeout(100)
+    assert late, 'the reading was never held'
     card('Prima').focus()
     with p.expect_response(lambda r: r.request.method == 'PATCH' and '/backlog/' in r.url): p.keyboard.press('Alt+ArrowLeft')
     p.wait_for_timeout(300)
