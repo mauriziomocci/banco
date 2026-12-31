@@ -426,27 +426,25 @@ def gate(task: Task) -> dict[str, Any]:
     changed = tree != committed_tree
     if task.in_place:
         # The user's folder works like any IDE: checks and comments warn, they do not block.
-        pushed = git.is_pushed(task)
         return {
             "checks": result,
             "open_comments": open_comments,
             "changed": changed,
             "tree": tree,
             "committed": not changed and commit == task.commit_sha,
-            "can_undo": commit == task.commit_sha and not pushed,
+            "can_undo": not git.why_not_undo(task, commit),
             "can_push": git.has_remote(task)
             and not git.is_sent(task)
             and not task.branch.startswith("HEAD "),
             "ready": changed and not task.is_busy,
         }
-    undoable = not changed and commit == task.commit_sha
     return {
         "checks": result,
         "open_comments": open_comments,
         "changed": changed,
         "tree": tree,
         "committed": not changed and commit != task.base_commit,
-        "can_undo": undoable and not git.is_pushed(task) and not git.is_merged(task),
+        "can_undo": not changed and not git.why_not_undo(task, commit),
         "can_push": (
             not changed
             and commit not in {task.base_commit, task.pushed_sha}
