@@ -641,6 +641,9 @@ def log(
         args += ["--branches", "--remotes", "--tags", "HEAD"]
     elif ref:
         args.append(valid_revision(task, ref))
+    if ref.startswith("stash@{"):
+        # Its commit alone: what comes after it is the history of the branch.
+        args.append("--no-walk")
     if path:
         safe_path(task.worktree, path)
         args.append("--follow")
@@ -655,6 +658,7 @@ def log(
             {
                 "sha": sha,
                 "merge": " " in parents,
+                "parents": parents.split(),
                 "author": author,
                 "date": date,
                 "refs": [item.removeprefix("HEAD -> ") for item in refs.split(", ") if item],
@@ -677,13 +681,27 @@ def _by_hash(task: Task, text: str) -> str:
     return found if found.startswith(text.lower()) else ""
 
 
+def _new_files(task: Task, sha: str) -> list[str]:
+    """The commit where git keeps the new files of a stash, when this is one that has them."""
+    for line in core.git(task.worktree, "stash", "list", "--format=%H %P").splitlines():
+        commit, *parents = line.split()
+        if commit.startswith(sha):
+            return parents[2:]
+    return []
+
+
 def show(task: Task, sha: str) -> dict[str, Any]:
-    """Message and changes of a commit. For a merge, what it brought to the first parent."""
+    """Message and changes of a commit. For a merge, what it brought to the first parent.
+
+    For a stash, its new files too.
+    """
     if not SHA.fullmatch(sha):
         raise WorkbenchError(_("Invalid commit."))
     message = core.git(task.worktree, "show", "-s", "--format=%B", sha)
     options = ("--format=", "--no-color", "--no-ext-diff", "-M", "-m", "--first-parent")
-    raw = core.git(task.worktree, "-c", "core.quotepath=off", "show", *options, sha, timeout=120)
+    commits = [sha, *_new_files(task, sha)]
+    command = ("-c", "core.quotepath=off", "show", *options, *commits)
+    raw = core.git(task.worktree, *command, timeout=120)
     return {"message": message.strip(), "files": core.parse_diff(raw)}
 
 

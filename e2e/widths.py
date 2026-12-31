@@ -37,7 +37,7 @@ with sync_playwright() as pw:
     for name in ('Commit','Task','Endpoint','Conversazione','Terminale','Git','Debug','Verifiche','Prove','Database','Docker','Kubernetes'):
         show(name)
         if name=='Database': expect(p.locator('.db-table')).to_have_count(12)
-        if name=='Git': p.locator('.log-rows button').first.click(); p.locator('.log-detail h3').wait_for()
+        if name=='Git': p.locator('.log-rows [data-row]').first.click(); p.locator('.log-detail h3').wait_for()
         if name=='Kubernetes': p.select_option('#k8s-context','prod-eks'); p.locator('.rows .of-row').first.wait_for()
         measure(name)
         if name=='Kubernetes': sides=p.locator('.rows .link').evaluate_all('all => all.map(e => getComputedStyle(e).textAlign)'); check('a name on two lines starts on the left', sides and set(sides)=={'left'}, sides)

@@ -1,0 +1,87 @@
+# Git
+
+**Vedi i branch e la storia del progetto, e passi da un branch all'altro senza uscire da Banco.**
+
+La finestra è in «Vista › Git», oppure Cmd/Ctrl + 9. A sinistra ci sono i branch, a destra la storia, e sotto il commit che scegli. In una pagina stretta i branch sono in un menu sopra la storia. I branch, e quello che ci fai, sono della cartella del progetto: un task lavora su una copia sua, dove la finestra mostra solo la storia.
+
+![I branch, la storia e un commit](../git-window.it.png)
+
+## Passare a un altro branch
+
+1. Fai clic su un branch. La storia mostra i suoi commit, e tu non ti sei ancora spostato.
+2. Premi «Passa a», seguito dal suo nome, sotto l'elenco, oppure fai doppio clic sul branch.
+
+Le modifiche che non hai committato vengono con te, e Banco lo dice. Se l'altro branch dovesse sovrascriverle, git rifiuta e non si sposta niente: premi «Stash…» nel messaggio, mettile da parte e riprova.
+
+Un branch sotto «Remoti» non è ancora su questo computer. Quando ci passi, Banco ne fa una copia locale che lo segue. Se un altro branch ha già quel nome non si sposta niente, e Banco dice quale.
+
+## Creare un branch
+
+1. Premi «Nuovo branch…» per partire da dove sei. Per partire da un altro punto, scegli «Nuovo branch da qui» nel menu di un branch o di un commit.
+2. Scrivi il nome e premi «Crea».
+
+Sei subito sul branch nuovo.
+
+## Prendere e inviare i commit
+
+I pulsanti sono sopra i branch, quando il progetto ha un remoto.
+
+- «Fetch» chiede al remoto le novità, e non cambia nessun tuo file.
+- «Pull» porta le novità nel tuo branch. Il numero dice quanti commit aspettano. Quando sia tu sia il remoto avete commit nuovi, i pulsanti sono due: «Pull con merge» li unisce con un commit in più, «Pull con rebase» riscrive i tuoi dopo gli altri.
+- «Push» invia i tuoi commit. Banco non forza mai un push: se il remoto rifiuta, fai prima un pull.
+
+## Portare un branch dentro un altro
+
+1. Passa al branch che riceve.
+2. Nei tre puntini dell'altro branch scegli «Unisci in», seguito dal nome del tuo branch.
+
+«Rebase di … su questo», nello stesso menu, riscrive i commit del tuo branch sopra l'altro. Banco chiede conferma, perché da qui non si torna indietro. Non farlo con commit che altri hanno già.
+
+Se i due branch hanno cambiato le stesse righe, git si ferma e una barra elenca i file. In ognuno scegli «Usa questa», oppure «Usa tutte e due, una dopo l'altra», poi premi «Continua merge». «Annulla merge…» riporta il branch com'era.
+
+## Trovare un commit
+
+Scrivi qualche parola del messaggio, o almeno sette caratteri dell'hash, nel campo in alto e premi Invio. Per la storia di un solo file, fai clic destro sul file e scegli «Storia del file».
+
+Ogni commit mostra il suo branch e fino a due tag. Un numero come «+3» conta gli altri nomi: apri il commit per leggerli tutti.
+
+## Leggere le linee dei branch
+
+Le linee accanto ai commit mostrano dove un branch si stacca e dove torna.
+
+- Una linea blu con i punti pieni è ciò che ha il tuo branch. Se a sinistra ne hai scelto un altro, è ciò che ha quello.
+- Una linea grigia con i punti vuoti è tutto il resto.
+- Un punto senza linea è un commit di un branch che non ha posto: affiancate ci stanno dodici linee.
+
+I titoli vengono prima. In un elenco stretto l'autore sparisce, e lo leggi nel commit aperto; in uno ancora più stretto spariscono anche le linee. Non ci sono nemmeno con una ricerca o nella storia di un file, perché mancano dei commit e una linea non direbbe il vero.
+
+## Fare qualcosa con un commit
+
+Fai clic destro sul commit, oppure premi «Azioni» accanto al suo hash.
+
+![Il menu di un commit](../git-commit-menu.it.png)
+
+- «Copia hash» copia l'hash intero.
+- «Nuovo branch da qui» crea un branch che parte da quel commit.
+- «Passa a», seguito dal nome di un branch, c'è quando un branch finisce in quel commit.
+- «Cherry-pick» rifà la stessa modifica sul tuo branch, in un commit nuovo.
+- «Revert» crea un commit nuovo che toglie la modifica. Quello vecchio resta nella storia.
+
+Gli ultimi due chiedono conferma prima di partire, e per un commit di merge non ci sono.
+
+## Mettere da parte le modifiche
+
+1. Premi «Stash…», scrivi che cosa sono e premi «Metti da parte le modifiche». I file tornano all'ultimo commit.
+2. Per riaverle, apri di nuovo «Stash…». Fai clic su una riga per leggere che cosa contiene, poi premi «Riprendi».
+
+«Elimina» butta via uno stash per sempre, quindi Banco chiede conferma.
+
+## Quando non sei su nessun branch
+
+Succede quando qualcuno apre un singolo commit dal terminale. I commit che fai lì non sono di nessun branch. Se esci, Banco dice quanti sparirebbero dalla storia: premi «Nuovo branch da qui» per tenerli, oppure «Passa lo stesso» per perderli.
+
+## Che cosa Banco non fa
+
+- Non forza un push.
+- Non crea e non elimina i tag, e non li elenca a parte: li vedi sui loro commit.
+- Non elimina un branch sul remoto. «Elimina» toglie la tua copia, e chiede di nuovo quando i suoi commit non sono nel branch in cui sei.

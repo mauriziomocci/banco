@@ -2,7 +2,7 @@ import { t } from "./i18n";
 import { useEffect, useMemo, useState } from "react";
 import { type DiffFile, type Hit, api } from "./api";
 import { FileIcon } from "./icons";
-import { DiffText } from "./git";
+import { DiffText } from "./changes";
 import { Dialog, Field } from "./ui";
 
 export type Place = { path: string; line: number; column: number; end_line: number; end_column: number; word: string };

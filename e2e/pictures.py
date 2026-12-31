@@ -1,6 +1,6 @@
 """Takes and measures every window and dialog in both themes, at 200% and on a phone, and the editor at every width.
 
-AXE is the path of axe.min.js (npm pack axe-core). Pictures and measures.json go to the current folder.
+AXE is the path of axe.min.js (npm pack axe-core). Pictures and measures.json go to the current folder. Those of the manual are copied to docs/ by hand, after a look: `cp $E2E_OUT/git-*.png docs/` for the chapter on git.
 PARTS chooses some of the parts, as in PARTS=warnings: the entrance is always there.
 """
 
@@ -227,6 +227,45 @@ def one_at_a_time(page: Page, album: Album) -> None:
         if then:
             then()
         album.narrow(f"sola-{item.lower().replace(' ', '-')}")
+
+
+def git_window(page: Page, album: Album) -> None:
+    """The pictures of its chapter of the manual: the branches with a history of their own, a tag, and the menu of a commit."""
+
+    def git(*words: str) -> None:
+        subprocess.run(["git", *words], cwd=PROJECT, check=True, capture_output=True)
+
+    def commit(message: str) -> None:
+        git("commit", "-q", "--allow-empty", "-m", message)
+
+    git("tag", "v1.0.0")
+    git("switch", "-qc", "feature/coupons")
+    Path(PROJECT, "validations/coupons.py").write_text("RATE = 10\n\n\ndef lowered(price: int) -> int:\n    return price - price * RATE // 100\n")
+    git("add", "validations/coupons.py")
+    commit("feat: lower the price with a coupon")
+    git("switch", "-q", "main")
+    commit("fix: round the total to the cent")
+    git("merge", "-q", "--no-edit", "feature/coupons")
+    git("tag", "v1.1.0")
+    git("switch", "-qc", "feature/refunds")
+    commit("feat: refund a ticket that was not used")
+    git("switch", "-q", "main")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    project_folder(page)
+    menu(page, "Vista", "Nascondi tutte")
+    menu(page, "Vista", "Git")
+    line = page.locator(".log-rows button[data-row]", has_text="lower the price")
+    # The chapter is in two languages: the English pictures have no suffix, as the chapter.
+    for language, suffix in (("it", ".it"), ("en", "")):
+        page.context.add_cookies([{"name": "banco_language", "value": language, "url": URL}])
+        page.reload()
+        page.emulate_media(color_scheme="light")
+        album.attempt(f"git-finestra-{language}", line.click, lambda: expect(page.locator(".log-detail")).to_contain_text("coupons.py"), lambda: page.screenshot(path=f"git-window{suffix}.png"))
+        album.attempt(f"git-menu-commit-{language}", lambda: line.click(button="right"), lambda: page.locator(".menu[role=menu]").wait_for(), lambda: page.screenshot(path=f"git-commit-menu{suffix}.png"))
+        page.keyboard.press("Escape")
+    page.context.add_cookies([{"name": "banco_language", "value": "it", "url": URL}])
+    page.reload()
+    git("branch", "-d", "feature/coupons")  # the warnings make one with this name
 
 
 def connection(page: Page, name: str = "Biglietti locale") -> None:
@@ -516,7 +555,7 @@ def main() -> None:
         album = Album(page)
         try:
             chosen = os.environ.get("PARTS", "").split()
-            for part in (entrance, agent, windows, one_at_a_time, dialogs, widths, warnings):
+            for part in (entrance, agent, windows, one_at_a_time, dialogs, widths, git_window, warnings):
                 if chosen and part is not entrance and part.__name__ not in chosen:
                     continue
                 album.alone = part is not windows

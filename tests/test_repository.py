@@ -1499,3 +1499,48 @@ def test_a_new_branch_keeps_the_commits_made_on_none(repo, folder, call, detail)
     call("switch", name="main")
     assert run(repo, "git", "rev-parse", "kept").strip() == made
     assert detail()["repository"]["ahead"] == 0
+
+
+def test_a_row_of_the_history_says_its_parents(api, repo, folder) -> None:
+    start = capture(["git", "rev-parse", "HEAD"], repo).stdout.strip()
+    run(repo, "git", "switch", "-qc", "side")
+    add(repo, "side.txt", "side\n", "feat: side")
+    run(repo, "git", "switch", "-q", "main")
+    add(repo, "own.txt", "own\n", "feat: own")
+    run(repo, "git", "merge", "-q", "--no-edit", "side")
+    rows = api.get(f"/api/tasks/{folder.pk}/log/").json()
+    # The shape is a contract: a field more, or less, is decided by who owns it.
+    assert set(rows[0]) == {"sha", "merge", "parents", "author", "date", "refs", "subject"}
+    found = {row["subject"]: row for row in rows}
+    own, side = found["feat: own"], found["feat: side"]
+    assert (rows[0]["merge"], rows[0]["parents"]) == (True, [own["sha"], side["sha"]])
+    assert (own["merge"], own["parents"], side["parents"]) == (False, [start], [start])
+    assert found["chore: start"]["parents"] == []
+
+
+def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, call) -> None:
+    """Git keeps the new files in a commit of their own, the third parent: one that cannot be
+    read is an error, never a stash without new files. Another commit does not show them."""
+    add(repo, "old.txt", "one\n", "feat: one")
+    (repo / "old.txt").write_text("two\n")
+    (repo / "new.txt").write_text("new\n")
+    call("stash", name="half done")
+    third = sh(repo, "rev-parse", "stash@{0}^3^{tree}")
+    log = f"/api/tasks/{folder.pk}/log/"
+
+    def look(ref="stash@{0}"):
+        return api.get(f"{log}{api.get(log, {'ref': ref}).json()[0]['sha']}/")
+
+    # Its commit alone: the history of the branch is not read to find it.
+    assert len(api.get(log, {"ref": "stash@{0}"}).json()) == 1
+
+    assert [file["path"] for file in look().json()["files"]] == ["old.txt", "new.txt"]
+    short = api.get(f"{log}{sh(repo, 'rev-parse', 'stash@{0}')[:7]}/").json()
+    assert [file["path"] for file in short["files"]] == ["old.txt", "new.txt"]
+    assert [file["path"] for file in look("main").json()["files"]] == ["old.txt"]
+    assert not (repo / "new.txt").exists()
+    (repo / ".git/objects" / third[:2] / third[2:]).unlink()
+    assert (look().status_code, list(look().json())) == (409, ["detail"])
+    (repo / "old.txt").write_text("three\n")
+    run(repo, "git", "stash", "push", "-q")
+    assert [file["path"] for file in look().json()["files"]] == ["old.txt"]

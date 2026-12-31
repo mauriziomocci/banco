@@ -12,7 +12,7 @@ export function useAction() {
   const refused = useRef(false);
   const left = useRef(""); // What this left on screen until somebody closes it.
   const leave = (text: string, bad: boolean) => { left.current = text; notify(text, bad, true); };
-  const run = async (action: () => Promise<unknown>, done?: string) => {
+  const run = async (action: () => Promise<unknown>, done?: string | (() => string | undefined)) => {
     if (busy) { refused.current = true; leave(t("The last command did not start: the one before was still running. If you still need it, give it again."), false); return false; }
     setBusy(true);
     refused.current = false;
@@ -21,7 +21,8 @@ export function useAction() {
       if (refused.current) return true; // what was refused meanwhile stays in sight
       if (left.current) notify("", false, false, left.current); // Its own trouble is over. That of another action is not.
       left.current = "";
-      if (done) notify(done);
+      const words = done instanceof Function ? done() : done;
+      if (words) notify(words);
       return true;
     } catch (error) {
       leave((error as Error).message, true);
@@ -73,8 +74,9 @@ export function Dialog({ title, head, className, onClose, children }: { title: s
   );
 }
 
-export function Confirm({ title, text, action, busy = false, onYes, onClose }: {
-  title: string; text: string; action: string; /** For who stays open while the action runs. */ busy?: boolean; onYes: () => void; onClose: () => void;
+/** One question before doing something. The button is red, unless a yes loses nothing: a red that is always there warns of nothing. */
+export function Confirm({ title, text, action, look = "danger", busy = false, onYes, onClose }: {
+  title: string; text: string; action: string; look?: "danger" | "primary"; /** For who stays open while the action runs. */ busy?: boolean; onYes: () => void; onClose: () => void;
 }) {
   // Its own action is nothing to wait for: only one that was already running is.
   const [asked, setAsked] = useState(false);
@@ -84,7 +86,7 @@ export function Confirm({ title, text, action, busy = false, onYes, onClose }: {
     <Dialog title={title} onClose={onClose}>
       <p>{text}</p>
       <div className="row">
-        {/* Not "disabled": that would take the keyboard away from it. */}<button className="danger" aria-disabled={busy} aria-describedby={waiting ? why : undefined} onClick={busy ? undefined : () => { setAsked(true); onYes(); }}>{action}</button>
+        {/* Not "disabled": that would take the keyboard away from it. */}<button className={look} aria-disabled={busy} aria-describedby={waiting ? why : undefined} onClick={busy ? undefined : () => { setAsked(true); onYes(); }}>{action}</button>
         {/* Always there, to be announced when the words come; beside the button, so that it stays in its place. */}<span className="muted grow" role="status" id={why}>{waiting && t("Waiting for the running action to finish.")}</span>
       </div>
     </Dialog>

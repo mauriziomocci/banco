@@ -24,7 +24,7 @@ import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
 import { ReadAgain } from "./reread";
 import { readConflicts } from "./conflicts";
-import { Branches, MergeRequest, StashDialog } from "./branches";
+import { Branches, MergeRequest, NewBranch, type Outcome, StashDialog, halted, onNoBranch } from "./branches";
 import { type News, mergeNews } from "./merge";
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
@@ -351,7 +351,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [message, setMessage] = useStored(`banco-message-${task.id}`, "");
   const [request, setRequest] = useState(EMPTY_REQUEST);
   const [lacking, setLacking] = useState("");
-  const [dialog, setDialog] = useState<"deleted" | "branches" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "keys" | null>(null);
+  const [dialog, setDialog] = useState<"deleted" | "branches" | "create" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "keys" | null>(null);
   // What another window proposes to a dialog: the branch a new one starts from, the command to run.
   const [asked, setAsked] = useState<string | null>(null);
   useEffect(() => {
@@ -399,29 +399,31 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   // Said after the command has ended, which takes away the notice of before. The search may be long: nobody waits for it, and once another command is given it is old.
   const tellWhen = (found: Promise<News>, turn: number) => () => void found.then(({ text, stays }) => { if (turn === given.current) say(text, false, stays); });
   const tell = () => { news.current?.(); news.current = null; };
-  const gitAction = async (path: string, body: { action?: string; name?: string }): Promise<string> => {
+  const gitAction = async (path: string, body: { action?: string; name?: string }): Promise<Outcome> => {
     const before = new Set(files), turn = ++given.current;
     try {
       await Promise.all(open.tabs.map(open.flush));
-      const after = await api<Task>(`tasks/${task.id}/${path}/`, "POST", body);
-      const from = body.action === "merge" ? body.name! : merging, waits = !!after.repository?.operation;
+      const found = await api<Task>(`tasks/${task.id}/${path}/`, "POST", body);
+      const from = body.action === "merge" ? body.name! : merging, waits = !!found.repository?.operation;
       setMerging(waits ? from : "");
-      if (!waits && (body.action === "merge" || (body.action === "continue" && task.repository?.operation === "merge"))) news.current = tellWhen(mergeNews(task, after, from, tasks), turn);
-      return "";
-    } catch (reason) { return (reason as Error).message; } finally {
+      if (!waits && (body.action === "merge" || (body.action === "continue" && task.repository?.operation === "merge"))) news.current = tellWhen(mergeNews(task, found, from, tasks), turn);
+      return { failure: "", found };
+    } catch (reason) { return { failure: (reason as Error).message }; } finally {
       await onRefresh();
       const after = new Set(await api<string[]>(`tasks/${task.id}/files/`).catch(() => files));
       // Files that exist only on the other branch lose their tab, like in any IDE.
       open.tabs.forEach((item) => { if (before.has(item) && !after.has(item)) void open.close(item); });
     }
   };
+  const startFrom = (from: string) => { setAsked(from); setDialog("create"); };
   const git: GitAction = async (action, values = {}, done) => {
-    const well = await run(async () => { const failure = await gitAction("git", { action, ...values }); if (failure) throw new Error(failure); }, done);
+    let found: Task | undefined;
+    const well = await run(async () => { const end = await gitAction("git", { action, ...values }); if (end.failure) throw new Error(end.failure); found = end.found; }, () => halted(action, task, found) || done);
     tell();
     return well;
   };
   // The window that asks shows by itself what goes wrong: here only what was said of the command before goes away.
-  const onBranch = async (action: string, values?: object) => { say(""); const failure = await gitAction("git", { action, ...values }); tell(); return failure; };
+  const onBranch = async (action: string, values?: object) => { say(""); const end = await gitAction("git", { action, ...values }); tell(); return end; };
   const askFor = (text: string) => {
     setMessage((old) => old ? `${old}\n\n${text}` : text); setRight("agent");
     setTimeout(() => { const box = document.getElementById("message") as HTMLTextAreaElement | null; box?.focus(); box?.setSelectionRange(box.value.length, box.value.length); }, 60);
@@ -489,11 +491,11 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     shift.current = 0;
     const mod = event.metaKey || event.ctrlKey;
     const name = `${mod ? "Mod-" : ""}${event.altKey ? "Alt-" : ""}${event.shiftKey ? "Shift-" : ""}${event.altKey && /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : event.key.length === 1 ? event.key.toLowerCase() : event.key}`;
-    const halted = view?.state === "stopped";
+    const paused = view?.state === "stopped";
     const actions: Record<string, (() => void) | false> = {
       "Mod-1": () => toggle(beside.left, setLeft, "files"), "Mod-2": () => toggle(beside.left, setLeft, "tasks"), "Mod-3": () => toggle(beside.right, setRight, "agent"), "Mod-4": () => toggle(beside.right, setRight, "spec"), "Mod-5": () => toggle(bottom, openBottom, "debug"), "Mod-w": () => { if (open.active && !wide) open.close(open.active); }, "Mod-7": () => toggle(bottom, openBottom, "backlog"), "Mod-9": () => toggle(bottom, openBottom, "git"), "Mod-Shift-k": task.in_place && (() => setDialog("branches")),
       "Mod-k": () => setLeft("commit"), "Mod-Shift-f": () => setLeft("search"), "Mod-Shift-o": () => setDialog("quick"), "Mod-Shift-n": () => setDialog("quick"), "Alt-F12": () => toggle(bottom, setBottom, "terminal"), "Mod-Shift-F12": () => hideAll(), "Mod-Alt-r": () => setDialog("manage"),
-      "Shift-F10": () => start(), "Shift-F9": () => { if (debuggable(config)) act("launch"); }, F9: halted && (() => act("continue")), F8: halted && (() => act("next")), F7: halted && (() => act("step_in")), "Shift-F8": halted && (() => act("step_out")), "Mod-F2": debugging && (() => act("stop")),
+      "Shift-F10": () => start(), "Shift-F9": () => { if (debuggable(config)) act("launch"); }, F9: paused && (() => act("continue")), F8: paused && (() => act("next")), F7: paused && (() => act("step_in")), "Shift-F8": paused && (() => act("step_out")), "Mod-F2": debugging && (() => act("stop")),
     };
     const action = actions[name];
     if (action) { event.preventDefault(); action(); }
@@ -537,7 +539,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   /** The commit that wrote a line, next to the code it explains. */
   const showCommit = (path: string, { sha, author, time, summary }: BlameLine) => {
     setPast(path); setBottom("git");
-    setCommit({ sha, author, date: new Date(Number(time) * 1000).toISOString(), subject: summary, merge: false, refs: [] });
+    setCommit({ sha, author, date: new Date(Number(time) * 1000).toISOString(), subject: summary, merge: false, parents: [], refs: [] });
   };
   const commitOfLine = (path: string, line: number) => run(async () => {
     await open.flush(path);
@@ -626,7 +628,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const topOf = (path: string) => {
     const buffer = open.buffers.get(path);
     if (!buffer) return null;
-    const version = (text: boolean) => conflictIn(path) && <OneVersion doing={conflictIn(path)!} path={path} text={text} onAct={git} onDelete={() => fileAction("delete", path)} />;
+    const version = (text: boolean) => conflictIn(path) && <OneVersion doing={conflictIn(path)!} path={path} text={text} busy={busy} onAct={git} onDelete={() => fileAction("delete", path)} />;
     if (buffer.error) return <>{version(false)}<p className="empty">{buffer.error}</p></>;
     return <>{crumbsOf(path, buffer)}
       {buffer.conflict && <div className="notice bad" role="alert"><span className="grow">{buffer.conflict === "unread" ? `${buffer.why} ${t("What you wrote is still here.")}` : t("The file changed on disk while you were editing it.")}</span><button onClick={() => buffer.conflict === "unread" ? setDiscarding(path) : void run(() => open.resolve(path, false))}>{buffer.conflict === "unread" ? t("Delete my text…") : t("Reload from disk")}</button><button onClick={() => run(() => open.resolve(path, true))}>{t("Keep my version")}</button></div>}
@@ -681,7 +683,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     { title: t("Git"), items: [
       ...(task.in_place ? [] : [{ label: t("Branches, merges and stashes are made from the project folder"), off: true, note: "git-of-a-copy", run: () => undefined }]),
       { label: t("Commit…"), keys: "⌘K", run: () => setLeft("commit") }, ...(task.in_place ? [{ label: t("Push…"), keys: "⇧⌘K", run: () => setDialog("branches") }] : []), { label: t("Pull"), off: !task.repository?.upstream || working, run: () => void git("pull", {}, t("Branch updated.")) }, "-",
-      ...(task.in_place ? [{ label: t("Branch…"), run: () => setDialog("branches") }, { label: t("Merge…"), run: () => setDialog("merge") }, { label: t("Stash…"), run: () => setDialog("stash") }] : []), ...(task.gitlab && task.branch !== project.base_branch ? [{ label: t("Open merge request…"), run: () => setDialog("request") }] : []), { label: t("Next conflict"), off: !text || !conflictIn(open.active), run: edit("conflict") }, { label: t("Git window"), run: () => openBottom("git") }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
+      ...(task.in_place ? [{ label: t("Branch…"), run: () => setDialog("branches") }, { label: t("Merge…"), off: onNoBranch(task), run: () => setDialog("merge") }, { label: t("Stash…"), run: () => setDialog("stash") }] : []), ...(task.gitlab && task.branch !== project.base_branch ? [{ label: t("Open merge request…"), run: () => setDialog("request") }] : []), { label: t("Next conflict"), off: !text || !conflictIn(open.active), run: edit("conflict") }, { label: t("Git window"), run: () => openBottom("git") }, { label: t("File history"), off: !text, run: () => fileAction("history", open.active) }, { label: t("Discard file changes…"), off: !task.in_place || !status.has(open.active) || working || wide, run: () => fileAction("rollback", open.active) }] },
     { title: t("Tools"), items: [
       { label: t("manage.py commands…"), keys: "⌥⌘R", run: () => setDialog("manage") }, pane("http", t("HTTP client")), pane("database", t("Database")), pane("run", t("Docker")), pane("kubernetes", t("Kubernetes"))] },
     { title: t("Help"), items: [{ label: t("Keyboard shortcuts"), run: () => setDialog("keys") }] },
@@ -711,7 +713,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         {twoRows && running}
       </header></div>
       {notice}
-      {task.in_place && <Unfinished key={task.id} task={task} asking={providers.length > 0} onOpen={(path) => go(path)} onReview={(path) => { setReviewed(true); setOlder(path); }} onAct={git} onAsk={askFor} />}
+      {task.in_place && <Unfinished key={task.id} task={task} busy={busy} asking={providers.length > 0} onOpen={(path) => go(path)} onReview={(path) => { setReviewed(true); setOlder(path); }} onAct={git} onAsk={askFor} />}
       <div className="work">
         <Strip left={beside.left} bottom={bottom} onLeft={setLeft} onBottom={openBottom} changed={changedText(changes.length, task.in_place)} badges={{ commit: task.gate.changed ? changes.length : 0, tasks: waiting, checks: task.gate.checks.failed }} />
         <div className="center">
@@ -741,7 +743,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}
             {bottom === "backlog" && <Backlog project={project} />}
-            {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} tall={tall} onBranch={onBranch} onPush={() => gitAction("push", {})} onManage={(from) => { setAsked(from ?? null); setDialog("branches"); }} onStash={() => setDialog("stash")} />}
+            {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} tall={tall} onBranch={onBranch} onPush={() => gitAction("push", {})} onNew={startFrom} onStash={() => setDialog("stash")} changed={changes.length} onCommit={() => setLeft("commit")} />}
             {bottom === "debug" && <Debugger taskId={task.id} project={project} command={config ? `${config.type === "python" ? "python " : ""}${config.command}` : ""} view={view} frame={frame} onAction={act} onFrame={pickFrame} />}
             {bottom === "run" && <div className="window-body"><Docker task={task} onShell={shell} /></div>}
             {bottom === "kubernetes" && <div className="window-body"><Kubernetes task={task} onOpen={(path) => go(path)} /></div>}
@@ -752,7 +754,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         </div>
       </div>
       <footer className="status">
-        <button className="branch" title={task.in_place ? t("Folder branch") : t("Task branch")} onClick={() => task.in_place ? setDialog("branches") : openBottom("git")}><Icon name="branch" /><span>{task.branch}</span>{task.repository && task.repository.behind > 0 && <small>↓{task.repository.behind}</small>}{task.repository && task.repository.ahead > 0 && <small>↑{task.repository.ahead}</small>}</button>
+        <button className="branch" title={task.in_place ? t("Folder branch") : t("Task branch")} onClick={() => task.in_place ? setDialog("branches") : openBottom("git")}><Icon name="branch" /><span>{task.branch}</span>{task.repository && task.repository.behind > 0 && <small>↓{task.repository.behind}</small>}{task.repository && task.repository.upstream && task.repository.ahead > 0 && <small>↑{task.repository.ahead}</small>}</button>
         <button className={["passed", "none"].includes(task.gate.checks.state) ? "" : "warn"} onClick={() => setBottom("checks")}>{checkText(task.gate.checks)}</button><span className="grow" />
         {open.unsaved && <span className="save-state">{open.unsaved}</span>}<button className="wide" title={t("Project interpreter")} onClick={onProject}>{project.interpreter === LOCAL ? t("Local Python") : project.interpreter.replace(/^compose:/, t("Compose: ")).replace(/^image:/, t("Docker: "))}</button>{buffer && <span className="cursor">{cursors[open.active]}</span>}{!online ? <span>{t("Connection lost. Retrying…")}</span> : !HERE && <span>{t("Sessions on {0}", system?.host ?? "…")}</span>}
       </footer>
@@ -761,7 +763,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {older && (reviewed ? <ReadAgain task={task} {...olderProps} /> : <LocalHistory taskId={task.id} {...olderProps} />)}
       {dialog === "deleted" && <Deleted taskId={task.id} onClose={() => setDialog(null)} onPick={(path) => { setDialog(null); setOlder(path); }} />}
       {dialog === "stash" && task.in_place && <StashDialog task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={onBranch} />}
-      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches about={dialog} task={task} from={asked} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={onBranch} />}
+      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches about={dialog} task={task} from={asked} onNew={startFrom} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={onBranch} />}
+      {dialog === "create" && task.in_place && <NewBranch task={task} from={asked ?? ""} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={onBranch} />}
       {dialog === "request" && <MergeRequest task={task} onClose={() => setDialog(null)} />}
       {dialog === "quick" && <QuickOpen files={listing.data} problem={listing.error} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
       {lacking && <CannotStart text={lacking} onClose={() => setLacking("")} onChoose={() => { setLacking(""); general.interpreter(); }} />}

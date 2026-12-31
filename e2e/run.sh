@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs walkthroughs one after the other, each on a clean Banco: e2e/run.sh menus method
+# Runs walkthroughs one after the other, each on a clean Banco and a clean database: e2e/run.sh menus method
 # PLAYWRIGHT_PYTHON is a Python with playwright. Pictures go to E2E_OUT, or to /tmp/banco-e2e-out.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
