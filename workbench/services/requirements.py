@@ -61,26 +61,31 @@ def wanted_python(root: Path, here: str, dockerfiles: Iterable[tuple[str, str]])
     """The Python to use instead of this one: of the images first, each a file and its stage."""
     unknown = WantedPython()
     for name, stage in dockerfiles:
-        if version := _image_python(_text(root / name), stage):
+        if version := _image_python(_text(root / name, root), stage):
             return WantedPython(version, name)
         unknown = unknown if unknown.source else WantedPython(source=name)
     if unknown.source:
         return unknown
-    if match := VERSION.match(_text(root / ".python-version")):
+    if match := VERSION.match(_text(root / ".python-version", root)):
         return WantedPython(match[0], ".python-version")
     return _least_python(root, here)
 
 
-def _text(path: Path) -> str:
-    return path.read_text(errors="replace") if path.is_file() else ""
+def _text(path: Path, root: Path) -> str:
+    """Nothing for a file that a link, or a ".." of a list, takes out of the project."""
+    path = path.resolve()
+    try:
+        return path.read_text(errors="replace") if path.is_relative_to(root) else ""
+    except OSError:
+        return ""
 
 
 def _listed(path: Path, root: Path, seen: set[Path]) -> Iterator[Package]:
     path = path.resolve()
-    if path in seen or not path.is_relative_to(root):
+    if path in seen:
         return
     seen.add(path)
-    for line in _text(path).replace("\\\n", " ").splitlines():
+    for line in _text(path, root).replace("\\\n", " ").splitlines():
         text = re.split(r"(?:^|\s)#", line)[0].strip()
         if match := INCLUDE.fullmatch(text):
             yield from _listed(path.parent / match[1], root, seen)
@@ -105,7 +110,7 @@ def _table(value: Any, *names: str) -> dict[str, Any]:
 
 def _pyproject(root: Path) -> dict[str, Any]:
     try:
-        return tomllib.loads(_text(root / PYPROJECT))
+        return tomllib.loads(_text(root / PYPROJECT, root))
     except tomllib.TOMLDecodeError:
         return {}
 
