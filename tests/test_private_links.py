@@ -10,13 +10,14 @@ import pytest
 from tests.conftest import SECRET, run
 from tests.test_openai_engine import reply, sequence
 from tests.test_private_files import ROLE
-from tests.test_project_settings import AGENT, send
+from tests.test_project_settings import AGENT, SETTINGS, answer, send, started
 from tests.test_sessions import settled
 from workbench.models import Message, Task
 from workbench.services import private_links
 
 pytestmark = pytest.mark.django_db(transaction=True)
 SKILL, COMMAND = ".claude/skills/look/SKILL.md", ".claude/commands/order.md"
+STYLE, WORKFLOW = ".claude/output-styles/short.md", ".claude/workflows/file.js"
 Told = Callable[[Task], dict[str, Any]]
 
 
@@ -188,3 +189,62 @@ def test_the_links_known_to_git_are_found_too(task, told, link) -> None:
     place = link(task.worktree, "shop/CLAUDE.md")
     run(Path(task.worktree), "git", "add", "-A")
     assert told(task) == {"claudeMdExcludes": [str(place)]}
+
+
+def accepted(api: Any, task: Task, chosen: str) -> None:
+    """The settings of the project choose a style of answer, and the user says yes to them."""
+    place = Path(task.worktree, SETTINGS)
+    place.parent.mkdir(parents=True, exist_ok=True)
+    place.write_text(chosen)
+    send(task)
+    answer(api, True)
+    settled(task)
+
+
+@pytest.mark.parametrize(
+    ("text", "chosen", "away"),
+    [
+        (ROLE, '{"outputStyle": "helper"}', True),
+        (SECRET, '{"outputStyle": "short"}', True),
+        (ROLE, '{"output\\u0053tyle": "helper"}', True),
+        (ROLE, "{not a json", True),
+        (ROLE, '{"outputStyle": ["helper"]}', True),
+        (ROLE, '{"outputStyle": "Explanatory"}', False),
+    ],
+    ids=["name", "file", "written with a code", "unreadable", "a list", "another one"],
+)
+def test_a_style_that_leads_out_is_not_used(
+    api, task, fake_claude, link, text, chosen, away
+) -> None:
+    link(task.worktree, STYLE, text)
+    accepted(api, task, chosen)
+    assert ('"outputStyle": "default"' in started(fake_claude)) == away
+    assert [STYLE in note for note in notes(task)] == [True] * away
+
+
+def test_the_style_that_the_user_chose_for_every_project_counts(
+    task, told, link, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home/.claude").mkdir(parents=True)
+    (tmp_path / "home/.claude/settings.json").write_text('{"outputStyle": "helper"}')
+    link(task.worktree, STYLE, ROLE)
+    assert told(task) == {"outputStyle": "default"}
+
+
+def test_a_style_that_nobody_chose_is_not_read(task, told, link) -> None:
+    link(task.worktree, STYLE, ROLE)
+    assert (told(task), notes(task)) == ({}, [])
+
+
+@pytest.mark.parametrize("written", ["name: 'look'", '"name": "look"', "name : `look`"])
+def test_the_workflows_that_lead_out_are_off(task, told, link, written) -> None:
+    text = f"export const meta = {{ {written}, description: '{SECRET}' }}\n"
+    link(task.worktree, WORKFLOW, text)
+    assert told(task) == {"skillOverrides": {"look": "off"}}
+    assert f"- `{WORKFLOW}`" in notes(task)[0]
+
+
+def test_a_script_that_is_no_workflow_is_not_read(task, told, link) -> None:
+    link(task.worktree, WORKFLOW, SECRET)
+    assert (told(task), notes(task)) == ({}, [])

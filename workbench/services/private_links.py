@@ -5,6 +5,7 @@ Code follows it, and those of the skills and of the agents, without a question. 
 leave each of them out, but it wants them by name: here is where the names are found.
 """
 
+import json
 import os
 import re
 from collections.abc import Iterable, Iterator
@@ -22,6 +23,8 @@ INSTRUCTIONS = ("CLAUDE.md", "CLAUDE.local.md")
 SKILL = "SKILL.md"
 # The folders of commands or agents that are looked at: a project has a few of them.
 MOST = 1000
+# The names that a workflow writes in its head: the first is its own, one more does no harm.
+NAMED = re.compile(r"""\bname["']?\s*:\s*["'`]([^"'`]+)["'`]""")
 
 
 @dataclass
@@ -32,6 +35,7 @@ class LeftOut:
     patterns: list[str] = field(default_factory=list)
     skills: set[str] = field(default_factory=set)
     agents: set[str] = field(default_factory=set)
+    style: bool = False
 
     @property
     def settings(self) -> dict[str, Any]:
@@ -41,12 +45,18 @@ class LeftOut:
             "claudeMdExcludes": self.patterns,
             "skillOverrides": dict.fromkeys(sorted(self.skills), "off"),
             "permissions": {"deny": denied} if denied else {},
+            "outputStyle": "default" if self.style else "",
         }
         return {name: value for name, value in options.items() if value}
 
 
-def for_claude(worktree: str, companions: Iterable[str] = ()) -> LeftOut:
-    """All that Claude Code would read: also in the other repositories of the job."""
+def for_claude(
+    worktree: str, companions: Iterable[str] = (), settings: Iterable[str] = ()
+) -> LeftOut:
+    """All that Claude Code would read: also in the other repositories of the job.
+
+    The settings are the texts that it obeys: one of them may choose a style of answer.
+    """
     found = LeftOut()
     for folder in (worktree, *companions):
         root = Path(folder).resolve()
@@ -60,6 +70,13 @@ def for_claude(worktree: str, companions: Iterable[str] = ()) -> LeftOut:
             found.agents.add(name)
             texts.append(path)
         mine = folder == worktree
+        if mine:  # of the others Claude Code does not read these
+            for path, name in _workflows(root):
+                found.skills.add(name)
+                texts.append(path)
+            styles = [path for path, names in _styles(root) if _chosen(names, settings)]
+            found.style = bool(styles)
+            texts += styles
         found.files |= {str(path.relative_to(root) if mine else path) for path in texts}
     return found
 
@@ -130,6 +147,29 @@ def _agents(root: Path) -> Iterator[tuple[Path, str]]:
     for path in _texts(root, root / ".claude/agents"):
         if agent := agents.parse_agent(path, "project"):
             yield path, agent.name
+
+
+def _workflows(root: Path) -> Iterator[tuple[Path, str]]:
+    for path in sorted((root / ".claude/workflows").glob("*.js")):
+        if _leads_out(root, path):
+            yield from ((path, name) for name in NAMED.findall(path.read_text(errors="replace")))
+
+
+def _styles(root: Path) -> Iterator[tuple[Path, set[str]]]:
+    for path in _texts(root, root / ".claude/output-styles"):
+        head = agents.parse_agent(path, "project")
+        yield path, {path.stem, head.name if head else path.stem}
+
+
+def _chosen(names: set[str], settings: Iterable[str]) -> bool:
+    """Whether one of the settings asks for that style. What cannot be read may ask for any."""
+    for text in settings:
+        try:
+            if json.loads(text).get("outputStyle") in names:
+                return True
+        except (ValueError, AttributeError, TypeError):
+            return True
+    return False
 
 
 def _texts(root: Path, folder: Path) -> Iterator[Path]:

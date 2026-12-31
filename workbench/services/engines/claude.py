@@ -96,6 +96,15 @@ def project_settings(job: Job) -> dict[str, str]:
     return dict(sorted(shown.items()))
 
 
+def _obeyed(job: Job) -> list[str]:
+    """The texts of all the settings that hold in a project, with those of the user."""
+    own = Path.home() / ".claude/settings.json"
+    return [
+        *project_settings(job).values(),
+        *([own.read_text(errors="replace")] if own.is_file() else []),
+    ]
+
+
 def _shown(path: Path) -> str:
     """All of it, or the reason why nothing starts."""
     try:
@@ -378,7 +387,8 @@ class ClaudeEngine(Engine):
             self._trusted = await self._agreed(job, sink)
             # Without the settings of the project Claude Code does not read this either.
             self._guide = "" if self._trusted else await in_thread(guide)(job.worktree)
-            links = await in_thread(private_links.for_claude)(job.worktree, job.companions)
+            obeyed = await in_thread(_obeyed)(job) if self._trusted else []
+            links = await in_thread(private_links.for_claude)(job.worktree, job.companions, obeyed)
             self._left_out = links.settings
             await sink.left_out(links.files)
         client = ClaudeSDKClient(self._options(job, sink, resume, errors))
