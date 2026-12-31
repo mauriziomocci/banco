@@ -117,7 +117,7 @@ export function ProjectSettings({ project, onInterpreter = false, onChange, onRe
   const set = (values: Partial<typeof data>) => setData({ ...data, ...values });
   const save = async () => {
     const changed: Record<string, unknown> = changedFields(opened, data);
-    if ("checks" in changed) changed.checks = data.checks.split("\n");
+    if ("checks" in changed) changed.checks = data.checks.split("\n").filter((line) => line.trim());
     if (await run(() => api(`projects/${project.id}/`, "PATCH", changed), t("Project saved."))) { onChange(); onClose(); }
   };
   return (

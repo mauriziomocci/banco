@@ -20,5 +20,9 @@ with sync_playwright() as pw:
     check('what was changed here is saved', saved['instructions']=='Scrivi le prove prima.' and saved['checks']==['make test','ruff check .'])
     check(f"what another window changed stays ({saved['setup_command']!r})", saved['setup_command']=='make setup')
     check('also what this window does not show', [c['name'] for c in saved['run_configs']]==['Altra'])
+    # An empty line among the checks, as with Enter after the last one, is not a check.
+    p.reload(); p.locator('.tree [role=treeitem]',has_text='manage.py').wait_for(); p.click('.gear summary'); p.click('text=Impostazioni del progetto'); p.fill('#p-checks','make test\n\nruff format .\n')
+    p.locator('dialog[open] button.primary').click(); p.wait_for_timeout(1500); got=p.request.get(project).json()['checks']
+    check(f'a blank line is not a check ({got})', got==['make test','ruff format .'] and p.locator('#p-checks').count()==0)
     b.close()
 print('failed:',failed)
