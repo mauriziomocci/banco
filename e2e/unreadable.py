@@ -18,6 +18,7 @@ with sync_playwright() as pw:
         p.locator('.stripe [title^="Commit"]').click()
         said=p.locator('.changes [role=alert]'); expect(said).to_contain_text('dump.bin'); check(f'the changes name the file ({said.inner_text()})', 'gitignore' in said.inner_text())
         check('and do not say that there are none', p.locator('.changes .empty').count()==0)
+        check('in the colour of an error', said.evaluate('e => getComputedStyle(e).backgroundColor')!='rgba(0, 0, 0, 0)')
         p.screenshot(path=OUT/'unreadable.png')
     finally:
         dump.chmod(0o644); dump.unlink()
