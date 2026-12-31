@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-from board import URL, check, done, start
+from board import OUT, URL, check, done, start
 
 LOG = Path('/tmp/kubectl.log')
 RUNS = {'dev': 'web:1.3', 'prod-eks': 'web:1.2'}
@@ -100,6 +100,63 @@ def main(pw):
         expect(select).to_have_value(value)
         expect(button('Aggiorna')).to_be_enabled()
         check(f'after a choice the keyboard is still on the {name}', select.evaluate('e => e === document.activeElement'), page.evaluate('document.activeElement.outerHTML.slice(0, 60)'))
+
+    # While the cluster answers the two menus look closed, as the buttons beside, and are; whoever does not see it is told.
+    said = here.get_by_role('status')
+    faded = lambda control: float(control.evaluate('e => getComputedStyle(e).opacity'))
+    KEYS = """(e) => ['p', ' ', 'Enter', 'F4', 'ArrowDown', 'Tab', 'F5', 'Meta+l', 'Control+l'].filter((name) => {
+        const [key, held] = name.split('+').reverse();
+        return !e.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey: held === 'Meta', ctrlKey: held === 'Control', bubbles: true, cancelable: true }));
+    })"""
+
+    def closed(name, select):
+        check(f'{name}: it looks as the buttons beside', faded(select) == faded(button('Aggiorna')) < 1, (faded(select), faded(button('Aggiorna'))))
+        check(f'{name}: neither the mouse nor a finger opens it', select.evaluate('e => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + 9, r.top + 9) !== e; }'))
+        stopped = select.evaluate(KEYS)
+        before = select.input_value()
+        select.evaluate("e => { e.value = [...e.options].findLast((option) => option.value && option.value !== e.value).value; e.dispatchEvent(new Event('change', { bubbles: true })); }")
+        page.wait_for_timeout(200)
+        check(f'{name}: and a choice made in another way, as a reader does, changes nothing', select.input_value() == before and not page.locator('.notice').count(), (select.input_value(), page.locator('.notice').all_inner_texts()))
+        check(f'{name}: nor does the keyboard, that can go on', stopped == ['p', ' ', 'Enter', 'F4', 'ArrowDown'], stopped)
+
+    def opened(name):
+        check(f'{name}: the menus are as before', faded(context) == faded(namespace) == 1 and context.evaluate(KEYS) == namespace.evaluate(KEYS) == [], (faded(context), faded(namespace), context.evaluate(KEYS)))
+        check(f'{name}: and nothing is said any more', said.count() == 1 and not said.inner_text(), said.all_inner_texts())
+
+    fresh()
+    expect(button('Aggiorna')).to_be_enabled()
+    check('the place of what is said is there before the words', said.count() == 1 and not said.inner_text(), said.all_inner_texts())
+    if said.count():
+        said.evaluate('e => { e.mark = true; }')
+    opened('a cluster that has answered')
+    slow()
+    context.focus()
+    context.select_option('prod-eks')
+    expect(here).to_contain_text('Chiedo al cluster…')
+    check('and the words come in it', said.count() == 1 and said.evaluate('e => e.mark === true') and said.inner_text() == 'Chiedo al cluster…', said.all_inner_texts())
+    closed('context', context)
+    for theme in ('light', 'dark'):
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.screenshot(path=OUT / f'kubernetes-waiting-{theme}.png')
+    page.emulate_media(color_scheme='light')
+    answered()
+    expect(web).to_contain_text(RUNS['prod-eks'])
+    slow()
+    namespace.focus()
+    namespace.select_option('stage')
+    expect(button('Aggiorna')).to_be_disabled()
+    closed('namespace', namespace)
+    answered()
+    expect(button('Aggiorna')).to_be_enabled()
+    # A cluster that never answers gives the menus back, and the keyboard was not lost.
+    page.route('**/kubernetes/', lambda route: route.abort() if route.request.method == 'POST' else route.continue_())
+    namespace.select_option('default')
+    page.locator('.notice').first.wait_for()
+    page.unroute('**/kubernetes/')
+    opened('a cluster that does not answer')
+    check('a cluster that does not answer: the keyboard is still on the menu', namespace.evaluate('e => e === document.activeElement'))
+    noise.clear()
 
     # And what is confirmed goes where the question says.
     fresh()

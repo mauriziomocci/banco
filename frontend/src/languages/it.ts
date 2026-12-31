@@ -877,6 +877,7 @@ const it = {
   "The branch {0} is in {1}.": "Il branch {0} è in {1}.",
   "The browser did not let Banco copy.": "Il browser non ha permesso a Banco di copiare.",
   "The changes are not saved yet. They are rolled back automatically in 5 minutes.": "Le modifiche non sono ancora salvate. Tra 5 minuti si annullano da sole.",
+  "and {0} more characters": "e altri {0} caratteri",
   "The changes set aside will be lost.": "Le modifiche messe da parte si perdono.",
   "The checks must pass first": "Prima devono passare le verifiche",
   "The code has changed since the last run: run them again before committing.": "Il codice è cambiato dopo l'ultima esecuzione: rieseguile prima del commit.",
