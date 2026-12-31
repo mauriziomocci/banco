@@ -15,6 +15,7 @@ with sync_playwright() as pw:
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(SAMPLE)); p.locator('dialog form button').click(); trust=p.locator('dialog:has-text("Ti fidi di questo progetto?")').inner_text(); p.click('text=Mi fido, aggiungi')
     # Its settings for Claude Code wait for a yes of their own.
     check('who adds a project is not told that its hooks and servers start by themselves', 'il suo Python' in trust and not re.search('hook|MCP',trust), trust)
+    p.locator('#run-config').wait_for()  # the project is open: the header of the welcome page goes, and its menu with it
     p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); url=p.locator('#provider-url'); seen=[url.input_value()]
     for kind in ('anthropic_compatible','openai'): p.select_option('#provider-kind',kind); seen.append(url.input_value())
     check('the address proposed follows the type', seen==['http://localhost:1234/v1','http://localhost:1234','http://localhost:1234/v1'], seen)
