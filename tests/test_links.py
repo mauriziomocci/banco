@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_tools import write
-from workbench.models import FileVersion, Task
+from workbench.models import FileVersion, Message, Task
 from workbench.services import git
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -215,7 +215,23 @@ def test_what_is_written_through_a_linked_folder_is_kept_where_it_is(api, task, 
     Path(task.worktree, "alias").symlink_to("real")
     body = {"path": "alias/a.txt", "content": "two", "expected": "one"}
     assert api.put(f"{base}/file/", body, format="json").status_code == 200
-    assert FileVersion.objects.get().path == "real/a.txt"
+    kept = FileVersion.objects.get()
+    assert kept.path == "real/a.txt"
+    # Asked with either name, the file has the same history.
+    for name in ("alias/a.txt", "real/a.txt"):
+        found = api.get(f"{base}/history/", {"path": name}).json()
+        assert [item["id"] for item in found] == [f"v{kept.pk}"]
+        old = api.get(f"{base}/history/", {"path": name, "version": f"v{kept.pk}"})
+        assert old.status_code == 200 and "one" in old.content.decode()
+
+
+def test_a_turn_is_in_the_history_of_a_file_in_a_linked_folder(api, task, base) -> None:
+    write(task.worktree, {"real/a.txt": "one"})
+    Path(task.worktree, "alias").symlink_to("real")
+    Message.objects.create(task=task, role="user", text="Go", checkpoint=git.checkpoint(task))
+    write(task.worktree, {"real/a.txt": "two"})
+    found = api.get(f"{base}/history/", {"path": "alias/a.txt"}).json()
+    assert [item["id"][0] for item in found] == ["c"]
 
 
 @pytest.mark.parametrize("name", ["a\0b.txt", "\ud800.txt"])

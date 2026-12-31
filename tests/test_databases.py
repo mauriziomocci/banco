@@ -562,6 +562,17 @@ def asked(do, task, sqlite):
         thread.join(30)
 
 
+def test_two_queries_do_not_share_a_name(task, asked, sqlite) -> None:
+    """The second hid the first, and who asked to discard it waited for ever."""
+    thread, answers = asked(1)
+    first = databases._running["tok"]
+    databases.execute(task, sqlite, "select 1", "tok")
+    assert databases._running.get("tok") is first
+    databases.close(task, "tok", commit=False)
+    thread.join(20)
+    assert not thread.is_alive() and "tok" not in databases._running
+
+
 def _lines(task) -> list[str]:
     with sqlite3.connect(f"{task.worktree}/app.db") as connection:
         return [row[0] for row in connection.execute("select name from line order by id")]

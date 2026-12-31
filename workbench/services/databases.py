@@ -479,9 +479,11 @@ def execute(
         raise WorkbenchError(_("Write a query."))
     refuse_escapes(todo)
     connection = connect(task, item)
-    token = token or uuid.uuid4().hex
     running = Running(task.pk, connection, item.engine)
     with _lock:
+        # Two with one name would hide each other: who waits for the first would never see its end.
+        if not token or token in _running:
+            token = uuid.uuid4().hex
         _running[token] = running
     results, wrote = [], False
     try:

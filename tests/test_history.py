@@ -154,11 +154,14 @@ def test_a_link_and_a_folder_are_not_versions_of_a_file(api, task, base) -> None
     """Git keeps the name a link leads to: written through the link, it ruined the other file."""
     write(task.worktree, {"real.txt": "precious", "was/inside.txt": "x"})
     Path(task.worktree, "link.txt").symlink_to("real.txt")
-    link, folder = at_a_turn(task, "link.txt"), {"path": "was"}
+    link = at_a_turn(task, "link.txt")
     Path(task.worktree, "was/inside.txt").unlink()
     Path(task.worktree, "was").rmdir()
     write(task.worktree, {"real.txt": "changed", "was": "a file now"})
-    for body, name, text in ((link, "real.txt", "changed"), (link | folder, "was", "a file now")):
+    cases = [("link.txt", "real.txt", "changed")]
+    cases += [(path, "was", "a file now") for path in ("was", "was/")]
+    for path, name, text in cases:
+        body = link | {"path": path}
         assert api.get(f"{base}/history/", {"path": body["path"]}).json() == []
         assert api.post(f"{base}/history/", body, format="json").status_code == 409
         assert Path(task.worktree, name).read_text() == text

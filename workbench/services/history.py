@@ -59,8 +59,13 @@ def remember_itself(task: Task, path: str, label: str) -> None:
         remember(task, path, label)
 
 
+def _kept_as(task: Task, path: str) -> str:
+    """The name under which `remember` and git know a file: the folders are the real ones."""
+    return str(own_path(task.worktree, path).relative_to(Path(task.worktree).resolve()))
+
+
 def versions(task: Task, path: str) -> list[dict[str, Any]]:
-    own_path(task.worktree, path)
+    path = _kept_as(task, path)
     rows = [
         {
             "id": f"{'m' if item.label == CONFLICT else 'v'}{item.pk}",
@@ -111,7 +116,7 @@ def content(task: Task, path: str, version: str) -> str:
 
 
 def raw(task: Task, path: str, version: str) -> bytes:
-    own_path(task.worktree, path)
+    path = _kept_as(task, path)
     if version[:1] in {"m", "v"} and version[1:].isdigit():
         item = FileVersion.objects.filter(
             pk=int(version[1:]), project=task.project, root=task.worktree, path=path
