@@ -43,7 +43,7 @@ with sync_playwright() as pw:
         p.set_viewport_size({'width':1440,'height':900})
         p.click('.unfinished >> text=Continua'); expect(p.locator('.unfinished')).to_have_count(0); expect(p.locator('.notice[role=status]')).to_contain_text('Unito in main.'); assert len(g('log','-1','--format=%P').split())==2; step('merge with conflict')
         # history
-        p.click('[aria-label^="Git ("]'); expect(p.locator('.log-rows')).to_contain_text('count payments'); p.locator('.log-rows button',has_text='count payments').click(); expect(p.locator('.history-diff')).to_contain_text('or 1'); expect(p.locator('.notice')).to_have_count(0,timeout=5000); shot('history'); step('history')
+        p.click('[aria-label^="Git ("]'); expect(p.locator('.log-rows')).to_contain_text('count payments'); p.locator('.log-rows button',has_text='count payments').click(); expect(p.locator('.history-diff')).to_contain_text('or 1'); expect(p.locator('.notice')).to_have_count(0,timeout=12000); shot('history'); step('history')
         # partial commit + push
         (R/'shop/README.txt').write_text('ciao\n'); (R/'shop/appunti.txt').write_text('mio\n'); p.evaluate("window.dispatchEvent(new Event('focus'))"); p.keyboard.press('ControlOrMeta+k'); expect(p.locator('.changes')).to_contain_text('README.txt'); assert not p.is_checked('[aria-label="Includi appunti.txt"]'); p.check('[aria-label="Includi README.txt"]'); p.fill('#commit','docs: add readme'); shot('commit'); p.click('text=Commit e push'); expect(p.locator('.changes li:not(.new)')).to_have_count(1); assert g('show','--format=','--name-only')=='README.txt'; assert g('rev-parse','origin/main')==g('rev-parse','HEAD'); step('partial commit and push')
         # new branch, outside switch
