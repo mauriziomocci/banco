@@ -98,6 +98,19 @@ def test_a_specification_that_leads_outside_is_ignored(api, task: Task, tmp_path
     view = api.get(url).json()
     assert (view["feature"], view["documents"], view["total"]) == ("", [], 0)
     assert api.post(url, {"step": "plan"}, format="json").status_code == 409
+    # Nor is it offered among those to choose from.
+    assert view["features"] == []
+    chosen = api.post(url, {"feature": "specs/001-group"}, format="json")
+    assert chosen.status_code == 409
+
+
+def test_the_only_specification_is_noted_also_when_the_step_is_too_early(api, task: Task) -> None:
+    """The step needed it: a second one that comes later does not take its place."""
+    url, root = f"/api/tasks/{task.pk}/spec/", Path(task.worktree)
+    specification(root, "001-group")
+    assert api.post(url, {"step": "tasks"}, format="json").status_code == 409
+    specification(root, "002-refund")
+    assert api.get(url).json()["feature"] == "specs/001-group"
 
 
 def test_a_step_leaves_a_good_record_as_it_is(task: Task) -> None:

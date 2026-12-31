@@ -259,10 +259,15 @@ def diff(task: Task, tree: str) -> list[dict[str, Any]]:
     return parse_diff(raw_diff(task, tree))
 
 
+def content(folder: str, version: str, path: str) -> str | None:
+    """A file as that commit or tree holds it, or None if there is no such file there."""
+    result = ask(folder, "cat-file", "blob", f"{version}:{path}")
+    return result.stdout if result.returncode == 0 else None
+
+
 def original(task: Task, path: str) -> str:
     """The file as it was when the task started, or nothing if it is new."""
-    result = ask(task.worktree, "show", f"{task.base_commit}:{path}")
-    return result.stdout if result.returncode == 0 else ""
+    return content(task.worktree, task.base_commit, path) or ""
 
 
 def parse_diff(raw: str) -> list[dict[str, Any]]:

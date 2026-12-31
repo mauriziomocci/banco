@@ -153,10 +153,11 @@ def prompt(task: Task, step: str, text: str) -> tuple[str, str]:
     root = Path(task.worktree).resolve()
     install(root)
     folder = feature_folder(root)
+    # The scripts of the kit read it there: noted even when the step turns out to be too early.
+    if needs and folder and not _recorded(root):
+        _record(root, _name(root))
     if needs and not (folder and (folder / needs).is_file()):
         raise WorkbenchError(_("{file} is needed first: run the previous step.").format(file=needs))
-    if needs and not _recorded(root):
-        _record(root, _name(root))  # the scripts of the kit read it there
     if step == "constitution" and not (root / CONSTITUTION).is_file():
         (root / CONSTITUTION).parent.mkdir(exist_ok=True)
         shutil.copyfile(KIT / "constitution.md", root / CONSTITUTION)

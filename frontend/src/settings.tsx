@@ -8,7 +8,7 @@ const KINDS: Record<Provider["kind"], [string, string]> = {
   subscription: [t("Claude subscription"), t("Uses Claude Code with this machine's login. It counts against your plan's limits.")],
   anthropic: [t("Anthropic API"), t("Uses Claude Code with a Console key, pay as you go.")],
   openai: [t("LM Studio or OpenAI-compatible API"), t("Uses Banco's engine. Works with LM Studio, Ollama, OpenAI, OpenRouter and similar.")],
-  anthropic_compatible: [t("Claude Code on another endpoint"), t("Claude Code against an Anthropic-compatible endpoint. Anthropic does not support non-Claude models.")],
+  anthropic_compatible: [t("Anthropic-compatible API"), t("Claude Code against an Anthropic-compatible endpoint. Anthropic does not support non-Claude models.")],
 };
 
 /** The models of a connection. `asked` grows to read them again, with the old ones still there. */

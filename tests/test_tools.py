@@ -151,6 +151,12 @@ def test_files_outside_the_worktree_are_refused(api, task, path) -> None:
     assert api.get(f"/api/tasks/{task.pk}/file/", {"path": path}).status_code == 409
 
 
+def test_what_the_disk_refuses_while_moving_a_file_is_said(api, task) -> None:
+    body = {"action": "rename", "path": "shop/models.py", "to": "shop/models.py/b.py"}
+    answer = api.post(f"/api/tasks/{task.pk}/files/", body, format="json")
+    assert answer.status_code == 409 and "Cannot write it" in answer.json()["detail"]
+
+
 def test_files_can_be_created_renamed_and_deleted(api, task) -> None:
     url = f"/api/tasks/{task.pk}/files/"
 

@@ -2,6 +2,7 @@
 
 import inspect
 import re
+import shutil
 import subprocess
 from hashlib import sha1
 from itertools import count
@@ -447,8 +448,9 @@ def test_every_git_operation_says_what_it_brings() -> None:
     assert {name for name in actions if f'"{name}"' in named} == brings
 
 
-def test_a_pull_never_waits_for_a_password(call, repo, remote, monkeypatch) -> None:
-    monkeypatch.delenv("GIT_TERMINAL_PROMPT", raising=False)
+@pytest.fixture
+def asked(repo) -> Path:
+    """One line for each time the remote is asked for what it has."""
     seen = repo.parent / "seen"
     hook = repo.parent / "transport"
     hook.write_text(
@@ -456,8 +458,174 @@ def test_a_pull_never_waits_for_a_password(call, repo, remote, monkeypatch) -> N
     )
     hook.chmod(0o755)
     sh(repo, "config", "remote.origin.uploadpack", str(hook))
+    return seen
+
+
+def test_a_pull_never_waits_for_a_password(call, repo, remote, asked, monkeypatch) -> None:
+    monkeypatch.delenv("GIT_TERMINAL_PROMPT", raising=False)
     call("pull")
-    assert set(seen.read_text().split()) == {"[0]"}
+    assert set(asked.read_text().split()) == {"[0]"}
+
+
+@pytest.mark.parametrize(
+    "mode, newest",
+    [("", ["feat: b"]), ("merge", ["Merge branch"]), ("rebase", ["feat: c", "feat: b"])],
+)
+def test_a_pull_asks_the_remote_once_and_takes_what_came(
+    call, repo, remote, asked, mode, newest
+) -> None:
+    add(remote, "b.txt", "b", "feat: b")
+    run(remote, "git", "push", "-q")
+    if mode:  # both have moved on
+        add(repo, "c.txt", "c", "feat: c")
+    call("pull", mode=mode)
+    assert len(asked.read_text().splitlines()) == 1
+    subjects = sh(repo, "log", f"-{len(newest)}", "--topo-order", "--format=%s").splitlines()
+    assert [
+        subject[: len(wanted)] for subject, wanted in zip(subjects, newest, strict=True)
+    ] == newest
+    assert (repo / "b.txt").exists()
+
+
+@pytest.mark.parametrize("mode", ["", "rebase"])
+@pytest.mark.parametrize("lost", ["never followed", "deleted on the remote"])
+def test_a_pull_with_nothing_to_follow_says_so(call, repo, remote, mode, lost) -> None:
+    sh(repo, "switch", "-qc", "own")
+    if lost == "deleted on the remote":
+        sh(repo, "push", "-qu", "origin", "own")
+        run(remote, "git", "push", "-q", "origin", ":own")
+    said = str(call("pull", 409, mode=mode))
+    assert "no tracking information" in said or "no such ref" in said
+
+
+def test_a_pull_that_merges_makes_the_commit_the_settings_ask_for(call, repo, remote) -> None:
+    sh(repo, "config", "pull.ff", "false")
+    add(remote, "b.txt", "b", "feat: b")
+    run(remote, "git", "push", "-q")
+    call("pull", mode="merge")
+    assert len(sh(repo, "log", "-1", "--format=%p").split()) == 2
+
+
+def graph(root) -> list[str]:
+    """The history by its shape: for each commit, how many parents and its subject."""
+    lines = sh(root, "log", "--topo-order", "--format=%p|%s").splitlines()
+    return [f"{len(line.split('|')[0].split())} {line.split('|')[1][:12]}" for line in lines]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["behind", "diverged"])
+@pytest.mark.parametrize(
+    "written",
+    [
+        "",
+        "pull.ff=false",
+        "pull.ff=no",
+        "pull.ff=off",
+        "pull.ff=0",
+        "pull.ff=",
+        "pull.ff=true merge.ff=false",
+        "pull.ff=only",
+        "pull.ff=only merge.ff=only",
+        "merge.ff=false",
+    ],
+)
+def test_a_pull_by_merge_ends_as_the_pull_of_git_does(
+    call, repo, remote, tmp_path, written, moved
+) -> None:
+    add(remote, "b.txt", "b", "feat: b")
+    run(remote, "git", "push", "-q")
+    if moved:
+        add(repo, "c.txt", "c", "feat: c")
+    for setting in written.split():
+        sh(repo, "config", *setting.split("=", 1))
+    twin = tmp_path / "twin"
+    shutil.copytree(repo, twin)
+    sh(twin, "pull", "-q", "--no-edit", "--no-rebase")
+    call("pull", mode="merge")
+    assert graph(repo) == graph(twin)
+
+
+def test_a_pull_refuses_a_setting_that_git_refuses(call, repo, remote) -> None:
+    sh(repo, "config", "pull.ff", "olny")
+    assert "olny" in str(call("pull", 409, mode="merge"))
+
+
+@pytest.mark.parametrize("mode", ["merge", "rebase"])
+def test_a_pull_with_no_tracking_branch_takes_what_came_and_keeps_the_ignored(
+    api, call, folder, repo, remote, mode
+) -> None:
+    sh(repo, "config", "remote.origin.fetch", "+refs/heads/none/*:refs/remotes/origin/none/*")
+    (remote / ".env").write_text("KEY=theirs\n")
+    sh(remote, "add", "-f", ".env")
+    sh(remote, "commit", "-qm", "chore: add the settings")
+    sh(remote, "push", "-q")
+    add(repo, "c.txt", "c", "feat: c")
+    (repo / ".env").write_text("KEY=mine\n")
+    call("pull", mode=mode)
+    assert (repo / ".env").read_text() == "KEY=theirs\n"
+    path = f"/api/tasks/{folder.pk}/history/?path=.env"
+    kept = [version for version in api.get(path).json() if version["id"] != "current"]
+    assert [history.content(folder, ".env", version["id"]) for version in kept] == ["KEY=mine\n"]
+
+
+def test_a_pull_by_rebase_names_no_commit_where_a_branch_is_tracked(
+    call, repo, remote, monkeypatch
+) -> None:
+    """Named a commit, `git rebase` no longer drops what was taken away upstream (git-rebase,
+    --fork-point). The command is checked: the effect needs a remote with a rewritten history."""
+    said = []
+    real = repository.run
+    monkeypatch.setattr(
+        repository, "run", lambda task, *args, **how: said.append(args) or real(task, *args, **how)
+    )
+    add(remote, "b.txt", "b", "feat: b")
+    run(remote, "git", "push", "-q")
+    add(repo, "c.txt", "c", "feat: c")
+    call("pull", mode="rebase")
+    assert ("rebase",) in said
+
+
+@pytest.fixture
+def library(repo, remote, tmp_path, monkeypatch) -> Path:
+    """A submodule of the project, which the colleague has just moved on."""
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    lib = tmp_path / "lib"
+    run(tmp_path, "git", "clone", "-q", "remote.git", "lib")
+    sh(repo, "submodule", "add", "-q", str(lib), "lib")
+    for root in (lib, repo / "lib"):
+        sh(root, "config", "user.email", "ada@example.com")
+        sh(root, "config", "user.name", "Ada")
+    sh(repo, "commit", "-qm", "feat: add the library")
+    sh(repo, "push", "-q")
+    run(remote, "git", "pull", "-q")
+    run(remote, "git", "submodule", "update", "-q", "--init")
+    add(lib, "moved.txt", "on", "feat: move on")
+    run(remote / "lib", "git", "pull", "-q", "origin", "main")
+    add(remote, "pytest.ini", "[pytest]\n", "build: move the library on")
+    run(remote, "git", "push", "-q")
+    sh(repo, "config", "submodule.recurse", "true")
+    return repo / "lib"
+
+
+@pytest.mark.parametrize("mode", ["", "merge", "rebase"])
+def test_a_pull_moves_the_submodules_when_the_settings_ask(call, repo, library, mode) -> None:
+    if mode:  # both have moved on
+        add(repo, "c.txt", "c", "feat: c")
+    call("pull", mode=mode)
+    assert (library / "moved.txt").exists()
+    assert sh(repo, "status", "--porcelain", "--", "lib") == ""
+
+
+def test_a_pull_by_rebase_keeps_the_work_of_a_submodule_on_top(call, repo, library) -> None:
+    add(library, "mine.txt", "mine", "feat: mine")
+    call("pull", mode="rebase")
+    assert (library / "mine.txt").exists() and (library / "moved.txt").exists()
+
+
+def test_a_pull_stopped_by_a_conflict_leaves_the_submodules(call, repo, library) -> None:
+    add(repo, "pytest.ini", "[pytest]\nmine = 1\n", "build: mine")
+    call("pull", mode="merge")
+    assert "UU pytest.ini" in sh(repo, "status", "--porcelain")
+    assert not (library / "moved.txt").exists()
 
 
 def test_a_file_that_git_does_not_touch_is_not_kept(api, call, folder, repo):

@@ -33,6 +33,16 @@ and the fix, in the language of the request). Use an empty array if you found no
 ```"""
 BLOCK = re.compile(r"```(?:review|json)\s*\n(.*?)\n\s*```", re.DOTALL)
 MAX_DIFF = 60_000
+MAX_REQUESTS = 10
+
+
+def _requests(task: Task) -> str:
+    """What the user asked: the first request says what was wanted, the last ones what changed."""
+    said = list(task.messages.filter(role=Message.Role.USER).values_list("text", flat=True))
+    if len(said) > MAX_REQUESTS:
+        left_out = f"(Requests left out here: {len(said) - MAX_REQUESTS}.)"
+        said = [said[0], left_out, *said[1 - MAX_REQUESTS :]]
+    return "\n\n".join(said) or task.title
 
 
 class ReviewSink:
@@ -78,15 +88,15 @@ class Reviews:
     def start(self, task: Task, provider: Provider, model: str) -> None:
         if task.pk in self.running:
             raise WorkbenchError(_("A review is already running."))
-        raw = git.raw_diff(task, git.snapshot(task))
+        tree = git.snapshot(task)
+        raw = git.raw_diff(task, tree)
         if not raw.strip():
             raise WorkbenchError(_("There are no changes to review."))
         if len(raw) > MAX_DIFF:
             raw = f"{raw[:MAX_DIFF]}\n... diff cut here: read the files for the rest ..."
-        requests = task.messages.filter(role=Message.Role.USER).values_list("text", flat=True)[:10]
         job = Job(
             task_id=task.pk,
-            prompt=PROMPT.format(request="\n\n".join(requests) or task.title, diff=raw),
+            prompt=PROMPT.format(request=_requests(task), diff=raw),
             worktree=task.worktree,
             project_path=task.project.path,
             branch=task.branch,
@@ -102,12 +112,12 @@ class Reviews:
         )
         self.running.add(task.pk)
         hub.task_changed(task.pk)
-        runtime.spawn(self._run(job, provider.name))
+        runtime.spawn(self._run(job, provider.name, tree))
 
-    async def _run(self, job: Job, name: str) -> None:
+    async def _run(self, job: Job, name: str, tree: str) -> None:
         try:
             report = parse_report(await engine_for(job.kind).run(job, ReviewSink()))
-            text = await in_thread(self._store)(job, report)
+            text = await in_thread(self._store)(job, report, tree)
         except Exception as error:
             text = _("Review failed: {error}").format(error=error)
         message = {"role": Message.Role.SYSTEM, "author": f"{_('Reviewer')} ({name})", "text": text}
@@ -118,18 +128,23 @@ class Reviews:
             hub.task_changed(job.task_id)
 
     @staticmethod
-    def _store(job: Job, report: list[dict[str, Any]]) -> str:
+    def _store(job: Job, report: list[dict[str, Any]], tree: str) -> str:
         root = Path(job.worktree).resolve()
         saved = 0
         for item in report:
             path = (root / item["path"]).resolve()
             if not path.is_relative_to(root) or not path.is_file():
                 continue
-            lines = path.read_text(errors="replace").removesuffix("\n").split("\n")
+            relative = str(path.relative_to(root))
+            # The numbers belong to the tree the reviewer read: the file may have changed since.
+            text = git.content(job.worktree, tree, relative)
+            if text is None:
+                continue
+            lines = text.removesuffix("\n").split("\n")
             line = min(max(item["line"], 1), len(lines))
             Comment.objects.create(
                 task_id=job.task_id,
-                path=str(path.relative_to(root)),
+                path=relative,
                 line=line,
                 line_text=lines[line - 1],
                 body=item["body"],

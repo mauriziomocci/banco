@@ -281,7 +281,7 @@ def _brings(task: Task, action: str, data: dict[str, Any]) -> str:
         case "create":
             return str(data.get("base", "")).strip()
         case "pull":
-            return "@{upstream}"
+            return "FETCH_HEAD"
         case "continue" | "abort" | "stash":
             # A rebase keeps aside where the branch was: it goes back there, or takes what is left.
             started = (_git_folder(task) / name / "orig-head" for name in OPERATIONS)
@@ -535,6 +535,52 @@ def _abort(task: Task) -> None:
     run(task, current, "--abort", timeout=180)
 
 
+def _setting(task: Task, name: str, *options: str, unset: str = "") -> str:
+    """A setting of git; `unset` when nobody has written it."""
+    return run(task, "config", *options, f"--default={unset}", "--get", name).strip()
+
+
+def _asked_of_the_merge(task: Task) -> list[str]:
+    """The option that `git pull` hands to its merge for `pull.ff`.
+
+    Written nowhere: none, and `merge.ff` decides. `only` gives way to a mode that was picked.
+    """
+    written = _setting(task, "pull.ff", unset="unset")
+    if written == "unset":
+        return []
+    if written == "only":
+        return ["--ff"]
+    # Git reads the other spellings, and refuses here what its pull would refuse.
+    return ["--ff" if _setting(task, "pull.ff", "--type=bool") == "true" else "--no-ff"]
+
+
+def _take(task: Task, mode: str) -> None:
+    """The second half of a pull: `act` has fetched, and only what it has looked at comes in.
+
+    That is FETCH_HEAD. A rebase is given the tracking branch instead, where there is one.
+    `git pull` follows two settings that merge and rebase alone do not: they are followed here.
+    """
+    heads = (_git_folder(task) / "FETCH_HEAD").read_text(errors="replace").splitlines()
+    if all("\tnot-for-merge\t" in line for line in heads):
+        # Nothing came for this branch: `git pull` is the one that says why.
+        run(task, "pull", "--ff-only", timeout=300)
+        return
+    if mode == "rebase":
+        # Given no name, git reads in the past of the tracking branch what was taken away
+        # upstream, and leaves it out. FETCH_HEAD has no past: only where there is no such branch.
+        tracked = core.ask(task.worktree, "rev-parse", "-q", "--verify", "@{upstream}")
+        _interruptible(task, "rebase", *([] if tracked.returncode == 0 else ["FETCH_HEAD"]))
+    else:
+        flags = ["--ff-only"]
+        if mode == "merge":
+            flags = ["--no-edit", *_asked_of_the_merge(task)]
+        _interruptible(task, "merge", *flags, "FETCH_HEAD")
+    # A pull stopped by a conflict leaves the submodules as they are.
+    if _setting(task, "submodule.recurse", "--type=bool") == "true" and not operation(task):
+        how = "--rebase" if mode == "rebase" else "--checkout"
+        run(task, "submodule", "update", "--recursive", how, timeout=300)
+
+
 def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
     name = str(data.get("name", "")).strip()
     match action:
@@ -550,9 +596,7 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "fetch":
             run(task, "fetch", "--all", "--prune", timeout=180)
         case "pull":
-            modes = {"merge": "--no-rebase", "rebase": "--rebase"}
-            mode = modes.get(str(data.get("mode", "")), "--ff-only")
-            _interruptible(task, "pull", "--no-edit", mode)
+            _take(task, str(data.get("mode", "")))
         case "merge":
             _interruptible(task, "merge", "--no-edit", valid_revision(task, name))
         case "rebase":

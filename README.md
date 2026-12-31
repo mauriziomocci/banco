@@ -211,7 +211,7 @@ Manage them in **Model connections**. Each task can use a different one.
 | Claude subscription | Claude Code | Uses this machine's login and your plan's limits |
 | Anthropic API | Claude Code | Console key, pay as you go |
 | LM Studio or OpenAI-compatible API | Banco | LM Studio, Ollama, OpenAI, OpenRouter and similar |
-| Claude Code on another endpoint | Claude Code | Anthropic does not support non-Claude models |
+| Anthropic-compatible API | Claude Code | Anthropic does not support non-Claude models |
 
 **LM Studio:** start its local server, load a model that supports tool use with at least 32,000 tokens of context, then open Modelli, LM Studio, and pick the model.
 

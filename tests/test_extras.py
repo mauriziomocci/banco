@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -52,6 +53,64 @@ def test_a_comment_of_the_reviewer_quotes_the_line_of_the_editor(
     wait_for(lambda: task.pk not in reviews.running)
     quoted = list(task.comments.order_by("pk").values_list("line", "line_text"))
     assert quoted == [(2, "price = 1"), (3, "print(price)"), (1, "")]
+
+
+@pytest.mark.parametrize(
+    ("said", "read", "left_out"),
+    [(10, range(1, 11), []), (12, [1, *range(4, 13)], ["2"])],
+)
+def test_the_reviewer_reads_the_first_request_and_the_last_ones(
+    api,
+    task,
+    local,
+    endpoint,
+    said,
+    read,
+    left_out,  # noqa: F811
+) -> None:
+    """The first says what was wanted, the last ones what has changed since."""
+    for number in range(1, said + 1):
+        task.messages.create(role="user", text=f"Richiesta {number:02}.")
+    write(task.worktree, {"new.py": "X = 1\n"})
+    endpoint.script = sequence(reply("```review\n[]\n```"))
+    body = {"provider": local.pk}
+    assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").status_code == 200
+    wait_for(lambda: task.pk not in reviews.running)
+    prompt = endpoint.requests[0]["messages"][-1]["content"]
+    assert re.findall(r"Richiesta (\d\d)\.", prompt) == [f"{number:02}" for number in read]
+    assert re.findall(r"Requests left out here: (\d+)\.", prompt) == left_out
+
+
+def test_a_comment_of_the_reviewer_quotes_the_change_it_read(api, task, local, endpoint) -> None:  # noqa: F811
+    """The agent may write on while the reviewer reads: the numbers belong to what was read."""
+    write(task.worktree, {"price.py": "price = 1\ntotal = price * 2\n"})
+
+    def answer(_body):
+        write(task.worktree, {"price.py": "import tax\n\n\nprice = 1\ntotal = price * 2\n"})
+        return reply('```review\n[{"path": "price.py", "line": 2, "body": "x"}]\n```')
+
+    endpoint.script = answer
+    body = {"provider": local.pk}
+    assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").status_code == 200
+    wait_for(lambda: task.pk not in reviews.running)
+    assert list(task.comments.values_list("line", "line_text")) == [(2, "total = price * 2")]
+
+
+def test_a_comment_on_a_file_the_reviewer_did_not_read_is_left_out(
+    api, task, local, endpoint
+) -> None:  # noqa: F811
+    write(task.worktree, {"price.py": "price = 1\n"})
+    found = [{"path": name, "line": 1, "body": name} for name in ("later.py", "price.py")]
+
+    def answer(_body):
+        write(task.worktree, {"later.py": "x = 1\n"})  # written while the reviewer reads
+        return reply(f"```review\n{json.dumps(found)}\n```")
+
+    endpoint.script = answer
+    body = {"provider": local.pk}
+    assert api.post(f"/api/tasks/{task.pk}/review/", body, format="json").status_code == 200
+    wait_for(lambda: task.pk not in reviews.running)
+    assert list(task.comments.values_list("path", flat=True)) == ["price.py"]
 
 
 def test_review_needs_changes(api, task, local) -> None:  # noqa: F811

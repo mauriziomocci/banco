@@ -1623,3 +1623,7 @@ msgstr "L'agent de « {task} » travaille sur cet élément. Attendez qu'il term
 #: workbench/services/board.py
 msgid "An item written by hand is not in a specification."
 msgstr "Un élément écrit à la main n'est pas dans une spécification."
+
+#: workbench/services/modules.py
+msgid "You may not change this folder: check its permissions, then try again."
+msgstr "Vous n'avez pas le droit de modifier ce dossier : vérifiez ses permissions, puis réessayez."
