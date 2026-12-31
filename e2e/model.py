@@ -69,7 +69,7 @@ with sync_playwright() as pw:
     check('open, it leaves the strip and the icon', until(lambda: strip.count()==0 and badge.count()==0), badge.all_inner_texts()); check('not the title of the tab', p.title()=='(1) Banco', p.title())
     said='Senza chiave (non collegato)'
     p.click('#new-task'); offered=p.locator(f'#provider option[value="{bare}"]').text_content(); shut(); check('who cannot answer says so in a new task', offered==said, offered)
-    button.click(); told=entry('Senza chiave').inner_text(); p.keyboard.press('Escape'); check('and in the menu of the conversation', said in told, told)
+    go(task); button.click(); told=entry('Senza chiave').inner_text(); p.keyboard.press('Escape'); check('and in the menu of the conversation', said in told, told)
     folder=call(f'projects/{one}/open/','POST')['id']; call(f'tasks/{folder}/files/','POST',{'action':'create','path':'nota.txt'}); reviewer=p.locator('#reviewer')
     def review(number): go(number); window('Commit','.window-body.commit'); reviewer.wait_for()
     review(folder); offered=reviewer.locator(f'option[value="{bare}"]').text_content(); check('and at the review', offered==said, offered)
