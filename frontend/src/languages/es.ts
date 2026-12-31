@@ -877,6 +877,7 @@ const es: Record<Phrase, string> = {
   "The branch {0} is in {1}.": "La rama {0} está en {1}.",
   "The browser did not let Banco copy.": "El navegador no ha permitido a Banco copiar.",
   "The changes are not saved yet. They are rolled back automatically in 5 minutes.": "Los cambios aún no se han guardado. Se deshacen solos en 5 minutos.",
+  "and {0} more characters": "y {0} caracteres más",
   "The changes set aside will be lost.": "Los cambios apartados se pierden.",
   "The checks must pass first": "Primero deben pasar las comprobaciones",
   "The code has changed since the last run: run them again before committing.": "El código ha cambiado desde la última ejecución: vuelve a ejecutarlas antes del commit.",

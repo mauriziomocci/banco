@@ -5,7 +5,7 @@ import { PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
 import { bracketMatching } from "@codemirror/language";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { type ApiError, api } from "./api";
 import { codeColours } from "./highlight";
 import { Icon } from "./icons";
@@ -68,6 +68,9 @@ const BLANK = { connection: "", name: "", engine: "postgres", host: "localhost",
 /** A change that waits to be saved. `sent` says that saving was asked: without an answer nobody knows if it happened. `lost` says that the query had no answer: it may still run, or have changed nothing. */
 type Change = { token: string; query: string; until: number; sent?: boolean; lost?: boolean };
 
+/** A query as it is read before it is saved. An endless one would fill the storage of the page: it says how much is missing. */
+const readable = (query: string) => query.length <= 5000 ? query : `${query.slice(0, 5000)}…\n${t("and {0} more characters", (query.length - 5000).toLocaleString(language))}`;
+
 /** The lists that the storage did not take: they last as long as the page. */
 const unstored = new Map<string, Change[]>();
 
@@ -99,7 +102,7 @@ function useChanges(taskId: number) {
     changes,
     /** Run a query and keep the change that the server says it left. With `writes` its token is kept before asking: the server has the change also when the answer does not come. */
     run: async <T extends { pending: string }>(token: string, text: string, writes: boolean, ask: () => Promise<T>) => {
-      const query = text.trim().replace(/\s+/g, " ").slice(0, 80);
+      const query = readable(text.trim());
       if (writes) { asked.add(token); store(unanswered, JSON.stringify([...open(), { token, query }]), true); }
       try {
         const found = await ask();
@@ -116,7 +119,7 @@ function useChanges(taskId: number) {
 }
 
 /** One change that waits, with the buttons that close that one and no other. */
-function Waiting({ change, url, onSend, onDrop }: { change: Change; url: string; onSend: () => void; onDrop: () => void }) {
+function Waiting({ change, url, data, onSend, onDrop }: { change: Change; url: string; data: RefObject<HTMLDivElement | null>; onSend: () => void; onDrop: () => void }) {
   const { busy, run } = useAction(); // Its locks do not wait for the reading of the tables.
   const settle = (action: "commit" | "rollback") => run(async () => {
     if (action === "commit") onSend(); // Before asking: the page may go away before the answer.
@@ -137,8 +140,13 @@ function Waiting({ change, url, onSend, onDrop }: { change: Change; url: string;
     const timer = setTimeout(() => void settle("rollback"), left);
     return () => clearTimeout(timer);
   }, [busy, change.until]);
-  return <div className="notice pending"><span className="grow">{change.lost && !change.sent ? t("No answer came for this query, and it may still be running. If it changes data, save it now: in 5 minutes it is rolled back automatically.") : change.sent && !busy ? t("This change may have been saved already: no answer came. Press “Save to database” again to know.") : t("The changes are not saved yet. They are rolled back automatically in 5 minutes.")} <code>{change.query}</code></span>
-    <button disabled={busy} onClick={() => void settle("rollback")}>{t("Discard")}</button><button className="primary" disabled={busy} onClick={() => void settle("commit")}>{t("Save to database")}</button></div>;
+  // Closed under the keyboard, it leaves it on the data: there nothing can be pressed twice by mistake.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => () => { if (box.current!.contains(document.activeElement)) data.current?.focus({ preventScroll: true }); }, []);
+  // Not "disabled": the keyboard would leave them.
+  const press = (action: "commit" | "rollback") => ({ "aria-disabled": busy, onClick: busy ? undefined : () => void settle(action) });
+  return <div className="notice pending" role="alert" ref={box}><div className="grow">{change.lost && !change.sent ? t("No answer came for this query, and it may still be running. If it changes data, save it now: in 5 minutes it is rolled back automatically.") : change.sent && !busy ? t("This change may have been saved already: no answer came. Press “Save to database” again to know.") : t("The changes are not saved yet. They are rolled back automatically in 5 minutes.")}<code tabIndex={0}>{change.query}</code></div>
+    <button {...press("rollback")}>{t("Discard")}</button><button className="primary" {...press("commit")}>{t("Save to database")}</button></div>;
 }
 
 export function DatabaseWindow({ taskId, projectId, interpreter, dark, onChoose, onAsk, onMigrate }: { taskId: number; projectId: number; interpreter: string; onChoose: () => void; dark: boolean; onAsk: (text: string) => void; onMigrate: () => void }) {
@@ -169,6 +177,7 @@ export function DatabaseWindow({ taskId, projectId, interpreter, dark, onChoose,
     setConnections(data.connections); setProblem(data.problem);
     if (!data.connections.some((item) => item.key === key)) setKey(data.connections[0]?.key ?? "");
   };
+  const data = useRef<HTMLDivElement>(null);
   const turn = useRef(0);
   /** Not one of the commands, which do not start together: the last reading that was asked for wins. */
   const read = async () => {
@@ -227,6 +236,8 @@ export function DatabaseWindow({ taskId, projectId, interpreter, dark, onChoose,
   const describe = () => t("Schema of database {0} ({1}):\n{2}\n\n", active!.name, active!.engine, shown.slice(0, 60).map((item) => `- ${full(item)}(${item.columns.map((column) => `${column.name} ${column.type}${column.pk ? " pk" : ""}${column.fk ? ` -> ${column.fk}` : ""}`).join(", ")})`).join("\n"));
   const schemas = useMemo(() => [...new Set(shown.map((item) => item.schema))], [shown]);
   return (
+    <>{/* Out of what scrolls: until it is closed it stays in sight. */}
+    {pending && <div className="db-waiting">{waiting.changes.map((change) => <Waiting key={change.token} change={change} url={url} data={data} onSend={() => waiting.send(change.token)} onDrop={() => waiting.drop(change.token)} />)}</div>}
     <div className="database">
       <div className="db-side">
         <div className="row"><select id="db-connection" className="grow" aria-label={t("Connection")} disabled={busy} value={key} onChange={(e) => setKey(e.target.value)}>{!connections?.length && <option value="">{t("No connections")}</option>}{connections?.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}</select>
@@ -252,8 +263,7 @@ export function DatabaseWindow({ taskId, projectId, interpreter, dark, onChoose,
           {view && <form className="row grow" onSubmit={(e) => { e.preventDefault(); show({ ...view, where, offset: 0 }); }}><code>{view.table}</code><input id="db-where" className="mono grow" aria-label={t("Condition")} placeholder={t("WHERE, for example id > 100")} value={where} onChange={(e) => setWhere(e.target.value)} />
             <button type="button" disabled={busy || !view.offset} onClick={() => show({ ...view, offset: Math.max(view.offset - 200, 0) })}>{t("Previous")}</button><button type="button" disabled={busy || (answer?.results[0]?.rows.length ?? 0) < 200} onClick={() => show({ ...view, offset: view.offset + 200 })}>{t("Next")}</button></form>}
           {answer && !!answer.results.at(-1)?.columns.length && <button disabled={busy || pending} onClick={() => void exportCsv()}>{t("CSV")}</button>}</div>
-        {waiting.changes.map((change) => <Waiting key={change.token} change={change} url={url} onSend={() => waiting.send(change.token)} onDrop={() => waiting.drop(change.token)} />)}
-        <div className="db-results" role="region" aria-label={t("Data")} tabIndex={0}>{answer?.results.map((result, index) => <section key={index}>{(answer.results.length > 1 || !view) && <p className="muted"><code>{result.statement.split("\n")[0].slice(0, 120)}</code> {result.columns.length > 0 && counted(result)}</p>}
+        <div ref={data} className="db-results" role="region" aria-label={t("Data")} tabIndex={0}>{answer?.results.map((result, index) => <section key={index}>{(answer.results.length > 1 || !view) && <p className="muted"><code>{result.statement.split("\n")[0].slice(0, 120)}</code> {result.columns.length > 0 && counted(result)}</p>}
           <Grid result={result} view={view} onOrder={(column) => view && show({ ...view, order: column, descending: view.order === column && !view.descending, offset: 0 })} onEdit={view ? edit : undefined} /></section>)}</div>
       </div>
       {form && <Dialog title={form.connection ? t("Edit connection") : t("New connection")} onClose={() => setForm(null)}><form onSubmit={(e) => { e.preventDefault(); void save(); }}>
@@ -266,6 +276,6 @@ export function DatabaseWindow({ taskId, projectId, interpreter, dark, onChoose,
       {confirming === "write" && <Dialog title={t("Write to production?")} onClose={() => setConfirming(null)}><form onSubmit={(e) => { e.preventDefault(); void setWritable(true); }}><p><span className="production">{active!.name}</span> {t("looks like a production database. Every change will still have to be confirmed.")}</p><Field label={t("Type {0} to continue", active!.name)}><input id="db-confirm" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} /></Field><div className="row"><button className="danger" disabled={typed !== active!.name}>{t("Allow writing")}</button></div></form></Dialog>}
       {confirming === "remove" && <Confirm title={t("Delete the connection?")} text={t("{0} is removed from Banco. The database stays as it is.", active!.name)} action={t("Delete")} onClose={() => setConfirming(null)} onYes={() => { setConfirming(null); void run(async () => take(await send("remove"))); }} />}
       {diagram && <Dialog title={t("Database diagram")} onClose={() => setDiagram(null)}><div className="er"><Diagram source={diagram} dark={dark} /></div>{shown.length > 40 && <p className="muted">{t("First 40 tables: use the filter to pick others.")}</p>}<div className="row"><button onClick={() => void navigator.clipboard.writeText(`\`\`\`mermaid\n${diagram}\n\`\`\`\n`)}>{t("Copy for Markdown")}</button></div></Dialog>}
-    </div>
+    </div></>
   );
 }
