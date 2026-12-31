@@ -13,7 +13,21 @@ function Items({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
 }
 
 const buttonsOf = (menu: Element) => [...menu.querySelectorAll<HTMLElement>("button:not(:disabled)")];
-const step = (items: HTMLElement[], by: number) => items[(items.indexOf(document.activeElement as HTMLElement) + by + items.length) % items.length]?.focus();
+/** To the next or to the previous one. From none of them, to the first or to the last. */
+const step = (items: HTMLElement[], by: 1 | -1) => {
+  const at = Math.max(items.indexOf(document.activeElement as HTMLElement), by > 0 ? -1 : 0);
+  items.at((at + by) % items.length)?.focus();
+};
+
+/** An open menu has the whole keyboard: a key of the window would act on what lies under it. Enter and the space press the item. */
+function hold(event: KeyboardEvent, items: HTMLElement[], leave: () => void) {
+  event.stopPropagation();
+  if (event.key === "Enter" || event.key === " ") return;
+  event.preventDefault();
+  if (event.key === "Escape" || event.key === "Tab") leave();
+  else if (event.key === "ArrowDown") step(items, 1);
+  else if (event.key === "ArrowUp") step(items, -1);
+}
 
 /** A menu is shut by a press outside it, and when the window is left or changes size: it was placed for the one it was opened in. */
 function useShut(inside: RefObject<HTMLElement | null>, open: boolean, shut: () => void) {
@@ -40,16 +54,7 @@ export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number
   useShut(menu, true, onClose);
   const before = useRef(document.activeElement as HTMLElement | null);
   const leave = () => { onClose(); before.current?.focus(); };
-  const press = (event: KeyboardEvent) => {
-    // An open menu has the whole keyboard: a key of the window would act on what lies under it.
-    event.stopPropagation();
-    if (event.key === "Enter" || event.key === " ") return;  // They press the item.
-    event.preventDefault();
-    if (event.key === "Escape" || event.key === "Tab") leave();
-    else if (event.key === "ArrowDown") step(buttonsOf(menu.current!), 1);
-    else if (event.key === "ArrowUp") step(buttonsOf(menu.current!), -1);
-  };
-  return <div className="menu" role="menu" tabIndex={-1} ref={menu} style={place} onKeyDown={press}><Items items={items} onDone={leave} /></div>;
+  return <div className="menu" role="menu" tabIndex={-1} ref={menu} style={place} onKeyDown={(event) => hold(event, buttonsOf(menu.current!), leave)}><Items items={items} onDone={leave} /></div>;
 }
 
 /** The menus of a desktop program: click to open, then move with the mouse or the arrows. On a narrow page one button lists them. */
@@ -66,22 +71,17 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
   }, [open]);
   // At once: the next key may come before a timer, and would start from the old place.
   const move = (index: number, selector: string) => { flushSync(() => setOpen(index)); bar.current?.querySelector<HTMLElement>(selector)?.focus(); };
-  const itemsOf = () => { const menu = bar.current!.querySelector(".menu"); return menu ? buttonsOf(menu) : []; };
   const compact = useNarrow(700), first = ".menu button:not(:disabled)", list = menus.length;
   useEffect(() => setOpen(-1), [compact]);
   const leave = () => move(-1, `[data-menu="${compact ? list : open}"]`);
   const keys = (event: KeyboardEvent) => {
-    // As in every other menu: an open one has the whole keyboard, and Enter and the space press the item.
-    if (open >= 0) { event.stopPropagation(); if (event.key !== "Enter" && event.key !== " ") event.preventDefault(); }
     const side = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if ((event.key === "Escape" || event.key === "Tab") && open >= 0) leave();
-    else if (side && !compact) {
+    if (side && !compact) {
       const now = Number((document.activeElement as HTMLElement).dataset.menu ?? open);
       const next = (now + side + menus.length) % menus.length;
       move(open >= 0 ? next : -1, `[data-menu="${next}"]`);
-    } else if (event.key === "ArrowDown" && open < 0) move(Number((document.activeElement as HTMLElement).dataset.menu ?? 0), first);
-    else if (event.key === "ArrowDown") step(itemsOf(), 1);
-    else if (event.key === "ArrowUp") step(itemsOf(), -1);
+    } else if (open >= 0) return hold(event, buttonsOf(bar.current!.querySelector(".menu")!), leave);
+    else if (event.key === "ArrowDown") move(Number((document.activeElement as HTMLElement).dataset.menu ?? 0), first);
     else return;
     event.preventDefault();
     event.stopPropagation();

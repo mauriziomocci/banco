@@ -335,6 +335,13 @@ def test_a_compose_file_that_the_copy_lacks_is_not_offered(task, sample, docker)
     assert "Docker" not in refusal(lambda: start(task))
 
 
+def test_a_compose_file_of_the_project_alone_is_not_offered(task, sample, docker) -> None:
+    """The copy has one too, but another: the settings would show the services of the wrong one."""
+    sample({"requirements.txt": "celery\n", "docker-compose.dev.yml": COMPOSE})
+    Path(task.project.path, "compose.yaml").write_text(COMPOSE)
+    assert "Docker" not in refusal(lambda: start(task))
+
+
 @pytest.mark.parametrize(
     ("in_place", "expected"),
     [
