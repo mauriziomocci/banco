@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from measure import CUT
@@ -51,6 +52,10 @@ SEEN = """() => { const e = document.activeElement; if (!e.closest("dialog")) re
   return [e.getAttribute("aria-label") || e.textContent.trim().slice(0, 30) || e.tagName, Math.round(Math.min(box.bottom, end) - Math.max(box.top, around.top)), Math.round(Math.min(box.height, 24))]; }"""
 # From the last row to the edge of the dialog: a line of text that goes by there is cut.
 UNDER = """() => { const dialog = document.querySelector("dialog"), edge = dialog.getBoundingClientRect().top + dialog.clientTop + dialog.clientHeight; return Math.round(edge - dialog.querySelector(".foot").getBoundingClientRect().bottom); }"""
+# Between the last line of the explanation and the buttons under it.
+GAP = """(e) => Math.round(e.querySelector(".row").getBoundingClientRect().top - e.querySelector(".explained").getBoundingClientRect().bottom)"""
+MAIN = "(e) => e.classList.contains('primary')"
+HELD = "(e) => e === document.activeElement"
 # The ring is drawn outside the button, and what scrolls cuts it.
 RING = """(e) => { e.focus({ focusVisible: true }); const look = getComputedStyle(e); return e.getBoundingClientRect().top - e.closest(".db-side").getBoundingClientRect().top - parseFloat(look.outlineWidth) - parseFloat(look.outlineOffset); }"""
 
@@ -64,7 +69,7 @@ def within(part, whole):
 def folder(files):
     for path in SAMPLE.iterdir():
         if path.name not in {".git", "manage.py"}:
-            path.unlink()
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
     for name, text in files.items():
         (SAMPLE / name).write_text(text)
 
@@ -215,6 +220,15 @@ with sync_playwright() as pw:
         p.mouse.wheel(0, 4000)
         p.wait_for_timeout(200)
         check(f"Database {width}: the wheel gets to the last line", within(last, side) <= 0, within(last, side))
+    # An environment of its own is to complete: a service is no answer, not even one with the name of what is missing.
+    folder({"requirements.txt": "banco-not-there==1.0\n", "compose.yaml": f"services:\n  banco-not-there:\n    image: {IMAGE}\n"})
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", SAMPLE / ".venv"], check=True)
+    for name, place in (("Endpoints", window), ("Database", p.locator("details.warn"))):
+        with p.expect_response("**/interpreters/"):
+            place.locator("button", has_text="Riprova").click()
+        expect(place).to_contain_text("ambiente del progetto manca banco-not-there")
+        p.wait_for_timeout(300)
+        check(f"{name}, with an environment of its own: no place is offered", place.locator("button", has_text="Scegli dove gira").count() == 0)
     folder(LIST | {"docker-compose.local.yml": COMPOSE})
     p.locator("details.warn button", has_text="Riprova").click()
     expect(p.locator("details.warn")).to_contain_text("Con Docker")
@@ -224,12 +238,24 @@ with sync_playwright() as pw:
     for place, name in ((window, "Endpoints"), (p.locator("details.warn"), "Database")):
         there = place.locator("button", has_text="Scegli dove gira")
         p.wait_for_timeout(1000)  # it comes when the places are known
+        check(f"{name}: the way is not the main button of the window", there.count() == 1 and not there.evaluate(MAIN))
         there.click() if there.count() else None
         check(f"{name} has the way to choose it", where.count() == 1 and where.evaluate("(e) => e === document.activeElement"))
         p.keyboard.press("Escape")
         expect(dialog).to_have_count(0)
 
+    gap = p.locator("details.warn").evaluate(GAP)
+    check("Database: the buttons are apart from the text", gap >= 8, gap)
+
     # From the explanation to a program that runs, in a real container.
+    run.click()
+    check("in the dialog the way is the main button", choice.evaluate(MAIN))
+    choice.click()
+    where.wait_for()
+    p.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    p.wait_for_timeout(100)
+    check("leaving the second dialog, the keyboard goes back to the button", run.evaluate(HELD))
     run.click()
     choice.click()
     check("the choice is where the keyboard is", where.evaluate("(e) => e === document.activeElement"))
@@ -240,6 +266,7 @@ with sync_playwright() as pw:
     dialog.locator(".primary").first.click()
     expect(dialog).to_have_count(0)
     p.wait_for_timeout(500)
+    check("saving the second dialog, the keyboard goes back to the button", run.evaluate(HELD))
     told = p.locator(".db-side").inner_text()
     check("Database says that it reads again, and drops the old advice", "Leggo i database" in told and "mancano 2" not in told, told[:80])
     for route in held:
@@ -266,9 +293,46 @@ with sync_playwright() as pw:
             where.select_option("compose:web")
             dialog.locator(".primary").first.click()
             expect(dialog).to_have_count(0)
-            run.click()
-            ends("3, 13")
-            check("and following it the program starts", dialog.count() == 0)
+            with p.expect_response("**/run-line/") as answer:
+                run.click()
+            p.wait_for_timeout(500)
+            check("and following it the program starts", answer.value.ok and dialog.count() == 0)
+        # Two choices, one after the other: Database is of the last, whatever answers first.
+        p.click('[aria-label="Altre finestre"]')
+        p.click('.menu [role=menuitem]:has-text("Database")')
+        p.locator(".db-side").wait_for()
+        p.wait_for_timeout(500)
+        p.screenshot(path=OUT / "start-two-choices.png")
+        held = []
+        p.route("**/databases/", held.append)
+        for place in ("local", "compose:worker"):
+            p.click('footer [title="Interprete del progetto"]')
+            p.locator("#p-interpreter").select_option(place)
+            dialog.locator(".primary").first.click()
+            expect(dialog).to_have_count(0)
+            p.wait_for_timeout(500)
+        check("every choice reads the databases", len(held) == 2, len(held))
+        for said, route in reversed([*zip(("of the first", "of the last"), held, strict=False)]):
+            route.fulfill(json={"connections": [], "problem": said})
+            p.wait_for_timeout(300)
+        p.unroute("**/databases/")
+        told = p.locator("details.warn").text_content()
+        check("Database is of the last choice", "of the last" in told, told)
+        # A command that a window proposes goes with its dialog, also by the way to the places.
+        empty = {"key": "django:default", "name": "db", "engine": "sqlite", "origin": "django"}
+        found = {"connections": [empty], "problem": ""}
+        p.route("**/databases/", lambda route: route.fulfill(json=[] if route.request.method == "POST" else found))
+        change(interpreter="local")
+        p.locator(".db-side button", has_text="Esegui le migrazioni").click()
+        check("the dialog has the command that was proposed", p.locator("#manage").input_value() == "migrate")
+        choice.click()
+        p.locator("#p-interpreter").wait_for()
+        p.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        p.click("button.branch")
+        p.locator("#branch-filter").wait_for()
+        check("and the next dialog does not", p.locator("#new-branch").count() == 0)
+        p.unroute("**/databases/")
     finally:
         name = re.search(r"-p (\S+)", line)[1]
         down = ["docker", "compose", "-p", name, "-f", "docker-compose.local.yml", "down"]

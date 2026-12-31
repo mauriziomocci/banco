@@ -169,8 +169,20 @@ export function DatabaseWindow({ taskId, projectId, interpreter, dark, onChoose,
     setConnections(data.connections); setProblem(data.problem);
     if (!data.connections.some((item) => item.key === key)) setKey(data.connections[0]?.key ?? "");
   };
-  const reread = () => { setReading(true); return run(async () => take(await api(url))).finally(() => setReading(false)); };
-  useEffect(() => { void reread(); }, [taskId, interpreter]);
+  const turn = useRef(0);
+  /** Not one of the commands, which do not start together: the last reading that was asked for wins. */
+  const read = async () => {
+    const mine = ++turn.current, last = () => mine === turn.current;
+    setReading(true);
+    try {
+      const found = await api<Parameters<typeof take>[0]>(url);
+      if (last()) take(found);
+    } catch (error) {
+      if (last()) notify((error as Error).message, true);
+    }
+    if (last()) setReading(false);
+  };
+  useEffect(() => { void read(); }, [taskId, interpreter]);
   const loadSchema = () => run(async () => setTables(await send<Table[]>("schema")));
   // Rows, and what can be done with them, belong to one place: they go away with it.
   const leave = () => { setTables(null); setView(null); setAnswer(null); };
@@ -222,7 +234,7 @@ export function DatabaseWindow({ taskId, projectId, interpreter, dark, onChoose,
         {active && <div className="row db-state">{active.production && <span className="production">{t("Production")}</span>}<label className="check"><input id="db-write" type="checkbox" checked={active.writable} onChange={(e) => e.target.checked ? active.production ? setConfirming("write") : void setWritable(true) : void setWritable(false)} /> {t("Write")}</label>
           {active.origin === "saved" && <><button className="link" onClick={() => setForm({ ...BLANK, ...active, connection: active.key })}>{t("Edit")}</button><button className="link" onClick={() => setConfirming("remove")}>{t("Delete")}</button></>}</div>}
         {(reading || problem) && <p className="muted" role="status" hidden={!reading}>{t("Reading the project's databases…")}</p>}
-        {problem && <details className="warn" hidden={reading}><summary>{t("Django databases cannot be read")}</summary><Lacking projectId={projectId} text={problem} onChoose={onChoose}><button disabled={busy} onClick={() => void reread()}>{t("Retry")}</button></Lacking></details>}
+        {problem && <details className="warn" hidden={reading}><summary>{t("Django databases cannot be read")}</summary><Lacking projectId={projectId} text={problem} onChoose={onChoose}><button onClick={() => void read()}>{t("Retry")}</button></Lacking></details>}
         <input id="db-filter" aria-label={t("Filter tables")} placeholder={t("Filter tables")} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <div className="db-tables">{schemas.map((name) => <div key={name}>{schemas.length > 1 && <b>{name}</b>}{shown.filter((item) => item.schema === name).map((item) => (
           <div key={item.name} className="db-table"><details><summary onDoubleClick={() => open(item)}><span className={item.kind === "view" ? "muted" : ""}>{item.name}</span>{item.rows > 0 && <small>{item.rows.toLocaleString(language)}</small>}</summary>

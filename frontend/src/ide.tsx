@@ -354,6 +354,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [dialog, setDialog] = useState<"deleted" | "branches" | "create" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "place" | "keys" | null>(null);
   // What another window proposes to a dialog: the branch a new one starts from, the command to run.
   const [asked, setAsked] = useState<string | null>(null);
+  const shut = () => { setDialog(null); setAsked(null); };
   useEffect(() => {
     if (handed?.folder === task.id) { setAsked(handed.branch); setDialog("merge"); }
     handed = null;
@@ -764,14 +765,14 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {older && (reviewed ? <ReadAgain task={task} {...olderProps} /> : <LocalHistory taskId={task.id} {...olderProps} />)}
       {dialog === "deleted" && <Deleted taskId={task.id} onClose={() => setDialog(null)} onPick={(path) => { setDialog(null); setOlder(path); }} />}
       {dialog === "stash" && task.in_place && <StashDialog task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={onBranch} />}
-      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches about={dialog} task={task} from={asked} onNew={startFrom} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={onBranch} />}
-      {dialog === "create" && task.in_place && <NewBranch task={task} from={asked ?? ""} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={onBranch} />}
+      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches about={dialog} task={task} from={asked} onNew={startFrom} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={shut} onPush={() => gitAction("push", {})} onAct={onBranch} />}
+      {dialog === "create" && task.in_place && <NewBranch task={task} from={asked ?? ""} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={shut} onPush={() => gitAction("push", {})} onAct={onBranch} />}
       {dialog === "request" && <MergeRequest task={task} onClose={() => setDialog(null)} />}
       {dialog === "quick" && <QuickOpen files={listing.data} problem={listing.error} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
       {lacking && <CannotStart projectId={project.id} text={lacking.text} onClose={() => setLacking(null)} onChoose={() => { setLacking(null); if (lacking.own) setDialog("place"); else general.interpreter(); }} />}
       {(dialog === "configs" || dialog === "place") && <RunConfigs project={project} selected={config?.name ?? ""} onPlace={dialog === "place"} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
       {dialog === "keys" && <Dialog title={t("Keyboard shortcuts")} onClose={() => setDialog(null)}><ul className="keys">{commands.map((item) => <li key={`${item.menu}-${item.label}`}><span>{item.label}</span><kbd>{keys(item.keys!)}</kbd></li>)}</ul><p className="muted">{t("In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.")}</p>{!MAC && <p className="muted">{t("In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.")}</p>}</Dialog>}
-      {dialog === "manage" && <ManageDialog task={task} onChoose={() => { setDialog(null); general.interpreter(); }} asked={asked ?? ""} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={() => { setDialog(null); setAsked(null); }} />}
+      {dialog === "manage" && <ManageDialog task={task} onChoose={() => { shut(); general.interpreter(); }} asked={asked ?? ""} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={shut} />}
       {discarding && <Confirm title={t("Delete what you wrote?")} text={t("What you wrote in {0} is only here: it is not on the disk.", discarding)} action={t("Delete my text")} onClose={() => setDiscarding(null)} onYes={() => { void open.close(discarding, false); setDiscarding(null); }} />}
       {dialog === "delete" && <Confirm busy={busy} title={task.in_place ? t("Delete the conversation?") : t("Delete the task?")} action={task.in_place ? t("Delete the conversation") : t("Delete task")} onClose={() => setDialog(null)} text={task.in_place ? t("The conversation with the agent will be lost. Your files and branches stay as they are.") : t("The conversation and the uncommitted changes will be lost.{0}", task.gate.committed || task.commit_sha ? t(" The branch {0} stays in the repository with its commits.", task.branch) : "")}
         onYes={() => run(() => api(`tasks/${task.id}/`, "DELETE"), t("Task deleted.")).then((ok) => { if (!ok) return; forgetBuffers(task.id); setDialog(null); onPick(null); })} />}

@@ -147,7 +147,7 @@ def _applies(marker: Marker | None, here: dict[str, str]) -> bool:
 def _explain(task: Task, gap: Gap, aside: str = "") -> str:
     root = Path(task.worktree).resolve()
     own = virtualenv(task.project.path)
-    images = "" if own else _docker(task, root)
+    images = "" if own else _docker(task.project.path)
     parts = [_what(gap, own)]
     if images:
         parts.append(f"{_title(_('With Docker'))}\n{images}")
@@ -199,14 +199,14 @@ def _what(gap: Gap, own: Path | None) -> str:
     return text.format(version=gap.here, module=gap.module, first=first, count=count)
 
 
-def _docker(task: Task, root: Path) -> str:
-    files = interpreters.compose_files(str(root))
+def _docker(folder: str) -> str:
+    """The services of the project folder: those that its settings offer, whatever the copy has."""
+    files = interpreters.compose_files(folder)
     if len(files) > 1:
         return interpreters.which_file([_code(name) for name in files])
     if not files:
         return ""
-    env = project_env(task.project.path, task.worktree)
-    if services := interpreters.services(str(root), files[0], env):
+    if services := interpreters.services(folder, files[0], project_env(folder, folder)):
         text = _("The project has {file}. Choose in which service it runs: {services}.")
     else:
         text = _(

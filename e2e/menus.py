@@ -18,4 +18,9 @@ with sync_playwright() as pw:
         p.focus('.menubar [data-menu="0"]'); p.keyboard.press('ArrowRight'); p.keyboard.press('ArrowDown'); p.keyboard.press('ArrowRight'); expect(p.locator('[data-menu="2"]')).to_have_attribute('aria-expanded','true'); p.keyboard.press('Escape'); expect(p.locator('[data-menu="2"]')).to_be_focused()
     # The menu of a file has the keyboard, like every other one.
     p.locator('.tree [role=treeitem]',has_text='manage.py').click(button='right'); expect(p.locator('.menu [role=menuitem]').first).to_be_focused(); p.keyboard.press('Shift+F10'); p.keyboard.press('Escape'); expect(p.locator('.menu[role=menu]')).to_have_count(0); expect(p.locator('.tree')).to_be_focused()
+    # Its key opens it too, on the chosen file.
+    p.locator('.tree [role=treeitem]',has_text='manage.py').click(); p.keyboard.press('ContextMenu'); expect(p.locator('.menu [role=menuitem]').first).to_be_focused(); p.keyboard.press('Escape'); expect(p.locator('.tree')).to_be_focused()
+    # The menus at the top as well: with one open a shortcut starts nothing, and Esc closes it also after a click on an item that is off.
+    started=[]; p.on('request',lambda r:'/run-line/' in r.url and started.append(r.url)); p.focus('.menubar [data-menu="0"]'); p.keyboard.press('ArrowDown'); p.keyboard.press('Shift+F10'); p.wait_for_timeout(300); assert not started, 'with a menu open Shift+F10 starts the program'; p.keyboard.press('Escape'); expect(p.locator('[data-menu="0"]')).to_be_focused()
+    p.click('.menubar >> text=Esegui >> nth=0'); off=p.locator('.menubar .menu button:disabled').first.bounding_box(); p.mouse.click(off['x']+9,off['y']+9); p.keyboard.press('Escape'); expect(p.locator('.menubar .menu')).to_have_count(0)
     p.click('.menubar >> text=Vista') ; p.click('.menubar >> text=Refactor') ; p.click('.menubar >> text=Refactor'); p.click('.menubar >> text=Esegui >> nth=0'); p.wait_for_timeout(200); p.screenshot(path='/tmp/menu.png'); print(errors,'ok')
