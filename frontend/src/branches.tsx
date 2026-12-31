@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { type Repository, type Task, api, useResource } from "./api";
 import { t } from "./i18n";
 import { Icon } from "./icons";
+import { leftBehind } from "./leave";
 import { ContextMenu } from "./menubar";
 import { Confirm, Dialog, Field, moment, useAction } from "./ui";
 
@@ -11,6 +12,32 @@ type Kind = "local" | "remote";
 type Work = { task: Task; onAct: (action: string, values?: object) => Promise<string>; onPush: () => Promise<string> };
 type Action = { label: string; run: () => void; primary?: boolean };
 
+/** The way to another branch, new or not, and the question before leaving commits that no branch has. */
+function useMove(task: Task, setBusy: (label: string) => void, setProblem: (text: string) => void, onCreate: (from: string) => void) {
+  const [leaving, setLeaving] = useState<{ only: number; start: () => void } | null>(null);
+  const move = async (start: () => void) => {
+    let only = 0;
+    setBusy(t("One moment…")); setProblem("");
+    try { only = await leftBehind(task.id); } catch (reason) {
+      setProblem(`${t("The state of git could not be read, so nothing has changed.")}\n${(reason as Error).message}`);
+      return;
+    } finally { setBusy(""); }
+    if (only) setLeaving({ only, start }); else start();
+  };
+  const answer = (next: () => void) => { setLeaving(null); next(); };
+  const question = leaving && <Dialog title={t("Leave the commits made here?")} onClose={() => setLeaving(null)}>
+    <p>{leaving.only === 1 ? t("1 commit is on no branch, and disappears from the history if you leave now.") : t("{0} commits are on no branch, and disappear from the history if you leave now.", leaving.only)}</p>
+    <div className="row"><button className="primary" onClick={() => answer(() => onCreate(""))}>{t("New branch from here")}</button><button className="danger" onClick={() => answer(leaving.start)}>{t("Switch anyway")}</button></div></Dialog>;
+  return { move, question };
+}
+
+/** The question before a rebase: it writes again what is already there. */
+const Rebase = ({ task, onto, onYes, onClose }: { task: Task; onto: string; onYes: () => void; onClose: () => void }) =>
+  <Confirm title={t("Rebase {0} onto {1}?", task.branch, onto)} action={t("Rebase")} onYes={onYes} onClose={onClose} text={[
+    t("The commits of {0} that {1} does not have are written again on top of it, with a new hash. Banco cannot take this back.", task.branch, onto),
+    task.repository!.remote && t("If some are already on the remote, a normal push will be refused, and Banco never forces one."),
+  ].filter(Boolean).join(" ")} />;
+
 /** The branches of the repository and what can be done with them: the dialog and the window of git show them in two ways.
  * Refusals are told apart by the words of git, which Banco always asks for in English: ours change with the language. */
 function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate: (from: string) => void, merging = false) {
@@ -18,6 +45,8 @@ function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
   const [force, setForce] = useState("");
+  const [onto, setOnto] = useState("");
+  const { move, question } = useMove(task, setBusy, setProblem, onCreate);
   const go = async (action: string, values: object = {}, label = t("One moment…"), leave = false) => {
     setBusy(label); setProblem("");
     const failure = action === "push" ? await onPush() : await onAct(action, values);
@@ -25,20 +54,26 @@ function useBranches({ task, onAct, onPush }: Work, onDone: () => void, onCreate
     if (failure) { setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return; }
     if (leave) onDone(); else await reload();
   };
+  /** From where one is, the new branch takes the commits with it: there is nothing to ask. */
+  const makeBranch = (name: string, base: string) => {
+    const start = () => void go("create", { name, base }, t("Creating the branch…"), true);
+    if (base) void move(start); else start();
+  };
   const actionsOf = ({ name }: Branch, kind: Kind): Action[] => {
     const create = { label: t("New branch from here"), run: () => onCreate(name) };
     if (kind === "local" && name === task.branch) return [create];
     // The reason the window was opened for comes first, and is the filled button and the double click.
     const merge = { label: t("Merge into {0}", task.branch), primary: merging, run: () => void go("merge", { name }, t("Merge…"), true) };
-    const leave = { label: t("Switch to this one"), primary: !merging, run: () => void go("switch", { name }, t("Switching branch…"), true) };
+    const leave = { label: t("Switch to this one"), primary: !merging, run: () => void move(() => void go("switch", { name }, t("Switching branch…"), true)) };
     return [...merging ? [merge, leave, create] : [leave, create, merge],
-      { label: t("Rebase {0} onto this", task.branch), run: () => void go("rebase", { name }, t("Rebase…"), true) },
+      { label: t("Rebase {0} onto this", task.branch), run: () => setOnto(name) },
       ...kind === "local" ? [{ label: t("Delete"), run: () => void go("delete", { name }) }] : []];
   };
   const tracked = new Set(data?.local.map((item) => item.upstream));
-  const asks = force && <Confirm title={force.startsWith("stash@") ? t("Delete the stash?") : t("Delete {0}?", force)} text={force.startsWith("stash@") ? t("The changes set aside will be lost.") : t("Its commits are not in the current one and will be lost, unless they are also on another branch or on the remote.")} action={t("Delete")} onClose={() => setForce("")}
+  const rebase = onto && <Rebase task={task} onto={onto} onClose={() => setOnto("")} onYes={() => { setOnto(""); void go("rebase", { name: onto }, t("Rebase…"), true); }} />;
+  const asks = question || rebase || force && <Confirm title={force.startsWith("stash@") ? t("Delete the stash?") : t("Delete {0}?", force)} text={force.startsWith("stash@") ? t("The changes set aside will be lost.") : t("Its commits are not in the current one and will be lost, unless they are also on another branch or on the remote.")} action={t("Delete")} onClose={() => setForce("")}
     onYes={() => { const name = force; setForce(""); void go(name.startsWith("stash@") ? "drop" : "delete", { name, force: true }); }} />;
-  return { data, local: data?.local ?? [], remote: data?.remote.filter((item) => !tracked.has(item.name)) ?? [], error: problem || error, busy, go, reload, actionsOf, setForce, asks };
+  return { data, local: data?.local ?? [], remote: data?.remote.filter((item) => !tracked.has(item.name)) ?? [], error: problem || error, busy, go, makeBranch, reload, actionsOf, setForce, asks };
 }
 type Found = ReturnType<typeof useBranches>;
 
@@ -49,7 +84,7 @@ function Sync({ task, branches: { go, busy } }: { task: Task; branches: Found })
   const pull = (label: string, mode?: string) => <button disabled={!!busy || !state.upstream} onClick={() => void go("pull", mode ? { mode } : {}, t("Pull…"))}>{label}</button>;
   return <><button disabled={!!busy} onClick={() => void go("fetch", {}, t("Fetch…"))}>{t("Fetch")}</button>
     {state.ahead > 0 && state.behind > 0 ? <>{pull(t("Pull with merge"), "merge")}{pull(t("Pull with rebase"), "rebase")}</> : pull(`Pull${state.behind > 0 ? ` (${state.behind})` : ""}`)}
-    <button title={t("Send {0} to the remote", task.branch)} disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, t("Push…"))}>Push{state.ahead > 0 && ` (${state.ahead})`}</button></>;
+    <button title={t("Send {0} to the remote", task.branch)} disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, t("Push…"))}>Push{state.upstream && state.ahead > 0 && ` (${state.ahead})`}</button></>;
 }
 
 /** How far a branch is from its remote, in words. */
@@ -91,7 +126,7 @@ export function Branches({ about, from, onClose, ...work }: Work & { about: "bra
   const [name, setName] = useState("");
   const create = (from: string) => { setCreating(from); setName(""); };
   const branches = useBranches(work, onClose, create, merging);
-  const { data, error, busy, go, actionsOf, asks } = branches;
+  const { data, error, busy, actionsOf, asks } = branches;
   const match = (item: Branch) => item.name.toLowerCase().includes(filter.trim().toLowerCase());
   const local = branches.local.filter(match), remote = branches.remote.filter(match);
   const row = (item: Branch, kind: Kind) => {
@@ -105,7 +140,7 @@ export function Branches({ about, from, onClose, ...work }: Work & { about: "bra
     <Dialog title={merging ? t("Merge into {0}", task.branch) : t("Branch: {0}", task.branch)} onClose={onClose}>
       <div className="row"><Sync task={task} branches={branches} />
         <button className={task.repository!.remote || merging ? "" : "primary"} disabled={!!busy} onClick={() => create("")}>{t("New branch")}</button>{busy && <span className="pulse">{busy}</span>}</div>
-      {creating !== null && <form className="row" onSubmit={(e) => { e.preventDefault(); void go("create", { name: name.trim(), base: creating }, t("Creating the branch…"), true); }}>
+      {creating !== null && <form className="row" onSubmit={(e) => { e.preventDefault(); branches.makeBranch(name.trim(), creating); }}>
         <input id="new-branch" className="mono grow" autoFocus required aria-label={t("Name of the new branch")} placeholder={t("feature/name")} value={name} onChange={(e) => setName(e.target.value)} /><button className="primary" disabled={!!busy}>{creating ? t("Create from {0}", creating) : t("Create")}</button></form>}
       {error && <Refusal text={error} />}
       <input id="branch-filter" aria-label={t("Filter branches")} placeholder={t("Filter branches")} value={filter} onChange={(e) => setFilter(e.target.value)} />

@@ -195,6 +195,11 @@ def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) ->
 
 
 def upstream(task: Task) -> dict[str, Any]:
+    """How far the branch is from its remote. On no branch, how many commits are only here."""
+    if task.branch.startswith("HEAD "):
+        only = ("--not", "--branches", "--remotes", "--tags")
+        count = core.git(task.worktree, "rev-list", "--count", "HEAD", *only)
+        return {"upstream": False, "ahead": int(count), "behind": 0}
     sides = "--left-right", "--count", "HEAD...@{upstream}"
     counts = core.ask(task.worktree, "rev-list", *sides)
     if counts.returncode:
@@ -326,13 +331,36 @@ def _local_name(task: Task, name: str) -> str:
     return ""
 
 
+def _follows(task: Task, local: str) -> str:
+    """The branch of the remote that a local one is the copy of, or nothing."""
+    form = "--format=%(upstream:short)"
+    return core.git(task.worktree, "for-each-ref", form, f"refs/heads/{local}").strip()
+
+
 def switch(task: Task, name: str) -> None:
-    """Go to a local branch, or create the local copy of a remote one."""
+    """Go to a local branch, or to the local copy of a remote one, which may have to be made.
+
+    Another branch with the name of the copy is not the copy: going there would be a mistake.
+    """
     valid_revision(task, name)
-    if local := _local_name(task, name):
-        run(task, "switch", local, timeout=180)
-    else:
+    local = _local_name(task, name)
+    if not local:
         run(task, "switch", "--track", name, timeout=180)
+        return
+    follows = "" if local == name else _follows(task, local)
+    if name in (local, follows):
+        run(task, "switch", local, timeout=180)
+        return
+    if follows:
+        said = _(
+            "There is already a branch {copy}, which follows {other} and not {name}. "
+            "Nothing has changed."
+        )
+    else:
+        said = _(
+            "There is already a branch {copy}, which does not follow {name}. Nothing has changed."
+        )
+    raise WorkbenchError(said.format(copy=local, other=follows, name=name))
 
 
 def _interruptible(task: Task, *args: str) -> None:
