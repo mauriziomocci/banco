@@ -478,7 +478,6 @@ const de: Record<Phrase, string> = {
   "Reading the backlog…": "Das Backlog wird gelesen…",
   "Search the backlog": "Backlog durchsuchen",
   "The backlog is empty": "Das Backlog ist leer",
-  "These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project.": "Diese Einstellungen können ohne Rückfrage Befehle auf diesem Computer ausführen. Wenn du sie verwendest, gelten sie für alle Unterhaltungen dieses Projekts, bis sich eine dieser Dateien ändert. Die Skripte, die sie starten, können sich ohne neue Frage ändern. Ohne sie fehlen dieser Unterhaltung die Skills und die MCP-Server des Projekts.",
   "This item is not on the board any more: somebody deleted it.": "Dieser Eintrag ist nicht mehr auf dem Board: Jemand hat ihn gelöscht.",
   "Below is your text, which was not saved: copy it before you close.": "Unten steht dein Text, der nicht gespeichert war: Kopiere ihn, bevor du schließt.",
   "Titles and descriptions were searched.": "Gesucht wurde in Titeln und Beschreibungen.",

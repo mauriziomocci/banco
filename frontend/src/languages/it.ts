@@ -477,7 +477,6 @@ const it = {
   "Reading the backlog…": "Leggo il backlog…",
   "Search the backlog": "Cerca nel backlog",
   "The backlog is empty": "Il backlog è vuoto",
-  "These settings can run commands on this computer without asking you. If you use them, they hold for all the conversations of this project, until one of these files changes. The scripts they start can change without a new question. Without them, this conversation lacks the skills and the MCP servers of the project.": "Queste impostazioni possono eseguire comandi su questo computer senza chiedertelo. Se le usi, valgono per tutte le conversazioni del progetto finché uno di questi file non cambia. Gli script che avviano possono cambiare senza che te lo chieda. Senza, in questa conversazione mancano le skill e i server MCP del progetto.",
   "This item is not on the board any more: somebody deleted it.": "Questa voce non è più in bacheca: qualcuno l’ha eliminata.",
   "Below is your text, which was not saved: copy it before you close.": "Qui sotto c’è il tuo testo, che non era salvato: copialo prima di chiudere.",
   "Titles and descriptions were searched.": "Ho cercato nei titoli e nelle descrizioni.",
