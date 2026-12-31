@@ -85,7 +85,7 @@ def geojson(text: str, name: str) -> list[dict[str, Any]]:
         data = json.loads(text)
         kind = data["type"]
         if kind == "FeatureCollection":
-            return [layer(name, list(data["features"]))]
+            return [layer(name, data["features"])]
         if kind not in {"Feature", *GEOMETRIES}:
             raise ValueError(kind)
     except (ValueError, KeyError, TypeError) as error:
