@@ -8,7 +8,7 @@ import { FileIcon, Icon } from "./icons";
 import { type Action, BranchColumn, BranchPick, type Found, OPERATIONS, type Outcome, Refusal, arrows, toResolve, useShown, useTurn } from "./branches";
 import { ContextMenu } from "./menubar";
 import { type Cell, graphOf } from "./graph";
-import { Confirm, Letter, moment, useNarrow, useStored } from "./ui";
+import { Confirm, Letter, moment, useCopy, useNarrow, useStored } from "./ui";
 
 export type GitAction = (action: string, values?: object, done?: string) => Promise<boolean>;
 
@@ -90,11 +90,12 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
 /** What can be done with a commit: one menu, from its row or from its detail. */
 function useCommit(task: Task, { local, remote, switchTo }: Found, onNew: (from: string) => void, onAct: GitAction) {
   const [asking, setAsking] = useState<{ action: "cherry-pick" | "revert"; row: LogRow } | null>(null);
+  const copy = useCopy();
   const actionsOf = (row: LogRow): Action[] => {
-    const copy = { label: t("Copy hash"), run: () => void navigator.clipboard.writeText(row.sha) };
-    if (!task.in_place) return [copy];
+    const hash = { label: t("Copy hash"), run: () => void copy(row.sha) };
+    if (!task.in_place) return [hash];
     const names = [...local, ...remote].map((item) => item.name).filter((name) => name !== task.branch && row.refs.includes(name));
-    return [copy, { label: t("New branch from here"), run: () => onNew(row.sha.slice(0, 10)) },
+    return [hash, { label: t("New branch from here"), run: () => onNew(row.sha.slice(0, 10)) },
       ...names.map((name) => ({ label: t("Switch to {0}", name), run: () => void switchTo(name) })),
       ...row.merge ? [] : [{ label: t("Cherry-pick"), run: () => setAsking({ action: "cherry-pick", row }) }, { label: t("Revert"), run: () => setAsking({ action: "revert", row }) }]];
   };

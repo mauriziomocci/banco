@@ -133,14 +133,21 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   return <label className="field"><b>{label}</b>{children}{hint && <small>{hint}</small>}</label>;
 }
 
+/** Copies a text, or says that the browser does not let it: without https it gives no clipboard at all. */
+export function useCopy() {
+  const notify = useContext(Notice);
+  return async (text: string) => {
+    try { await navigator.clipboard.writeText(text); return true; } catch { notify(t("The browser did not let Banco copy."), true); return false; }
+  };
+}
+
 /** Copies a text, and says that it did in its own place. */
 export function Copy({ text, label }: { text: string; label: string }) {
-  const notify = useContext(Notice);
+  const copy = useCopy();
   const [done, setDone] = useState(false);
-  const copy = () => navigator.clipboard.writeText(text).then(() => setDone(true), () => notify(t("The browser did not let Banco copy."), true));
   useEffect(() => { const timer = done ? window.setTimeout(() => setDone(false), 2000) : undefined; return () => clearTimeout(timer); }, [done]);
   if (!navigator.clipboard) return null; // Without https the browser gives none.
-  return <><button className="icon copy" title={label} aria-label={label} onClick={() => void copy()}><Icon name={done ? "check" : "copy"} /></button><span className="said" role="status">{done && t("Copied")}</span></>;
+  return <><button className="icon copy" title={label} aria-label={label} onClick={() => void copy(text).then(setDone)}><Icon name={done ? "check" : "copy"} /></button><span className="said" role="status">{done && t("Copied")}</span></>;
 }
 
 /** Does the server explain, with something to copy? Its words are then too many for the notice bar. */
