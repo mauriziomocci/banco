@@ -1,7 +1,7 @@
 import { language, t } from "./i18n";
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, nameOf, useResource } from "./api";
-import { FileIcon, Icon } from "./icons";
+import { FileIcon, Icon, Mark } from "./icons";
 import { keys } from "./keys";
 import { Confirm, Copy, Letter, Rich, moment, useAction, useStored } from "./ui";
 
@@ -316,7 +316,7 @@ export function Conversation({ task, files, onOpen, text, setText, aside, quick,
       <p className="said" role="status">{task.approvals.length > 0 && <span key={task.approvals[0].id}>{t("The agent waits for your answer.")}</span>}</p>
       {/* The box where one writes is out of what scrolls: nothing that has the focus can end under it. */}
       <div className="window-body" tabIndex={0} role="region" aria-label={t("Messages")}><div className="talk" ref={talk}>
-      {!task.messages.length && <p className="start">{t("What shall we do?")}</p>}
+      {!task.messages.length && <p className="start"><Mark />{t("What shall we do?")}</p>}
       {groups.map((group, at) => group[0].role === "tool" ? <Tools key={group[0].id} items={group} shot={shot(at)} /> : (
         <article key={group[0].id} className={group[0].role}>
           <h3 className={group[0].role === "user" || !group[0].author ? "said" : ""}>{group[0].role === "user" ? t("You") : group[0].author || t("Agent")}</h3>

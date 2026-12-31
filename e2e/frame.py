@@ -37,6 +37,8 @@ with sync_playwright() as pw:
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','frame'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',SAMPLE); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); start=p.locator('.talk .start'); start.wait_for()
     check('an empty conversation asks one thing', start.inner_text()=='Che cosa facciamo?', start.inner_text())
+    mark=start.locator('svg'); box,below=mark.bounding_box(),p.locator('.composer').bounding_box(); check('under its mark, above where one writes', bool(box) and box['y']+box['height']<below['y'], (box,below))
+    p.set_viewport_size({'width':1440,'height':520}); check('a low window keeps the words alone', start.is_visible() and not mark.is_visible()); p.set_viewport_size({'width':1440,'height':900})
     for theme in ('light','dark'): p.emulate_media(color_scheme=theme); p.wait_for_timeout(200); p.screenshot(path=f'{OUT}/frame-empty-{theme}.png')
     # The work starts from one button with its name, wherever the reader is.
     new=p.locator('#new-task'); starts=lambda: p.locator('button:visible').evaluate_all("(all) => all.filter((e) => [e.textContent.trim(), e.getAttribute('aria-label')].includes('Nuovo task')).length")
