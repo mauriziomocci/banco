@@ -54,6 +54,9 @@ class AgentSpec:
     description: str
     prompt: str
     source: str = "banco"
+    # What its file gives and takes away, by the names of Claude Code. None gives every tool.
+    tools: tuple[str, ...] | None = None
+    denied: tuple[str, ...] = ()
 
 
 # What Banco asks before an engine obeys the settings that come with a project.

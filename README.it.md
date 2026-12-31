@@ -77,7 +77,7 @@ Nella tua cartella le verifiche avvisano ma non bloccano il commit. Nei task lo 
 
 Un task serve quando vuoi far lavorare un agente senza toccare la tua cartella: ha un branch suo e una copia dei file, che parte dall'ultimo commit del branch di partenza.
 
-Premi **Nuovo task** e scrivi cosa va fatto, oppure scegli **Apri senza agente** per lavorare a mano. Scegli il modello, i permessi (modifica i file e chiede per i comandi, chiede sempre, solo piano) e i subagenti, compresi quelli che hai in `~/.claude/agents`.
+Premi **Nuovo task** e scrivi cosa va fatto, oppure scegli **Apri senza agente** per lavorare a mano. Scegli il modello, i permessi (modifica i file e chiede per i comandi, chiede sempre, solo piano) e i subagenti, compresi quelli che hai in `~/.claude/agents`. Un subagente ha solo gli strumenti che il suo file dichiara con `tools` e `disallowedTools`, qualunque sia il modello; se non li dichiara li ha tutti. Se Banco non riesce a leggere quei due campi fino in fondo, il subagente resta senza strumenti; gli agenti della tua cartella personale, e quelli di un progetto di cui hai accettato le impostazioni, li legge Claude Code da sé quando è lui a lavorare, con le sue regole. Una regola per alcuni comandi, come `Bash(git diff *)`, dà o toglie tutti i comandi, e un subagente che ha i comandi può anche scrivere file con quelli. Fra quelli di Banco, `explorer` legge soltanto e `code-reviewer` legge ed esegue comandi.
 
 Con **Prima un piano** l'agente non modifica niente finché non approvi. Il piano compare a destra: lo correggi a mano, oppure selezioni un punto e lo commenti.
 

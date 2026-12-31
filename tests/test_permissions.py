@@ -92,7 +92,7 @@ def test_the_other_models_ask_for_every_command(task) -> None:
     """One yes to a command used to open the way to all of them."""
     task.queue = ["x"]
     task.save()
-    box = Toolbox(manager._next_job(task.pk), TaskSink(task.pk, Answers(always=True)))
+    box = Toolbox(manager._next_job(task.pk), TaskSink(task.pk, Answers(always=True)), set())
     for command in ("true", "true", "echo other"):
         runtime.run(box.run_command(command))
     assert Approval.objects.count() == 2

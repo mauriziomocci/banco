@@ -33,7 +33,8 @@ class Person:
 
 def use(task: Task, person: Person, name: str, **arguments: object) -> str:
     Task.objects.filter(pk=task.pk).update(queue=["x"], permission_mode="default")
-    return runtime.run(Toolbox(manager._next_job(task.pk), person).execute(name, arguments))
+    box = Toolbox(manager._next_job(task.pk), person, {name})
+    return runtime.run(box.execute(name, arguments))
 
 
 @pytest.fixture

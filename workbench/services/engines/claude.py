@@ -361,7 +361,12 @@ class ClaudeEngine(Engine):
         """Those of the team that Claude Code does not find by itself."""
         given = {"banco"} if self._trusted else {"banco", "project"}
         return {
-            agent.name: AgentDefinition(description=agent.description, prompt=agent.prompt)
+            agent.name: AgentDefinition(
+                description=agent.description,
+                prompt=agent.prompt,
+                tools=None if agent.tools is None else list(agent.tools),
+                disallowedTools=list(agent.denied),
+            )
             for agent in job.team
             if agent.source in given
         }
