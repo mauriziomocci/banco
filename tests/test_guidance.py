@@ -131,7 +131,7 @@ def test_what_is_not_known_to_be_missing_does_not_stop(task, sample, files) -> N
 
 
 def test_python_is_not_run_when_there_is_nothing_to_look_for(task, sample, machine) -> None:
-    (machine / "python").write_text(f"#!/bin/sh\ntouch {machine}/ran\n")
+    (machine / "python").write_text(f"#!/bin/sh\n: >{machine}/ran\n")
     sample({})
     assert start(task) == "python manage.py runserver"
     assert not (machine / "ran").exists()
@@ -139,7 +139,7 @@ def test_python_is_not_run_when_there_is_nothing_to_look_for(task, sample, machi
 
 def test_a_package_that_is_there_does_not_stop(task, sample, tmp_path, monkeypatch) -> None:
     sample({"requirements.txt": "Zope.Interface>=99\n"})  # its version is not looked at
-    write(tmp_path / "found/zope_interface-1.dist-info", {"METADATA": "Name: zope-interface\n"})
+    write(tmp_path / "found/zope_interface-1.dist-info", {"METADATA": "Name: Zope_Interface\n"})
     monkeypatch.setenv("PYTHONPATH", str(tmp_path / "found"))
     assert start(task) == "python manage.py runserver"
 
@@ -263,6 +263,13 @@ def test_the_python_of_the_dockerfile_is_the_one_of_the_commands(
     assert "    python3.4 -m venv .venv" in said
 
 
+def test_a_dockerfile_out_of_the_project_is_not_read(task, sample, docker) -> None:
+    write(Path(task.worktree).parent, {"other/Dockerfile": "FROM python:3.4-slim\n"})
+    docker.write_text(FAKE_DOCKER.replace("docker/Dockerfile", "../other/Dockerfile"))
+    sample({"requirements.txt": "celery\n", "compose.yaml": COMPOSE})
+    assert "3.4" not in refusal(lambda: start(task))
+
+
 def test_the_python_asked_for_is_already_here(task, sample, machine) -> None:
     (machine / "python3.4").symlink_to(machine / "python")
     sample({"requirements.txt": "celery\n", "Dockerfile": "FROM python:3.4\n"})
@@ -308,13 +315,33 @@ def test_the_windows_explain_before_the_error(task, sample, window) -> None:
     assert "type Command" not in said
 
 
+def test_a_window_of_a_project_in_a_container_gives_the_words_of_the_container(
+    task, sample, docker
+) -> None:
+    said_there = "ModuleNotFoundError: No module named 'celery'"
+    docker.write_text(f'#!/bin/sh\necho "{said_there}" >&2\nexit 1\n')
+    sample({"requirements.txt": "celery\n", "manage.py": MANAGE})
+    task.project.interpreter = "image:python:3.13-slim"
+    task.project.save()
+    assert refusal(lambda: django_tools.inspect_project(task)) == said_there
+
+
+def test_a_window_explains_the_packages_also_when_the_module_is_in_the_project(
+    task, sample
+) -> None:
+    module = {"src/nowhere_to_be_found/__init__.py": ""}  # there only after an installation
+    sample({"requirements.txt": "celery\n", "manage.py": MANAGE} | module)
+    said = refusal(lambda: django_tools.inspect_project(task))
+    assert said.startswith(f"Python {HERE} on this machine does not have celery")
+
+
 def test_a_window_of_a_project_with_no_list_names_the_module(task, sample) -> None:
     sample({"manage.py": MANAGE})
     said = refusal(lambda: django_tools.inspect_project(task))
     assert said.startswith(
         f"Python {HERE} on this machine does not have the module nowhere_to_be_found.\n\n"
     )
-    assert "Banco finds no list of them" in said
+    assert "Banco finds no list of them" in said and "pip install" not in said
 
 
 def test_a_window_of_a_project_with_an_incomplete_environment(task, sample, bare) -> None:
@@ -324,6 +351,17 @@ def test_a_window_of_a_project_with_an_incomplete_environment(task, sample, bare
     assert said.startswith("The project's environment does not have 2 of its packages")
     assert "Install them there, from a terminal:" in said
     assert "-m venv" not in said and "Docker" not in said
+
+
+def test_a_window_of_a_project_whose_list_does_not_name_a_module(task, sample, bare) -> None:
+    sample({"requirements.txt": "celery; python_version < '3'\n", "manage.py": MANAGE})
+    (Path(task.project.path) / ".venv").symlink_to(bare)
+    said = refusal(lambda: django_tools.inspect_project(task))
+    assert said.split("\n\n")[:2] == [
+        "The project's environment does not have the module nowhere_to_be_found.",
+        "Install there the package that it comes from.",
+    ]
+    assert "requirements.txt" not in said  # to install the list again would change nothing
 
 
 @pytest.mark.parametrize(

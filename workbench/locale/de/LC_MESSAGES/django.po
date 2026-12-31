@@ -1563,6 +1563,10 @@ msgid "Create the project's environment, from a terminal:"
 msgstr "Erstelle die Umgebung des Projekts in einem Terminal:"
 
 #: workbench/services/guidance.py
+msgid "Install there the package that it comes from."
+msgstr "Installiere dort das Paket, aus dem es stammt."
+
+#: workbench/services/guidance.py
 msgid "Then install there the packages it needs: Banco finds no list of them."
 msgstr "Installiere dort dann die Pakete, die es braucht: Banco findet keine Liste davon."
 

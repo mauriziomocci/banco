@@ -155,7 +155,9 @@ The **Database** window finds Django's connections by itself, and those to a Com
 
 Pick and edit **run configurations** from the menu at the top. Python ones can be debugged. So can commands starting with `node`, `npm`, `npx`, `yarn`, `pnpm`, `java`, `mvn` or `gradle`, but only on this machine. Java needs a JDK 17 or later.
 
-The project **interpreter** is in **Project settings**: this machine, a service of the Compose file or a Docker image. A configuration can use a different one. With a container:
+**When something is missing, Banco says it before starting.** If the project has no `.venv` and the Python of this machine lacks its packages, a dialog lists them and gives the two ways to go on: the Compose services to choose from, and the commands that create the environment. It reads the packages from `requirements.txt`, a `requirements` folder or `pyproject.toml`, and the version of Python from the `Dockerfile`, `.python-version` or `requires-python`. Banco installs nothing by itself. The **Endpoints** and **Database** windows explain it in the same way. A configuration of type **Command** starts as you wrote it, with no check.
+
+The project **interpreter** is in **Project settings**: this machine, a service of the Compose file or a Docker image. When no file has the usual name, Banco also recognizes one for this machine, such as `docker-compose.local.yml` or `compose.dev.yaml`; if there are several it names them and chooses none. A configuration can use a different interpreter. With a container:
 
 - the task's code is mounted in `/app`, or in the folder you set;
 - the services it depends on, such as the database, start too;

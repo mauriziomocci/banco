@@ -155,7 +155,9 @@ La finestra **Database** trova da sola le connessioni di Django, e quelle verso 
 
 Le **configurazioni di avvio** si scelgono e si modificano dal menu in alto. Quelle Python si seguono col debugger. Anche i comandi che iniziano con `node`, `npm`, `npx`, `yarn`, `pnpm`, `java`, `mvn` o `gradle`, ma solo su questa macchina. Per Java serve un JDK 17 o successivo.
 
-L'**interprete** del progetto è in **Impostazioni progetto**: questa macchina, un servizio del file Compose o un'immagine Docker. Una configurazione può usarne uno diverso. Con un container:
+**Se manca qualcosa, Banco lo dice prima di partire.** Quando il progetto non ha un `.venv` e al Python di questa macchina mancano i suoi pacchetti, una finestra li elenca e indica le due strade: i servizi Compose tra cui scegliere e i comandi che creano l'ambiente. I pacchetti li legge da `requirements.txt`, da una cartella `requirements` o da `pyproject.toml`, e la versione di Python dal `Dockerfile`, da `.python-version` o da `requires-python`. Banco non installa niente da solo. Le finestre **Endpoint** e **Database** lo spiegano allo stesso modo. Una configurazione di tipo **Comando** parte così come l'hai scritta, senza controlli.
+
+L'**interprete** del progetto è in **Impostazioni progetto**: questa macchina, un servizio del file Compose o un'immagine Docker. Se nessun file ha il nome abituale, Banco riconosce anche quello per questa macchina, come `docker-compose.local.yml` o `compose.dev.yaml`; se sono più di uno li nomina e non sceglie. Una configurazione può usare un interprete diverso. Con un container:
 
 - il codice del task viene montato in `/app`, o nella cartella che indichi;
 - partono anche i servizi da cui dipende, come il database;

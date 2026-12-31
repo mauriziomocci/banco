@@ -75,8 +75,8 @@ export function RunControls({ project, config, busy, debugging, onPick, onEdit, 
   return <>
     <select id="run-config" aria-label={t("Run configuration")} title={config?.command} value={config?.name ?? ""} onChange={(e) => e.target.value === "\n" ? onEdit() : onPick(e.target.value)}>
       {!config && <option value="">{t("No configurations")}</option>}{project.run_configs.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}<option value={"\n"}>{t("Edit configurations…")}</option></select>
-    <button className="icon go" title={t("Run ({0})", keys("⇧F10"))} aria-label={t("Run")} disabled={busy} onClick={onStart}><Icon name="play" /></button>
+    {/* Not "disabled": the keyboard would leave it, and not come back after a dialog. */}<button className="icon go" title={t("Run ({0})", keys("⇧F10"))} aria-label={t("Run")} aria-disabled={busy} onClick={busy ? undefined : onStart}><Icon name="play" /></button>
     {debugging ? <button className="icon halt" title={t("Stop ({0})", keys("⌘F2"))} aria-label={t("Stop")} onClick={onStop}><Icon name="stop" /></button>
-      : <button className="icon go" title={debuggable(config) ? t("Debug ({0})", keys("⇧F9")) : t("Debugging is available for Python, Node and Java")} aria-label={t("Debug")} disabled={busy || !debuggable(config)} onClick={onDebug}><Icon name="bug" /></button>}
+      : <button className="icon go" title={debuggable(config) ? t("Debug ({0})", keys("⇧F9")) : t("Debugging is available for Python, Node and Java")} aria-label={t("Debug")} disabled={!debuggable(config)} aria-disabled={busy} onClick={busy ? undefined : onDebug}><Icon name="bug" /></button>}
   </>;
 }

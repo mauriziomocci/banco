@@ -207,7 +207,11 @@ def _docker(task: Task, root: Path) -> str:
 def _environment(task: Task, root: Path, gap: Gap, docker: bool) -> Iterator[str]:
     """The environment to make, or the one to complete, and the commands for it."""
     env = project_env(task.project.path, task.worktree)
-    if own := virtualenv(task.project.path):
+    own = virtualenv(task.project.path)
+    if own and not gap.missing:  # to install the list again would change nothing
+        yield _("Install there the package that it comes from.")
+        return
+    if own:
         create: list[str] = []
         yield _("Install them there, from a terminal:")
     else:

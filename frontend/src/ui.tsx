@@ -141,10 +141,10 @@ export const explains = (text: string) => /\n\n {4}\S/.test(text);
 export function Problem({ text }: { text: string }) {
   if (!explains(text)) return <pre className="bad">{text}</pre>;
   return (
-    <div className="rich">{text.split("\n\n").map((part, index) => {
+    <div className="rich explained">{text.split("\n\n").map((part, index) => {
       if (!part.startsWith("    ")) return <p key={index}>{part}</p>;
       const lines = part.replace(/^ {4}/gm, "");
-      return <div key={index} className="code"><pre>{lines}</pre><Copy text={lines} label={t("Copy")} /></div>;
+      return <div key={index} className="code">{/* A long list scrolls, from the keyboard too. */}<pre tabIndex={0}>{lines}</pre><Copy text={lines} label={t("Copy")} /></div>;
     })}</div>
   );
 }
