@@ -168,6 +168,7 @@ function Said({ text, bad = false, place, onClose }: { text: string; bad?: boole
 /** A dialog, and the project it is about: when that is gone, the dialog is not of another one. */
 type Asked = { what: "task" | "project" | "settings" | "interpreter" | "providers"; project?: number; origin?: TaskItem };
 
+// taste-exempt: one component holds the projects, the conversation that is open and the dialogs that share them; splitting it is a rework of its own, not part of a fix.
 function Workbench({ onLogout }: { onLogout: () => void }) {
   const { dark, toggle } = useDark();
   // What stays until it is closed, and what leaves by itself: the second never takes the place of the first.
@@ -181,7 +182,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     if (stays) setNotice({ text, bad, over: [...document.querySelectorAll("dialog[open]")].pop() });
   }, []);
   const [online, setOnline] = useState(true);
-  const projects = useResource<Project[]>("projects/", never);
+  const projects = useResource<Project[]>("projects/", (e) => e.type === "tasks");
   const providers = useResource<Provider[]>("providers/", never);
   const system = useResource<System>("system/", never);
   const tasks = useResource<TaskItem[]>("tasks/", (e) => e.type === "task" || e.type === "tasks");

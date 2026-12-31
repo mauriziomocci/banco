@@ -1,4 +1,4 @@
-"""A project removed in another window: its conversation and its dialogs leave the page, and nothing of them goes to another project."""
+"""What another window does to the projects: the conversations of a new one open here, and those of a removed one leave the page with their dialogs."""
 import shutil
 import subprocess
 
@@ -11,13 +11,16 @@ OTHER = SAMPLE.parent / 'the-project-that-stays'
 
 def main(pw):
     expect.set_options(timeout=10000)
-    page, noise, call, _first = start(pw)
+    page, noise, call, first = start(pw)
     shutil.rmtree(OTHER, ignore_errors=True)
     subprocess.run(['git', 'clone', '-q', str(SAMPLE), str(OTHER)], check=True)
-    call('projects/', 'POST', {'path': str(OTHER)})
-    lines, held = [], []
-    page.route_web_socket('**/ws/', lambda line: (line.connect_to_server(), lines.append(line)))
+    held = []
     dialog = page.locator('dialog[open]')
+
+    def enter(project):
+        page.goto(f"{URL}#task-{call(f'projects/{project}/open/', 'POST')['id']}")
+        page.reload()
+        page.locator('.menubar').wait_for()
 
     def on_a_card(project):
         call(f'projects/{project}/backlog/', 'POST', {'title': 'Rimborsi', 'state': 'todo'})
@@ -37,17 +40,31 @@ def main(pw):
         page.get_by_role('button', name='Nuovo task').click()
         dialog.locator('#prompt').fill('For the one that goes')
 
+    enter(first)
+    rows = page.get_by_role('tree', name='Task').get_by_role('treeitem')
+    if not rows.count(): page.keyboard.press('ControlOrMeta+2')
+    there = call('projects/', 'POST', {'path': str(OTHER)})['id']
+    call(f'projects/{there}/open/', 'POST')
+    new = rows.filter(has_text=OTHER.name)
+    try: expect(new).to_be_visible()
+    except AssertionError: pass
+    check('a project added in another window is in the tree', new.count() == 1, rows.all_inner_texts())
+    if new.count():
+        new.click()
+        expect(rows.filter(has_text='Cartella del progetto')).to_have_count(2)
+        rows.nth(rows.all_inner_texts().index(OTHER.name) + 1).click()
+        try: expect(page.locator('#project')).to_have_value(str(there))
+        except AssertionError: pass
+        check('and its conversation opens', page.input_value('#project') == str(there) and page.locator('.menubar').is_visible(), page.input_value('#project'))
+
     for where, go in (('on a card', on_a_card), ('in its settings', in_its_settings), ('in its configurations', in_its_configurations), ('in a new task', in_a_new_task)):
         project = next((item['id'] for item in call('projects/') if item['path'] == str(SAMPLE.resolve())), None) or call('projects/', 'POST', {'path': str(SAMPLE)})['id']
-        page.goto(f"{URL}#task-{call(f'projects/{project}/open/', 'POST')['id']}")
-        page.reload()
-        page.locator('.menubar').wait_for()
+        enter(project)
         go(project)
-        # Nobody tells this window, which has no connection. When it comes back the projects are read before the conversations.
+        # The projects are read before the conversations.
         page.route('**/api/tasks/', held.append)
-        call(f'projects/{project}/', 'DELETE')
         noise.clear()
-        lines[-1].close(code=1012)
+        call(f'projects/{project}/', 'DELETE')
         try: expect(page.locator('.welcome h1')).to_have_text(OTHER.name)
         except AssertionError: pass
         left = page.locator('dialog, .backlog, #message')

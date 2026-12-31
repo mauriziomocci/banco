@@ -14,6 +14,7 @@ from tests.conftest import run
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
 from workbench.services import git, gitlab, history, repository
+from workbench.services.runtime import hub
 from workbench.services.shell import capture
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -81,6 +82,16 @@ def test_removing_it_never_touches_the_folder(api, repo, project, folder) -> Non
     assert api.delete(f"/api/projects/{project.pk}/").status_code == 204
     assert (repo / "draft.txt").exists()
     assert not Project.objects.exists()
+
+
+def test_a_removed_project_is_told_to_the_other_windows(api, project, folder, monkeypatch) -> None:
+    """They hold its conversations, and read projects and conversations again at this news."""
+    told: list[tuple[dict, bool]] = []
+    monkeypatch.setattr(
+        hub, "publish", lambda event: told.append((event, Project.objects.exists()))
+    )
+    assert api.delete(f"/api/projects/{project.pk}/").status_code == 204
+    assert told[-1] == ({"type": "tasks"}, False)
 
 
 def test_create_switch_and_delete_branches(repo, folder, call, detail) -> None:
