@@ -38,10 +38,11 @@ MAX_REQUESTS = 10
 
 def _requests(task: Task) -> str:
     """What the user asked: the first request says what was wanted, the last ones what changed."""
-    said = list(task.messages.filter(role=Message.Role.USER).values_list("text", flat=True))
-    if len(said) > MAX_REQUESTS:
-        left_out = f"(Requests left out here: {len(said) - MAX_REQUESTS}.)"
-        said = [said[0], left_out, *said[1 - MAX_REQUESTS :]]
+    asked = task.messages.filter(role=Message.Role.USER).values_list("text", flat=True)
+    said, left_out = list(asked[:MAX_REQUESTS]), asked.count() - MAX_REQUESTS
+    if left_out > 0:
+        last = reversed(asked.reverse()[: MAX_REQUESTS - 1])
+        said = [said[0], f"(Requests left out here: {left_out}.)", *last]
     return "\n\n".join(said) or task.title
 
 
