@@ -3,6 +3,7 @@ import { type Repository, type Task, api, useResource } from "./api";
 import { Stashed } from "./changes";
 import { t } from "./i18n";
 import { Icon } from "./icons";
+import { leftBehind, onNoBranch } from "./leave";
 import { ContextMenu } from "./menubar";
 import { Confirm, Dialog, Field, Notice, moment, useAction } from "./ui";
 
@@ -78,8 +79,6 @@ const readNow = async (id: number): Promise<Fresh> => {
   return { found, data };
 };
 
-/** A commit was checked out by itself: what is committed here is on no branch. */
-export const onNoBranch = ({ branch }: Pick<Task, "branch">) => branch.startsWith("HEAD ");
 const Nowhere = ({ task }: { task: Task }) => onNoBranch(task) ? <p className="nowhere">{t("You are on no branch. A new one starts from here.")}</p> : null;
 
 /** The ways to another branch, new or not, and the question before leaving commits that no branch has. */
@@ -90,8 +89,8 @@ function useMove(read: () => Promise<Fresh | null>, go: Go, onCreate: (from: str
     follows && t("Created {0}, which follows {1}.", to, follows), found.gate.changed ? t("Now on {0}. The uncommitted changes came along.", to) : t("Now on {0}.", to),
   ].filter(Boolean).join(" ");
   // On no branch, the commits left behind are on none: git says it only in the terminal.
-  const asked = ({ branch, repository }: Task, start: () => void) => {
-    const only = onNoBranch({ branch }) ? repository!.ahead : 0;
+  const asked = (found: Task, start: () => void) => {
+    const only = leftBehind(found);
     if (only) setLeaving({ only, start }); else start();
   };
   const switchTo = async (name: string) => {
