@@ -51,9 +51,6 @@ HINTS = (
     ),
     ("already checked out", lazy("This branch is already open in a task or in another worktree")),
     ("cherry-pick is now empty", NOTHING),
-    ("nothing to commit", NOTHING),
-    ("nothing added to commit", NOTHING),
-    ("no changes added to commit", NOTHING),
     ("not fully merged", lazy("The branch has commits that are not in the current one")),
     ("Could not read from remote", lazy("The remote is not responding or rejects the credentials")),
     (
@@ -63,8 +60,13 @@ HINTS = (
 )
 
 
-class NothingToBring(WorkbenchError):
-    """Git was asked for a commit that would change nothing."""
+# What git says of a commit that changes nothing. A hook may write it too: only `_bring` reads it.
+EMPTY = (
+    "cherry-pick is now empty",
+    "nothing to commit",
+    "nothing added to commit",
+    "no changes added to commit",
+)
 
 
 def run(task: Task, *args: str, timeout: float = 60) -> str:
@@ -75,8 +77,7 @@ def run(task: Task, *args: str, timeout: float = 60) -> str:
     except WorkbenchError as error:
         text = str(error)
         hint = next((message for needle, message in HINTS if needle in text), "")
-        kind = NothingToBring if hint is NOTHING else WorkbenchError
-        raise kind(f"{hint}.\n{text}" if hint else text) from error
+        raise WorkbenchError(f"{hint}.\n{text}" if hint else text) from error
 
 
 # --- the project's own folder ------------------------------------------------------------
@@ -195,7 +196,13 @@ def commit(task: Task, message: str, paths: list[str] | None, *, amend: bool) ->
 
 
 def upstream(task: Task) -> dict[str, Any]:
-    """How far the branch is from its remote. On no branch, how many commits are only here."""
+    """How far the branch is from its remote. On no branch, how many commits are only here.
+
+    So `ahead` has two meanings, and `upstream` says which: true, the commits the remote lacks;
+    false, the ones that no branch, remote or tag has, and none on a branch that follows nothing.
+    What the page sends to a remote is counted only with `upstream`; the question before leaving
+    reads it only on no branch.
+    """
     if task.branch.startswith("HEAD "):
         only = ("--not", "--branches", "--remotes", "--tags")
         count = core.git(task.worktree, "rev-list", "--count", "HEAD", *only)
@@ -377,18 +384,20 @@ def _interruptible(task: Task, *args: str) -> None:
 
 
 def _bring(task: Task, action: str, *args: str) -> None:
-    """Start a cherry-pick, or go on with one or with a revert.
+    """Start a cherry-pick or a revert, or go on with one.
 
-    Git stops halfway on a commit that changes nothing, and there is no going on: it is left out.
-    Never one with something prepared: a hook may refuse it with the same words as git.
+    Git may stop halfway on a commit that changes nothing, and there is no going on: it is left
+    out. Never one with something prepared: a hook may refuse it with the same words as git.
     """
     try:
         _interruptible(task, action, *args)
-    except NothingToBring:
+    except WorkbenchError as error:
         prepared = core.ask(task.worktree, "diff", "--cached", "--quiet").returncode
-        if not prepared:
+        if prepared or not any(words in str(error) for words in EMPTY):
+            raise
+        if operation(task):
             _bring(task, action, "--skip")
-        raise
+        raise WorkbenchError(f"{NOTHING}.") from error
 
 
 def _resume(task: Task) -> None:
@@ -604,7 +613,7 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "cherry-pick":
             _bring(task, "cherry-pick", valid_revision(task, name))
         case "revert":
-            _interruptible(task, "revert", "--no-edit", valid_revision(task, name))
+            _bring(task, "revert", "--no-edit", valid_revision(task, name))
         case "continue":
             _resume(task)
         case "abort":

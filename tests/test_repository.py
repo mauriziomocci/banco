@@ -1358,7 +1358,9 @@ def test_a_hook_that_refuses_leaves_out_no_commit(repo, folder, call, detail, ac
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(f"#!/bin/sh\necho '{said}' >&2\nexit 1\n")
     hook.chmod(0o755)
-    call("continue", 409)
+    # Banco adds nothing of its own to what the hook has written.
+    answer = str(call("continue", 409)["detail"])
+    assert said in answer and answer.count("nothing to bring") == said.count("nothing to bring")
     assert detail()["repository"]["operation"] == action
     assert (repo / "a.txt").read_text() == "both\n"
 
@@ -1389,7 +1391,7 @@ def test_a_check_that_fails_in_a_rebase_is_not_passed_over(repo, folder, call, d
     add(repo, "b.txt", "two", "feat: two")
     check = ["git", "rebase", "-q", "-x", "echo nothing to commit; exit 1", "HEAD~2"]
     subprocess.run(check, cwd=repo, capture_output=True)
-    call("continue", 409)
+    assert "nothing to bring" not in str(call("continue", 409))
     assert detail()["repository"]["operation"] == "rebase"
 
 
