@@ -18,10 +18,10 @@ TOUCH="""() => {
   const near = (what, room) => { const all = [...bar.querySelectorAll(what)].filter((e) => e.checkVisibility()); return all.flatMap((a, i) => all.slice(i + 1).filter((b) => apart(box(a), box(b)) < room - .5).map((b) => `${a.textContent} | ${b.textContent}`)); };
   return [...near('button', 8), ...near('small', 1)];
 }"""
-# How much of the ring of the focus the bar cuts away.
+# How much of the ring of the focus the bar cuts away, and whether it is drawn over the words or the icon.
 RING="""() => {
   const e = document.activeElement, s = getComputedStyle(e), out = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth), box = e.getBoundingClientRect(), bar = e.closest('footer.status')?.getBoundingClientRect();
-  return !bar || s.outlineStyle === 'none' ? 'no ring' : Math.max(0, bar.top + 1 - (box.top - out), box.bottom + out - bar.bottom);
+  return !bar || s.outlineStyle === 'none' ? 'no ring' : Math.min(parseFloat(s.paddingLeft), parseFloat(s.paddingRight)) < -parseFloat(s.outlineOffset) ? 'over the words' : Math.max(0, bar.top + 1 - (box.top - out), box.bottom + out - bar.bottom);
 }"""
 # WCAG 1.4.12: whoever needs more space between the letters loses nothing.
 SPACED="* { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; }"
@@ -82,7 +82,9 @@ with sync_playwright() as pw:
     # A tab does not close over what could not be saved.
     begin('eight'); detail=re.compile(r'/api/tasks/\d+/$')
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)
-    p.route(detail,checking); look(); p.wait_for_timeout(1500); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('during the checks'); slow[0]='down'; (R/'more.txt').write_text('x\n'); look(); check('a reading fails', comes(lambda: down)); p.wait_for_timeout(300); slow[0]=False; check('a reading that fails leaves what was written', 'during the checks' in page.inner_text() if page.count() else False); close(); p.wait_for_timeout(700)
+    p.route(detail,checking)
+    look()
+    expect(p.locator('.status')).to_contain_text('Verifiche in corso'); page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('during the checks'); slow[0]='down'; (R/'more.txt').write_text('x\n'); look(); check('a reading fails', comes(lambda: down)); p.wait_for_timeout(300); slow[0]=False; check('a reading that fails leaves what was written', 'during the checks' in page.inner_text() if page.count() else False); close(); p.wait_for_timeout(700)
     check('a tab that cannot be saved stays open', tab.count()==1 and 'during the checks' in page.inner_text(), tab.count()); check('and Banco says why', p.locator('.notice').filter(has_text='prices.txt resta aperto: non è ancora salvato.').count()==1); check('and the state says when it is saved', 'Si salva alla fine delle verifiche' in state.inner_text() and 'Salvo' not in state.inner_text(), state.inner_text()); p.screenshot(path=OUT/'editor-unsaved.png')
     whole('checks')
     # The agent at work holds it too: the words are of the turn, here and in the Commit window.
@@ -94,10 +96,11 @@ with sync_playwright() as pw:
     # A task with a long name, with commits to take and to send: the bar needs two rows on a phone.
     def named(route): answer=route.fetch(); body=answer.json(); body.update(branch='task/conta-gli-ordini-spediti-e-quelli-resi-del-mese'); body['repository']={**(body['repository'] or {}),'behind':12,'ahead':7}; route.fulfill(response=answer,json=body)
     p.unroute(detail,turning); p.route(detail,named); look(); expect(p.locator('.status .branch')).to_contain_text('conta-gli-ordini'); near={}; rings={}
+    buttons=p.locator('.status button').filter(visible=True)
     def each(width):
-        if width<481: shown=p.evaluate(TOUCH); near.setdefault(width,[]).extend(shown); p.screenshot(path=OUT/f'editor-named-{width}.png')
-        p.locator('.status .branch').focus(); p.keyboard.press('Tab'); ring=p.evaluate(RING); rings.update({width:ring} if ring else {})
-    narrow(each); spaced=p.add_style_tag(content=SPACED); narrow(each); spaced.evaluate('e => e.remove()')
+        shown=p.evaluate(TOUCH); near.setdefault(width,[]).extend(shown); p.screenshot(path=OUT/f'editor-named-{width}{spacing}.png'); p.locator('.status .branch').focus(); p.keyboard.press('Tab')  # from here on the ring is in sight
+        for button in buttons.all(): button.focus(); ring=p.evaluate(RING); rings.update({f'{width} {button.inner_text()}':ring} if ring else {})
+    spacing=''; narrow(each); spacing='spaced'; spaced=p.add_style_tag(content=SPACED); narrow(each); spaced.evaluate('e => e.remove()')
     check('nothing touches in the bar', not any(near.values()), near); check('the ring of the focus is whole in the bar', not rings, rings)
     p.unroute(detail,named); look(); check('it is saved when the checks end', comes(lambda: 'during the checks' in F.read_text()), F.read_text())
     if not tab.count(): row.dblclick()
@@ -124,7 +127,7 @@ with sync_playwright() as pw:
     begin('thirteen'); sent=[]; put=lambda route: sent.append((route,route.fetch())) if route.request.method=='PUT' and not sent else route.fallback(); p.route('**/file/',put); write('one'); comes(lambda: sent); p.keyboard.type(' two'); (R/'own.txt').write_text('x\n'); look(); p.wait_for_timeout(1500); [r.fulfill(response=a) for r,a in sent]
     check('its own saving is not a conflict', comes(lambda: 'one two' in F.read_text()) and band.count()==0, (F.read_text(),band.count())); p.unroute('**/file/',put); begin('twelve')
     # The choice is the last word, whatever is still on its way.
-    write('mine'); F.write_text('theirs\n'); band.wait_for(); slow[0]=True; look(); (R/'last.txt').write_text('x\n'); look(); check('a reading waits', comes(lambda: held)); slow[0]=False; F.write_text('theirs again\n'); p.get_by_role('button',name='Ricarica dal disco').click(); expect(page).to_have_text('theirs again'); late(0); check('an older reading does not undo the choice', page.inner_text().strip()=='theirs again', page.inner_text().strip())
+    write('mine'); F.write_text('theirs\n'); band.wait_for(); slow[0]=True; look(); (R/'last.txt').write_text('x\n'); look(); check('a reading waits', comes(lambda: held)); slow[0]=False; F.write_text('theirs again\n'); p.get_by_role('button',name='Ricarica dal disco').click(); expect(page).to_have_text('theirs again'); page.evaluate("(e) => { window.painted = []; new MutationObserver(() => window.painted.push(e.textContent)).observe(e, { childList: true, subtree: true, characterData: true }); }"); late(0); check('an older reading does not undo the choice, not even until the next one', page.inner_text().strip()=='theirs again' and 'theirs' not in p.evaluate('window.painted'), (page.inner_text().strip(),p.evaluate('window.painted')))
     # Neither a new name nor another branch takes it away.
     write('to keep'); F.write_text('start\n'); band.wait_for(); row.click(button='right'); p.locator('.menu').get_by_text('Rinomina',exact=False).first.click(); p.locator('dialog input').first.fill('costs.txt'); p.locator('dialog .primary').click(); p.wait_for_timeout(1500)
     check('the refusal of a new name says why', 'prices.txt resta aperto: non è ancora salvato.' in p.locator('dialog').inner_text(), p.locator('dialog').inner_text())

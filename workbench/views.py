@@ -94,7 +94,7 @@ from workbench.services.engines.claude import claude_cli
 from workbench.services.engines.openai import list_models
 from workbench.services.review import reviews
 from workbench.services.runtime import hub, runtime
-from workbench.services.sessions import check_effort, comments_prompt, manager, restore
+from workbench.services.sessions import check_effort, manager, restore
 from workbench.services.shell import capture, claude_env, project_env, public_env
 from workbench.services.terminal import terminals
 from workbench.services.typing_server import type_servers
@@ -663,12 +663,7 @@ class TaskViewSet(
     @action(detail=True, methods=["post"], url_path="comments/send")
     def send_comments(self, request: Request, pk: str) -> Response:
         task = self.get_object()
-        with transaction.atomic():
-            drafts = list(task.comments.filter(state=Comment.State.DRAFT))
-            if not drafts:
-                raise WorkbenchError(_("There are no comments to send."))
-            task.comments.filter(state=Comment.State.DRAFT).update(state=Comment.State.SENT)
-        manager.send(task, comments_prompt(drafts))
+        manager.send_comments(task)
         return self._detail(task)
 
     @action(detail=True, methods=["patch", "delete"], url_path=r"comments/(?P<comment_id>\d+)")

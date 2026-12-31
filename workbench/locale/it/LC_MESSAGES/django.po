@@ -1049,7 +1049,7 @@ msgstr "Il file di {tool} non è quello atteso: non lo uso."
 msgid "There are no changes to review."
 msgstr "Non ci sono modifiche da rivedere."
 
-#: workbench/views.py
+#: workbench/services/sessions.py
 msgid "There are no comments to send."
 msgstr "Non ci sono commenti da inviare."
 

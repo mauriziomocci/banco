@@ -10,12 +10,12 @@ const LETTERS = 0xd800;
 /** A change found inside a piece, as places in the whole. */
 const from = (a: number, b: number) => (change: Change) => new Change(a + change.fromA, a + change.toA, b + change.fromB, b + change.toB);
 
-/** Every line as a number, the same for equal lines, and where each line starts. */
-function rows(text: string, known: Map<string, number>) {
+/** Every line as a number, the same for lines that are equal for `key`, and where each line starts. */
+function rows(text: string, known: Map<string, number>, key = (line: string) => line) {
   const lines: number[] = [], starts = [0];
   for (const line of text.split("\n")) {
-    const id = known.get(line) ?? known.size;
-    known.set(line, id);
+    const seen = key(line), id = known.get(seen) ?? known.size;
+    known.set(seen, id);
     lines.push(id);
     starts.push(starts[starts.length - 1] + line.length + 1);
   }
@@ -101,16 +101,30 @@ function changedWords(a: string, b: string, left: number): readonly Change[] {
 
 /** First the lines, then the characters inside the lines that changed. The package looks at characters alone, and gives up on a long file:
  *  one block from the first change to the last, that "Restore" takes back as a whole. */
-function compare(a: string, b: string): Change[] {
-  const known = new Map<string, number>(), before = rows(a, known), after = rows(b, known);
-  const lines = changedLines(before.lines, after.lines), end = Date.now() + WORDS;
-  return lines.flatMap((change) => {
+function compare(a: string, b: string, key?: (line: string) => string): Change[] {
+  const known = new Map<string, number>(), before = rows(a, known, key), after = rows(b, known, key);
+  // The words are joined here, a change at a time: the package joins them all together, and on thousands of changes it stops the editor.
+  const words = (fromA: number, toA: number, fromB: number, toB: number) => {
+    const one = a.slice(fromA, toA), two = b.slice(fromB, toB);
+    return one === two ? [] : changedWords(one, two, end - Date.now()).map(from(fromA, fromB));
+  };
+  const lines = changedLines(before.lines, after.lines), end = Date.now() + WORDS, sizeA = before.lines.length, sizeB = after.lines.length;
+  let atA = 0, atB = 0;
+  return [...lines, new Change(sizeA, sizeA, sizeB, sizeB)].flatMap((change) => {
+    const found: Change[] = [];
+    // A line that is the same for the key may be written in another way: it is compared alone, without its line break.
+    for (; atA < change.fromA; atA++, atB++) found.push(...words(before.starts[atA], before.starts[atA + 1] - 1, after.starts[atB], after.starts[atB + 1] - 1));
+    atA = change.toA;
+    atB = change.toB;
     // The last line has no line break after it: lines added or removed there take the one before.
     const back = before.starts[change.fromA] > a.length || after.starts[change.fromB] > b.length ? 1 : 0;
-    const fromA = before.starts[change.fromA] - back, fromB = after.starts[change.fromB] - back;
-    // The words are joined here, a change at a time: the package joins them all together, and on thousands of changes it stops the editor.
-    return changedWords(a.slice(fromA, before.starts[change.toA]), b.slice(fromB, after.starts[change.toB]), end - Date.now()).map(from(fromA, fromB));
+    return [...found, ...words(before.starts[change.fromA] - back, before.starts[atA], after.starts[change.fromB] - back, after.starts[atB])];
   });
 }
 
-export const BY_LINES = { override: compare };
+export const BY_LINES = { override: (a: string, b: string) => compare(a, b) };
+/** What a line says, however a formatter writes it: with other blanks, quotes, brackets, commas or semicolons it is still that line. */
+export const inAnyStyle = (line: string) => line.replace(/[\s'"`;,()]+/g, "");
+
+/** The changes from a text to another one: only what differs, so the cursor, the breakpoints and the comments stay where they are. */
+export const changesBetween = (old: string, text: string, key?: (line: string) => string) => compare(old, text, key).map(({ fromA, toA, fromB, toB }) => ({ from: fromA, to: toA, insert: text.slice(fromB, toB) }));

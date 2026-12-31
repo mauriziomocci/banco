@@ -2,15 +2,18 @@
 
 import json
 import stat
+import threading
 from pathlib import Path
 
 import pytest
+from django.db import connection
 from django.test import Client
 
 from tests.conftest import run, wait_for
 from tests.test_sessions import settled
-from workbench.models import Project, Provider, Task
+from workbench.models import Comment, Project, Provider, Task
 from workbench.services import checks, git, repository
+from workbench.services.runtime import hub
 
 pytestmark = pytest.mark.django_db(transaction=True)
 FIX = "    if ticket.used:\n        return False\n    ticket.used = True\n"
@@ -198,6 +201,75 @@ def test_comments_block_until_resolved(api, task, fake_claude) -> None:
     assert data["comments"][0]["state"] == "sent" and not data["gate"]["ready"]
     api.patch(f"{url}/comments/{pk}/")
     assert detail(api, task)["gate"]["ready"]
+
+
+def test_comments_that_the_agent_did_not_get_are_still_to_send(api, task) -> None:
+    said = task.comments.create(path="shop/services.py", line=5, body="Why?")
+    running = task.check_runs.create(command="sleep 9", status="running")
+    refused = api.post(f"/api/tasks/{task.pk}/comments/send/")
+    assert refused.status_code == 409 and "checks" in refused.json()["detail"]
+    said.refresh_from_db()
+    assert said.state == "draft" and not task.messages.exists()
+    running.delete()
+
+
+def test_comments_leave_once_whoever_else_sends_them(api, task, fake_claude, monkeypatch) -> None:
+    """A second click, or a second window, comes while the first is still sending."""
+    task.comments.create(path="shop/services.py", line=5, body="Why?")
+    answers, others = [], []
+    checkpoint = git.checkpoint
+
+    def send() -> None:
+        try:
+            answers.append(api.post(f"/api/tasks/{task.pk}/comments/send/").status_code)
+        finally:
+            connection.close()
+
+    def slow(of: Task) -> str:
+        if not others:
+            others.append(threading.Thread(target=send))
+            others[0].start()
+            others[0].join(1)  # it has read what is to send, or it waits for its turn
+        return checkpoint(of)
+
+    monkeypatch.setattr(git, "checkpoint", slow)
+    answers.append(api.post(f"/api/tasks/{task.pk}/comments/send/").status_code)
+    others[0].join()
+    settled(task)
+    assert sorted(answers) == [200, 409]
+    assert task.messages.filter(role="user").count() == 1
+
+
+def test_only_the_comments_that_left_are_sent(api, task, fake_claude, monkeypatch) -> None:
+    said = [task.comments.create(path="README.md", line=1, body=body) for body in ("Why?", "How?")]
+    checkpoint = git.checkpoint
+
+    def meanwhile(of: Task) -> str:
+        task.comments.filter(pk=said[1].pk).update(state="resolved")
+        task.comments.create(path="README.md", line=1, body="And this?")
+        return checkpoint(of)
+
+    monkeypatch.setattr(git, "checkpoint", meanwhile)
+    assert api.post(f"/api/tasks/{task.pk}/comments/send/").status_code == 200
+    settled(task)
+    states = list(task.comments.order_by("pk").values_list("state", flat=True))
+    assert states == ["sent", "resolved", "draft"]
+
+
+def test_who_watches_is_told_when_the_comments_are_sent(
+    api, task, fake_claude, monkeypatch
+) -> None:
+    said = task.comments.create(path="shop/services.py", line=5, body="Why?")
+    here, seen = threading.current_thread(), []
+
+    def told(pk: int) -> None:
+        if threading.current_thread() is here:  # the agent tells its own from the loop
+            seen.append(Comment.objects.get(pk=said.pk).state)
+
+    monkeypatch.setattr(hub, "task_changed", told)
+    assert api.post(f"/api/tasks/{task.pk}/comments/send/").status_code == 200
+    settled(task)
+    assert seen and set(seen) == {"sent"}
 
 
 def test_failure_can_be_passed_to_the_agent(api, task, fake_claude) -> None:
