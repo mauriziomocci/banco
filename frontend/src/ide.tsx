@@ -464,9 +464,19 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const pickFrame = (id: number) => { setFrame(id); const item = view?.frames.find((f) => f.id === id); if (item?.path) show(item.path); };
   // On its own: a breakpoint just clicked must not make the next command get lost, and a start waits for it.
   const marking = useRef<Promise<unknown>>(Promise.resolve());
+  // Lines the text has moved, until the server answers with them.
+  const moved = useRef(new Map<string, number[]>());
+  const pointsOf = (path: string) => moved.current.get(path) ?? task.breakpoints[path] ?? [];
+  const keepPoints = (path: string, lines: number[]) => {
+    moved.current.set(path, lines);
+    // In the order they were made, each as soon as the one before has arrived: not once the task has been read again.
+    const sent = marking.current.then(() => api(`tasks/${task.id}/breakpoints/`, "PUT", { path, lines })).catch(() => undefined);
+    marking.current = sent;
+    void sent.then(onRefresh).finally(() => { if (moved.current.get(path) === lines) moved.current.delete(path); });
+  };
   const togglePoint = (path: string, line: number) => {
-    const lines = task.breakpoints[path] ?? [];
-    marking.current = api(`tasks/${task.id}/breakpoints/`, "PUT", { path, lines: lines.includes(line) ? lines.filter((n) => n !== line) : [...lines, line] }).then(() => onRefresh(), () => onRefresh());
+    const lines = pointsOf(path);
+    keepPoints(path, lines.includes(line) ? lines.filter((n) => n !== line) : [...lines, line]);
   };
   const runTest = (path: string, name: string, withDebug: boolean) => {
     const test = python(t("Single test"), testCommand(path, name));
@@ -553,7 +563,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       { label: annotated === path ? t("Hide authors (Git Blame)") : t("Show authors (Git Blame)"), run: () => showAuthors(path) },
       ...(written?.sha ? [{ label: t("Open commit {0}", written.sha.slice(0, 7)), run: () => showCommit(path, written) }] : []),
       { label: t("File history"), run: () => fileAction("history", path) }, "-",
-      { label: (task.breakpoints[path] ?? []).includes(line) ? t("Remove breakpoint") : t("Set breakpoint"), keys: "⌘F8", run: () => togglePoint(path, line) }, "-",
+      { label: pointsOf(path).includes(line) ? t("Remove breakpoint") : t("Set breakpoint"), keys: "⌘F8", run: () => togglePoint(path, line) }, "-",
       { label: t("Line wrap"), on: wrap, run: () => setWrap(!wrap) },
     ];
   };
@@ -728,9 +738,9 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               {open.tabs.length > 0 && <Halves open={open.files} nodeOf={nodeOf} tab={tabOf} top={topOf} after={previewOf} onPick={pick} onClose={(path) => open.close(path)} onMenu={(x, y, path) => setMenuAt({ x, y, items: tabMenu(path) })} />}
               {open.tabs.map((path) => { const b = open.buffers.get(path); return b && !b.error && previewKind(path) !== "media" ? createPortal(
                 <Editor taskId={task.id} path={path} conflict={conflictIn(path)} version={task.gate.tree} loaded={b.loaded} behind={open.behind} original={b.diff ? b.original : null} dark={dark} readOnly={working || b.deleted} working={path === open.active} visible={(path === open.active || path === open.files.other) && lookOf(path) !== "preview"} target={target?.path === path ? target : null}
-                  blame={annotated === path ? blame : null} breakpoints={task.breakpoints[path] ?? []} stoppedAt={current?.path === path ? current.line : null} comments={task.comments.filter((c) => c.path === path && c.state !== "resolved")}
+                  blame={annotated === path ? blame : null} breakpoints={pointsOf(path)} stoppedAt={current?.path === path ? current.line : null} comments={task.comments.filter((c) => c.path === path && c.state !== "resolved")}
                   renderComment={(comment) => <Note comment={comment} task={task} />} renderDraft={(draft, onChange, onClose) => <Draft task={task} path={path} draft={draft} onChange={onChange} onClose={onClose} />}
-                  onChange={(text) => open.change(path, text)} onBlur={() => void open.flush(path)} onToggle={(line) => togglePoint(path, line)} onAuthor={(line) => { const written = blame?.[line - 1]; if (written?.sha) showCommit(path, written); }} onCursor={(line, column) => setCursors((old) => ({ ...old, [path]: `${line}:${column}` }))} onTest={(name, withDebug) => runTest(path, name, withDebug)} onAsk={() => ask(path)} onFormat={() => void run(async () => { await handles.current.get(path)?.reformat(); })} onRefactor={refactor} onUsages={usages} onMenu={(x, y) => setMenuAt({ x, y, items: codeMenu(path) })} onMargin={(x, y, line) => setMenuAt({ x, y, items: marginMenu(path, line) })} wrap={wrap}
+                  onChange={(text) => open.change(path, text)} onBlur={() => void open.flush(path)} onToggle={(line) => togglePoint(path, line)} onPointsMoved={(lines) => keepPoints(path, lines)} onAuthor={(line) => { const written = blame?.[line - 1]; if (written?.sha) showCommit(path, written); }} onCursor={(line, column) => setCursors((old) => ({ ...old, [path]: `${line}:${column}` }))} onTest={(name, withDebug) => runTest(path, name, withDebug)} onAsk={() => ask(path)} onFormat={() => void run(async () => { await handles.current.get(path)?.reformat(); })} onRefactor={refactor} onUsages={usages} onMenu={(x, y) => setMenuAt({ x, y, items: codeMenu(path) })} onMargin={(x, y, line) => setMenuAt({ x, y, items: marginMenu(path, line) })} wrap={wrap}
                   onDefinition={(line, column) => run(async () => { await open.flush(path); const found = await api<{ path: string; line: number }>(`tasks/${task.id}/definition/?path=${encodeURIComponent(path)}&line=${line}&column=${column}`); go(found.path, found.line); })}
                   handle={(handle) => { if (handle) handles.current.set(path, handle); else handles.current.delete(path); }} />, nodeOf(path), path) : null; })}
               {!open.tabs.length && !alone && hints}

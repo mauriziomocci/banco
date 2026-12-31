@@ -65,17 +65,28 @@ const run = new Mark("run-test", "▶", t("Run the test. With Alt: debug"));
 const plus = new Mark("add-note", "+", t("Comment on this line"));
 
 const setPoints = StateEffect.define<number[]>();
+/** A dot on the line of each position. */
+const dots = (doc: Text, positions: number[]) => RangeSet.of([...new Set(positions.map((at) => doc.lineAt(at).from))].map((from) => dot.range(from)), true);
 const points = StateField.define<RangeSet<GutterMarker>>({
   create: () => RangeSet.empty,
   update(value, transaction) {
-    value = value.map(transaction.changes);
-    for (const effect of transaction.effects) if (effect.is(setPoints)) {
-      const { doc } = transaction.state;
-      value = RangeSet.of(effect.value.filter((n) => n <= doc.lines).map((n) => dot.range(doc.line(n).from)), true);
+    const { doc } = transaction.state;
+    // A breakpoint follows the text that started its line: Enter there takes it down with the line.
+    if (transaction.docChanged) {
+      const moved: number[] = [];
+      for (const cursor = value.iter(); cursor.value; cursor.next()) moved.push(transaction.changes.mapPos(cursor.from, 1));
+      value = dots(doc, moved);
     }
+    for (const effect of transaction.effects) if (effect.is(setPoints)) value = dots(doc, effect.value.filter((n) => n <= doc.lines).map((n) => doc.line(n).from));
     return value;
   },
 });
+/** The lines with a breakpoint. */
+const pointed = (state: EditorState) => {
+  const lines: number[] = [];
+  for (const cursor = state.field(points).iter(); cursor.value; cursor.next()) lines.push(state.doc.lineAt(cursor.from).number);
+  return lines;
+};
 
 class Author extends GutterMarker {
   constructor(readonly line: BlameLine) { super(); }
@@ -200,7 +211,7 @@ type Props = {
   taskId: number; path: string; /** What git is doing, when this file is in conflict. */ conflict: Operation | null; loaded: { text: string }; /** The files are being read again: the comments may talk about a text that is not here yet. */ behind: boolean; original: string | null; dark: boolean; readOnly: boolean; visible: boolean; /** The one that has the keyboard. */ working: boolean; version: string;
   target: { line: number } | null; breakpoints: number[]; stoppedAt: number | null; comments: Comment[]; blame: BlameLine[] | null; wrap: boolean;
   renderComment: (comment: Comment) => ReactNode; renderDraft: (draft: HalfComment, onChange: (body: string) => void, onClose: (added?: number) => void) => ReactNode;
-  onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void;
+  onChange: (text: string) => void; onBlur: () => void; onToggle: (line: number) => void; onPointsMoved: (lines: number[]) => void;
   onDefinition: (line: number, column: number) => void; onCursor: (line: number, column: number) => void;
   onTest: (name: string, debug: boolean) => void; onAsk: () => void; onFormat: () => void; onRefactor: (action: Refactoring) => void; onUsages: () => void; onMenu: (x: number, y: number) => void; onMargin: (x: number, y: number, line: number) => void; /** The author of a line was chosen. */ onAuthor: (line: number) => void; handle: (handle: EditorHandle | null) => void;
 };
@@ -339,6 +350,8 @@ export function Editor(props: Props) {
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
               if (!update.transactions.some((item) => item.annotation(external))) latest.current.onChange(update.state.doc.toString());
+              const lines = pointed(update.state);
+              if (lines.join() !== pointed(update.startState).join()) latest.current.onPointsMoved(lines);
               moveHomes(homes.current, update);
               const home = homes.current.get(DRAFT);
               if (home) setDraft((old) => old && { ...old, line: home.line, line_text: home.line_text });
@@ -426,7 +439,7 @@ export function Editor(props: Props) {
     view.current!.dispatch({ effects: filesChanged.of(null) });
   }, [props.version, props.visible]);
   const marks = props.breakpoints.join();
-  useEffect(() => { view.current!.dispatch({ effects: setPoints.of(marks ? marks.split(",").map(Number) : []) }); }, [marks, props.loaded]);
+  useEffect(() => { view.current!.dispatch({ effects: setPoints.of(marks ? marks.split(",").map(Number) : []) }); }, [marks]);  // not on a new text: the dots have followed it
   useEffect(() => {
     const editor = view.current!;
     editor.requestMeasure();

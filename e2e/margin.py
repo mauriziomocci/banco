@@ -46,5 +46,33 @@ with sync_playwright() as pw:
         p.set_viewport_size({'width':width,'height':800}); p.wait_for_timeout(400); cut=here.evaluate(whole); check(f'{width}: the tab of the open file is whole ({cut} px out)', cut<=0)
     for name in ('manage.py','pyproject.toml'): p.evaluate("name => [...document.querySelectorAll('.file-tabs button.name')].find(e => e.textContent.includes(name)).click()",name); p.wait_for_timeout(300); cut=here.evaluate(whole); check(f'320: so is the one just chosen, {name} ({cut} px out)', cut<=0)
     p.screenshot(path=OUT/'margin-tabs-320.png')
+    # A breakpoint goes with its line: with Enter at its start, and when the file changes on disk.
+    p.set_viewport_size({'width':1440,'height':900}); p.locator('.file-tabs button.name',has_text='manage.py').click(); p.wait_for_timeout(300)
+    dotted=lambda: p.evaluate("""() => { const dot = [...document.querySelectorAll('.dot')].find((e) => e.offsetParent && getComputedStyle(e).visibility !== 'hidden'); if (!dot) return null; const y = dot.getBoundingClientRect().top; return [...document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].find((e) => e.offsetParent && e.style.visibility !== 'hidden' && Math.abs(e.getBoundingClientRect().top - y) < 8)?.textContent ?? null; }""")
+    def stands(want, name):
+        for _ in range(50):
+            if dotted()==want: break
+            p.wait_for_timeout(100)
+        seen=dotted(); check(f'{name} (line {seen})', seen==want)
+    F=SAMPLE/'manage.py'; line=lambda n: F.read_text().split('\n')[n-1]; row=F.read_text().split('\n').index('import os')+1  # the scenes above have added lines
+    p.locator('.cm-editor:visible .cm-lineNumbers .cm-gutterElement').get_by_text(str(row),exact=True).click(button='right'); p.click('text=Metti il breakpoint'); stands(str(row),'a breakpoint on the line of import os')
+    # The reading of the task is held back: what was moved reaches the server without waiting for it.
+    task='http://localhost:8799/api/tasks/1/'; held=[]; p.route(task,held.append)
+    kept=lambda: p.request.get(task).json()['breakpoints'].get('manage.py')
+    p.locator('.cm-line:visible',has_text='import os').click(); p.keyboard.press('Home'); p.keyboard.press('Enter'); p.keyboard.press('Enter'); stands(str(row+2),'Enter at the start of its line takes it down with the line')
+    for _ in range(30):
+        if kept()==[row+2]: break
+        p.wait_for_timeout(100)
+    check(f'and each move is sent at once ({kept()})', kept()==[row+2])
+    for route in held: route.continue_()
+    p.unroute(task)
+    p.locator('.file-tabs button.name',has_text='manage.py').click()
+    for _ in range(50):
+        if line(row+2)=='import os': break
+        p.wait_for_timeout(100)
+    check('the two new lines are saved', line(row+2)=='import os')
+    p.wait_for_timeout(500); p.reload(); p.locator('.cm-line:visible').first.wait_for(); stands(str(row+2),'and it is kept there')
+    F.write_text('# added from outside\n'+F.read_text()); p.evaluate("window.dispatchEvent(new Event('focus'))"); expect(p.locator('.cm-line:visible').first).to_contain_text('added from outside'); stands(str(row+3),'a change on disk takes it down too')
+    p.wait_for_timeout(500); p.reload(); p.locator('.cm-line:visible').first.wait_for(); stands(str(row+3),'and that is kept too')
     b.close()
 print('failed:',failed)
