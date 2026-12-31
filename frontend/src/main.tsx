@@ -3,8 +3,10 @@ import "@fontsource-variable/jetbrains-mono";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
-import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
+import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, choiceOf, connect, setToken, useLive, useResource, titleOf } from "./api";
 import { Backlog } from "./backlog";
+import { NONE, connected, remembered, startFrom } from "./connections";
+import { waitingTasks } from "./waiting";
 import { Icon } from "./icons";
 import { type Commands, forgetBuffers, Ide, saveAll } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
@@ -119,15 +121,17 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
   const { busy, run } = useAction();
   const draft = `banco-new-task-${project.id}`;
   const [prompt, setPrompt] = useStored(draft, "");
-  const [provider, setProvider] = useState((providers.find((p) => p.is_default) ?? providers[0])?.id);
-  const [model, setModel] = useState("");
+  const [last, setLast] = useStored("banco-connection", NONE);
+  // Until somebody picks, the proposal follows what Banco finds out about the connections.
+  const [picked, setPicked] = useState<{ provider?: number; model: string } | null>(null);
+  const { provider, model } = picked ?? startFrom(providers, last);
   const [mode, setMode] = useState("acceptEdits");
   const [team, setTeam] = useState<string[]>([]);
   const [planning, setPlanning] = useState(false);
   const chosen = providers.find((item) => item.id === provider);
   const create = (withAgent = true) => (prompt.trim() || !withAgent) && run(async () => {
     const { id } = await api<{ id: number }>("tasks/", "POST", { project: project.id, parent: origin?.id, provider, model, permission_mode: mode, team, planning, prompt: withAgent ? prompt : "" });
-    if (withAgent) setPrompt("");
+    if (withAgent) { setPrompt(""); setLast(remembered(providers, provider ?? 0, model)); }
     onDone(id);
   });
   return (
@@ -136,8 +140,8 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
         {origin && <p className="muted">{t("It comes from “{0}” and stays under it. It starts from the main branch, with a conversation of its own.", origin.title)}</p>}
         <Field label={t("What needs to be done?")}><textarea id="prompt" autoFocus required rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={submitKey(() => void create())} /></Field>
         <div className="cols">
-          <Field label={t("Who does the work")}><select id="provider" value={provider} onChange={(e) => { setProvider(Number(e.target.value)); setModel(""); }}>{providers.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}</select></Field>
-          <Field label={t("Model")}><ModelInput id="model" provider={chosen} value={model} onChange={setModel} /></Field>
+          <Field label={t("Who does the work")}><select id="provider" value={provider} onChange={(e) => setPicked({ provider: Number(e.target.value), model: "" })}>{providers.map((p) => <option key={p.id} value={p.id}>{choiceOf(p)}</option>)}</select></Field>
+          <Field label={t("Model")}><ModelInput id="model" provider={chosen} value={model} onChange={(model) => setPicked({ provider, model })} /></Field>
         </div>
         <Field label={t("Permissions")}><select id="mode" value={mode} onChange={(e) => setMode(e.target.value)}>{Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><small>{MODE_NOTES[mode]}</small></Field>
         <label className="check"><input id="planning" type="checkbox" checked={planning} onChange={(e) => setPlanning(e.target.checked)} /> {t("Plan first: you read it, edit it, and only then is the code touched")}</label>
@@ -148,6 +152,13 @@ function NewTask({ project, origin, providers, agents, onClose, onDone }: {
       </form>
     </Dialog>
   );
+}
+
+/** How many wait, for the icon. The title of the browser tab calls from elsewhere, where the open conversation is not seen either. */
+function useWaiting(tasks: TaskItem[], open?: number) {
+  const calling = waitingTasks(tasks).length;
+  useEffect(() => { document.title = calling ? `(${calling}) Banco` : "Banco"; }, [calling]);
+  return waitingTasks(tasks, open).length;
 }
 
 function Workbench({ onLogout }: { onLogout: () => void }) {
@@ -176,6 +187,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   }, [notice]);
   useLive((event) => { if (event.type === "reconnected") setOnline(true); });
 
+  const connections = providers.data?.map((item) => ({ ...item, connected: connected(item, system.data?.claude.logged_in) }));
   const list = projects.data ?? [];
   const selected = tasks.data?.find((item) => item.id === taskId);
   const project = list.find((item) => item.id === (selected?.project ?? projectId)) ?? list[0];
@@ -183,8 +195,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const target = (dialog === "task" && origin && list.find((item) => item.id === origin.project)) || project;
   const agents = useResource<AgentSpec[]>(target ? `projects/${target.id}/agents/` : null, never);
   const mine = tasks.data?.filter((item) => item.project === project?.id) ?? [];
-  const waiting = tasks.data?.filter((item) => item.state === "approval").length ?? 0;
-  useEffect(() => { document.title = waiting ? `(${waiting}) Banco` : "Banco"; }, [waiting]);
+  const waiting = useWaiting(tasks.data ?? [], selected?.id);
   const before = useRef<Map<number, string> | null>(null);
   useEffect(() => {
     if (!tasks.data) return;
@@ -230,8 +241,8 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
 
   return (
     <Notice.Provider value={notify}>
-      {selected && project && providers.data
-        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine} tree={tree} waiting={waiting}
+      {selected && project && connections
+        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={connections} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine} tree={tree} waiting={waiting}
           onPick={pick} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu}</header>{banner}
           {board && project ? <main className="work"><Window title={t("Backlog")} onHide={() => setBoard(false)}><Backlog key={project.id} project={project} /></Window></main>
@@ -239,7 +250,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
             ? <><h1>{t("Choose your first repository")}</h1><p>{t("It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.")}</p><button className="primary" onClick={() => setDialog("project")}>{t("Add project")}</button></>
             : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><p><button onClick={() => startTask()}>{t("New task")}</button> <button onClick={() => setBoard(true)}>{t("Backlog")}</button></p>{tree}</>}</main>}</div>}
       {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
-      {dialog === "task" && target && providers.data && <NewTask project={target} origin={origin} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
+      {dialog === "task" && target && connections && <NewTask project={target} origin={origin} providers={connections} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
       {(dialog === "settings" || dialog === "interpreter") && project && <ProjectSettings project={project} onInterpreter={dialog === "interpreter"} onClose={close} onChange={() => void projects.reload()}
         onRemoved={() => { tasks.data?.forEach((item) => { if (item.project === project.id) forgetBuffers(item.id); }); void projects.reload(); }} />}
       {dialog === "providers" && providers.data && <Providers providers={providers.data} system={system.data} onClose={close} onChange={() => void providers.reload()} />}

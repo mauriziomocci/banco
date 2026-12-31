@@ -45,6 +45,8 @@ logger = logging.getLogger(__name__)
 STOP_WAIT = 20
 COMMIT_BLOCK = re.compile(r"```commit\s*\n(.*?)\n```", re.DOTALL)
 ATTRIBUTION = re.compile(r"^(co-authored-by:|.*generated with).*$", re.IGNORECASE | re.MULTILINE)
+# What an agent leaves in a conversation once it has done something.
+ACTED = Q(role__in=[Message.Role.ASSISTANT, Message.Role.TOOL])
 
 
 def extract_commit(text: str) -> tuple[str, str]:
@@ -325,11 +327,15 @@ def _told(task: Task, prompt: str) -> str:
     return f"{advice}\n\n{prompt}" if advice else prompt
 
 
+def agent_worked(task: Task) -> bool:
+    """A companion is worked on by the agent of its lead, which keeps the conversation."""
+    return Message.objects.filter(ACTED, task__in=[task.pk, task.lead_id]).exists()
+
+
 def _restored_unheard(task: Task) -> bool:
     """Whether the files went back and the agent has done nothing since: it does not know."""
     told = Q(role=Message.Role.SYSTEM) & ~Q(checkpoint="")
-    acted = Q(role__in=[Message.Role.ASSISTANT, Message.Role.TOOL])
-    last = task.messages.filter(told | acted).last()
+    last = task.messages.filter(told | ACTED).last()
     return last is not None and last.role == Message.Role.SYSTEM
 
 

@@ -20,6 +20,7 @@ from workbench.models import (
 )
 from workbench.services import checks, git, gitlab, repository, tree, vault
 from workbench.services.review import reviews
+from workbench.services.sessions import agent_worked
 
 
 class ProviderSerializer(serializers.ModelSerializer):
@@ -254,7 +255,8 @@ class TaskListSerializer(serializers.ModelSerializer):
             return "checks_failed"
         if task.comments.exclude(state=Comment.State.RESOLVED).exists():
             return "comments"
-        return "review"
+        # What only the user changed by hand is not waiting to be read by the user.
+        return "review" if agent_worked(task) else "empty"
 
 
 class TaskCreateSerializer(serializers.ModelSerializer):

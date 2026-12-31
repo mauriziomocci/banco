@@ -974,6 +974,7 @@ const fr: Record<Phrase, string> = {
   "{0} (container)": "{0} (conteneur)",
   "{0} (copy)": "{0} (copie)",
   "{0} (default)": "{0} (par défaut)",
+  "{0} (not connected)": "{0} (non connecté)",
   "{0} aborted.": "{0} annulé.",
   "{0} and its key are removed from Banco.": "{0} et sa clé seront retirés de Banco.",
   "{0} and {1} more": "{0} et {1} autres",

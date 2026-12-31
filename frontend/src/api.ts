@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export type Provider = {
   id: number; name: string; kind: "subscription" | "anthropic" | "openai" | "anthropic_compatible";
   base_url: string; model: string; context_tokens: number; is_default: boolean; has_key: boolean;
+  /** Told by the page, not by the server: missing means nothing says it cannot answer. */
+  connected?: boolean;
 };
 export type RunConfig = { name: string; type: "python" | "shell"; command: string; interpreter: string };
 export type Interpreter = { id: string; name: string };
@@ -20,6 +22,8 @@ const FIRST = /^(Claude subscription|Abbonamento Claude)$/;
 /** Its version is in the name. When nothing is chosen `id` and `name` are empty: the settings of Claude Code decide. */
 export type Model = { id: string; name: string; efforts: string[] };
 export const nameOf = (item: Pick<Provider, "name">) => FIRST.test(item.name) ? t("Claude subscription") : item.name;
+/** A connection that cannot answer says so wherever it can be chosen. */
+export const choiceOf = (item: Provider) => item.connected === false ? t("{0} (not connected)", nameOf(item)) : nameOf(item);
 /** The folder of the project is not a task somebody named: its title follows the language. */
 export const titleOf = (item: Pick<TaskItem, "title" | "in_place">) => item.in_place ? t("Project folder") : item.title;
 export type Message = { id: number; role: "user" | "assistant" | "tool" | "system"; author: string; text: string; checkpoint: string; created_at: string };
