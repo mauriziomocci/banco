@@ -431,9 +431,10 @@ def gate(task: Task) -> dict[str, Any]:
             "open_comments": open_comments,
             "changed": changed,
             "tree": tree,
-            "committed": not changed and commit == task.commit_sha,
+            "committed": bool(commit) and not changed and commit == task.commit_sha,
             "can_undo": not git.why_not_undo(task, commit),
-            "can_push": git.has_remote(task)
+            "can_push": bool(commit)
+            and git.has_remote(task)
             and not git.is_sent(task)
             and not task.branch.startswith("HEAD "),
             "ready": changed and not task.is_busy,
@@ -443,10 +444,11 @@ def gate(task: Task) -> dict[str, Any]:
         "open_comments": open_comments,
         "changed": changed,
         "tree": tree,
-        "committed": not changed and commit != task.base_commit,
+        "committed": bool(commit) and not changed and commit != task.base_commit,
         "can_undo": not changed and not git.why_not_undo(task, commit),
         "can_push": (
-            not changed
+            bool(commit)
+            and not changed
             and commit not in {task.base_commit, task.pushed_sha}
             and git.has_remote(task)
         ),
