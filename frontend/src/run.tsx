@@ -1,9 +1,9 @@
 import { t } from "./i18n";
-import { useState } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { api, useResource, type Interpreter, type Project, type RunConfig } from "./api";
 import { Icon } from "./icons";
 import { keys } from "./keys";
-import { Dialog, Field, Problem, useAction } from "./ui";
+import { Dialog, explains, Field, Problem, useAction } from "./ui";
 import { type Edited, withChanges } from "./saving";
 
 export const LOCAL = "local";
@@ -26,16 +26,25 @@ export function InterpreterSelect({ id, project, value, inherit = false, onChang
   );
 }
 
-/** The project lacks something to run: what, and the two ways to have it. */
-export function CannotStart({ projectId, text, onChoose, onClose }: { projectId: number; text: string; onChoose: () => void; onClose: () => void }) {
+/** The button that leads to a container of the project, when the text says to choose one. */
+function ToContainer({ projectId, text, main, onChoose }: { projectId: number; text: string; main: boolean; onChoose: () => void }) {
   const { data } = useResource<Interpreter[]>(`projects/${projectId}/interpreters/`, () => false);
-  const services = data?.some((item) => item.id.startsWith("compose:"));
-  return (
-    <Dialog title={t("The project cannot start yet")} onClose={onClose}>
-      <Problem text={text} />
-      {services && <div className="row foot"><button className="primary" onClick={onChoose}>{t("Choose where it runs")}</button></div>}
-    </Dialog>
-  );
+  const services = data?.filter((item) => item.id.startsWith("compose:")).map((item) => `\`${item.id.slice(8)}\``);
+  // As the text lists them: a service can have the name of a package that is missing.
+  return services?.length && text.includes(`: ${services.join(", ")}.`) ? <button className={main ? "primary" : ""} onClick={onChoose}>{t("Choose where it runs")}</button> : null;
+}
+
+/** Why the project does not answer, and the way on: the main button only where it has a `foot`. The places are read again when the reason changes. `children` are the other buttons. */
+export function Lacking({ projectId, text, onChoose, foot = "", children }: { projectId: number; text: string; onChoose: () => void; foot?: string; children?: ReactNode }) {
+  return <>
+    {text && <Problem text={text} />}
+    <div className={`row ${foot}`}>{explains(text) && <ToContainer key={text} projectId={projectId} text={text} main={!!foot} onChoose={onChoose} />}{children}</div>
+  </>;
+}
+
+/** The project lacks something to run: what, and the two ways to have it. */
+export function CannotStart({ onClose, ...lacking }: { projectId: number; text: string; onChoose: () => void; onClose: () => void }) {
+  return <Dialog title={t("The project cannot start yet")} onClose={onClose}><Lacking {...lacking} foot="foot" /></Dialog>;
 }
 
 /** Python always; other commands when the first word tells that it is Node or Java. The server checks again. */
@@ -43,8 +52,10 @@ export const debuggable = (config?: RunConfig) => !config || config.type === "py
 
 const NEW: RunConfig = { name: "", type: "python", command: "", interpreter: "" };
 
-export function RunConfigs({ project, selected, onSaved, onClose }: { project: Project; selected: string; onSaved: (name: string) => void; onClose: () => void }) {
+export function RunConfigs({ project, selected, onPlace, onSaved, onClose }: { project: Project; selected: string; /** For who comes to choose where it runs. */ onPlace: boolean; onSaved: (name: string) => void; onClose: () => void }) {
   const { busy, run } = useAction();
+  // After the dialog, which puts the keyboard in its first field.
+  useLayoutEffect(() => { if (onPlace) document.getElementById("c-where")?.focus(); }, []);
   const [opened] = useState(project.run_configs);
   const [items, setItems] = useState<Edited<RunConfig>[]>(() => opened.length ? opened.map((config, was) => ({ ...config, was })) : [{ ...NEW, name: t("Launch") }]);
   const [index, setIndex] = useState(Math.max(project.run_configs.findIndex((item) => item.name === selected), 0));

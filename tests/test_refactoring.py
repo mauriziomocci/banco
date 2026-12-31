@@ -659,6 +659,7 @@ def test_typescript_refactorings(web, do, at) -> None:
     assert './util"' in read(web, "web/app.tsx")
 
 
+@needs_node
 def test_a_typescript_usage_in_a_file_that_is_not_utf_8_is_listed(api, web, at) -> None:
     """One such file refused the whole list, without saying which one."""
     old = 'import { total } from "./price";\n\nconst label = "perché";\ntotal([]);\n'

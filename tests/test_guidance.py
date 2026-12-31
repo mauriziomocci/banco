@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from django.utils.translation import gettext, override
 
 from tests.test_requirements import write
 from workbench.errors import WorkbenchError
@@ -157,6 +158,30 @@ def test_the_changes_of_a_pyproject_go_in_the_project_folder_first(task, sample,
     assert paragraphs[1] == f"{first}Create the project's environment, from a terminal:"
 
 
+BRING = "bring the changes of `pyproject.toml` there first. "
+
+
+@pytest.mark.parametrize("lock", [{}, {"uv.lock": ""}])
+@pytest.mark.parametrize("python", [True, False], ids=["here", "no python"])
+def test_a_pyproject_that_only_the_copy_has_goes_in_the_project_folder_first(
+    task, sample, machine, python, lock
+) -> None:
+    """Also when no package is known to be missing: there would be nothing to install there."""
+    sample({"manage.py": MANAGE})
+    asks = """[project]\ndependencies = ["celery; python_version < '3'"]\n"""
+    write(Path(task.worktree), {"pyproject.toml": asks} | lock)
+    if not python:
+        (machine / "python").unlink()
+    assert BRING in refusal(lambda: django_tools.inspect_project(task))
+
+
+def test_a_copy_without_its_list_has_nothing_to_bring(task, sample) -> None:
+    asks = '[project]\ndependencies = ["celery"]\n'
+    sample({"manage.py": MANAGE, "pyproject.toml": asks, "uv.lock": ""})
+    Path(task.worktree, "pyproject.toml").unlink()
+    assert "there first" not in refusal(lambda: django_tools.inspect_project(task))
+
+
 @pytest.mark.parametrize(
     "files",
     [
@@ -233,12 +258,20 @@ def test_compose_comes_first_with_its_services(task, sample, docker) -> None:
     sample({"requirements.txt": "celery\n", "docker-compose.local.yml": COMPOSE})
     paragraphs = refusal(lambda: start(task)).split("\n\n")
     assert paragraphs[1] == (
-        "**With Docker**\nThe project has `docker-compose.local.yml`. In the project settings, "
-        "under Interpreter, choose where it runs: `web`, `worker`."
+        "**With Docker**\nThe project has `docker-compose.local.yml`. Choose in which service it "
+        "runs: `web`, `worker`."
     )
     assert paragraphs[2] == (
         "**Without Docker**\nCreate the project's environment, from a terminal:"
     )
+
+
+def test_the_advice_lists_the_services_as_the_settings_do(task, sample, docker) -> None:
+    """`ToContainer` in run.tsx offers its button only when the two lists are the same."""
+    sample({"requirements.txt": "celery\n", "docker-compose.local.yml": COMPOSE})
+    _local, *offered = [item["id"] for item in interpreters.available(task.project)]
+    listed = ", ".join(f"`{name.removeprefix('compose:')}`" for name in offered)
+    assert offered and f": {listed}." in refusal(lambda: start(task))
 
 
 def test_compose_without_docker(task, sample) -> None:
@@ -286,6 +319,73 @@ def test_the_file_of_production_is_never_proposed(task, sample, docker) -> None:
     sample({"requirements.txt": "celery\n", "docker-compose.prod.yml": COMPOSE})
     assert "Docker" not in refusal(lambda: start(task))
     assert [item["id"] for item in interpreters.available(task.project)] == ["local"]
+
+
+def test_a_compose_file_that_only_the_copy_has_is_not_offered(task, sample, docker) -> None:
+    """The settings choose among the services of the project folder: these are not there."""
+    sample({"requirements.txt": "celery\n"})
+    write(Path(task.worktree), {"compose.yaml": COMPOSE})
+    assert "Docker" not in refusal(lambda: start(task))
+
+
+def test_a_compose_file_that_the_copy_lacks_is_not_offered(task, sample, docker) -> None:
+    """The program runs in the copy: a service of a file that is not there would not start."""
+    sample({"requirements.txt": "celery\n", "docker-compose.local.yml": COMPOSE})
+    Path(task.worktree, "docker-compose.local.yml").unlink()
+    assert "Docker" not in refusal(lambda: start(task))
+
+
+def test_a_compose_file_of_the_project_alone_is_not_offered(task, sample, docker) -> None:
+    """The copy has one too, but another: the settings would show the services of the wrong one."""
+    sample({"requirements.txt": "celery\n", "docker-compose.dev.yml": COMPOSE})
+    Path(task.project.path, "compose.yaml").write_text(COMPOSE)
+    assert "Docker" not in refusal(lambda: start(task))
+
+
+def test_the_advice_tells_which_services_the_copy_lacks(task, sample, docker) -> None:
+    """The file is in both, but a service may have been added only in the project folder."""
+    names = "/usr/bin/sed -n 's/^  \\([a-z]*\\):$/\\1/p' compose.yaml"
+    docker.write_text(FAKE_DOCKER.replace("printf 'web\\nworker\\n'", names))
+    sample({"requirements.txt": "celery\n", "compose.yaml": COMPOSE})
+    lacks = "The copy of this task does not have"
+    task.project.base_branch = "trunk"
+    assert lacks not in refusal(lambda: start(task))
+    write(Path(task.project.path), {"compose.yaml": f"{COMPOSE}  worker:\n    image: x\n"})
+    assert (
+        "in which service it runs: `web`, `worker`.\nThe copy of this task does not have `worker`: "
+        "commit `compose.yaml` on the branch `trunk` and create a new task.\n"
+    ) in refusal(lambda: start(task))
+    # What Docker does not read there is not said to be missing.
+    write(Path(task.worktree), {"compose.yaml": "services: [\n"})
+    said = refusal(lambda: start(task))
+    assert "it runs: `web`, `worker`.\n" in said and lacks not in said
+
+
+@pytest.mark.parametrize(
+    ("in_place", "expected"),
+    [
+        (
+            False,
+            "The copy of this task has no Docker Compose file. Commit it on the branch “main” and "
+            "create a new task, or choose “This machine” as the interpreter.",
+        ),
+        (
+            True,
+            "The project has no Docker Compose file. Choose “This machine” as the interpreter.",
+        ),
+    ],
+)
+def test_a_container_without_its_file_says_the_way_out(task, in_place, expected) -> None:
+    task.in_place = in_place
+    assert refusal(lambda: interpreters.compose_command(task)) == expected
+
+
+@pytest.mark.parametrize("language", ["en", "it", "fr", "es", "de"])
+def test_the_page_finds_the_services_in_the_advice(language: str) -> None:
+    """`ToContainer` in run.tsx looks for them after the colon, up to the full stop."""
+    with override(language):
+        said = gettext("The project has {file}. Choose in which service it runs: {services}.")
+    assert said.endswith(": {services}.")
 
 
 def test_the_services_of_a_local_file_are_offered(task, docker) -> None:

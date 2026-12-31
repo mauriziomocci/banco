@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from django.db.models import QuerySet
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy as lazy
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 
@@ -176,7 +177,15 @@ class OfTheProject(serializers.PrimaryKeyRelatedField):
 
 
 class WorkItemSerializer(serializers.ModelSerializer):
-    description = serializers.CharField(max_length=20_000, required=False, allow_blank=True)
+    # The page shows what is refused without the name of the field: the sentence has it.
+    description = serializers.CharField(
+        max_length=20_000,
+        required=False,
+        allow_blank=True,
+        error_messages={
+            "max_length": lazy("The description can have at most {max_length} characters.")
+        },
+    )
     author = serializers.CharField(source="author.username", default="", read_only=True)
     task = OfTheProject(queryset=Task.objects.all(), required=False, allow_null=True)
     # The card to go under: null for the first place.
@@ -207,7 +216,17 @@ class WorkItemSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["number"]
-        extra_kwargs = {"title": {"required": True, "allow_blank": False}}
+        extra_kwargs = {
+            "title": {
+                "required": True,
+                "allow_blank": False,
+                "error_messages": {
+                    "required": lazy("Write a title."),
+                    "blank": lazy("Write a title."),
+                    "max_length": lazy("The title can have at most {max_length} characters."),
+                },
+            }
+        }
 
 
 class CheckRunSerializer(serializers.ModelSerializer):

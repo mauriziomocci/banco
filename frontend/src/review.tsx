@@ -477,6 +477,7 @@ function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean
   return message.trim() ? "" : t("Write the message");
 }
 
+// taste-exempt: one form, where what is ticked, written and missing decides every line and every button; splitting it is a rework of its own, not part of a fix.
 export function Commit({ task, base, files, problem, providers, unsaved, onOpen, onChecks, onMerge }: {
   task: Task; base: string; files: DiffFile[]; /** Why the changes could not be read. */ problem: string; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
 }) {
