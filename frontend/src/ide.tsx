@@ -394,7 +394,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     tell();
     return well;
   };
-  const onBranch = async (action: string, values?: object) => { const failure = await gitAction("git", { action, ...values }); tell(); return failure; };
+  // The window that asks shows by itself what goes wrong: here only what was said of the command before goes away.
+  const onBranch = async (action: string, values?: object) => { say(""); const failure = await gitAction("git", { action, ...values }); tell(); return failure; };
   const askFor = (text: string) => {
     setMessage((old) => old ? `${old}\n\n${text}` : text); setRight("agent");
     setTimeout(() => { const box = document.getElementById("message") as HTMLTextAreaElement | null; box?.focus(); box?.setSelectionRange(box.value.length, box.value.length); }, 60);
