@@ -61,6 +61,9 @@ def test_the_text_of_an_address_says_what_it_is(monkeypatch, mark) -> None:
         "{}",
         '{"type": "Topology", "objects": {}}',
         '{"type": "FeatureCollection", "features": null}',
+        '{"type": "FeatureCollection", "features": "abc"}',
+        '{"type": "Point", "coordinates": [NaN, 39.2]}',
+        '{"type": "Point", "coordinates": [9.1, 1e999]}',
     ],
 )
 def test_what_is_not_geojson(task, text) -> None:
@@ -97,7 +100,7 @@ def test_a_gtfs_in_a_folder_with_its_mistakes(task) -> None:
         {
             "routes.txt": "route_id,route_long_name,route_color\nR,Sinnai - Cagliari,red\n",
             "shapes.txt": "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n"
-            "S1,39.2,9.1,1\nS1,39.3,,2\nS1,39.4,9.3,3\n",
+            "S1,39.2,9.1,1\nS1,39.3,,2\nS1,39.4,9.3,3\nS1,39.5,nan,4\nS1,inf,9.4,5\nS1,39.6,9.5,nan\n",
         },
     )
     shapes, found = maps.read_file(task, "feed")

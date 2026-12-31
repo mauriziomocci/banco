@@ -19,7 +19,7 @@ from workbench.services.typing_server import type_servers
 # Without the project's packages these only say that a library is missing.
 UNRESOLVED = {2307, 2792, 7016, 2688}
 # Their programs accept comments and trailing commas, which the format does not have.
-WITH_NOTES = re.compile(r"(^|/)([tj]sconfig[^/]*|devcontainer|\.vscode/[^/]+)\.json$")
+WITH_NOTES = re.compile(r"(^|/)([tj]sconfig[^/]*|\.?devcontainer|\.vscode/[^/]+)\.json$")
 
 
 def _ruff(task: Task) -> list[str]:

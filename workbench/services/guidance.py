@@ -2,7 +2,8 @@
 
 It only explains: nothing is installed, and nobody chooses in the place of who is working. The
 words go in the `detail` of an answer, for a dialog and for the windows that show an error as it
-is: paragraphs divided by an empty line, and what is to be copied four spaces to the right.
+is: paragraphs divided by an empty line, and what is to be copied four spaces to the right. In a
+paragraph the page draws `names` and **titles**, as in the messages of a conversation.
 """
 
 import json
@@ -40,6 +41,8 @@ print("@@banco@@" + json.dumps({
     "python_full_version": platform.python_version()}))
 """
 UNKNOWN = "?"  # there is a Python, and what it is was not asked or not answered
+# The tools that keep a lock file make the environment too, and it must be in the project.
+LOCKS = {"uv.lock": "uv sync", "poetry.lock": "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install"}
 NO_MODULE = re.compile(r"^ModuleNotFoundError: No module named '([\w.]+)'.*$", re.M)
 
 
@@ -72,7 +75,8 @@ def check(task: Task, place: Interpreter) -> None:
         raise WorkbenchError(_explain(task, gap))
     if gap.missing:
         aside = _(
-            "If the program does not need them, start it with a configuration of type Command."
+            "If the program does not use what is missing, start it with a configuration of type "
+            "Command."
         )
         raise WorkbenchError(_explain(task, gap, aside))
 
@@ -84,7 +88,7 @@ def ask(task: Task, arguments: list[str], timeout: float = 120) -> Any:
     try:
         command = place.wrap([place.python(), *arguments])
     except NoPython as error:
-        raise WorkbenchError(_explain(task, Gap())) from error
+        raise WorkbenchError(_explain(task, _gap(task, place))) from error
     result = capture(command, task.worktree, env=env, timeout=timeout)
     if answer := _marked(result.stdout):
         return json.loads(answer)
@@ -115,11 +119,11 @@ def _for_module(task: Task, place: Interpreter, detail: str) -> str:
 
 def _gap(task: Task, place: Interpreter, module: str = "") -> Gap:
     """What is missing. A Python that does not tell what it has is taken to have everything."""
+    listed = declared(Path(task.worktree).resolve())
     try:
         python = place.python()
     except NoPython:
-        return Gap()
-    listed = declared(Path(task.worktree).resolve())
+        return Gap(source=listed.source)
     if not listed.packages and not module:  # nothing to look for
         return Gap(UNKNOWN)
     env = project_env(task.project.path, task.worktree)
@@ -144,10 +148,21 @@ def _explain(task: Task, gap: Gap, aside: str = "") -> str:
     root = Path(task.worktree).resolve()
     own = virtualenv(task.project.path)
     images = "" if own else _docker(task, root)
-    parts = [_what(gap, own), images, *_environment(task, root, gap, bool(images)), aside]
+    parts = [_what(gap, own)]
+    if images:
+        parts.append(f"{_title(_('With Docker'))}\n{images}")
+    parts += _environment(task, root, gap, bool(images))
     if len(gap.missing) > 1:
-        parts += [_("Missing packages:"), _to_copy(gap.missing)]
-    return "\n\n".join(filter(None, parts))
+        parts += [_title(_("Missing packages")), _to_copy(gap.missing)]
+    return "\n\n".join(filter(None, [*parts, aside]))
+
+
+def _title(text: str) -> str:
+    return f"**{text}**"
+
+
+def _code(name: str) -> str:
+    return f"`{name}`"
 
 
 def _to_copy(lines: tuple[str, ...] | list[str]) -> str:
@@ -179,7 +194,7 @@ def _what(gap: Gap, own: Path | None) -> str:
             ),
         )
     count = len(gap.missing)
-    first = gap.missing[0] if gap.missing else ""
+    first = _code(gap.missing[0]) if gap.missing else ""
     text = texts[min(count, 2)]
     return text.format(version=gap.here, module=gap.module, first=first, count=count)
 
@@ -187,21 +202,18 @@ def _what(gap: Gap, own: Path | None) -> str:
 def _docker(task: Task, root: Path) -> str:
     files = interpreters.compose_files(str(root))
     if len(files) > 1:
-        return interpreters.which_file(files)
+        return interpreters.which_file([_code(name) for name in files])
     if not files:
         return ""
     env = project_env(task.project.path, task.worktree)
     if services := interpreters.services(str(root), files[0], env):
-        text = _(
-            "With Docker: the project has {file}. In the project settings, under Interpreter, "
-            "choose where it runs: {services}."
-        )
+        text = _("The project has {file}. Choose in which service it runs: {services}.")
     else:
         text = _(
-            "With Docker: the project has {file}, but Docker does not tell its services: check "
-            "that it is installed."
+            "The project has {file}, but Docker does not tell its services: check that it is "
+            "installed."
         )
-    return text.format(file=files[0], services=", ".join(services))
+    return text.format(file=_code(files[0]), services=", ".join(map(_code, services)))
 
 
 def _environment(task: Task, root: Path, gap: Gap, docker: bool) -> Iterator[str]:
@@ -210,21 +222,26 @@ def _environment(task: Task, root: Path, gap: Gap, docker: bool) -> Iterator[str
     if own and not gap.missing:  # to install the list again would change nothing
         yield _("Install there the package that it comes from.")
         return
+    lock, said = _lock(Path(task.project.path)), []
+    if gap.source and _only_in_copy(task, gap) and (lock or gap.source == PYPROJECT):
+        text = _(
+            "The copy of this task asks for packages that the project folder does not have: bring "
+            "the changes of {source} there first."
+        )
+        said.append(text.format(source=_code(gap.source)))
     if own:
         first, pip = [], _pip(own)
-        yield _("Install them there, from a terminal:")
+        said.append(_("Install them there, from a terminal:"))
     else:
         env = project_env(task.project.path, task.worktree)
         wanted = wanted_python(root, gap.here, _dockerfiles(root, env))
         python = _python(wanted, gap.here, env["PATH"])
         first, pip = [f"{python} -m venv .venv"], ".venv/bin/pip install"
-        yield _version(wanted, gap.here, env["PATH"])
-        yield (
-            _("Without Docker: create the project's environment, from a terminal:")
-            if docker
-            else _("Create the project's environment, from a terminal:")
-        )
-    steps = _install(root, gap.source, first, pip)
+        said.append(_version(wanted, gap.here, env["PATH"]))
+        said.append(_("Create the project's environment, from a terminal:"))
+    title = f"{_title(_('Without Docker'))}\n" if docker else ""
+    yield title + " ".join(filter(None, said))
+    steps = [lock] if lock else [*first, *_install(task, gap, pip)]
     yield _to_copy([f"cd {shlex.quote(task.project.path)}", *steps])
     if not gap.source:
         yield _("Then install there the packages it needs: Banco finds no list of them.")
@@ -237,16 +254,25 @@ def _pip(own: Path) -> str:
     return f"uv pip install --python {own.name}"
 
 
-def _install(root: Path, source: str, first: list[str], pip: str) -> list[str]:
-    """The tools that keep a lock file make the environment too, and it must be in the project."""
-    if (root / "uv.lock").is_file():
-        return ["uv sync"]
-    if (root / "poetry.lock").is_file():
-        return ["POETRY_VIRTUALENVS_IN_PROJECT=true poetry install"]
-    if not source:
-        return first
-    what = "-e ." if source == PYPROJECT else f"-r {source}"
-    return [*first, f"{pip} {what}"]
+def _lock(folder: Path) -> str:
+    return next((step for name, step in LOCKS.items() if (folder / name).is_file()), "")
+
+
+def _only_in_copy(task: Task, gap: Gap) -> bool:
+    """The environment is in the project folder, and the copy of a task may ask for more."""
+    known = declared(Path(task.project.path).resolve())
+    asked = {package.asked for package in known.packages}
+    return known.source != gap.source or not asked.issuperset(gap.missing)
+
+
+def _install(task: Task, gap: Gap, pip: str) -> Iterator[str]:
+    """The command runs in the project folder. The copy itself is never installed: the environment
+    of every task would be tied to this one."""
+    if gap.source == PYPROJECT:
+        yield f"{pip} -e ."
+    elif gap.source:
+        copy = Path(task.worktree).resolve() / gap.source
+        yield f"{pip} -r {shlex.quote(str(copy)) if _only_in_copy(task, gap) else gap.source}"
 
 
 def _python(wanted: WantedPython, here: str, path: str) -> str:
@@ -270,7 +296,7 @@ def _version(wanted: WantedPython, here: str, path: str) -> str:
             "The project asks for Python {version} ({source}), which is not on this machine: "
             "install it first."
         )
-    return text.format(version=wanted.version, source=wanted.source)
+    return text.format(version=wanted.version, source=_code(wanted.source))
 
 
 def _dockerfiles(root: Path, env: dict[str, str]) -> Iterator[tuple[str, str]]:

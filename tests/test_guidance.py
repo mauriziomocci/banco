@@ -63,9 +63,14 @@ def docker(machine: Path) -> Path:
 
 
 @pytest.fixture
-def sample(machine: Path, task) -> Callable[..., Path]:
-    """The project of the task, with these files besides its own."""
-    return lambda files: write(Path(task.worktree), files)
+def sample(machine: Path, task) -> Callable[..., None]:
+    """The project of the task, with these files besides its own: in its folder and in the copy."""
+
+    def written(files: dict[str, str]) -> None:
+        for folder in (task.project.path, task.worktree):
+            write(Path(folder), files)
+
+    return written
 
 
 def refusal(action: Callable[[], object]) -> str:
@@ -91,15 +96,15 @@ def test_a_missing_package_stops_the_start_and_says_how_to_go_on(task, sample) -
         "    python -m venv .venv",
         "    .venv/bin/pip install -r requirements.txt",
     ]
-    assert "type Command" in paragraphs[3]
-    assert paragraphs[4:] == ["Missing packages:", "    celery==5.4.0\n    redis>=5"]
+    assert paragraphs[3:5] == ["**Missing packages**", "    celery==5.4.0\n    redis>=5"]
+    assert "does not use what is missing" in paragraphs[5] and "type Command" in paragraphs[5]
     assert "Docker" not in said
 
 
 def test_one_missing_package_is_named_at_once(task, sample) -> None:
     sample({"requirements.txt": "celery==5.4.0\n"})
     said = refusal(lambda: start(task))
-    assert said.startswith(f"Python {HERE} on this machine does not have celery==5.4.0")
+    assert said.startswith(f"Python {HERE} on this machine does not have `celery==5.4.0`")
     assert "Missing packages" not in said
 
 
@@ -115,6 +120,65 @@ def test_the_commands_follow_the_tool_of_the_project(task, sample, files, comman
     sample({"pyproject.toml": '[project]\ndependencies = ["celery"]\n'} | files)
     said = refusal(lambda: start(task))
     assert "\n".join(f"    {line}" for line in commands) in said
+
+
+@pytest.mark.parametrize("there", [{}, {"requirements.txt": "celery\n"}])
+def test_a_list_that_asks_for_more_in_the_copy_is_named_where_it_is(task, sample, there) -> None:
+    """The environment is in the project folder, and its list does not have the new package."""
+    sample(there)
+    copy = write(Path(task.worktree), {"requirements.txt": "celery\nredis>=5\n"}).resolve()
+    paragraphs = refusal(lambda: start(task)).split("\n\n")
+    assert paragraphs[1] == "Create the project's environment, from a terminal:"
+    commands = paragraphs[2].splitlines()
+    assert commands[0] == f"    cd {task.project.path}"
+    assert commands[2] == f"    .venv/bin/pip install -r {copy}/requirements.txt"
+
+
+def test_a_list_that_only_the_copy_has_is_named_where_it_is(task, sample) -> None:
+    """Also when nothing of it is missing: the folder of the project has no such file."""
+    sample({"manage.py": MANAGE})
+    copy = write(Path(task.worktree), {"requirements.txt": "celery; python_version < '3'\n"})
+    said = refusal(lambda: django_tools.inspect_project(task))
+    assert f"    .venv/bin/pip install -r {copy}/requirements.txt" in said
+
+
+@pytest.mark.parametrize("lock", [{}, {"uv.lock": ""}])
+def test_the_changes_of_a_pyproject_go_in_the_project_folder_first(task, sample, lock) -> None:
+    """To install the copy itself would tie the environment of every task to this one."""
+    asks = "[project]\ndependencies = [{}]\n"
+    sample({"pyproject.toml": asks.format('"celery"')} | lock)
+    first = (
+        "The copy of this task asks for packages that the project folder does not have: bring "
+        "the changes of `pyproject.toml` there first. "
+    )
+    assert "The copy of this task" not in refusal(lambda: start(task))
+    write(Path(task.worktree), {"pyproject.toml": asks.format('"celery", "redis"')})
+    paragraphs = refusal(lambda: start(task)).split("\n\n")
+    assert paragraphs[1] == f"{first}Create the project's environment, from a terminal:"
+
+
+BRING = "bring the changes of `pyproject.toml` there first. "
+
+
+@pytest.mark.parametrize("lock", [{}, {"uv.lock": ""}])
+@pytest.mark.parametrize("python", [True, False], ids=["here", "no python"])
+def test_a_pyproject_that_only_the_copy_has_goes_in_the_project_folder_first(
+    task, sample, machine, python, lock
+) -> None:
+    """Also when no package is known to be missing: there would be nothing to install there."""
+    sample({"manage.py": MANAGE})
+    asks = """[project]\ndependencies = ["celery; python_version < '3'"]\n"""
+    write(Path(task.worktree), {"pyproject.toml": asks} | lock)
+    if not python:
+        (machine / "python").unlink()
+    assert BRING in refusal(lambda: django_tools.inspect_project(task))
+
+
+def test_a_copy_without_its_list_has_nothing_to_bring(task, sample) -> None:
+    asks = '[project]\ndependencies = ["celery"]\n'
+    sample({"manage.py": MANAGE, "pyproject.toml": asks, "uv.lock": ""})
+    Path(task.worktree, "pyproject.toml").unlink()
+    assert "there first" not in refusal(lambda: django_tools.inspect_project(task))
 
 
 @pytest.mark.parametrize(
@@ -193,24 +257,36 @@ def test_compose_comes_first_with_its_services(task, sample, docker) -> None:
     sample({"requirements.txt": "celery\n", "docker-compose.local.yml": COMPOSE})
     paragraphs = refusal(lambda: start(task)).split("\n\n")
     assert paragraphs[1] == (
-        "With Docker: the project has docker-compose.local.yml. In the project settings, under "
-        "Interpreter, choose where it runs: web, worker."
+        "**With Docker**\nThe project has `docker-compose.local.yml`. Choose in which service it "
+        "runs: `web`, `worker`."
     )
-    assert paragraphs[2] == "Without Docker: create the project's environment, from a terminal:"
+    assert paragraphs[2] == (
+        "**Without Docker**\nCreate the project's environment, from a terminal:"
+    )
 
 
 def test_compose_without_docker(task, sample) -> None:
     sample({"requirements.txt": "celery\n", "compose.yaml": COMPOSE})
     said = refusal(lambda: start(task))
-    assert "the project has compose.yaml, but Docker does not tell its services" in said
+    assert "The project has `compose.yaml`, but Docker does not tell its services" in said
+
+
+def test_a_docker_that_fails_leaves_the_rest_of_the_explanation(task, sample, docker) -> None:
+    docker.write_text("#!/bin/sh\necho broken\nexit 1\n")
+    files = {"compose.yaml": COMPOSE, ".python-version": "3.4\n"}
+    sample({"requirements.txt": "celery\n"} | files)
+    said = refusal(lambda: start(task))
+    assert "The project has `compose.yaml`, but Docker does not tell its services" in said
+    assert "The project asks for Python 3.4 (`.python-version`)" in said
 
 
 def test_two_compose_files_are_named_and_none_is_chosen(task, sample, docker) -> None:
     files = {"docker-compose.local.yml": COMPOSE, "docker-compose.dev.yml": COMPOSE}
     sample({"requirements.txt": "celery\n"} | files)
     said = refusal(lambda: start(task))
-    assert "docker-compose.dev.yml, docker-compose.local.yml" in said
-    assert "web, worker" not in said
+    assert "`docker-compose.dev.yml`, `docker-compose.local.yml`" in said
+    assert "To use one with Banco, call it compose.yaml." in said
+    assert "`web`" not in said
 
 
 @pytest.mark.parametrize(
@@ -257,8 +333,9 @@ def test_the_python_of_the_dockerfile_is_the_one_of_the_commands(
     sample({"requirements.txt": "celery\n"} | files)
     said = refusal(lambda: start(task))
     assert (
-        f"The project asks for Python 3.4 ({folder}Dockerfile), which is not on this machine: "
-        "install it first."
+        "**Without Docker**\n"
+        f"The project asks for Python 3.4 (`{folder}Dockerfile`), which is not on this machine: "
+        "install it first. Create the project's environment, from a terminal:"
     ) in said
     assert "    python3.4 -m venv .venv" in said
 
@@ -274,7 +351,7 @@ def test_the_python_asked_for_is_already_here(task, sample, machine) -> None:
     (machine / "python3.4").symlink_to(machine / "python")
     sample({"requirements.txt": "celery\n", "Dockerfile": "FROM python:3.4\n"})
     said = refusal(lambda: start(task))
-    assert "The project asks for Python 3.4 (Dockerfile).\n\n" in said
+    assert "The project asks for Python 3.4 (`Dockerfile`). Create" in said
 
 
 def test_the_same_python_is_not_worth_a_word(task, sample) -> None:
@@ -286,13 +363,20 @@ def test_the_same_python_is_not_worth_a_word(task, sample) -> None:
 def test_a_dockerfile_that_does_not_tell_its_python(task, sample) -> None:
     sample({"requirements.txt": "celery\n", "Dockerfile": "FROM ubuntu:24.04\n"})
     said = refusal(lambda: start(task))
-    assert "Dockerfile does not say which version of Python the project uses" in said
+    assert "`Dockerfile` does not say which version of Python the project uses" in said
 
 
 def test_the_debugger_stops_too_and_leaves_no_session(task, sample) -> None:
     sample({"requirements.txt": "celery\n"})
     assert "celery" in refusal(lambda: debugger.start(task, attach=False, command="x.py"))
     assert debugger.view(task.pk)["state"] == "off"
+
+
+def test_to_join_a_program_that_runs_needs_no_packages_here(task, sample) -> None:
+    sample({"requirements.txt": "celery\n"})
+    task.project.debug_attach = "nowhere"
+    said = refusal(lambda: debugger.start(task, attach=True))
+    assert said == "Invalid debugger address: use host:port."
 
 
 WINDOWS = {
@@ -308,11 +392,19 @@ def test_the_windows_explain_before_the_error(task, sample, window) -> None:
     app = "from celery import Celery\napp = Celery('shop')\n"
     sample({"requirements.txt": "celery\n", "manage.py": MANAGE, "shop/celery.py": app})
     said = refusal(lambda: WINDOWS[window](task))
-    assert f"Python {HERE} on this machine does not have celery" in said
+    assert f"Python {HERE} on this machine does not have `celery`" in said
     assert "Traceback" not in said
     missing = "django" if window == "celery" else "nowhere_to_be_found"
     assert said.splitlines()[-1].startswith(f"ModuleNotFoundError: No module named '{missing}'")
     assert "type Command" not in said
+
+
+def test_a_window_on_a_machine_without_python(task, sample, machine) -> None:
+    (machine / "python").unlink()
+    sample({"requirements.txt": "celery\n", "manage.py": MANAGE})
+    said = refusal(lambda: django_tools.inspect_project(task))
+    assert said.startswith("There is no Python on this machine.\n\n")
+    assert "    .venv/bin/pip install -r requirements.txt" in said
 
 
 def test_a_window_of_a_project_in_a_container_gives_the_words_of_the_container(
@@ -332,7 +424,7 @@ def test_a_window_explains_the_packages_also_when_the_module_is_in_the_project(
     module = {"src/nowhere_to_be_found/__init__.py": ""}  # there only after an installation
     sample({"requirements.txt": "celery\n", "manage.py": MANAGE} | module)
     said = refusal(lambda: django_tools.inspect_project(task))
-    assert said.startswith(f"Python {HERE} on this machine does not have celery")
+    assert said.startswith(f"Python {HERE} on this machine does not have `celery`")
 
 
 def test_a_window_of_a_project_with_no_list_names_the_module(task, sample) -> None:

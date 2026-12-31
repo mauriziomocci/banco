@@ -1508,16 +1508,16 @@ msgid "When you apply, {old} becomes {new}."
 msgstr "Quando applichi, {old} diventa {new}."
 
 #: workbench/services/guidance.py
-msgid "If the program does not need them, start it with a configuration of type Command."
-msgstr "Se al programma non servono, avvialo con una configurazione di tipo Comando."
+msgid "If the program does not use what is missing, start it with a configuration of type Command."
+msgstr "Se il programma non usa quello che manca, avvialo con una configurazione di tipo Comando."
 
 #: workbench/services/guidance.py
 msgid "The program ended without an answer."
 msgstr "Il programma è finito senza rispondere."
 
 #: workbench/services/guidance.py
-msgid "Missing packages:"
-msgstr "Pacchetti che mancano:"
+msgid "Missing packages"
+msgstr "Pacchetti che mancano"
 
 #: workbench/services/guidance.py
 msgid "There is no Python on this machine."
@@ -1548,20 +1548,20 @@ msgid "Python {version} on this machine does not have {count} packages of the pr
 msgstr "A Python {version} di questa macchina mancano {count} pacchetti del progetto, elencati in fondo."
 
 #: workbench/services/guidance.py
-msgid "With Docker: the project has {file}. In the project settings, under Interpreter, choose where it runs: {services}."
-msgstr "Con Docker: il progetto ha {file}. Nelle impostazioni del progetto, alla voce Interprete, scegli dove gira: {services}."
+msgid "The project has {file}. Choose in which service it runs: {services}."
+msgstr "Il progetto ha {file}. Scegli in quale servizio gira: {services}."
 
 #: workbench/services/guidance.py
-msgid "With Docker: the project has {file}, but Docker does not tell its services: check that it is installed."
-msgstr "Con Docker: il progetto ha {file}, ma Docker non ne dice i servizi: controlla che sia installato."
+msgid "The project has {file}, but Docker does not tell its services: check that it is installed."
+msgstr "Il progetto ha {file}, ma Docker non ne dice i servizi: controlla che sia installato."
 
 #: workbench/services/guidance.py
 msgid "Install them there, from a terminal:"
 msgstr "Installa lì quello che manca, da un terminale:"
 
 #: workbench/services/guidance.py
-msgid "Without Docker: create the project's environment, from a terminal:"
-msgstr "Senza Docker: crea l'ambiente del progetto, da un terminale:"
+msgid "With Docker"
+msgstr "Con Docker"
 
 #: workbench/services/guidance.py
 msgid "Create the project's environment, from a terminal:"
@@ -1588,8 +1588,8 @@ msgid "The project asks for Python {version} ({source}), which is not on this ma
 msgstr "Il progetto richiede Python {version} ({source}), che su questa macchina non c'è: prima installalo."
 
 #: workbench/services/interpreters.py
-msgid "The project has more than one Docker Compose file: {files}. Banco does not choose between them, and uses only one with the usual name, compose.yaml."
-msgstr "Il progetto ha più di un file di Docker Compose: {files}. Banco non sceglie tra questi, e ne usa solo uno con il nome solito, compose.yaml."
+msgid "The project has more than one Docker Compose file: {files}. To use one with Banco, call it compose.yaml."
+msgstr "Il progetto ha più di un file di Docker Compose: {files}. Per usarne uno con Banco, chiamalo compose.yaml."
 
 #: workbench/services/vault.py
 msgid "The saved key has a character that cannot be sent: enter it again."
@@ -1624,3 +1624,11 @@ msgstr "Il titolo può avere al massimo {max_length} caratteri."
 #, python-brace-format
 msgid "The description can have at most {max_length} characters."
 msgstr "La descrizione può avere al massimo {max_length} caratteri."
+
+#: workbench/services/guidance.py
+msgid "Without Docker"
+msgstr "Senza Docker"
+
+#: workbench/services/guidance.py
+msgid "The copy of this task asks for packages that the project folder does not have: bring the changes of {source} there first."
+msgstr "La copia di questo task chiede pacchetti che la cartella del progetto non ha: porta prima lì le modifiche di {source}."

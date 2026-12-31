@@ -54,8 +54,8 @@ def compose_file(root: str) -> str:
 
 def which_file(files: list[str]) -> str:
     return _(
-        "The project has more than one Docker Compose file: {files}. Banco does not choose "
-        "between them, and uses only one with the usual name, compose.yaml."
+        "The project has more than one Docker Compose file: {files}. To use one with Banco, call "
+        "it compose.yaml."
     ).format(files=", ".join(files))
 
 

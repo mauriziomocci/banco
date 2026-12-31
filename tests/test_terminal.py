@@ -2,7 +2,6 @@
 
 import signal
 import subprocess
-import time
 
 import pytest
 
@@ -84,8 +83,7 @@ def test_a_shell_that_ends_leaves_the_list(task, shells) -> None:
 def until_over(pid: int) -> None:
     """The process has ended, and nobody has asked how."""
     state = ["ps", "-o", "stat=", "-p", str(pid)]
-    while b"Z" not in subprocess.run(state, capture_output=True).stdout:
-        time.sleep(0.05)
+    wait_for(lambda: b"Z" in subprocess.run(state, capture_output=True).stdout, timeout=10)
 
 
 def test_a_task_closes_when_a_shell_has_just_ended(task, shells) -> None:

@@ -53,6 +53,29 @@ def test_a_file_that_includes_others(tmp_path) -> None:
     assert asked(root) == ["django", "redis", "celery"]
 
 
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("Dockerfile", "FROM python:3.4\n"),
+        (".python-version", "3.4\n"),
+        ("pyproject.toml", '[project]\nrequires-python = "==3.4"\ndependencies = ["celery"]\n'),
+    ],
+)
+def test_a_link_that_leaves_the_project_tells_nothing(tmp_path, name, text) -> None:
+    write(tmp_path / "other", {name: text})
+    root = write(tmp_path / "shop", {"README.md": ""})
+    (root / name).symlink_to(tmp_path / "other" / name)
+    dockerfiles = [(name, "")] if name == "Dockerfile" else []
+    assert wanted_python(root, "3.9", dockerfiles).version == ""
+    assert asked(root) == []
+
+
+def test_a_list_that_cannot_be_read_tells_nothing(tmp_path) -> None:
+    root = write(tmp_path, {"requirements.txt": "celery\n"})
+    (root / "requirements.txt").chmod(0)
+    assert asked(root) == []
+
+
 def test_a_file_outside_the_project_is_not_read(tmp_path) -> None:
     (tmp_path / "private.txt").write_text("secretname\n")
     root = write(tmp_path / "shop", {"requirements.txt": "-r ../private.txt\ncelery\n"})

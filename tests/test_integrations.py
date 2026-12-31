@@ -1,10 +1,10 @@
 """Jira, GitLab and RabbitMQ: which credentials go where, and what is said when it goes wrong."""
 
 import base64
+import json
 
 import pytest
 
-from tests.test_services import service  # noqa: F401
 from workbench.errors import WorkbenchError
 from workbench.models import Integration, Project
 from workbench.services import integrations, vault
@@ -16,10 +16,10 @@ def connect(project, url: str, **values: str) -> Integration:
     return integrations.save(project, {"kind": "rabbitmq", "url": url} | values)
 
 
-def test_each_service_wants_its_credentials(project, service) -> None:  # noqa: F811
+def test_each_service_wants_its_credentials(project, service) -> None:
     service.answers = {("GET", "/x"): (200, {"ok": True})}
     gitlab = integrations.save(project, {"kind": "gitlab", "url": service.url, "token": "fake"})
-    named = connect(project, service.url, user="guest", token="fàke")
+    named = connect(project, service.url, user="guest", token="fàke\n")
     token = connect(project, service.url, token="fake")
     open_to_all = connect(project, service.url)
     for item in (gitlab, named, token, open_to_all):
@@ -35,7 +35,7 @@ def test_each_service_wants_its_credentials(project, service) -> None:  # noqa: 
 
 
 @pytest.mark.parametrize("kind", ["gitlab", "rabbitmq"])
-def test_a_token_is_never_in_an_error(api, project, service, kind) -> None:  # noqa: F811
+def test_a_token_is_never_in_an_error(api, project, service, kind) -> None:
     service.answers = {("GET", "/x"): (200, [])}
     for pasted in ("fake-token\n", " fake-token "):
         item = integrations.save(project, {"kind": kind, "url": service.url, "token": pasted})
@@ -63,7 +63,7 @@ def test_a_token_is_never_in_an_error(api, project, service, kind) -> None:  # n
         (504, None, "504: Gateway Timeout", False),
     ],
 )
-def test_what_a_service_answers_is_told(project, service, status, body, said, sure) -> None:  # noqa: F811
+def test_what_a_service_answers_is_told(project, service, status, body, said, sure) -> None:
     service.answers = {("GET", "/x"): (status, body)}
     item = connect(project, service.url, name="The broker")
     with pytest.raises(WorkbenchError, match="^The broker ") as error:
@@ -72,11 +72,11 @@ def test_what_a_service_answers_is_told(project, service, status, body, said, su
     assert isinstance(error.value, integrations.Unconfirmed) is not sure
 
 
-def test_an_answer_without_data(project, service, monkeypatch) -> None:  # noqa: F811
+def test_an_answer_without_data(project, service, monkeypatch) -> None:
     service.answers = {("GET", "/x"): (200, None)}
     item = connect(project, service.url)
     assert integrations.call(item, "GET", "/x") is None
-    monkeypatch.setattr("tests.test_services.json.dumps", lambda data: "<html>")
+    monkeypatch.setattr(json, "dumps", lambda data: "<html>")
     service.answers = {("GET", "/x"): (200, {})}
     with pytest.raises(WorkbenchError, match="did not return data: check the address"):
         integrations.call(item, "GET", "/x")
