@@ -6,6 +6,7 @@ import io
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -165,8 +166,10 @@ class Writer:
 
     def image(self, paragraph: Paragraph, source: str, label: str) -> None:
         if not re.match(r"\w+:", source):
+            # Markdown gives an address: a space or an accent of the name comes as %20 or %C3%A9.
+            name = unquote(source.split("#")[0])
             try:
-                target = safe_path(self.root, str(self.folder / source.split("#")[0]))
+                target = safe_path(self.root, str(self.folder / name))
                 if target.is_file() and self.picture(paragraph, target.read_bytes()):
                     return
             except WorkbenchError:
