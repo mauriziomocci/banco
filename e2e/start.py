@@ -7,8 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from board import RING_CONTRAST
-from measure import CUT
+from measure import CUT, LEFT, RING_CONTRAST
 from playwright.sync_api import expect, sync_playwright
 
 URL = "http://localhost:8799/"
@@ -152,6 +151,7 @@ with sync_playwright() as pw:
         p.wait_for_timeout(150)
         ring = run.evaluate(RING_CONTRAST)
         check(f"{theme}: while it waits the ring of the keyboard does not fade", ring >= 3, ring)
+    check("and its picture does", run.locator("svg").evaluate(LEFT) == 0.45, run.locator("svg").evaluate(LEFT))
     # The debugger may be closed for another reason too: it does not fade twice.
     left = p.locator('.icon.go[aria-label="Debug"]').evaluate("(e) => { e.disabled = true; const all = getComputedStyle(e).opacity * getComputedStyle(e.firstElementChild).opacity; e.disabled = false; return all; }")
     check("a button that waits and cannot be used fades once", left == 0.45, left)
