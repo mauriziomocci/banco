@@ -101,6 +101,8 @@ with sync_playwright() as pw:
     p.keyboard.press('Shift+F10'); p.wait_for_timeout(400); told=p.locator('dialog [role=status] .grow'); check('with a window open a refusal is said in it', told.all_inner_texts()==["L'ultimo comando non è partito: quello prima era ancora in corso. Se ti serve ancora, ripetilo."], (told.all_inner_texts(), p.locator('.notice').all_inner_texts()))
     [route.continue_() for route in held]; held.clear(); p.unroute('**/api/tasks/*/files/'); expect(sure).to_be_enabled()
     check('and says no more once it can', why not in ask.inner_text(), ask.inner_text())
+    # The refusal of another command does not take the place of how this one ended: both are said.
+    both=p.locator('.notice[role=status]').all_inner_texts(); check('a version chosen is told, also after a refusal', any('Versione scelta.' in text for text in both) and any('non è partito' in text for text in both), both)
     # With the keyboard: the place is kept while the action runs, and a second Enter does nothing.
     acts=[]; hold=lambda route: acts.append(route) if route.request.method!='GET' else route.fallback(); p.route('**/api/tasks/**',hold); sure.focus(); p.keyboard.press('Enter'); p.wait_for_timeout(400); p.keyboard.press('Enter'); p.wait_for_timeout(200)
     check('its own action is not one to wait for', why not in ask.inner_text(), ask.inner_text())

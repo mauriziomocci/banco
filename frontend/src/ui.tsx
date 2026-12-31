@@ -18,9 +18,10 @@ export function useAction() {
     refused.current = false;
     try {
       await action();
-      if (refused.current) return true; // what was refused meanwhile stays in sight
-      if (left.current) notify("", false, false, left.current); // Its own trouble is over. That of another action is not.
-      left.current = "";
+      if (!refused.current) { // What was refused meanwhile stays in sight, next to how this one ended.
+        if (left.current) notify("", false, false, left.current); // Its own trouble is over. That of another action is not.
+        left.current = "";
+      }
       const words = done instanceof Function ? done() : done;
       if (words) notify(words);
       return true;
