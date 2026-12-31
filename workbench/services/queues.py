@@ -117,13 +117,10 @@ def celery(task: Task, action: str, **values: Any) -> dict[str, Any]:
         text = (Path(task.worktree) / "manage.py").read_text(errors="replace")
         match = re.search(r"""DJANGO_SETTINGS_MODULE["'],\s*["']([\w.]+)""", text)
         settings = match[1] if match else ""
-    # The container has its own environment, and what it sets wins over manage.py.
-    start = (
-        "import os, sys; sys.path.insert(0, os.getcwd()); "
-        f"os.environ.setdefault('DJANGO_SETTINGS_MODULE', {settings!r})\n"
-        if settings
-        else "import os, sys; sys.path.insert(0, os.getcwd())\n"
-    )
+    # A package may be in src, and find_app names it without.
+    start = "import os, sys; sys.path[:0] = [os.getcwd(), os.path.join(os.getcwd(), 'src')]\n"
+    if settings:  # the container has its own environment, and what it sets wins over manage.py
+        start += f"os.environ.setdefault('DJANGO_SETTINGS_MODULE', {settings!r})\n"
     try:
         data = ask(task, ["-c", start + SCRIPT, json.dumps(request)], timeout=60)
     except WorkbenchError as error:
