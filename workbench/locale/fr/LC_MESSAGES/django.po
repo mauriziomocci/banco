@@ -1585,3 +1585,7 @@ msgstr "Le projet demande Python {version} ({source}), qui n'est pas sur cette m
 #: workbench/services/interpreters.py
 msgid "The project has more than one Docker Compose file: {files}. Banco does not choose between them, and uses only one with the usual name, compose.yaml."
 msgstr "Le projet a plusieurs fichiers Docker Compose : {files}. Banco ne choisit pas entre eux et n'en utilise qu'un portant le nom habituel, compose.yaml."
+
+#: workbench/services/vault.py
+msgid "The saved key has a character that cannot be sent: enter it again."
+msgstr "La clé enregistrée contient un caractère qui ne peut pas être envoyé : saisissez-la à nouveau."

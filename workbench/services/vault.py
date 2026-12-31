@@ -8,6 +8,9 @@ import os
 import threading
 
 from django.conf import settings
+from django.utils.translation import gettext as _
+
+from workbench.errors import WorkbenchError
 
 _lock = threading.Lock()
 
@@ -26,6 +29,16 @@ def _load() -> dict[str, str]:
 
 def get(owner: int | str) -> str:
     return _load().get(str(owner), "")
+
+
+def in_header(key: str) -> str:
+    """A key as a request carries it. The library would repeat a bad one in its error."""
+    key = key.strip()
+    if not (key.isascii() and key.isprintable()):
+        raise WorkbenchError(
+            _("The saved key has a character that cannot be sent: enter it again.")
+        )
+    return key
 
 
 def put(owner: int | str, key: str) -> None:

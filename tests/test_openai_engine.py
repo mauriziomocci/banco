@@ -13,7 +13,7 @@ from tests.conftest import reply, serving, wait_for
 from tests.test_sessions import settled
 from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, Evidence, Message, Provider, Task
-from workbench.services import agent_tools
+from workbench.services import agent_tools, vault
 from workbench.services.browser import Page
 from workbench.services.engines.openai import OMITTED, fit, repair, strip_reasoning
 from workbench.services.sessions import manager
@@ -456,6 +456,19 @@ def test_models_are_listed(api, local) -> None:
         {"id": "gemma", "name": "gemma", "efforts": []},
         {"id": "qwen3-coder", "name": "qwen3-coder", "efforts": []},
     ]
+
+
+def test_a_key_is_never_in_an_error(api, make_task, local, endpoint) -> None:
+    vault.put(local.pk, "fake\nkey")
+    said = "The saved key has a character that cannot be sent: enter it again."
+    answer = api.get(f"/api/providers/{local.pk}/models/")
+    assert (answer.status_code, answer.json()["detail"]) == (409, said)
+    task = make_task(provider=local)
+    manager.send(task, "Hello")
+    settled(task, "failed")
+    assert task.error == said and not endpoint.requests
+    vault.put(local.pk, "fake-key\n")
+    assert api.get(f"/api/providers/{local.pk}/models/").status_code == 200
 
 
 def test_history_helpers() -> None:

@@ -109,11 +109,11 @@ def call(item: Integration, method: str, path: str, **options: Any) -> Any:
     """One request to the service, authenticated the way it wants."""
     token, headers, auth = vault.get(vault_key(item)), {"Accept": "application/json"}, None
     if item.kind == Integration.Kind.GITLAB:
-        headers["PRIVATE-TOKEN"] = token
+        headers["PRIVATE-TOKEN"] = vault.in_header(token)
     elif item.user:
         auth = (item.user, token)
     elif token:
-        headers["Authorization"] = f"Bearer {token}"
+        headers["Authorization"] = f"Bearer {vault.in_header(token)}"
     label = item.name or Integration.Kind(item.kind).label
     try:
         # No redirects: a token must not follow one to another host.

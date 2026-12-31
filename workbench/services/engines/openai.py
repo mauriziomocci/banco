@@ -15,7 +15,7 @@ import httpx
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
-from workbench.services import agent_tools
+from workbench.services import agent_tools, vault
 from workbench.services.agent_tools import ToolError
 from workbench.services.engines.base import (
     CHARS_PER_TOKEN,
@@ -402,7 +402,7 @@ class OpenAIEngine(Engine):
             raise EngineError(_("The API address is missing: add it in Model connections."))
         if not job.model:
             raise EngineError(_("Choose a model for this provider."))
-        headers = {"Authorization": f"Bearer {job.api_key or 'local'}"}
+        headers = _headers(job.api_key)
         timeout = httpx.Timeout(1800, connect=10)
         async with httpx.AsyncClient(headers=headers, timeout=timeout) as client:
             history = [*repair(job.history), {"role": "user", "content": job.prompt}]
@@ -607,9 +607,16 @@ class OpenAIEngine(Engine):
             ) from error
 
 
+def _headers(api_key: str) -> dict[str, str]:
+    try:
+        return {"Authorization": f"Bearer {vault.in_header(api_key) or 'local'}"}
+    except WorkbenchError as error:
+        raise EngineError(str(error)) from error
+
+
 async def list_models(base_url: str, api_key: str) -> list[dict[str, Any]]:
     """The names a server gives. It does not say which levels of effort each one accepts."""
-    headers = {"Authorization": f"Bearer {api_key or 'local'}"}
+    headers = _headers(api_key)
     try:
         async with httpx.AsyncClient(headers=headers, timeout=10) as client:
             response = await client.get(f"{base_url.rstrip('/')}/models")
