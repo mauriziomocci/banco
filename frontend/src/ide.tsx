@@ -722,7 +722,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               {left === "commit" && <Commit task={task} base={project.base_branch} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} onMerge={mergeInFolder} />}
               {left === "tasks" && tree}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
-              {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest(forRoute(request, method, item.route)); setBottom("http"); }} />}
+              {left === "endpoints" && <Endpoints key={project.interpreter} task={task} onOpen={go} onRequest={(item, method) => { setRequest(forRoute(request, method, item.route)); setBottom("http"); }} />}
             </Window>}</div><Splitter axis="x" label={t("Width of {0}", leftTitle)} min={180} max={700} onSize={(left) => setSize({ ...size, left })} onReset={() => setSize({ ...size, left: SIZES.left })} /></>}
             <main className="editors" ref={editors}>
               {open.tabs.length > 0 && <Halves open={open.files} nodeOf={nodeOf} tab={tabOf} top={topOf} after={previewOf} onPick={pick} onClose={(path) => open.close(path)} onMenu={(x, y, path) => setMenuAt({ x, y, items: tabMenu(path) })} />}
@@ -740,7 +740,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
           {bottom && <>{!tall && <Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} onReset={() => setSize({ ...size, bottom: SIZES.bottom })} />}<div className={`under ${tall ? "tall" : ""}`} style={{ height: tall ? undefined : size.bottom }}><Window title={TITLES[bottom]} onHide={() => openBottom(null)}
             extra={spacious(bottom) && <button className="icon expand" title={tall ? t("Move back below") : t("Expand")} aria-label={bottom === "git" ? t("Expand the window of git") : t("Expand the backlog")} aria-pressed={tall} onClick={() => setLarge(!tall)}><Icon name="expand" /></button>}>
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
-            {bottom === "database" && <DatabaseWindow taskId={task.id} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
+            {bottom === "database" && <DatabaseWindow taskId={task.id} interpreter={project.interpreter} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}
             {bottom === "backlog" && <Backlog project={project} />}
             {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} tall={tall} onBranch={onBranch} onPush={() => gitAction("push", {})} onNew={startFrom} onStash={() => setDialog("stash")} changed={changes.length} onCommit={() => setLeft("commit")} />}
@@ -767,7 +767,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {dialog === "create" && task.in_place && <NewBranch task={task} from={asked ?? ""} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={onBranch} />}
       {dialog === "request" && <MergeRequest task={task} onClose={() => setDialog(null)} />}
       {dialog === "quick" && <QuickOpen files={listing.data} problem={listing.error} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
-      {lacking && <CannotStart text={lacking} onClose={() => setLacking("")} onChoose={() => { setLacking(""); general.interpreter(); }} />}
+      {lacking && <CannotStart projectId={project.id} text={lacking} onClose={() => setLacking("")} onChoose={() => { setLacking(""); general.interpreter(); }} />}
       {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
       {dialog === "keys" && <Dialog title={t("Keyboard shortcuts")} onClose={() => setDialog(null)}><ul className="keys">{commands.map((item) => <li key={`${item.menu}-${item.label}`}><span>{item.label}</span><kbd>{keys(item.keys!)}</kbd></li>)}</ul><p className="muted">{t("In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.")}</p>{!MAC && <p className="muted">{t("In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.")}</p>}</Dialog>}
       {dialog === "manage" && <ManageDialog taskId={task.id} asked={asked ?? ""} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={() => { setDialog(null); setAsked(null); }} />}

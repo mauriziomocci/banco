@@ -26,11 +26,13 @@ export function InterpreterSelect({ id, project, value, inherit = false, onChang
 }
 
 /** The project lacks something to run: what, and the two ways to have it. */
-export function CannotStart({ text, onChoose, onClose }: { text: string; onChoose: () => void; onClose: () => void }) {
+export function CannotStart({ projectId, text, onChoose, onClose }: { projectId: number; text: string; onChoose: () => void; onClose: () => void }) {
+  const { data } = useResource<Interpreter[]>(`projects/${projectId}/interpreters/`, () => false);
+  const services = data?.some((item) => item.id.startsWith("compose:"));
   return (
     <Dialog title={t("The project cannot start yet")} onClose={onClose}>
       <Problem text={text} />
-      <div className="row foot"><button className="primary" onClick={onChoose}>{t("Choose where it runs")}</button></div>
+      {services && <div className="row foot"><button className="primary" onClick={onChoose}>{t("Choose where it runs")}</button></div>}
     </Dialog>
   );
 }

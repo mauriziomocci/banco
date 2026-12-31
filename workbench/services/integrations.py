@@ -111,7 +111,7 @@ def call(item: Integration, method: str, path: str, **options: Any) -> Any:
     if item.kind == Integration.Kind.GITLAB:
         headers["PRIVATE-TOKEN"] = vault.in_header(token)
     elif item.user:
-        auth = (item.user, token)
+        auth = (item.user, token.strip())
     elif token:
         headers["Authorization"] = f"Bearer {vault.in_header(token)}"
     label = item.name or Integration.Kind(item.kind).label

@@ -20,7 +20,15 @@ def test_a_json_says_where_it_breaks(task) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["tsconfig.json", "web/tsconfig.app.json", "jsconfig.json", ".vscode/launch.json"]
+    "name",
+    [
+        "tsconfig.json",
+        "web/tsconfig.app.json",
+        "jsconfig.json",
+        ".vscode/launch.json",
+        ".devcontainer.json",
+        ".devcontainer/devcontainer.json",
+    ],
 )
 def test_a_json_that_may_have_notes(task, name) -> None:
     text = '{\n  // what the compiler reads\n  "include": ["src"],\n}'

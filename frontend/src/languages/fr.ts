@@ -221,6 +221,8 @@ const fr: Record<Phrase, string> = {
   "Copy path": "Copier le chemin",
   "Copy the answer": "Copier la réponse",
   "Copy the code": "Copier le code",
+  "Copy the commands": "Copier les commandes",
+  "Copy the list": "Copier la liste",
   "Create": "Créer",
   "Create account": "Créer le compte",
   "Create an account": "Créer un compte",

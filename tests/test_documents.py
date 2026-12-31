@@ -93,11 +93,14 @@ def test_the_pictures_of_the_project(task, word) -> None:
     (folder / "schéma 1.png").write_bytes(PIXEL)
     (folder / "wide.png").write_bytes(wide())
     (folder / "drawing.svg").write_text("<svg/>")
+    Path(task.worktree).with_name("secret.png").write_bytes(PIXEL)  # beside the project
     document = word(
         "![p](pixel.png#light)\n\n![s](<schéma 1.png>)\n\n![w](wide.png)\n\n"
-        "![A drawing](drawing.svg)\n\n![](https://x.it/a.png)\n\n![out](../../../../secret.png)\n"
+        "![A drawing](drawing.svg)\n\n![](https://x.it/a.png)\n\n"
+        "![out](../../secret.png)\n\n![hidden](..%2F..%2Fsecret.png)\n"
     )
-    assert lines(document) == ["", "", "", "[A drawing]", "[https://x.it/a.png]", "[out]"]
+    left = ["[A drawing]", "[https://x.it/a.png]", "[out]", "[hidden]"]
+    assert lines(document) == ["", "", "", *left]
     small, _accents, large = document.inline_shapes
     assert small.width < documents.WIDTH == large.width
     assert abs(large.height * 400 - large.width) < 400  # in proportion

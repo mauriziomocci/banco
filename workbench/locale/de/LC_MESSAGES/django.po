@@ -1543,16 +1543,16 @@ msgid "When you apply, {old} becomes {new}."
 msgstr "Beim Anwenden wird aus {old} {new}."
 
 #: workbench/services/guidance.py
-msgid "If the program does not need them, start it with a configuration of type Command."
-msgstr "Wenn das Programm sie nicht braucht, starte es mit einer Konfiguration vom Typ Befehl."
+msgid "If the program does not use what is missing, start it with a configuration of type Command."
+msgstr "Wenn das Programm nicht verwendet, was fehlt, starte es mit einer Konfiguration vom Typ Befehl."
 
 #: workbench/services/guidance.py
 msgid "The program ended without an answer."
 msgstr "Das Programm wurde ohne Antwort beendet."
 
 #: workbench/services/guidance.py
-msgid "Missing packages:"
-msgstr "Fehlende Pakete:"
+msgid "Missing packages"
+msgstr "Fehlende Pakete"
 
 #: workbench/services/guidance.py
 msgid "There is no Python on this machine."
@@ -1583,20 +1583,20 @@ msgid "Python {version} on this machine does not have {count} packages of the pr
 msgstr "Python {version} auf diesem Rechner fehlen {count} Pakete des Projekts, unten aufgelistet."
 
 #: workbench/services/guidance.py
-msgid "With Docker: the project has {file}. In the project settings, under Interpreter, choose where it runs: {services}."
-msgstr "Mit Docker: Das Projekt hat {file}. Wähle in den Projekteinstellungen unter Interpreter, wo es läuft: {services}."
+msgid "The project has {file}. In the project settings, under Interpreter, choose where it runs: {services}."
+msgstr "Das Projekt hat {file}. Wähle in den Projekteinstellungen unter Interpreter, wo es läuft: {services}."
 
 #: workbench/services/guidance.py
-msgid "With Docker: the project has {file}, but Docker does not tell its services: check that it is installed."
-msgstr "Mit Docker: Das Projekt hat {file}, aber Docker nennt seine Dienste nicht: Prüfe, ob es installiert ist."
+msgid "The project has {file}, but Docker does not tell its services: check that it is installed."
+msgstr "Das Projekt hat {file}, aber Docker nennt seine Dienste nicht: Prüfe, ob es installiert ist."
 
 #: workbench/services/guidance.py
 msgid "Install them there, from a terminal:"
 msgstr "Installiere dort, was fehlt, in einem Terminal:"
 
 #: workbench/services/guidance.py
-msgid "Without Docker: create the project's environment, from a terminal:"
-msgstr "Ohne Docker: Erstelle die Umgebung des Projekts in einem Terminal:"
+msgid "With Docker"
+msgstr "Mit Docker"
 
 #: workbench/services/guidance.py
 msgid "Create the project's environment, from a terminal:"
@@ -1623,8 +1623,8 @@ msgid "The project asks for Python {version} ({source}), which is not on this ma
 msgstr "Das Projekt verlangt Python {version} ({source}), das auf diesem Rechner fehlt: Installiere es zuerst."
 
 #: workbench/services/interpreters.py
-msgid "The project has more than one Docker Compose file: {files}. Banco does not choose between them, and uses only one with the usual name, compose.yaml."
-msgstr "Das Projekt hat mehrere Docker-Compose-Dateien: {files}. Banco wählt nicht zwischen ihnen und verwendet nur eine mit dem üblichen Namen, compose.yaml."
+msgid "The project has more than one Docker Compose file: {files}. To use one with Banco, call it compose.yaml."
+msgstr "Das Projekt hat mehrere Docker-Compose-Dateien: {files}. Um eine davon mit Banco zu verwenden, nenne sie compose.yaml."
 
 #: workbench/services/vault.py
 msgid "The saved key has a character that cannot be sent: enter it again."
@@ -1649,3 +1649,11 @@ msgstr "Du darfst diesen Ordner nicht ändern: Prüfe seine Berechtigungen und v
 #: workbench/services/modules.py
 msgid "You may not read this file: check its permissions, then try again."
 msgstr "Du darfst diese Datei nicht lesen: Prüfe ihre Berechtigungen und versuche es erneut."
+
+#: workbench/services/guidance.py
+msgid "Without Docker"
+msgstr "Ohne Docker"
+
+#: workbench/services/guidance.py
+msgid "The copy of this task asks for packages that the project folder does not have: bring the changes of {source} there first."
+msgstr "Die Kopie dieser Aufgabe verlangt Pakete, die der Projektordner nicht hat: Übertrage zuerst die Änderungen von {source} dorthin."

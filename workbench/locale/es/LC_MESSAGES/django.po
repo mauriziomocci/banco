@@ -1543,16 +1543,16 @@ msgid "When you apply, {old} becomes {new}."
 msgstr "Al aplicar, {old} pasa a ser {new}."
 
 #: workbench/services/guidance.py
-msgid "If the program does not need them, start it with a configuration of type Command."
-msgstr "Si el programa no los necesita, inícialo con una configuración de tipo Comando."
+msgid "If the program does not use what is missing, start it with a configuration of type Command."
+msgstr "Si el programa no usa lo que falta, inícialo con una configuración de tipo Comando."
 
 #: workbench/services/guidance.py
 msgid "The program ended without an answer."
 msgstr "El programa terminó sin responder."
 
 #: workbench/services/guidance.py
-msgid "Missing packages:"
-msgstr "Paquetes que faltan:"
+msgid "Missing packages"
+msgstr "Paquetes que faltan"
 
 #: workbench/services/guidance.py
 msgid "There is no Python on this machine."
@@ -1583,20 +1583,20 @@ msgid "Python {version} on this machine does not have {count} packages of the pr
 msgstr "A Python {version} de esta máquina le faltan {count} paquetes del proyecto, listados al final."
 
 #: workbench/services/guidance.py
-msgid "With Docker: the project has {file}. In the project settings, under Interpreter, choose where it runs: {services}."
-msgstr "Con Docker: el proyecto tiene {file}. En la configuración del proyecto, en Intérprete, elige dónde se ejecuta: {services}."
+msgid "The project has {file}. In the project settings, under Interpreter, choose where it runs: {services}."
+msgstr "El proyecto tiene {file}. En la configuración del proyecto, en Intérprete, elige dónde se ejecuta: {services}."
 
 #: workbench/services/guidance.py
-msgid "With Docker: the project has {file}, but Docker does not tell its services: check that it is installed."
-msgstr "Con Docker: el proyecto tiene {file}, pero Docker no indica sus servicios: comprueba que esté instalado."
+msgid "The project has {file}, but Docker does not tell its services: check that it is installed."
+msgstr "El proyecto tiene {file}, pero Docker no indica sus servicios: comprueba que esté instalado."
 
 #: workbench/services/guidance.py
 msgid "Install them there, from a terminal:"
 msgstr "Instala ahí lo que falta, desde un terminal:"
 
 #: workbench/services/guidance.py
-msgid "Without Docker: create the project's environment, from a terminal:"
-msgstr "Sin Docker: crea el entorno del proyecto, desde un terminal:"
+msgid "With Docker"
+msgstr "Con Docker"
 
 #: workbench/services/guidance.py
 msgid "Create the project's environment, from a terminal:"
@@ -1623,8 +1623,8 @@ msgid "The project asks for Python {version} ({source}), which is not on this ma
 msgstr "El proyecto pide Python {version} ({source}), que no está en esta máquina: instálalo primero."
 
 #: workbench/services/interpreters.py
-msgid "The project has more than one Docker Compose file: {files}. Banco does not choose between them, and uses only one with the usual name, compose.yaml."
-msgstr "El proyecto tiene más de un archivo de Docker Compose: {files}. Banco no elige entre ellos y solo usa uno con el nombre habitual, compose.yaml."
+msgid "The project has more than one Docker Compose file: {files}. To use one with Banco, call it compose.yaml."
+msgstr "El proyecto tiene más de un archivo de Docker Compose: {files}. Para usar uno con Banco, llámalo compose.yaml."
 
 #: workbench/services/vault.py
 msgid "The saved key has a character that cannot be sent: enter it again."
@@ -1649,3 +1649,11 @@ msgstr "No tienes permiso para modificar esta carpeta: revisa sus permisos y vue
 #: workbench/services/modules.py
 msgid "You may not read this file: check its permissions, then try again."
 msgstr "No tienes permiso para leer este archivo: revisa sus permisos y vuelve a intentarlo."
+
+#: workbench/services/guidance.py
+msgid "Without Docker"
+msgstr "Sin Docker"
+
+#: workbench/services/guidance.py
+msgid "The copy of this task asks for packages that the project folder does not have: bring the changes of {source} there first."
+msgstr "La copia de esta tarea pide paquetes que la carpeta del proyecto no tiene: lleva primero allí los cambios de {source}."
