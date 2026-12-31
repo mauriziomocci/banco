@@ -45,7 +45,7 @@ const PENDING = ["refused", "later", "saving"] as const;
 const byTask = new Map<number, Map<string, Buffer>>();
 const buffersOf = (id: number) => { if (!byTask.has(id)) byTask.set(id, new Map()); return byTask.get(id)!; };
 /** Of a task that is no more nothing can be saved. Gives the files whose text goes with it, not being saved. */
-export const forgetBuffers = (id: number) => {
+const forgetBuffers = (id: number) => {
   const lost = [...(byTask.get(id) ?? [])].filter(([, buffer]) => unsavedIn(buffer)).map(([path]) => path);
   byTask.delete(id);
   return lost;

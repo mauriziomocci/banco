@@ -88,7 +88,6 @@ with sync_playwright() as pw:
         p.set_viewport_size({'width':1100,'height':900}); p.wait_for_timeout(300); check(f'a window made narrower leaves no menu of {what} behind', menus.count()==0, menus.count()); p.keyboard.press('Escape')
     narrowed('a tab', p.locator('.file-tabs .on').first)
     p.set_viewport_size({'width':1440,'height':900}); menu('Vista','Progetto'); narrowed('the files', p.locator('.tree [role=treeitem]',has_text='manage.py').first); p.set_viewport_size({'width':1440,'height':900}); menu('Vista','Progetto')
-    p.set_viewport_size({'width':1440,'height':900})
     p.set_viewport_size({'width':1440,'height':900}); p.click('.gear summary'); mine=p.locator('.gear .menu button').all_inner_texts(); others=[]
     p.keyboard.press('Escape'); p.mouse.click(700,880)
     for index in range(len(every)): bar.locator(f'[data-menu="{index}"]').first.click(); others+=[x.split('\n')[0].strip('✓ ') for x in bar.locator('.menu button').all_inner_texts()]; p.keyboard.press('Escape')

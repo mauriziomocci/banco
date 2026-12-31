@@ -12,7 +12,7 @@ function Items({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
     <button key={row} role="menuitem" id={item.note} aria-describedby={item.told} className={item.note && "note"} disabled={item.off} onClick={() => { onDone(); item.run(); }}><span>{item.on !== undefined && <i>{item.on ? "✓" : ""}</i>}{item.label}</span>{item.keys && <kbd>{shown(item.keys)}</kbd>}</button>));
 }
 
-const inside = (menu: Element) => [...menu.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+const buttonsOf = (menu: Element) => [...menu.querySelectorAll<HTMLElement>("button:not(:disabled)")];
 const step = (items: HTMLElement[], by: number) => items[(items.indexOf(document.activeElement as HTMLElement) + by + items.length) % items.length]?.focus();
 
 /** A menu is shut by a press outside it, and when the window is left or changes size: it was placed for the one it was opened in. */
@@ -36,14 +36,14 @@ export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number
     const { offsetWidth, offsetHeight } = menu.current!;
     setPlace({ left: Math.max(8, Math.min(at.x, innerWidth - offsetWidth - 8)), top: Math.max(8, Math.min(at.y, innerHeight - offsetHeight - 8)) });
   }, [at, items.length]);
-  useLayoutEffect(() => inside(menu.current!)[0]?.focus(), [at]);
+  useLayoutEffect(() => buttonsOf(menu.current!)[0]?.focus(), [at]);
   useShut(menu, true, onClose);
   const before = useRef(document.activeElement as HTMLElement | null);
   const leave = () => { onClose(); before.current?.focus(); };
   const press = (event: KeyboardEvent) => {
     if (event.key === "Escape" || event.key === "Tab") leave();
-    else if (event.key === "ArrowDown") step(inside(menu.current!), 1);
-    else if (event.key === "ArrowUp") step(inside(menu.current!), -1);
+    else if (event.key === "ArrowDown") step(buttonsOf(menu.current!), 1);
+    else if (event.key === "ArrowUp") step(buttonsOf(menu.current!), -1);
     else return;
     event.preventDefault();
     event.stopPropagation();
@@ -65,7 +65,7 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
   }, [open]);
   // At once: the next key may come before a timer, and would start from the old place.
   const move = (index: number, selector: string) => { flushSync(() => setOpen(index)); bar.current?.querySelector<HTMLElement>(selector)?.focus(); };
-  const itemsOf = () => { const menu = bar.current!.querySelector(".menu"); return menu ? inside(menu) : []; };
+  const itemsOf = () => { const menu = bar.current!.querySelector(".menu"); return menu ? buttonsOf(menu) : []; };
   const compact = useNarrow(700), first = ".menu button:not(:disabled)", list = menus.length;
   useEffect(() => setOpen(-1), [compact]);
   const keys = (event: KeyboardEvent) => {
