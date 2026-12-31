@@ -170,6 +170,11 @@ def tools_of(agent: AgentSpec) -> set[str]:
     return given - named(agent.denied)
 
 
+def allowed(job: Job) -> set[str]:
+    """What the whole job may use: no agent of its team has more."""
+    return set(SCHEMAS) if job.reach == Reach.ALL else READING
+
+
 class Toolbox:
     """Executes tool calls, confined to the worktree and subject to the user's approval."""
 
@@ -432,10 +437,9 @@ class OpenAIEngine(Engine):
         async with httpx.AsyncClient(headers=headers, timeout=timeout) as client:
             history = [*repair(job.history), {"role": "user", "content": job.prompt}]
             system = f"{RULES}\n\n{job.system_prompt}"
-            given = READING
             if job.reach == Reach.ALL:
                 system += await in_thread(guide)(job.worktree)
-                given = set(SCHEMAS)
+            given = allowed(job)
             return await self._loop(client, job, sink, system, history, MAX_STEPS, given)
 
     async def _loop(
@@ -568,7 +572,7 @@ class OpenAIEngine(Engine):
         await sink.agent_linked(call_id, call_id)
         system = f"{RULES}\n\n{spec.prompt}\n\nReport your result to the coordinator."
         history = [{"role": "user", "content": assignment}]
-        steps, given = MAX_AGENT_STEPS, tools_of(spec)
+        steps, given = MAX_AGENT_STEPS, tools_of(spec) & allowed(job)
         run = asyncio.create_task(
             self._loop(client, job, sink, system, history, steps, given, spec.name, call_id)
         )

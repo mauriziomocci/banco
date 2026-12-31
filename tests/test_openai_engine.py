@@ -3,6 +3,7 @@
 import json
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
@@ -15,8 +16,17 @@ from workbench.errors import WorkbenchError
 from workbench.models import AgentRun, Approval, Evidence, Message, Provider, Task
 from workbench.services import agent_tools, vault
 from workbench.services.browser import Page
-from workbench.services.engines.openai import OMITTED, TOOLS, fit, repair, strip_reasoning
-from workbench.services.sessions import manager
+from workbench.services.engines.base import Reach
+from workbench.services.engines.openai import (
+    OMITTED,
+    TOOLS,
+    OpenAIEngine,
+    fit,
+    repair,
+    strip_reasoning,
+)
+from workbench.services.runtime import runtime
+from workbench.services.sessions import TaskSink, manager
 
 pytestmark = pytest.mark.django_db(transaction=True)
 FIX = "    if ticket.used:\n        return False\n    ticket.used = True\n"
@@ -479,6 +489,20 @@ def test_an_agent_has_only_the_tools_of_its_file(make_task, local, endpoint, hea
     writes = "write_file" in given
     assert said == ("Written." if writes else "Error: Unknown tool: write_file")
     assert Path(task.worktree, "new.py").exists() == writes
+
+
+def test_an_agent_has_no_more_tools_than_who_gives_it_the_job(
+    make_task, local, endpoint, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    endpoint.script = sequence(
+        reply("", call("delegate", "d1", agent="tester", job="part")), reply("report"), reply("ok")
+    )
+    task = make_task(provider=local, team=["tester"], queue=["go"])
+    job = replace(manager._next_job(task.pk), reach=Reach.READ)
+    runtime.run(OpenAIEngine().run(job, TaskSink(task.pk, {})))
+    asked = endpoint.requests[1]
+    assert {item["function"]["name"] for item in asked["tools"]} == READS
 
 
 @pytest.mark.parametrize(
