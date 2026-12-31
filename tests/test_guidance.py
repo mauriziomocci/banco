@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from django.utils.translation import gettext, override
 
 from tests.test_requirements import write
 from workbench.errors import WorkbenchError
@@ -310,6 +311,21 @@ def test_the_file_of_production_is_never_proposed(task, sample, docker) -> None:
     sample({"requirements.txt": "celery\n", "docker-compose.prod.yml": COMPOSE})
     assert "Docker" not in refusal(lambda: start(task))
     assert [item["id"] for item in interpreters.available(task.project)] == ["local"]
+
+
+def test_a_compose_file_that_only_the_copy_has_is_not_offered(task, sample, docker) -> None:
+    """The settings choose among the services of the project folder: these are not there."""
+    sample({"requirements.txt": "celery\n"})
+    write(Path(task.worktree), {"compose.yaml": COMPOSE})
+    assert "Docker" not in refusal(lambda: start(task))
+
+
+@pytest.mark.parametrize("language", ["en", "it", "fr", "es", "de"])
+def test_the_page_finds_the_services_in_the_advice(language: str) -> None:
+    """`ToContainer` in run.tsx looks for them after the colon, up to the full stop."""
+    with override(language):
+        said = gettext("The project has {file}. Choose in which service it runs: {services}.")
+    assert said.endswith(": {services}.")
 
 
 def test_the_services_of_a_local_file_are_offered(task, docker) -> None:
