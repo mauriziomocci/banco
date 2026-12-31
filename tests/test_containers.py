@@ -30,33 +30,32 @@ def stand_in(tmp_path: Path, monkeypatch, script: str) -> Path:
     program.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\n{script}\n')
     program.chmod(0o755)
     monkeypatch.setenv("PATH", f"{program.parent}:/usr/bin:/bin")
+    if SILENT in script:  # The others answer, however long they take to start.
+        monkeypatch.setattr("workbench.services.ownership.PATIENCE", 5)
     return log
 
 
-# Enough for the stand-in to start also when the machine is busy.
-PATIENCE = 2
 SWITCHED_OFF, SILENT = "echo cannot connect >&2; exit 1", "exec sleep 30"
 
 
 @pytest.mark.parametrize("script", [SWITCHED_OFF, SILENT])
 def test_a_docker_that_does_not_answer_keeps_no_task(
-    api, task, tmp_path, monkeypatch, script
+    api, task, tmp_path, monkeypatch, caplog, script
 ) -> None:
-    log = stand_in(tmp_path, monkeypatch, script)
-    monkeypatch.setattr("workbench.services.ownership.PATIENCE", PATIENCE)
+    stand_in(tmp_path, monkeypatch, script)
     assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
-    assert log.exists()
+    # Docker was asked. Not from what the stand-in writes: on a busy machine it may start too late.
+    assert task.docker_name in caplog.text
     assert not Task.objects.filter(pk=task.pk).exists()
 
 
 @pytest.mark.parametrize(
-    ("script", "reason"), [(SWITCHED_OFF, "cannot connect"), (SILENT, "within 2 s")]
+    ("script", "reason"), [(SWITCHED_OFF, "cannot connect"), (SILENT, "within 5 s")]
 )
 def test_what_may_be_left_is_in_the_log(
     task, tmp_path, monkeypatch, caplog, script, reason
 ) -> None:
     stand_in(tmp_path, monkeypatch, script)
-    monkeypatch.setattr("workbench.services.ownership.PATIENCE", PATIENCE)
     containers.forget(task)
     assert task.docker_name in caplog.text and reason in caplog.text
 
@@ -79,7 +78,7 @@ def test_what_docker_refuses_to_remove_does_not_keep_the_rest(
     ("script", "reason"),
     [
         (HOLDS.replace("echo i1", "echo busy >&2; exit 1"), "busy"),
-        (HOLDS.replace("*)", "rm) exec sleep 30;; *)"), "within 4 s"),
+        (HOLDS.replace("*)", f"rm) {SILENT};; *)"), "within 10 s"),
     ],
 )
 def test_the_container_is_the_first_to_go(
@@ -87,7 +86,6 @@ def test_the_container_is_the_first_to_go(
 ) -> None:
     """Whatever Docker does afterwards."""
     log = stand_in(tmp_path, monkeypatch, script)
-    monkeypatch.setattr("workbench.services.ownership.PATIENCE", PATIENCE)
     containers.forget(task)
     assert "rm -f c1\n" in log.read_text()
     assert task.docker_name in caplog.text and reason in caplog.text

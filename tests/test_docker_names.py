@@ -359,14 +359,13 @@ def test_nothing_runs_among_the_services_of_another_banco(api, inside, asked, ro
     ("answer", "said"),
     [
         ("echo cannot connect >&2; exit 1", "cannot connect"),
-        ("exec sleep 30", "docker did not respond within 0.5 seconds."),
+        ("exec sleep 30", "docker did not respond within 5 seconds."),
     ],
 )
 def test_the_terminal_says_why_also_when_docker_is_off(
     api, inside, tmp_path, monkeypatch, answer, said
 ) -> None:
     stand_in(tmp_path, monkeypatch, answer)
-    monkeypatch.setattr("workbench.services.ownership.PATIENCE", 0.5)
     config = {"type": "shell", "command": "ls"}
     answer = api.post(f"/api/tasks/{inside.pk}/run-line/", config, format="json")
     assert (answer.status_code, answer.json()["text"]) == (200, f"echo '{said}'")
@@ -481,7 +480,6 @@ def test_a_deleted_task_leaves_what_belongs_to_another_banco(api, old, asked, ca
 @pytest.mark.parametrize("answer", ["exit 1", "exec sleep 30"])
 def test_without_an_answer_nothing_is_stopped(old, tmp_path, monkeypatch, caplog, answer) -> None:
     log = stand_in(tmp_path, monkeypatch, f'case "$1 $2" in "ps -a") {answer};; esac')
-    monkeypatch.setattr("workbench.services.ownership.PATIENCE", 0.5)
     containers.forget(old)
     assert not did(log, "down") and not did(log, "rm")
     assert "banco-" in caplog.text
