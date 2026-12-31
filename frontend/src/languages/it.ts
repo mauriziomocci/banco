@@ -486,7 +486,9 @@ const it = {
   "Move down": "Sposta giù",
   "Move to another module": "Sposta in un altro modulo",
   "Move to the other side": "Sposta dall'altra parte",
+  "Move to “{0}”": "Sposta in «{0}»",
   "Move up": "Sposta su",
+  "Move “{0}” to…": "Sposta «{0}» in…",
   "Name": "Nome",
   "Name of the model": "Nome del modello",
   "Name of the new branch": "Nome del nuovo branch",
@@ -982,6 +984,7 @@ const it = {
   "{0}. A new commit is created on {1}.": "{0}. Si crea un nuovo commit su {1}.",
   "{0}. With a selection, runs only the selection": "{0}. Con una selezione esegue solo quella",
   "{0}In {1}{2}\n": "{0}In {1}{2}\n",
+  "{0}: {1}, {2} of {3}": "{0}: {1}, {2} di {3}",
   "~/Projects/ticketing-api": "~/Projects/ticketing-api",
   "“{0}” is deleted. It cannot be undone.": "«{0}» viene eliminata. Non si può annullare.",
 };

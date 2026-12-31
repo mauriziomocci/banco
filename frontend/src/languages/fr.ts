@@ -487,7 +487,9 @@ const fr: Record<Phrase, string> = {
   "Move down": "Descendre",
   "Move to another module": "Déplacer vers un autre module",
   "Move to the other side": "Déplacer de l'autre côté",
+  "Move to “{0}”": "Déplacer vers « {0} »",
   "Move up": "Monter",
+  "Move “{0}” to…": "Déplacer « {0} » vers…",
   "Name": "Nom",
   "Name of the model": "Nom du modèle",
   "Name of the new branch": "Nom du nouveau branch",
@@ -983,6 +985,7 @@ const fr: Record<Phrase, string> = {
   "{0}. A new commit is created on {1}.": "{0}. Un nouveau commit est créé sur {1}.",
   "{0}. With a selection, runs only the selection": "{0}. Avec une sélection, seule celle-ci est exécutée",
   "{0}In {1}{2}\n": "{0}Dans {1}{2}\n",
+  "{0}: {1}, {2} of {3}": "{0} : {1}, {2} sur {3}",
   "~/Projects/ticketing-api": "~/Projects/ticketing-api",
   "“{0}” is deleted. It cannot be undone.": "« {0} » est supprimé. C’est irréversible.",
 };

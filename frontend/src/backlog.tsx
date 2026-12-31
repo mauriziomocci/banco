@@ -3,27 +3,10 @@ import { type Project, type WorkItem, type WorkState, useResource } from "./api"
 import { COLUMNS } from "./board";
 import { ItemCard, NewItem } from "./card";
 import { t } from "./i18n";
+import { Lanes } from "./lanes";
 
 function Nothing({ title, text, children }: { title: string; text: string; children: ReactNode }) {
   return <div className="nothing"><h3>{title}</h3><p>{text}</p><div className="row">{children}</div></div>;
-}
-
-/** The six columns, side by side, or only `column` where they do not fit. */
-function Lanes({ items, column, onOpen }: { items: WorkItem[]; column: WorkState; onOpen: (id: number) => void }) {
-  return (
-    <div className="lanes">
-      {COLUMNS.map(([state, name]) => {
-        const cards = items.filter((item) => item.state === state);
-        return (
-          <section key={state} className={`lane ${state === column ? "shown" : ""}`} aria-label={t("Column {0}", name)}>
-            <h3>{name} <span>{cards.length}</span></h3>
-            {/* A long column scrolls, also for who has no mouse. */}
-            <div className="cards" role="group" aria-label={name} tabIndex={cards.length ? 0 : undefined}>
-              <ul>{cards.map((item) => <li key={item.id}><button className="card" data-item={item.id} onClick={() => onOpen(item.id)}>{item.title}</button></li>)}</ul></div>
-          </section>);
-      })}
-    </div>
-  );
 }
 
 /** The work of a project in six columns: the items written by hand. */
@@ -68,7 +51,7 @@ export function Backlog({ project }: { project: Project }) {
       <p className="said" role="status">{text && t("Items found: {0}", found.length)}</p>
       {!data.items.length ? <Nothing title={t("The backlog is empty")} text={t("Write an item, even one line.")}>{add}</Nothing>
         : !found.length ? <Nothing title={t("No item with “{0}”", wanted.trim())} text={t("Titles and descriptions were searched.")}><button onClick={() => { setWanted(""); search.current?.focus(); }}>{t("Clear the search")}</button></Nothing>
-          : <Lanes items={found} column={visible} onOpen={setOpen} />}
+          : <Lanes project={project} items={found} column={visible} reload={reload} onOpen={setOpen} />}
       {writing && <NewItem project={project} onClose={() => setWriting(false)} onDone={() => { setWriting(false); setWanted(""); setColumn("todo"); }} />}
       {shown && <ItemCard key={shown.id} project={project} item={shown} gone={!opened} onClose={() => setOpen(null)} />}
     </div>

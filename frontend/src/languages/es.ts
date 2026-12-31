@@ -487,7 +487,9 @@ const es: Record<Phrase, string> = {
   "Move down": "Bajar",
   "Move to another module": "Mover a otro módulo",
   "Move to the other side": "Mover al otro lado",
+  "Move to “{0}”": "Mover a «{0}»",
   "Move up": "Subir",
+  "Move “{0}” to…": "Mover «{0}» a…",
   "Name": "Nombre",
   "Name of the model": "Nombre del modelo",
   "Name of the new branch": "Nombre del nuevo branch",
@@ -983,6 +985,7 @@ const es: Record<Phrase, string> = {
   "{0}. A new commit is created on {1}.": "{0}. Se crea un nuevo commit en {1}.",
   "{0}. With a selection, runs only the selection": "{0}. Con una selección ejecuta solo esa",
   "{0}In {1}{2}\n": "{0}En {1}{2}\n",
+  "{0}: {1}, {2} of {3}": "{0}: {1}, {2} de {3}",
   "~/Projects/ticketing-api": "~/Projects/ticketing-api",
   "“{0}” is deleted. It cannot be undone.": "«{0}» se elimina. No se puede deshacer.",
 };

@@ -1,39 +1,23 @@
-"""What the page makes of an answer of the server, run in Node with the packages of the page."""
+"""What the page makes of an answer of the server."""
 
 import json
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 
-FRONTEND = Path(__file__).parent.parent / "frontend"
+from tests.page import in_node, needs_node
 
-pytestmark = pytest.mark.skipif(
-    not shutil.which("node") or not (FRONTEND / "node_modules/vite").is_dir(),
-    reason="Needs Node and the packages of the page: npm ci in frontend",
-)
+pytestmark = needs_node
 
-# `api` as the page has it, without React and the languages, which it does not use to ask.
 ASK = """
-import { readFileSync } from "node:fs";
-import { transformWithOxc } from "vite";
-const source = readFileSync("src/api.ts", "utf8").replace(/^import .*$/gm, "");
-const { code } = await transformWithOxc(`const t = (text) => text;\\n${source}`, "api.ts");
-const { api } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
-globalThis.fetch = async () => new Response(BODY, { status: STATUS });
+globalThis.fetch = async () => new Response(ANSWER, { status: STATUS });
 const refused = ({ message, status }) => ({ message, status });
-const said = await api("projects/1/backlog/").then((data) => ({ data }), refused);
-console.log(JSON.stringify(said));
+return await page.api("projects/1/backlog/").then((data) => ({ data }), refused);
 """
 
 
-def asked(body: str | None, status: int = 200) -> dict:
-    code = ASK.replace("BODY", json.dumps(body)).replace("STATUS", str(status))
-    command = ["node", "--no-warnings", "--input-type=module", "-e", code]
-    done = subprocess.run(command, cwd=FRONTEND, capture_output=True, text=True, timeout=30)
-    assert done.returncode == 0, done.stderr
-    return json.loads(done.stdout)
+def asked(answer: str | None, status: int = 200) -> dict:
+    said = ASK.replace("ANSWER", json.dumps(answer)).replace("STATUS", str(status))
+    return in_node("api.ts", said)
 
 
 @pytest.mark.parametrize("body", ['{"items": [{"id"', ""])
