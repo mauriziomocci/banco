@@ -38,12 +38,16 @@ def feature(geometry: dict[str, Any], **properties: Any) -> Feature:
     return {"type": "Feature", "geometry": geometry, "properties": properties}
 
 
-def point(longitude: str | float, latitude: str | float) -> dict[str, Any]:
-    """ValueError when they are not numbers, and "nan" is not one."""
-    place = [float(longitude), float(latitude)]
-    if not all(map(math.isfinite, place)):
-        raise ValueError(place)
-    return {"type": "Point", "coordinates": place}
+def finite(text: str) -> float:
+    """float() takes "nan" and "inf", which no map can show and no answer can carry."""
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(text)
+    return number
+
+
+def point(longitude: str, latitude: str) -> dict[str, Any]:
+    return {"type": "Point", "coordinates": [finite(longitude), finite(latitude)]}
 
 
 def layer(name: str, features: list[Feature], **extra: Any) -> dict[str, Any]:
@@ -82,9 +86,9 @@ def read_file(task: Task, path: str) -> list[dict[str, Any]]:
 
 def geojson(text: str, name: str) -> list[dict[str, Any]]:
     try:
-        data = json.loads(text)
+        data = json.loads(text, parse_float=finite, parse_constant=finite)
         kind = data["type"]
-        if kind == "FeatureCollection":
+        if kind == "FeatureCollection" and isinstance(data["features"], list):
             return [layer(name, data["features"])]
         if kind not in {"Feature", *GEOMETRIES}:
             raise ValueError(kind)
@@ -160,7 +164,7 @@ def gtfs(opened: Callable[[str], io.TextIOBase | None]) -> list[dict[str, Any]]:
     for row in rows("shapes.txt"):
         try:
             order = float(row["shape_pt_sequence"])
-            place = float(row["shape_pt_lon"]), float(row["shape_pt_lat"])
+            place = finite(row["shape_pt_lon"]), finite(row["shape_pt_lat"])
         except (KeyError, ValueError):
             problems.append(
                 _("Invalid point in shape {shape}").format(shape=row.get("shape_id", ""))

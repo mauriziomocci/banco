@@ -141,6 +141,38 @@ def docker_task(make_task: Callable[..., Task]) -> Task:
 
 
 @pytest.fixture
+def service():
+    """A server that answers from a table and remembers what it was asked."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self) -> None:
+            size = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(size)) if size else None
+            state.seen.append((self.command, self.path, body, dict(self.headers)))
+            status, data = 404, {"errorMessages": ["no"]}
+            for (method, part), answer in state.answers.items():
+                if method == self.command and part in self.path:
+                    status, data = answer
+            if status is None:  # no answer: silent for so many seconds, then it hangs up
+                time.sleep(data)
+                return
+            payload = b"" if data is None else json.dumps(data).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        do_GET = do_POST = do_DELETE = reply
+
+        def log_message(self, *args: object) -> None: ...
+
+    state = type("State", (), {"answers": {}, "seen": []})()
+    with serving(Handler) as port:
+        state.url = f"http://127.0.0.1:{port}"
+        yield state
+
+
+@pytest.fixture
 def api(transactional_db: None) -> APIClient:
     client = APIClient()
     client.force_authenticate(get_user_model().objects.create_user("dev", password="correct-horse"))

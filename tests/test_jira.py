@@ -4,7 +4,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from tests.test_services import service  # noqa: F401
 from workbench.errors import WorkbenchError
 from workbench.services import integrations, jira
 
@@ -24,7 +23,7 @@ def connect(project, url: str, user: str = "me@x.it") -> None:
         ("shop-12 seat", 'text ~ "shop-12 seat" ORDER BY updated DESC'),
     ],
 )
-def test_what_is_looked_for(project, service, text, asked) -> None:  # noqa: F811
+def test_what_is_looked_for(project, service, text, asked) -> None:
     fields = {"summary": "Seats", "status": {"name": "Open"}, "priority": None}
     service.answers = {
         ("GET", "/search"): (200, {"issues": [{"key": "SHOP-12", "fields": fields}]})
