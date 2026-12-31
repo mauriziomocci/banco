@@ -431,6 +431,9 @@ export const changedText = (count: number, inPlace: boolean) => inPlace
   ? count === 1 ? t("1 changed file") : t("{0} changed files", count)
   : count === 1 ? t("1 changed file in the task") : t("{0} changed files in the task", count);
 
+/** A name or a folder that may go on a new line, but only between its words. */
+const breaking = (text: string) => text.split(/(?<=[_/-])/).map((word, at) => <Fragment key={at}>{at > 0 && <wbr />}{word}</Fragment>);
+
 /** What goes in the commit and what it says, kept while the window is closed. */
 function useDraft(task: Task, files: DiffFile[]) {
   const [ticks, setTicks] = useStored<Record<string, boolean>>(`banco-ticks-${task.id}`, {});
@@ -521,8 +524,8 @@ export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks
     const notes = task.comments.filter((c) => c.path === file.path && c.state !== "resolved").length;
     return (
       <li key={file.path}>{pick && <label className="tick"><input type="checkbox" aria-label={t("Include {0}", file.path)} checked={ticked(file)} onChange={(e) => tick([file], e.target.checked)} /></label>}<button onClick={() => onOpen(file.path)} title={file.path}>
-        <FileIcon path={file.path} /><span className={`name ${file.status}`}>{file.path.split("/").pop()}</span>
-        <span className="where">{file.path.split("/").slice(0, -1).join("/")}</span>
+        <FileIcon path={file.path} /><span className="titled"><span className={`name ${file.status}`}>{breaking(file.path.split("/").pop()!)}</span>
+        <span className="where">{breaking(file.path.split("/").slice(0, -1).join("/"))}</span></span>
         {notes > 0 && <span className="badge">{notes}</span>}<Letter status={file.status} /><span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title={t("Discard changes")} aria-label={t("Discard changes to {0}", file.path)} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
     );
   };
