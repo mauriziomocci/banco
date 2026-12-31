@@ -124,6 +124,24 @@ def test_a_merged_commit_is_not_offered_to_undo(api, task, repo, moved) -> None:
     assert not detail(api, task)["gate"]["can_undo"]
     run(repo, "git", "switch", "-q", "main")  # it is still in develop
     assert not detail(api, task)["gate"]["can_undo"]
+    # A page opened before the merge still has the button.
+    refused = api.post(f"/api/tasks/{task.pk}/uncommit/")
+    assert (refused.status_code, "in another branch" in refused.json()["detail"]) == (409, True)
+    kept = run(Path(task.worktree), "git", "log", "-1", "--format=%s").strip()
+    assert kept == "fix(shop): reject"
+
+
+def test_a_commit_of_the_project_folder_is_undone_also_with_a_branch_on_it(api, task, repo) -> None:
+    """There the button warns and does not block, as in any IDE."""
+    folder = api.post(f"/api/projects/{task.project_id}/open/").json()["id"]
+    (repo / "note.txt").write_text("x\n")
+    tree = api.get(f"/api/tasks/{folder}/").json()["gate"]["tree"]
+    body = {"message": "docs: note", "paths": ["note.txt"], "tree": tree}
+    made = api.post(f"/api/tasks/{folder}/commit/", body, format="json")
+    assert made.status_code == 200, made.json()
+    run(repo, "git", "branch", "backup")
+    assert api.post(f"/api/tasks/{folder}/uncommit/").status_code == 200
+    assert run(repo, "git", "log", "-1", "--format=%s").strip() != "docs: note"
 
 
 def test_a_commit_on_another_branch_of_the_copy_is_not_merged(api, task) -> None:

@@ -1657,3 +1657,7 @@ msgstr "Sans Docker"
 #: workbench/services/guidance.py
 msgid "The copy of this task asks for packages that the project folder does not have: bring the changes of {source} there first."
 msgstr "La copie de cette tâche demande des paquets que le dossier du projet n'a pas : reportez-y d'abord les modifications de {source}."
+
+#: workbench/services/git.py
+msgid "The commit is in another branch too: undo it with a revert."
+msgstr "Le commit est aussi dans une autre branche : annulez-le avec un revert."
