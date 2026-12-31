@@ -368,6 +368,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   // The conversation in the place of the editor: asked for, or because there is nothing to edit.
   const alone = right === "agent" && (wide || !open.tabs.length);
   useEffect(() => { void diff.reload(); void listing.reload(); }, [task.gate.tree, task.base_commit]);
+  // A refusal to read the changes may be over while the task looks the same: ask again at each reading of it.
+  useEffect(() => { if (diff.error) void diff.reload(); }, [task]);
   useEffect(() => { if (task.approvals.length) only(putRight)("agent"); }, [task.approvals.length]);
   useEffect(() => { if (task.plan_state === "draft" && task.plan) only(putRight)("plan"); }, [task.plan_state, task.plan]);
   // It opens by itself, so it is not a choice to carry to a task without one: that starts from its conversation.
