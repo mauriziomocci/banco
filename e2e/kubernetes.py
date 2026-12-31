@@ -46,9 +46,9 @@ def main(pw):
         return first
 
     def choose(select, value):
-        """What a person can do: nothing, when the choice is closed."""
-        if select.is_enabled():
-            select.select_option(value)
+        """From the keyboard, with the first letter: nothing comes of it, when the choice is closed."""
+        select.focus()
+        page.keyboard.press(value[0])
         page.wait_for_timeout(300)
 
     def named():
@@ -73,7 +73,10 @@ def main(pw):
     slow()
     namespace.select_option('stage')
     page.wait_for_timeout(300)
-    check('while the cluster answers another namespace cannot be chosen', not namespace.is_enabled())
+    before = namespace.input_value()
+    choose(namespace, 'default' if before == 'stage' else 'stage')
+    check('while the cluster answers another namespace cannot be chosen', namespace.input_value() == before and not namespace.is_enabled())
+    check('and trying to leaves no warning behind', not page.locator('.notice').count(), page.locator('.notice').all_inner_texts())
     answered()
     expect(namespace).to_have_value('stage')
 
@@ -85,6 +88,18 @@ def main(pw):
     compared = answered()
     dialog.wait_for()
     check('a comparison is of the cluster and the namespace in the question', named() == [compared['context'], compared['namespace']], f'{named()} {compared}')
+
+    # The keyboard stays on the menu that was used.
+    fresh()
+    for name, select, letter, value in (('context', context, 'p', 'prod-eks'), ('namespace', namespace, 's', 'stage')):
+        select.focus()
+        slow()
+        page.keyboard.press(letter)
+        page.wait_for_timeout(300)
+        answered()
+        expect(select).to_have_value(value)
+        expect(button('Aggiorna')).to_be_enabled()
+        check(f'after a choice the keyboard is still on the {name}', select.evaluate('e => e === document.activeElement'), page.evaluate('document.activeElement.outerHTML.slice(0, 60)'))
 
     # And what is confirmed goes where the question says.
     fresh()
