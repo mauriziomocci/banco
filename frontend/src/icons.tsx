@@ -23,6 +23,7 @@ const PATHS = {
   resume: "M3 3v10M6 3l7.500 5L6 13z",
   plus: "M8 3v10M3 8h10",
   close: "M4 4l8 8M12 4l-8 8",
+  backlog: "M2 2.500h3.200v11H2zM6.400 2.500h3.200v7H6.400zM10.800 2.500H14v9h-3.200z",
   expand: "M9.5 2.500h4v4M13.500 2.500L9 7M6.500 13.500h-4v-4M2.500 13.500L7 9",
   chevron: "M6 4l4 4-4 4",
   copy: "M6 6h7.500v7.500H6zM10 6V2.500H2.500V10H6",

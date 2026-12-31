@@ -88,6 +88,9 @@ export type System = {
 let token = "";
 export const setToken = (value: string) => { token = value; };
 
+export type WorkState = "backlog" | "todo" | "doing" | "blocked" | "review" | "done";
+export type WorkItem = { id: number; title: string; description: string; state: WorkState; priority: string; author: string; created_at: string };
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
@@ -112,11 +115,13 @@ export async function api<T>(path: string, method = "GET", body?: unknown): Prom
     throw new ApiError(t("The server is not responding."), 0);
   }
   if (response.status === 204) return undefined as T;
-  const data = await response.json().catch(() => null);
+  // Without this mark an answer that was cut on its way would be a null like any other.
+  const data = await response.json().catch(() => undefined);
   if (!response.ok) {
     if (response.status === 403 && path !== "auth/") window.dispatchEvent(new Event("banco:logout"));
     throw new ApiError(readable(data), response.status);
   }
+  if (data === undefined) throw new ApiError(t("The server is not responding."), 0);
   return data as T;
 }
 

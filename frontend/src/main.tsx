@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, connect, setToken, useLive, useResource, titleOf, nameOf } from "./api";
+import { Backlog } from "./backlog";
 import { Icon } from "./icons";
 import { type Commands, forgetBuffers, Ide, saveAll } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
@@ -11,7 +12,7 @@ import { TaskTree } from "./tree";
 import { submitKey } from "./review";
 import { ModelInput, ProjectSettings, Providers } from "./settings";
 import "./style.css";
-import { Confirm, Dialog, Field, LanguageField, Notice, store, stored, useAction, useStored } from "./ui";
+import { Confirm, Dialog, Field, LanguageField, Notice, Window, store, stored, useAction, useStored } from "./ui";
 
 const never = () => false;
 
@@ -161,6 +162,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const tasks = useResource<TaskItem[]>("tasks/", (e) => e.type === "task" || e.type === "tasks");
   const [projectId, setProjectId] = useState<number | null>(() => Number(stored("banco-project")) || null);
   const [taskId, setTaskId] = useState<number | null>(() => Number(location.hash.match(/^#task-(\d+)$/)?.[1] ?? stored("banco-task")) || null);
+  const [board, setBoard] = useState(false);
   const [dialog, setDialog] = useState<"task" | "project" | "settings" | "interpreter" | "providers" | null>(null);
   const [origin, setOrigin] = useState<TaskItem | null>(null);
 
@@ -232,9 +234,10 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
         ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={providers.data} agents={agents.data ?? []} system={system.data} dark={dark} online={online} tasks={mine} tree={tree} waiting={waiting}
           onPick={pick} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu}</header>{banner}
-          <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
+          {board && project ? <main className="work"><Window title={t("Backlog")} onHide={() => setBoard(false)}><Backlog key={project.id} project={project} /></Window></main>
+          : <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
             ? <><h1>{t("Choose your first repository")}</h1><p>{t("It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.")}</p><button className="primary" onClick={() => setDialog("project")}>{t("Add project")}</button></>
-            : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><p><button onClick={() => startTask()}>{t("New task")}</button></p>{tree}</>}</main></div>}
+            : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><p><button onClick={() => startTask()}>{t("New task")}</button> <button onClick={() => setBoard(true)}>{t("Backlog")}</button></p>{tree}</>}</main>}</div>}
       {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
       {dialog === "task" && target && providers.data && <NewTask project={target} origin={origin} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
       {(dialog === "settings" || dialog === "interpreter") && project && <ProjectSettings project={project} onInterpreter={dialog === "interpreter"} onClose={close} onChange={() => void projects.reload()}
