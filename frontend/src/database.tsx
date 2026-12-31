@@ -5,14 +5,14 @@ import { PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
 import { bracketMatching } from "@codemirror/language";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { codeColours } from "./highlight";
 import { Icon } from "./icons";
 import { keys } from "./keys";
 import { Diagram } from "./preview";
 import { Lacking } from "./run";
-import { Confirm, Dialog, Field, store, stored, useAction } from "./ui";
+import { Confirm, Dialog, Field, Notice, store, stored, useAction } from "./ui";
 
 type Connection = { key: string; name: string; engine: "postgres" | "sqlite"; database: string; host: string; port: number; user: string; writable: boolean; production: boolean; origin: "django" | "saved" };
 type Column = { name: string; type: string; null: boolean; pk: boolean; fk: string };
@@ -96,7 +96,19 @@ export function DatabaseWindow({ taskId, projectId, interpreter, dark, onChoose,
     setConnections(data.connections); setProblem(data.problem);
     if (!data.connections.some((item) => item.key === key)) setKey(data.connections[0]?.key ?? "");
   };
-  const read = () => { setReading(true); return run(async () => take(await api(url))).finally(() => setReading(false)); };
+  const notify = useContext(Notice), turn = useRef(0);
+  /** Not one of the commands, which do not start together: the last reading that was asked for wins. */
+  const read = async () => {
+    const mine = ++turn.current, last = () => mine === turn.current;
+    setReading(true);
+    try {
+      const found = await api<Parameters<typeof take>[0]>(url);
+      if (last()) take(found);
+    } catch (error) {
+      if (last()) notify((error as Error).message, true);
+    }
+    if (last()) setReading(false);
+  };
   useEffect(() => { void read(); }, [taskId, interpreter]);
   const loadSchema = () => run(async () => setTables(await send<Table[]>("schema")));
   useEffect(() => { setTables(null); setView(null); if (!key || !connections) return; store(`banco-db-${taskId}`, key); void loadSchema(); }, [key, connections === null]);
@@ -145,7 +157,7 @@ export function DatabaseWindow({ taskId, projectId, interpreter, dark, onChoose,
         {active && <div className="row db-state">{active.production && <span className="production">{t("Production")}</span>}<label className="check"><input id="db-write" type="checkbox" checked={active.writable} onChange={(e) => e.target.checked ? active.production ? setConfirming("write") : void setWritable(true) : void setWritable(false)} /> {t("Write")}</label>
           {active.origin === "saved" && <><button className="link" onClick={() => setForm({ ...BLANK, ...active, connection: active.key })}>{t("Edit")}</button><button className="link" onClick={() => setConfirming("remove")}>{t("Delete")}</button></>}</div>}
         {(reading || problem) && <p className="muted" role="status" hidden={!reading}>{t("Reading the project's databases…")}</p>}
-        {problem && <details className="warn" hidden={reading}><summary>{t("Django databases cannot be read")}</summary><Lacking projectId={projectId} text={problem} onChoose={onChoose}><button disabled={busy} onClick={() => void read()}>{t("Retry")}</button></Lacking></details>}
+        {problem && <details className="warn" hidden={reading}><summary>{t("Django databases cannot be read")}</summary><Lacking projectId={projectId} text={problem} onChoose={onChoose}><button onClick={() => void read()}>{t("Retry")}</button></Lacking></details>}
         <input id="db-filter" aria-label={t("Filter tables")} placeholder={t("Filter tables")} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <div className="db-tables">{schemas.map((name) => <div key={name}>{schemas.length > 1 && <b>{name}</b>}{shown.filter((item) => item.schema === name).map((item) => (
           <div key={item.name} className="db-table"><details><summary onDoubleClick={() => show({ schema: item.schema, table: item.name, where: "", order: "", descending: false, offset: 0 })}><span className={item.kind === "view" ? "muted" : ""}>{item.name}</span>{item.rows > 0 && <small>{item.rows.toLocaleString(language)}</small>}</summary>

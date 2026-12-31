@@ -48,15 +48,18 @@ export function LanguageField({ bare = false }: { bare?: boolean }) {
   return bare ? select : <label className="language">{t("Language")}{select}</label>;
 }
 
+/** Who had the keyboard before a dialog that another one takes the place of. */
+let left: HTMLElement | null = null;
+
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
+    const before = left ?? document.activeElement as HTMLElement | null;
     ref.current!.showModal();
     // The browser starts from the first control, which is "Chiudi": start from what the user came for.
     ref.current!.querySelector<HTMLElement>("input, textarea, select")?.focus();
     // Once the dialog is gone, and only if nothing else has taken the keyboard.
-    return () => queueMicrotask(() => { if (document.activeElement === document.body) before?.focus(); });
+    return () => { left = before; queueMicrotask(() => { left = null; if (document.activeElement === document.body) before?.focus(); }); };
   }, []);
   return (
     <dialog ref={ref} onClose={onClose} aria-label={title}>

@@ -25,17 +25,19 @@ export function InterpreterSelect({ id, project, value, inherit = false, onChang
   );
 }
 
-/** The button that leads to a container of the project, when it has one. */
-function ToContainer({ projectId, onChoose }: { projectId: number; onChoose: () => void }) {
+/** The button that leads to a container of the project, when the text says to choose one. */
+function ToContainer({ projectId, text, main, onChoose }: { projectId: number; text: string; main: boolean; onChoose: () => void }) {
   const { data } = useResource<Interpreter[]>(`projects/${projectId}/interpreters/`, () => false);
-  return data?.some((item) => item.id.startsWith("compose:")) ? <button className="primary" onClick={onChoose}>{t("Choose where it runs")}</button> : null;
+  const services = data?.filter((item) => item.id.startsWith("compose:")).map((item) => `\`${item.id.slice(8)}\``);
+  // As the text lists them: a service can have the name of a package that is missing.
+  return services?.length && text.includes(`: ${services.join(", ")}.`) ? <button className={main ? "primary" : ""} onClick={onChoose}>{t("Choose where it runs")}</button> : null;
 }
 
-/** Why the project does not answer, and the way on. The places are read again when the reason changes. `children` are the other buttons. */
+/** Why the project does not answer, and the way on: the main button only where it has a `foot`. The places are read again when the reason changes. `children` are the other buttons. */
 export function Lacking({ projectId, text, onChoose, foot = "", children }: { projectId: number; text: string; onChoose: () => void; foot?: string; children?: ReactNode }) {
   return <>
     {text && <Problem text={text} />}
-    <div className={`row ${foot}`}>{explains(text) && <ToContainer key={text} projectId={projectId} onChoose={onChoose} />}{children}</div>
+    <div className={`row ${foot}`}>{explains(text) && <ToContainer key={text} projectId={projectId} text={text} main={!!foot} onChoose={onChoose} />}{children}</div>
   </>;
 }
 
