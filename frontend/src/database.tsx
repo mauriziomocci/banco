@@ -102,7 +102,7 @@ function useChanges(taskId: number) {
       if (writes) { asked.add(token); store(unanswered, JSON.stringify([...open(), { token, query }]), true); }
       try {
         const found = await ask();
-        if (found.pending) add(token, query);
+        if (found.pending) add(found.pending, query);
         return found;
       } catch (error) {
         if (writes && !(error as ApiError).status) add(token, query, true);

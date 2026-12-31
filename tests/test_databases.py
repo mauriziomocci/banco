@@ -564,13 +564,16 @@ def asked(do, task, sqlite):
 
 def test_two_queries_do_not_share_a_name(task, asked, sqlite) -> None:
     """The second hid the first, and who asked to discard it waited for ever."""
-    thread, answers = asked(1)
+    thread, _answers = asked(40_000_000, "select name from line")
     first = databases._running["tok"]
-    databases.execute(task, sqlite, "select 1", "tok")
-    assert databases._running.get("tok") is first
+    text = "update line set name = 'new' where id = 1"
+    own = databases.execute(task, sqlite, text, "tok")["pending"]
+    assert own not in {"", "tok"} and databases._running.get("tok") is first
     databases.close(task, "tok", commit=False)
     thread.join(20)
     assert not thread.is_alive() and "tok" not in databases._running
+    databases.close(task, own, commit=True)
+    assert _lines(task)[0] == "new"
 
 
 def _lines(task) -> list[str]:
