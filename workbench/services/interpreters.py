@@ -17,39 +17,76 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
 from workbench.services import ownership
+from workbench.services.requirements import FOR_THIS_MACHINE
 from workbench.services.shell import capture, container_flags, project_env
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
+LOCAL_COMPOSE_FILES = tuple(
+    f"{stem}.{kind}.{end}"
+    for stem in ("compose", "docker-compose")
+    for kind in FOR_THIS_MACHINE
+    for end in ("yaml", "yml")
+)
+PYTHONS = ("python", "python3")
 LOCAL = "local"
 HOST_COMMANDS = ("docker ", "kubectl ", "git ")
 HOST_PREFIX = "host:"
 
 
+class NoPython(WorkbenchError):
+    """This machine has no Python for the project."""
+
+
+def compose_files(root: str) -> list[str]:
+    """The Compose file that Banco uses, or those among which it does not choose.
+
+    One with the usual name wins. Without it, those meant for this machine: never another, which
+    may start the services of production.
+    """
+    usual = [name for name in COMPOSE_FILES if Path(root, name).is_file()]
+    return usual[:1] or sorted(name for name in LOCAL_COMPOSE_FILES if Path(root, name).is_file())
+
+
 def compose_file(root: str) -> str:
-    return next((name for name in COMPOSE_FILES if Path(root, name).is_file()), "")
+    found = compose_files(root)
+    return found[0] if len(found) == 1 else ""
+
+
+def which_file(files: list[str]) -> str:
+    return _(
+        "The project has more than one Docker Compose file: {files}. Banco does not choose "
+        "between them, and uses only one with the usual name, compose.yaml."
+    ).format(files=", ".join(files))
 
 
 def compose_command(task: Task) -> list[str]:
-    if not (name := compose_file(task.worktree)):
+    found = compose_files(task.worktree)
+    if not found:
         raise WorkbenchError(_("There is no Docker Compose file in the worktree."))
-    return ["docker", "compose", "-p", task.docker_name, "-f", name]
+    if len(found) > 1:
+        raise WorkbenchError(which_file(found))
+    return ["docker", "compose", "-p", task.docker_name, "-f", found[0]]
+
+
+def services(root: str, name: str, env: dict[str, str]) -> list[str]:
+    """Those of a Compose file; none when Docker is not there or does not understand it."""
+    if not shutil.which("docker", path=env["PATH"]):
+        return []
+    result = capture(["docker", "compose", "-f", name, "config", "--services"], root, env=env)
+    return [] if result.returncode else sorted(result.stdout.split())
 
 
 def available(project: Project) -> list[dict[str, str]]:
     """Interpreters to offer: local, then the services of the Compose file."""
     found = [{"id": LOCAL, "name": _("This machine")}]
-    name = compose_file(project.path)
-    env = project_env(project.path, project.path)
-    if name and shutil.which("docker", path=env["PATH"]):
-        command = ["docker", "compose", "-f", name, "config", "--services"]
-        result = capture(command, project.path, env=env)
+    if name := compose_file(project.path):
+        env = project_env(project.path, project.path)
         found += [
             {
                 "id": f"compose:{service}",
                 "name": _("Compose, service {service}").format(service=service),
             }
-            for service in sorted(result.stdout.split())
-            if result.returncode == 0
+            for service in services(project.path, name, env)
         ]
     return found
 
@@ -90,12 +127,10 @@ class Interpreter:
         if self.is_container:
             return self.task.project.interpreter_python or "python"
         env = project_env(self.task.project.path, self.task.worktree)
-        found = shutil.which("python", path=env["PATH"]) or shutil.which(
-            "python3", path=env["PATH"]
-        )
-        if not found:
-            raise WorkbenchError(_("Python not found in the project."))
-        return found
+        for name in PYTHONS:
+            if found := shutil.which(name, path=env["PATH"]):
+                return found
+        raise NoPython(_("Python not found in the project."))
 
     def wrap(self, command: list[str], options: Options = NO_OPTIONS) -> list[str]:
         """The command line that runs this command where the project lives."""
@@ -202,7 +237,9 @@ def run_line(task: Task, config: dict[str, str]) -> str:
     by_hand = config.get("type") == "shell"
     if by_hand and not interpreter.is_container:
         return command.removeprefix(HOST_PREFIX).strip()
-    python = interpreter.python() if interpreter.is_container else "python"
+    python = interpreter.python()
+    if not interpreter.is_container:  # by name: who reads the line may start it again by hand
+        python = Path(python).name
     try:
         if by_hand:
             return shlex.join(interpreter.shell(command, options))

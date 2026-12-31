@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import { InterpreterSelect, LOCAL } from "./run";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { type Project, type Provider, type System, api, nameOf, type Model } from "./api";
 import { Confirm, Dialog, Field, useAction } from "./ui";
 
@@ -106,9 +106,11 @@ export function Providers({ providers, system, onChange, onClose }: { providers:
   );
 }
 
-export function ProjectSettings({ project, onChange, onRemoved, onClose }: { project: Project; onChange: () => void; onRemoved: () => void; onClose: () => void }) {
+export function ProjectSettings({ project, onInterpreter = false, onChange, onRemoved, onClose }: { project: Project; /** For who comes to choose where it runs. */ onInterpreter?: boolean; onChange: () => void; onRemoved: () => void; onClose: () => void }) {
   const { busy, run } = useAction();
   const [data, setData] = useState({ ...project, checks: project.checks.join("\n") });
+  // After the dialog, which puts the keyboard in its first field.
+  useLayoutEffect(() => { if (onInterpreter) document.getElementById("p-interpreter")?.focus(); }, []);
   const [removing, setRemoving] = useState(false);
   const set = (values: Partial<typeof data>) => setData({ ...data, ...values });
   const save = async () => {

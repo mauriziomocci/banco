@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { t } from "./i18n";
-import { LOCAL, RunConfigs, RunControls, debuggable } from "./run";
+import { CannotStart, LOCAL, RunConfigs, RunControls, debuggable } from "./run";
 import { type Bottom, type Left, type Right, Strip, TITLES } from "./strip";
 import { Talk } from "./talk";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -25,7 +25,7 @@ import { Branches, MergeRequest, StashDialog } from "./branches";
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
 import { ContextMenu, type Menu, MenuBar, type MenuItem } from "./menubar";
-import { Confirm, Dialog, Field, Notice, useAction, useNarrow, useStored, Window } from "./ui";
+import { Confirm, Dialog, Field, Notice, explains, useAction, useNarrow, useStored, Window } from "./ui";
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
@@ -252,7 +252,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
 const HERE = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname);
 const SIZES = { left: 280, right: 380, bottom: 280 };
 
-export type Commands = Record<"project" | "settings" | "models" | "theme" | "logout", () => void>;
+export type Commands = Record<"project" | "settings" | "interpreter" | "models" | "theme" | "logout", () => void>;
 type Props = {
   general: Commands;
   id: number; project: Project; projects: ReactNode; providers: Provider[]; agents: AgentSpec[]; system: System | null; dark: boolean; online: boolean; tasks: TaskItem[]; tree: ReactNode; waiting: number;
@@ -321,6 +321,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [views, setViews] = useStored<Record<string, "code" | "split" | "preview">>(`banco-views-${task.id}`, {});
   const [message, setMessage] = useStored(`banco-message-${task.id}`, "");
   const [request, setRequest] = useState(EMPTY_REQUEST);
+  const [lacking, setLacking] = useState("");
   const [dialog, setDialog] = useState<"deleted" | "branches" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "keys" | null>(null);
   // What another window proposes to a dialog: the branch a new one starts from, the command to run.
   const [asked, setAsked] = useState<string | null>(null);
@@ -371,13 +372,15 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   // --- debugger
   const [picked, setPicked] = useStored(`banco-run-${project.id}`, "");
   const config = project.run_configs.find((item) => item.name === picked) ?? project.run_configs[0];
+  /** What the project lacks to start is for a dialog. Every other refusal goes on to the notice bar. */
+  const orExplained = <T,>(answer: Promise<T>) => answer.catch((error: Error) => { if (!explains(error.message)) throw error; setLacking(error.message); });
   const act = (action: DebugAction, what: RunConfig | undefined = config) => {
     if (action === "launch" && !what) { setDialog("configs"); return; }
     setBottom("debug");
     void run(async () => {
       await marking.current;
       await Promise.all(open.tabs.map(open.flush));
-      await api(`tasks/${task.id}/debug/`, "POST", { action, ...(action === "launch" && { type: what!.type, command: what!.command, interpreter: what!.interpreter }) });
+      await orExplained(api(`tasks/${task.id}/debug/`, "POST", { action, ...(action === "launch" && { type: what!.type, command: what!.command, interpreter: what!.interpreter }) }));
       await debug.reload();
     });
   };
@@ -386,7 +389,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (!what) { setDialog("configs"); return; }
     void run(async () => {
       await Promise.all(open.tabs.map(open.flush));
-      shell(what.name, (await api<{ text: string }>(`tasks/${task.id}/run-line/`, "POST", what)).text);
+      const line = await orExplained(api<{ text: string }>(`tasks/${task.id}/run-line/`, "POST", what));
+      if (line) shell(what.name, line.text);
     });
   };
   const python = (name: string, command: string): RunConfig => ({ name, type: "python", command, interpreter: "" });
@@ -703,6 +707,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches about={dialog} task={task} from={asked} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={(action, values) => gitAction("git", { action, ...values })} />}
       {dialog === "request" && <MergeRequest task={task} onClose={() => setDialog(null)} />}
       {dialog === "quick" && <QuickOpen files={listing.data} problem={listing.error} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
+      {lacking && <CannotStart text={lacking} onClose={() => setLacking("")} onChoose={() => { setLacking(""); general.interpreter(); }} />}
       {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
       {dialog === "keys" && <Dialog title={t("Keyboard shortcuts")} onClose={() => setDialog(null)}><ul className="keys">{commands.map((item) => <li key={`${item.menu}-${item.label}`}><span>{item.label}</span><kbd>{keys(item.keys!)}</kbd></li>)}</ul><p className="muted">{t("In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.")}</p>{!MAC && <p className="muted">{t("In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.")}</p>}</Dialog>}
       {dialog === "manage" && <ManageDialog taskId={task.id} asked={asked ?? ""} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={() => { setDialog(null); setAsked(null); }} />}

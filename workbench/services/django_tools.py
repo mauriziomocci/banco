@@ -10,11 +10,10 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
+from workbench.services.guidance import ask
 from workbench.services.interpreters import Interpreter
-from workbench.services.shell import capture, project_env
 from workbench.text import storable
 
-MARK = "@@banco@@"
 SCRIPT = r"""
 import inspect, json
 from django.core.management import get_commands
@@ -55,16 +54,8 @@ def inspect_project(task: Task) -> dict[str, Any]:
     root = Path(task.worktree).resolve()
     if not (root / "manage.py").is_file():
         return {"django": False, "endpoints": [], "commands": []}
-    env = project_env(task.project.path, task.worktree)
+    data = ask(task, ["manage.py", "shell", "-c", SCRIPT])
     interpreter = Interpreter(task)
-    command = interpreter.wrap([interpreter.python(), "manage.py", "shell", "-c", SCRIPT])
-    result = capture(command, root, env=env, timeout=120)
-    line = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
-    if not line:
-        raise WorkbenchError(
-            (result.stderr or result.stdout).strip()[-2000:] or _("Django is not responding.")
-        )
-    data = json.loads(line.removeprefix(MARK))
     for row in data["endpoints"]:
         path = Path(interpreter.local_path(row.pop("file")))
         row["path"] = str(path.relative_to(root)) if path.is_relative_to(root) else ""

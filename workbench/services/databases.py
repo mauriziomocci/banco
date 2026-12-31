@@ -25,6 +25,7 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Database, Project, Task
 from workbench.services import ownership, vault
+from workbench.services.guidance import MARK, ask
 from workbench.services.interpreters import Interpreter, compose_file
 from workbench.services.modules import safe_path
 from workbench.services.shell import capture, project_env
@@ -35,7 +36,6 @@ READING = {"SELECT", "EXPLAIN", "SHOW", "VALUES", "TABLE", "PRAGMA", "WITH"}
 # These end the transaction that waits for the confirmation, or write outside of it.
 ESCAPING = {"BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE"}
 ESCAPING |= {"PREPARE", "COPY", "ATTACH", "DETACH", "VACUUM"}
-MARK = "@@banco@@"
 SETTINGS = f"""
 import json
 from django.conf import settings
@@ -79,16 +79,11 @@ def django_settings(task: Task) -> dict[str, dict[str, str]]:
     known = _django.get(task.pk)
     if known and time.monotonic() - known[0] < 120:
         return known[1]
-    place = Interpreter(task)
-    command = place.wrap([place.python(), "manage.py", "shell", "-c", SETTINGS])
-    env = project_env(task.project.path, task.worktree)
-    result = capture(command, task.worktree, env=env, timeout=120)
-    line = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
-    if not line:
-        raise WorkbenchError(
-            _("Cannot read DATABASES:\n{error}").format(error=result.stderr.strip()[-1200:])
-        )
-    found = json.loads(line.removeprefix(MARK))
+    try:
+        found = ask(task, ["manage.py", "shell", "-c", SETTINGS])
+    except WorkbenchError as error:
+        text = _("Cannot read DATABASES:\n{error}").format(error=error)
+        raise WorkbenchError(text) from error
     _django[task.pk] = (time.monotonic(), found)
     return found
 

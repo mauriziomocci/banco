@@ -161,7 +161,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   const tasks = useResource<TaskItem[]>("tasks/", (e) => e.type === "task" || e.type === "tasks");
   const [projectId, setProjectId] = useState<number | null>(() => Number(stored("banco-project")) || null);
   const [taskId, setTaskId] = useState<number | null>(() => Number(location.hash.match(/^#task-(\d+)$/)?.[1] ?? stored("banco-task")) || null);
-  const [dialog, setDialog] = useState<"task" | "project" | "settings" | "providers" | null>(null);
+  const [dialog, setDialog] = useState<"task" | "project" | "settings" | "interpreter" | "providers" | null>(null);
   const [origin, setOrigin] = useState<TaskItem | null>(null);
 
   useEffect(() => connect(setOnline), []);
@@ -221,7 +221,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       {"Notification" in window && Notification.permission === "default" && <button onClick={() => void Notification.requestPermission()}>{t("Turn on notifications")}</button>}
       <button onClick={toggle}>{dark ? t("Light theme") : t("Dark theme")}</button><button onClick={onLogout}>{t("Sign out")}</button>
       <span onClick={(e) => e.stopPropagation()}><LanguageField /></span></div></details>);
-  const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), models: () => setDialog("providers"), theme: toggle, logout: onLogout };
+  const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), interpreter: () => setDialog("interpreter"), models: () => setDialog("providers"), theme: toggle, logout: onLogout };
   const said = notice.text ? <div ref={shown} className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label={t("Close notice")} onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
   // A dialog takes its errors with it. What is not an error is about another command: the page says it too, for when the dialog is gone.
   const banner = <>{(!notice.over || !notice.bad) && said}{notice.over?.isConnected && createPortal(said, notice.over)}</>;
@@ -237,7 +237,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
             : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><p><button onClick={() => startTask()}>{t("New task")}</button></p>{tree}</>}</main></div>}
       {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
       {dialog === "task" && target && providers.data && <NewTask project={target} origin={origin} providers={providers.data} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
-      {dialog === "settings" && project && <ProjectSettings project={project} onClose={close} onChange={() => void projects.reload()}
+      {(dialog === "settings" || dialog === "interpreter") && project && <ProjectSettings project={project} onInterpreter={dialog === "interpreter"} onClose={close} onChange={() => void projects.reload()}
         onRemoved={() => { tasks.data?.forEach((item) => { if (item.project === project.id) forgetBuffers(item.id); }); void projects.reload(); }} />}
       {dialog === "providers" && providers.data && <Providers providers={providers.data} system={system.data} onClose={close} onChange={() => void providers.reload()} />}
     </Notice.Provider>

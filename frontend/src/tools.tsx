@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
 import { IN_A_FILE, firstOf } from "./hits";
 import { FileIcon, Icon, type IconName } from "./icons";
-import { Dialog, Letter, Window, useAction, moveInTree } from "./ui";
+import { Dialog, Letter, Problem, Window, useAction, moveInTree } from "./ui";
 
 // --- project files --------------------------------------------------------------------
 type Node = { name: string; path: string; children: Node[] | null };
@@ -169,7 +169,7 @@ const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 export function Endpoints({ task, onOpen, onRequest }: { task: Task; onOpen: (path: string, line: number) => void; onRequest: (endpoint: Endpoint, method: string) => void }) {
   const { data, error, reload } = useResource<DjangoInfo>(`tasks/${task.id}/django/`, () => false);
   const [filter, setFilter] = useState("");
-  if (error) return <div className="window-body"><pre className="bad">{error}</pre><button onClick={() => void reload()}>{t("Retry")}</button></div>;
+  if (error) return <div className="window-body"><Problem text={error} /><button onClick={() => void reload()}>{t("Retry")}</button></div>;
   if (!data) return <p className="empty">{t("Reading the project's endpoints…")}</p>;
   if (!data.django) return <p className="empty">{t("This window is for Django projects: there is no manage.py here.")}</p>;
   const found = data.endpoints.filter((item) => `${item.route} ${item.view} ${item.name}`.toLowerCase().includes(filter.toLowerCase()));
@@ -221,7 +221,7 @@ export function ManageDialog({ taskId, asked, onRun, onClose }: { taskId: number
   return (
     <Dialog title={t("manage.py commands")} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) go(text.trim()); }}><input id="manage" className="mono" autoFocus aria-label={t("Command")} placeholder={t("migrate, makemigrations app, dbshell…")} value={text} onChange={(e) => setText(e.target.value)} /></form>
-      {error && <pre className="bad">{error}</pre>}
+      {error && <Problem text={error} />}
       {data && !data.django && <p>{t("There is no manage.py here.")}</p>}
       <ul className="quick">{found.map((item) => <li key={item.name}><button onClick={() => go(item.name)}>{item.name}<span className="where">{item.app}</span></button></li>)}</ul>
     </Dialog>
@@ -299,7 +299,7 @@ export function Docker({ task, onShell }: { task: Task; onShell: (name: string, 
   useEffect(() => { if (view) setLog(view.log); }, [view]);
   useLive((event) => { if (event.type === "docker_log" && event.task === task.id) setLog((old) => (old + event.text).slice(-200_000)); });
   useEffect(() => { const box = output.current; if (box) box.scrollTop = box.scrollHeight; }, [log]);
-  if (error) return <pre className="bad">{error}</pre>;
+  if (error) return <Problem text={error} />;
   if (!view) return <p>{t("Reading Docker status…")}</p>;
   if (!view.available) return <div className="stack"><p>{view.error}</p><div className="row"><button onClick={() => void reload()}>{t("Retry")}</button></div></div>;
   const act = (action: string, service = "") => run(async () => { setLog(""); await api(`tasks/${task.id}/docker/`, "POST", { action, service }); await reload(); });

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { api, useResource, type Interpreter, type Project, type RunConfig } from "./api";
 import { Icon } from "./icons";
 import { keys } from "./keys";
-import { Dialog, Field, useAction } from "./ui";
+import { Dialog, Field, Problem, useAction } from "./ui";
 
 export const LOCAL = "local";
 
@@ -22,6 +22,16 @@ export function InterpreterSelect({ id, project, value, inherit = false, onChang
       </select>
       {image && <input id={`${id}-image`} className="mono" required aria-label={t("Docker image")} placeholder="ticketing-api:dev" value={value.slice(6)} onChange={(e) => onChange(`image:${e.target.value.trim()}`)} />}
     </>
+  );
+}
+
+/** The project lacks something to run: what, and the two ways to have it. */
+export function CannotStart({ text, onChoose, onClose }: { text: string; onChoose: () => void; onClose: () => void }) {
+  return (
+    <Dialog title={t("The project cannot start yet")} onClose={onClose}>
+      <Problem text={text} />
+      <div className="row foot"><button className="primary" onClick={onChoose}>{t("Choose where it runs")}</button></div>
+    </Dialog>
   );
 }
 

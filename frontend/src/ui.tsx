@@ -134,6 +134,21 @@ export function Copy({ text, label }: { text: string; label: string }) {
   return <><button className="icon copy" title={label} aria-label={label} onClick={() => void copy()}><Icon name={done ? "check" : "copy"} /></button><span className="said" role="status">{done && t("Copied")}</span></>;
 }
 
+/** Does the server explain, with something to copy? Its words are then too many for the notice bar. */
+export const explains = (text: string) => /\n\n {4}\S/.test(text);
+
+/** Why something did not work: an explanation, in paragraphs, or the words of a program as they are. */
+export function Problem({ text }: { text: string }) {
+  if (!explains(text)) return <pre className="bad">{text}</pre>;
+  return (
+    <div className="rich">{text.split("\n\n").map((part, index) => {
+      if (!part.startsWith("    ")) return <p key={index}>{part}</p>;
+      const lines = part.replace(/^ {4}/gm, "");
+      return <div key={index} className="code"><pre>{lines}</pre><Copy text={lines} label={t("Copy")} /></div>;
+    })}</div>
+  );
+}
+
 /** What opens a file named in a text, or nothing when there is no such file. */
 type Opener = (name: string) => (() => void) | undefined;
 

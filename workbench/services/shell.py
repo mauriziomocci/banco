@@ -98,6 +98,12 @@ def _own_code(project_path: str, folder: str) -> list[str]:
     return [str(place) for place in dict.fromkeys(own) if place.is_dir()]
 
 
+def virtualenv(project_path: str) -> Path | None:
+    """The environment that the project keeps in its folder."""
+    places = (Path(project_path) / name for name in (".venv", "venv"))
+    return next((place for place in places if (place / "bin").is_dir()), None)
+
+
 def project_env(
     project_path: str, folder: str, extra: dict[str, str] | None = None
 ) -> dict[str, str]:
@@ -110,12 +116,9 @@ def project_env(
     paths = env.get("PATH", os.defpath).split(os.pathsep)
     if own:
         paths = [path for path in paths if path != f"{own}/bin"]
-    for name in (".venv", "venv"):
-        virtualenv = Path(project_path) / name
-        if (virtualenv / "bin").is_dir():
-            env["VIRTUAL_ENV"] = str(virtualenv)
-            paths.insert(0, str(virtualenv / "bin"))
-            break
+    if environment := virtualenv(project_path):
+        env["VIRTUAL_ENV"] = str(environment)
+        paths.insert(0, str(environment / "bin"))
     env["PATH"] = os.pathsep.join(paths)
     if own_code := _own_code(project_path, folder):
         before = env.get("PYTHONPATH")

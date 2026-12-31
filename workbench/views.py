@@ -60,6 +60,7 @@ from workbench.services import (
     folders,
     git,
     gitlab,
+    guidance,
     handoff,
     history,
     inspections,
@@ -659,7 +660,7 @@ class TaskViewSet(
     @action(detail=True, methods=["post"], url_path="run-line")
     def run_line(self, request: Request, pk: str) -> Response:
         config = {key: str(value) for key, value in request.data.items()}
-        return Response({"text": interpreters.run_line(self.get_object(), config)})
+        return Response({"text": guidance.start_line(self.get_object(), config)})
 
     @action(detail=True, methods=["get"], url_path="django")
     def django_project(self, request: Request, pk: str) -> Response:

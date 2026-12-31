@@ -1,6 +1,5 @@
 """What a Django migration would do to the database, read before it runs."""
 
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -8,12 +7,9 @@ from typing import Any
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as lazy
 
-from workbench.errors import WorkbenchError
 from workbench.models import Task
-from workbench.services.interpreters import Interpreter
-from workbench.services.shell import capture, project_env
+from workbench.services.guidance import ask
 
-MARK = "@@banco@@"
 SCRIPT = r"""
 import json
 from django.db import DEFAULT_DB_ALIAS, connection
@@ -225,17 +221,9 @@ def judge(sql: str, vendor: str, rows: dict[str, list[int]]) -> list[dict[str, A
 
 
 def pending(task: Task) -> dict[str, Any]:
-    root = Path(task.worktree)
-    if not (root / "manage.py").is_file():
+    if not Path(task.worktree, "manage.py").is_file():
         return {"django": False, "vendor": "", "items": []}
-    interpreter = Interpreter(task)
-    command = interpreter.wrap([interpreter.python(), "manage.py", "shell", "-c", SCRIPT])
-    result = capture(command, root, env=project_env(task.project.path, task.worktree), timeout=120)
-    line = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
-    if not line:
-        detail = (result.stderr or result.stdout).strip()[-2000:]
-        raise WorkbenchError(detail or _("Django is not responding."))
-    data = json.loads(line.removeprefix(MARK))
+    data = ask(task, ["manage.py", "shell", "-c", SCRIPT])
     ranks = {"ok": 0, "medium": 1, "high": 2}
     for item in data["items"]:
         item["statements"] = judge(item.pop("sql"), data["vendor"], data["rows"])

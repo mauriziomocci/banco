@@ -277,11 +277,6 @@ msgstr "Definición no encontrada en el proyecto."
 msgid "Describe what you want to achieve and why."
 msgstr "Describe qué quieres conseguir y por qué."
 
-#: workbench/services/django_tools.py
-#: workbench/services/migrations.py
-msgid "Django is not responding."
-msgstr "Django no responde."
-
 #: workbench/services/checks.py
 msgid "Django server"
 msgstr "Servidor Django"
@@ -1506,3 +1501,83 @@ msgstr "El agente se detuvo antes de tu respuesta sobre los ajustes de Claude Co
 #: workbench/services/refactoring.py
 msgid "When you apply, {old} becomes {new}."
 msgstr "Al aplicar, {old} pasa a ser {new}."
+
+#: workbench/services/guidance.py
+msgid "If the program does not need them, start it with a configuration of type Command."
+msgstr "Si el programa no los necesita, inícialo con una configuración de tipo Comando."
+
+#: workbench/services/guidance.py
+msgid "The program ended without an answer."
+msgstr "El programa terminó sin responder."
+
+#: workbench/services/guidance.py
+msgid "Missing packages:"
+msgstr "Paquetes que faltan:"
+
+#: workbench/services/guidance.py
+msgid "There is no Python on this machine."
+msgstr "En esta máquina no hay Python."
+
+#: workbench/services/guidance.py
+msgid "The project's environment does not have the module {module}."
+msgstr "En el entorno del proyecto falta el módulo {module}."
+
+#: workbench/services/guidance.py
+msgid "The project's environment does not have {first}, which the project asks for."
+msgstr "En el entorno del proyecto falta {first}, que el proyecto pide."
+
+#: workbench/services/guidance.py
+msgid "The project's environment does not have {count} of its packages, listed at the end."
+msgstr "En el entorno del proyecto faltan {count} de sus paquetes, listados al final."
+
+#: workbench/services/guidance.py
+msgid "Python {version} on this machine does not have the module {module}."
+msgstr "A Python {version} de esta máquina le falta el módulo {module}."
+
+#: workbench/services/guidance.py
+msgid "Python {version} on this machine does not have {first}, which the project asks for."
+msgstr "A Python {version} de esta máquina le falta {first}, que el proyecto pide."
+
+#: workbench/services/guidance.py
+msgid "Python {version} on this machine does not have {count} packages of the project, listed at the end."
+msgstr "A Python {version} de esta máquina le faltan {count} paquetes del proyecto, listados al final."
+
+#: workbench/services/guidance.py
+msgid "With Docker: the project has {file}. In the project settings, under Interpreter, choose where it runs: {services}."
+msgstr "Con Docker: el proyecto tiene {file}. En la configuración del proyecto, en Intérprete, elige dónde se ejecuta: {services}."
+
+#: workbench/services/guidance.py
+msgid "With Docker: the project has {file}, but Docker does not tell its services: check that it is installed."
+msgstr "Con Docker: el proyecto tiene {file}, pero Docker no indica sus servicios: comprueba que esté instalado."
+
+#: workbench/services/guidance.py
+msgid "Install them there, from a terminal:"
+msgstr "Instala ahí lo que falta, desde un terminal:"
+
+#: workbench/services/guidance.py
+msgid "Without Docker: create the project's environment, from a terminal:"
+msgstr "Sin Docker: crea el entorno del proyecto, desde un terminal:"
+
+#: workbench/services/guidance.py
+msgid "Create the project's environment, from a terminal:"
+msgstr "Crea el entorno del proyecto, desde un terminal:"
+
+#: workbench/services/guidance.py
+msgid "Then install there the packages it needs: Banco finds no list of them."
+msgstr "Después instala ahí los paquetes que necesita: Banco no encuentra una lista."
+
+#: workbench/services/guidance.py
+msgid "{source} does not say which version of Python the project uses: check it before you create the environment."
+msgstr "{source} no dice qué versión de Python usa el proyecto: compruébala antes de crear el entorno."
+
+#: workbench/services/guidance.py
+msgid "The project asks for Python {version} ({source})."
+msgstr "El proyecto pide Python {version} ({source})."
+
+#: workbench/services/guidance.py
+msgid "The project asks for Python {version} ({source}), which is not on this machine: install it first."
+msgstr "El proyecto pide Python {version} ({source}), que no está en esta máquina: instálalo primero."
+
+#: workbench/services/interpreters.py
+msgid "The project has more than one Docker Compose file: {files}. Banco does not choose between them, and uses only one with the usual name, compose.yaml."
+msgstr "El proyecto tiene más de un archivo de Docker Compose: {files}. Banco no elige entre ellos y solo usa uno con el nombre habitual, compose.yaml."

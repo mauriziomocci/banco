@@ -12,10 +12,8 @@ from workbench.errors import WorkbenchError
 from workbench.models import Integration, Project, Task
 from workbench.services import integrations
 from workbench.services.git import git
-from workbench.services.interpreters import Interpreter
-from workbench.services.shell import capture, project_env
+from workbench.services.guidance import ask
 
-MARK = "@@banco@@"
 APP = re.compile(r"^(\w+)\s*(?::[^=]+)?=\s*(?:celery\.)?Celery\(", re.MULTILINE)
 SCRIPT = r"""
 import ast, importlib, json, sys
@@ -114,7 +112,6 @@ def celery(task: Task, action: str, **values: Any) -> dict[str, Any]:
     module, name = found
     request = {"module": module, "name": name, "action": action, "id": "", "terminate": False}
     request |= {"django": (Path(task.worktree) / "manage.py").is_file(), **values}
-    env = project_env(task.project.path, task.worktree)
     settings = ""
     if request["django"]:
         text = (Path(task.worktree) / "manage.py").read_text(errors="replace")
@@ -127,14 +124,11 @@ def celery(task: Task, action: str, **values: Any) -> dict[str, Any]:
         if settings
         else "import os, sys; sys.path.insert(0, os.getcwd())\n"
     )
-    interpreter = Interpreter(task)
-    line = [interpreter.python(), "-c", start + SCRIPT, json.dumps(request)]
-    result = capture(interpreter.wrap(line), task.worktree, env=env, timeout=60)
-    row = next((row for row in result.stdout.splitlines() if row.startswith(MARK)), "")
-    if not row:
-        detail = (result.stderr or result.stdout).strip()[-1500:]
-        raise WorkbenchError(_("Celery is not responding:\n{detail}").format(detail=detail))
-    data = json.loads(row.removeprefix(MARK))
+    try:
+        data = ask(task, ["-c", start + SCRIPT, json.dumps(request)], timeout=60)
+    except WorkbenchError as error:
+        text = _("Celery is not responding:\n{detail}").format(detail=error)
+        raise WorkbenchError(text) from error
     if data.get("error") == "arguments":
         raise WorkbenchError(
             _("The saved arguments are not simple values: the task cannot be repeated.")

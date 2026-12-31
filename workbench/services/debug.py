@@ -18,7 +18,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Task
-from workbench.services import shell, toolbox
+from workbench.services import guidance, shell, toolbox
 from workbench.services.interpreters import HOST_PREFIX, Interpreter, Options, split_words
 from workbench.services.runtime import hub, in_thread, runtime
 from workbench.services.shell import (
@@ -775,6 +775,8 @@ class DebugManager:
         if not attach:
             whole([command])  # Before the session of now is closed.
         place = Interpreter(task, interpreter)
+        if not attach:
+            guidance.check(task, place)
         session = session or DebugSession(task.pk, task.worktree)
         if attach or place.is_container:
             session.remote_root = place.remote_root
