@@ -423,6 +423,7 @@ const es: Record<Phrase, string> = {
   "Interrupt": "Interrumpir",
   "Invalid diagram: {0}": "Diagrama no válido: {0}",
   "It comes from “{0}” and stays under it. It starts from the main branch, with a conversation of its own.": "Viene de «{0}» y queda debajo. Parte de la rama principal, con su propia conversación.",
+  "It can no longer be undone from here: it is already in {0}, on the remote or in another branch, or Banco did not make it.": "Ya no se puede deshacer desde aquí: ya está en {0}, en el remoto o en otra rama, o no lo hizo Banco.",
   "It is not in {0} yet.": "Todavía no está en {0}.",
   "It must already exist. Imports are updated automatically.": "Debe existir ya. Los imports se corrigen solos.",
   "It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.": "Se abre en el branch en el que está, como en cualquier IDE. Después, para que un agente trabaje aparte, crea una tarea.",

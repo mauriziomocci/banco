@@ -553,7 +553,7 @@ export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks
         {task.in_place && <div className="row"><button aria-describedby={missing ? "commit-why" : undefined} disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
           {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
       </> : <>
-        <p className="empty">{kept ? <>{t("The commit is in the copy of the task.")}{gate.can_undo && ` ${t("It is not in {0} yet.", base)}`}</> : gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>
+        <p className="empty">{kept ? <>{t("The commit is in the copy of the task.")} {gate.can_undo ? t("It is not in {0} yet.", base) : t("It can no longer be undone from here: it is already in {0}, on the remote or in another branch, or Banco did not make it.", base)}</> : gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>
         {kept && (!checked || gate.open_comments > 0) && <ul className="gates">{!checked && checksLine}{gate.open_comments > 0 && commentsLine}</ul>}
       </>}
       <div className="row">

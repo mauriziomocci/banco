@@ -422,6 +422,7 @@ const it = {
   "Interrupt": "Interrompi",
   "Invalid diagram: {0}": "Diagramma non valido: {0}",
   "It comes from “{0}” and stays under it. It starts from the main branch, with a conversation of its own.": "Nasce da «{0}» e resta sotto. Parte dal branch principale, con una conversazione sua.",
+  "It can no longer be undone from here: it is already in {0}, on the remote or in another branch, or Banco did not make it.": "Non si annulla più da qui: è già in {0}, sul remoto o in un altro branch, oppure non l'ha fatto Banco.",
   "It is not in {0} yet.": "In {0} non c'è ancora.",
   "It must already exist. Imports are updated automatically.": "Deve esistere già. Gli import si correggono da soli.",
   "It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.": "Si apre sul branch in cui si trova, come in ogni IDE. Per far lavorare un agente a parte, poi, crei un task.",
