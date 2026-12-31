@@ -11,6 +11,8 @@ PLAYWRIGHT_PYTHON=/tmp/pw/bin/python e2e/run.sh menus method
 
 `start.py` starts a project that lacks its packages, in nine kinds of folder, reads what the dialog says, and runs it in a real container of `python:3.13-slim`. It needs Docker.
 
+`gone.py` removes a project from outside while the page has no connection, with the keyboard on a card of its Backlog, in its settings, in its configurations and in a new task: all of it leaves the page, and nothing goes to the project that stays.
+
 `restore.py` takes back one change of a long file, also when every line is there twice, times a key in it, and reads where a search stopped. It reads `E2E_URL` too, and measures with axe when `AXE` is set, as `database.py` does.
 
 The models are scripted: the Claude Code CLI is the real one, the answers are not. `ide.py`, `compose.py`, `tools2.py` and `pictures.py` need Docker, `tools2.py` needs Node too, and every script needs the `.venv` that `./banco` creates at its first start. `ide.py` and `kubernetes.py` use a simulated `kubectl`. Shortcuts are written `ControlOrMeta+…`: the editor listens to ⌘ on a Mac and to Ctrl elsewhere.
