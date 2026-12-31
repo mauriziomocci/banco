@@ -36,6 +36,7 @@ from workbench.services import history, signatures, toolbox
 from workbench.services.git import ask, git, parse_diff
 from workbench.services.modules import (
     SCRIPT_SUFFIXES,
+    bytes_of,
     list_files,
     movable,
     own_path,
@@ -87,6 +88,11 @@ def to_change(root: str, path: str) -> str:
 
 def normalized(root: str, path: str) -> str:
     return read_file(root, path).replace("\r\n", "\n")
+
+
+def as_shown(root: str, path: str) -> str:
+    """For a file that is looked at and not rewritten: a usage in another encoding is a usage."""
+    return bytes_of(safe_path(root, path)).decode(errors="replace").replace("\r\n", "\n")
 
 
 def fingerprint(root: str, path: str) -> str:
@@ -637,10 +643,7 @@ def references(root: str, path: str, source: str, start: int) -> list[tuple[str,
         if not name.module_path or not Path(name.module_path).is_relative_to(root):
             continue
         file = str(Path(name.module_path).relative_to(root))
-        try:
-            text = normalized(root, file)
-        except WorkbenchError:
-            continue
+        text = as_shown(root, file)
         starts = [0, *(match.end() for match in re.finditer("\n", text))]
         found.append((file, starts[name.line - 1] + name.column))
     return found
@@ -670,10 +673,10 @@ def usages(task: Task, path: str, line: int, column: int) -> dict[str, Any]:
     word, found, exact = source[first:last], set(), True
     if path.endswith(".py"):
         for name, place in references(root, path, source, first):
-            found.add((name, spot(normalized(root, name), place)[0]))
+            found.add((name, spot(as_shown(root, name), place)[0]))
     elif path.endswith(SCRIPTS):
         for item in scripts(task, "usages", path, first, last, {})["usages"]:
-            text = normalized(root, item["path"])
+            text = as_shown(root, item["path"])
             found.add((item["path"], spot(text, from_utf16(text, item["start"]))[0]))
     else:
         exact = False
@@ -688,6 +691,6 @@ def usages(task: Task, path: str, line: int, column: int) -> dict[str, Any]:
     known = set(list_files(root))
     hits = []
     for name, number in sorted(item for item in found if item[0] in known):
-        content = normalized(root, name).split("\n")[number - 1]
+        content = as_shown(root, name).split("\n")[number - 1]
         hits.append({"path": name, "line": number, "text": content[:300]})
     return {"word": word, "exact": exact, "hits": hits}
