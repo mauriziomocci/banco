@@ -101,6 +101,7 @@ def test_the_fields_of_what_was_delivered_are_the_same(delivered) -> None:
 CHANGED = {"note.txt": "x"}
 FAILED = {"check_runs": {"command": "pytest", "status": "failed"}}
 RUNNING = {"check_runs": {"command": "pytest", "status": "running"}}
+WORKED = {"messages": {"role": "assistant", "text": "Done."}}
 COMMENT = {"comments": {"path": "note.txt", "line": 1, "side": "new", "body": "Why?"}}
 
 
@@ -118,7 +119,7 @@ COMMENT = {"comments": {"path": "note.txt", "line": 1, "side": "new", "body": "W
         ("committed", {"commit_sha": "abc"}, {}, {}),
         ("checks_failed", {}, FAILED, CHANGED),
         ("comments", {}, COMMENT, CHANGED),
-        ("review", {}, {}, CHANGED),
+        ("review", {}, WORKED, CHANGED),
     ],
 )
 def test_the_state_of_a_task_has_the_delivered_name(api, task, state, values, rows, files) -> None:
