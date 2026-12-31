@@ -342,13 +342,31 @@ def test_a_compose_file_of_the_project_alone_is_not_offered(task, sample, docker
     assert "Docker" not in refusal(lambda: start(task))
 
 
+def test_the_advice_tells_which_services_the_copy_lacks(task, sample, docker) -> None:
+    """The file is in both, but a service may have been added only in the project folder."""
+    names = "/usr/bin/sed -n 's/^  \\([a-z]*\\):$/\\1/p' compose.yaml"
+    docker.write_text(FAKE_DOCKER.replace("printf 'web\\nworker\\n'", names))
+    sample({"requirements.txt": "celery\n", "compose.yaml": COMPOSE})
+    lacks = "The copy of this task does not have"
+    assert lacks not in refusal(lambda: start(task))
+    write(Path(task.project.path), {"compose.yaml": f"{COMPOSE}  worker:\n    image: x\n"})
+    assert (
+        "in which service it runs: `web`, `worker`.\nThe copy of this task does not have `worker`: "
+        "commit `compose.yaml` in the project folder and create a new task.\n"
+    ) in refusal(lambda: start(task))
+    # What Docker does not read there is not said to be missing.
+    write(Path(task.worktree), {"compose.yaml": "services: [\n"})
+    said = refusal(lambda: start(task))
+    assert "it runs: `web`, `worker`.\n" in said and lacks not in said
+
+
 @pytest.mark.parametrize(
     ("in_place", "expected"),
     [
         (
             False,
-            "The copy of this task has no Docker Compose file. Add it to git and create a new "
-            "task, or choose “This machine” as the interpreter.",
+            "The copy of this task has no Docker Compose file. Commit it in the project folder "
+            "and create a new task, or choose “This machine” as the interpreter.",
         ),
         (
             True,

@@ -68,8 +68,8 @@ def compose_command(task: Task) -> list[str]:
             )
         else:
             text = _(
-                "The copy of this task has no Docker Compose file. Add it to git and create a new "
-                "task, or choose “{machine}” as the interpreter."
+                "The copy of this task has no Docker Compose file. Commit it in the project folder "
+                "and create a new task, or choose “{machine}” as the interpreter."
             )
         raise WorkbenchError(text.format(machine=_("This machine")))
     if len(found) > 1:

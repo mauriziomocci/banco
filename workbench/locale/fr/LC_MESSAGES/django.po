@@ -1677,10 +1677,15 @@ msgstr "Le commit est aussi dans une autre branche : annulez-le avec un revert."
 
 #: workbench/services/interpreters.py
 #, python-brace-format
-msgid "The copy of this task has no Docker Compose file. Add it to git and create a new task, or choose “{machine}” as the interpreter."
-msgstr "La copie de cette tâche n'a pas de fichier Docker Compose. Ajoutez-le à git et créez une nouvelle tâche, ou choisissez « {machine} » comme interpréteur."
+msgid "The copy of this task has no Docker Compose file. Commit it in the project folder and create a new task, or choose “{machine}” as the interpreter."
+msgstr "La copie de cette tâche n'a pas de fichier Docker Compose. Faites-en le commit dans le dossier du projet et créez une nouvelle tâche, ou choisissez « {machine} » comme interpréteur."
 
 #: workbench/services/interpreters.py
 #, python-brace-format
 msgid "The project has no Docker Compose file. Choose “{machine}” as the interpreter."
 msgstr "Le projet n'a pas de fichier Docker Compose. Choisissez « {machine} » comme interpréteur."
+
+#: workbench/services/guidance.py
+#, python-brace-format
+msgid "The copy of this task does not have {services}: commit {file} in the project folder and create a new task."
+msgstr "Il manque {services} dans la copie de cette tâche : faites le commit de {file} dans le dossier du projet et créez une nouvelle tâche."

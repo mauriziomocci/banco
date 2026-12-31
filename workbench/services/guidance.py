@@ -209,14 +209,32 @@ def _docker(folder: str, copy: str) -> str:
         return ""
     if len(files) > 1:
         return interpreters.which_file([_code(name) for name in files])
-    if services := interpreters.services(folder, files[0], project_env(folder, folder)):
+    names = interpreters.services(folder, files[0], project_env(folder, folder))
+    if names:
         text = _("The project has {file}. Choose in which service it runs: {services}.")
     else:
         text = _(
             "The project has {file}, but Docker does not tell its services: check that it is "
             "installed."
         )
-    return text.format(file=_code(files[0]), services=", ".join(map(_code, services)))
+    said = text.format(file=_code(files[0]), services=", ".join(map(_code, names)))
+    return said + _left_behind(folder, copy, files[0], names)
+
+
+def _left_behind(folder: str, copy: str, file: str, names: list[str]) -> str:
+    """The services that the copy does not have yet: one of them would be chosen in vain.
+
+    Nothing when Docker does not read the file of the copy: none is known to be missing.
+    """
+    there = interpreters.services(copy, file, project_env(folder, copy))
+    lacking = [_code(name) for name in names if name not in there]
+    if not there or not lacking:
+        return ""
+    text = _(
+        "The copy of this task does not have {services}: commit {file} in the project folder and "
+        "create a new task."
+    )
+    return "\n" + text.format(services=", ".join(lacking), file=_code(file))
 
 
 def _environment(task: Task, root: Path, gap: Gap, docker: bool) -> Iterator[str]:
