@@ -477,8 +477,8 @@ function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean
   return message.trim() ? "" : t("Write the message");
 }
 
-export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks, onMerge }: {
-  task: Task; base: string; files: DiffFile[]; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
+export function Commit({ task, base, files, problem, providers, unsaved, onOpen, onChecks, onMerge }: {
+  task: Task; base: string; files: DiffFile[]; /** Why the changes could not be read. */ problem: string; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
@@ -530,7 +530,8 @@ export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks
       {files.filter((file) => !added.includes(file)).map(row)}
       {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("All new files ({0})", added.length)}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
       {added.map(row)}
-      {!files.length && <li className="empty">{t("No changes")}</li>}
+      {problem && <li className="bad" role="alert">{problem}</li>}
+      {!files.length && !problem && <li className="empty">{t("No changes")}</li>}
     </ul>
   );
   return (

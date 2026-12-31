@@ -1661,3 +1661,7 @@ msgstr "Die Kopie dieser Aufgabe verlangt Pakete, die der Projektordner nicht ha
 #: workbench/services/git.py
 msgid "The commit is in another branch too: undo it with a revert."
 msgstr "Der Commit ist auch in einem anderen Branch: Mach ihn mit einem Revert rückgängig."
+
+#: workbench/services/git.py
+msgid "Check its permissions, then try again: a file that git does not follow can also go in .gitignore."
+msgstr "Prüfe seine Berechtigungen und versuche es erneut: Eine Datei, die git nicht verfolgt, kann auch in .gitignore stehen."

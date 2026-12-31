@@ -502,5 +502,5 @@ def test_a_file_that_git_cannot_read_is_still_said(task) -> None:
     closed = Path(task.worktree, "closed.txt")
     closed.write_text("mine\n")
     closed.chmod(0)
-    with pytest.raises(WorkbenchError, match="Permission denied"):
+    with pytest.raises(WorkbenchError, match=r"Cannot read closed\.txt\."):
         git.snapshot(task)

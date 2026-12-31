@@ -400,7 +400,7 @@ class TaskDetailSerializer(serializers.ModelSerializer):
 
 def gate(task: Task) -> dict[str, Any]:
     """The conditions for a commit. The server enforces them; the page only shows them."""
-    tree = git.snapshot(task)
+    tree = git.snapshot(task, looking=True)  # the task opens also with a file that may not be read
     commit, committed_tree = git.head(task)
     result = checks.summary(task, tree)
     open_comments = task.comments.exclude(state=Comment.State.RESOLVED).count()
