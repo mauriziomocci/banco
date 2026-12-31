@@ -348,11 +348,12 @@ def test_the_advice_tells_which_services_the_copy_lacks(task, sample, docker) ->
     docker.write_text(FAKE_DOCKER.replace("printf 'web\\nworker\\n'", names))
     sample({"requirements.txt": "celery\n", "compose.yaml": COMPOSE})
     lacks = "The copy of this task does not have"
+    task.project.base_branch = "trunk"
     assert lacks not in refusal(lambda: start(task))
     write(Path(task.project.path), {"compose.yaml": f"{COMPOSE}  worker:\n    image: x\n"})
     assert (
         "in which service it runs: `web`, `worker`.\nThe copy of this task does not have `worker`: "
-        "commit `compose.yaml` in the project folder and create a new task.\n"
+        "commit `compose.yaml` on the branch `trunk` and create a new task.\n"
     ) in refusal(lambda: start(task))
     # What Docker does not read there is not said to be missing.
     write(Path(task.worktree), {"compose.yaml": "services: [\n"})
@@ -365,8 +366,8 @@ def test_the_advice_tells_which_services_the_copy_lacks(task, sample, docker) ->
     [
         (
             False,
-            "The copy of this task has no Docker Compose file. Commit it in the project folder "
-            "and create a new task, or choose “This machine” as the interpreter.",
+            "The copy of this task has no Docker Compose file. Commit it on the branch “main” and "
+            "create a new task, or choose “This machine” as the interpreter.",
         ),
         (
             True,

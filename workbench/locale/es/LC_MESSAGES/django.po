@@ -1677,8 +1677,8 @@ msgstr "El commit también está en otra rama: deshazlo con un revert."
 
 #: workbench/services/interpreters.py
 #, python-brace-format
-msgid "The copy of this task has no Docker Compose file. Commit it in the project folder and create a new task, or choose “{machine}” as the interpreter."
-msgstr "La copia de esta tarea no tiene un archivo de Docker Compose. Haz el commit en la carpeta del proyecto y crea una tarea nueva, o elige «{machine}» como intérprete."
+msgid "The copy of this task has no Docker Compose file. Commit it on the branch “{branch}” and create a new task, or choose “{machine}” as the interpreter."
+msgstr "La copia de esta tarea no tiene un archivo de Docker Compose. Haz el commit en la rama «{branch}» y crea una tarea nueva, o elige «{machine}» como intérprete."
 
 #: workbench/services/interpreters.py
 #, python-brace-format
@@ -1687,5 +1687,5 @@ msgstr "El proyecto no tiene un archivo de Docker Compose. Elige «{machine}» c
 
 #: workbench/services/guidance.py
 #, python-brace-format
-msgid "The copy of this task does not have {services}: commit {file} in the project folder and create a new task."
-msgstr "La copia de esta tarea no tiene {services}: haz el commit de {file} en la carpeta del proyecto y crea una tarea nueva."
+msgid "The copy of this task does not have {services}: commit {file} on the branch {branch} and create a new task."
+msgstr "La copia de esta tarea no tiene {services}: haz el commit de {file} en la rama {branch} y crea una tarea nueva."

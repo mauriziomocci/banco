@@ -147,7 +147,7 @@ def _applies(marker: Marker | None, here: dict[str, str]) -> bool:
 def _explain(task: Task, gap: Gap, aside: str = "") -> str:
     root = Path(task.worktree).resolve()
     own = virtualenv(task.project.path)
-    images = "" if own else _docker(task.project.path, task.worktree)
+    images = "" if own else _docker(task)
     parts = [_what(gap, own)]
     if images:
         parts.append(f"{_title(_('With Docker'))}\n{images}")
@@ -199,13 +199,14 @@ def _what(gap: Gap, own: Path | None) -> str:
     return text.format(version=gap.here, module=gap.module, first=first, count=count)
 
 
-def _docker(folder: str, copy: str) -> str:
+def _docker(task: Task) -> str:
     """The services of a file that both folders have.
 
     The settings offer those of the project folder, and the program runs in the copy.
     """
+    folder = task.project.path
     files = interpreters.compose_files(folder)
-    if not files or interpreters.compose_files(copy) != files:
+    if not files or interpreters.compose_files(task.worktree) != files:
         return ""
     if len(files) > 1:
         return interpreters.which_file([_code(name) for name in files])
@@ -218,23 +219,25 @@ def _docker(folder: str, copy: str) -> str:
             "installed."
         )
     said = text.format(file=_code(files[0]), services=", ".join(map(_code, names)))
-    return said + _left_behind(folder, copy, files[0], names)
+    return said + _left_behind(task, files[0], names)
 
 
-def _left_behind(folder: str, copy: str, file: str, names: list[str]) -> str:
+def _left_behind(task: Task, file: str, names: list[str]) -> str:
     """The services that the copy does not have yet: one of them would be chosen in vain.
 
     Nothing when Docker does not read the file of the copy: none is known to be missing.
     """
-    there = interpreters.services(copy, file, project_env(folder, copy))
+    env = project_env(task.project.path, task.worktree)
+    there = interpreters.services(task.worktree, file, env)
     lacking = [_code(name) for name in names if name not in there]
     if not there or not lacking:
         return ""
     text = _(
-        "The copy of this task does not have {services}: commit {file} in the project folder and "
+        "The copy of this task does not have {services}: commit {file} on the branch {branch} and "
         "create a new task."
     )
-    return "\n" + text.format(services=", ".join(lacking), file=_code(file))
+    branch = _code(task.project.base_branch)  # A new task starts there, not where the folder is.
+    return "\n" + text.format(services=", ".join(lacking), file=_code(file), branch=branch)
 
 
 def _environment(task: Task, root: Path, gap: Gap, docker: bool) -> Iterator[str]:
