@@ -206,39 +206,47 @@ def _docker(task: Task, root: Path) -> str:
 
 def _environment(task: Task, root: Path, gap: Gap, docker: bool) -> Iterator[str]:
     """The environment to make, or the one to complete, and the commands for it."""
-    env = project_env(task.project.path, task.worktree)
     own = virtualenv(task.project.path)
     if own and not gap.missing:  # to install the list again would change nothing
         yield _("Install there the package that it comes from.")
         return
     if own:
-        create: list[str] = []
+        first, pip = [], _pip(own)
         yield _("Install them there, from a terminal:")
     else:
+        env = project_env(task.project.path, task.worktree)
         wanted = wanted_python(root, gap.here, _dockerfiles(root, env))
-        create = [f"{_python(wanted, gap.here, env['PATH'])} -m venv .venv"]
+        python = _python(wanted, gap.here, env["PATH"])
+        first, pip = [f"{python} -m venv .venv"], ".venv/bin/pip install"
         yield _version(wanted, gap.here, env["PATH"])
         yield (
             _("Without Docker: create the project's environment, from a terminal:")
             if docker
             else _("Create the project's environment, from a terminal:")
         )
-    steps = _install(root, gap.source, create, own.name if own else ".venv")
+    steps = _install(root, gap.source, first, pip)
     yield _to_copy([f"cd {shlex.quote(task.project.path)}", *steps])
     if not gap.source:
         yield _("Then install there the packages it needs: Banco finds no list of them.")
 
 
-def _install(root: Path, source: str, create: list[str], folder: str) -> list[str]:
+def _pip(own: Path) -> str:
+    """The command that installs in an environment: one made by uv has no pip."""
+    if (own / "bin/pip").exists():
+        return f"{own.name}/bin/pip install"
+    return f"uv pip install --python {own.name}"
+
+
+def _install(root: Path, source: str, first: list[str], pip: str) -> list[str]:
     """The tools that keep a lock file make the environment too, and it must be in the project."""
     if (root / "uv.lock").is_file():
         return ["uv sync"]
     if (root / "poetry.lock").is_file():
         return ["POETRY_VIRTUALENVS_IN_PROJECT=true poetry install"]
     if not source:
-        return create
+        return first
     what = "-e ." if source == PYPROJECT else f"-r {source}"
-    return [*create, f"{folder}/bin/pip install {what}"]
+    return [*first, f"{pip} {what}"]
 
 
 def _python(wanted: WantedPython, here: str, path: str) -> str:

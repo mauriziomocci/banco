@@ -344,6 +344,26 @@ def test_a_window_of_a_project_with_no_list_names_the_module(task, sample) -> No
     assert "Banco finds no list of them" in said and "pip install" not in said
 
 
+@pytest.mark.parametrize(
+    ("pip", "command"),
+    [
+        (True, ".venv/bin/pip install -r requirements.txt"),
+        (False, "uv pip install --python .venv -r requirements.txt"),  # as uv makes it
+    ],
+)
+def test_the_packages_go_in_the_environment_that_is_there(
+    task, sample, tmp_path, bare, pip, command
+) -> None:
+    environment = tmp_path / "made"
+    shutil.copytree(bare, environment, symlinks=True)
+    if pip:
+        (environment / "bin/pip").touch()
+    sample({"requirements.txt": "celery\n", "manage.py": MANAGE})
+    (Path(task.project.path) / ".venv").symlink_to(environment)
+    said = refusal(lambda: django_tools.inspect_project(task))
+    assert said.split("\n\n")[2].splitlines()[1:] == [f"    {command}"]
+
+
 def test_a_window_of_a_project_with_an_incomplete_environment(task, sample, bare) -> None:
     sample({"requirements.txt": "celery\nredis\n", "manage.py": MANAGE, "compose.yaml": COMPOSE})
     (Path(task.project.path) / ".venv").symlink_to(bare)
