@@ -14,7 +14,9 @@ def item(kind, name, spec=None, status=None):
     return {"kind": kind, "metadata": {"name": name}, "spec": spec or {}, "status": status or {}}
 
 
-web = {"replicas": 2, "template": {"spec": {"containers": [{"image": "web:1.2"}]}}}
+# Each cluster runs its own version: a list says which one it comes from.
+image = "web:1.3" if arguments[:2] == ["--context", "dev"] else "web:1.2"
+web = {"replicas": 2, "template": {"spec": {"containers": [{"image": image}]}}}
 waiting = {"ready": False, "restartCount": 7, "state": {"waiting": {"reason": "CrashLoopBackOff"}}}
 if arguments[:2] == ["config", "get-contexts"]:
     print("dev\nprod-eks")
