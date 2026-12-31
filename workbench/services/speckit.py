@@ -14,6 +14,7 @@ from django.utils.translation import gettext as _
 from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.git import exclude_locally
+from workbench.services.modules import own_file
 
 KIT = Path(__file__).resolve().parent.parent / "speckit"
 CONSTITUTION = ".specify/memory/constitution.md"
@@ -134,11 +135,9 @@ def install(root: Path) -> None:
 
 def instructions(root: Path, step: str) -> str:
     """The text of a command: the project's version when there is one."""
-    places = [
-        root / f".claude/skills/speckit-{step}/SKILL.md",
-        root / f".claude/commands/speckit.{step}.md",
-    ]
-    found = next((path for path in places if own(root) and path.is_file()), None)
+    places = f".claude/skills/speckit-{step}/SKILL.md", f".claude/commands/speckit.{step}.md"
+    mine = (own_file(root, name) for name in places if own(root))
+    found = next(filter(None, mine), None)
     return FRONT_MATTER.sub("", (found or KIT / f"skills/{step}.md").read_text())
 
 

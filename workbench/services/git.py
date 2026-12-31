@@ -117,7 +117,10 @@ def create_worktree(project: Project, title: str, key: str) -> dict[str, str]:
 
 
 def share_untracked_files(project: Project, folder: Path) -> None:
-    """A new worktree lacks ignored files: link dependencies and copy the local .env."""
+    """A new worktree lacks ignored files: link dependencies and copy the local .env.
+
+    An .env that leads out of the project stays a link: a copy would be in reach of the agent.
+    """
     modules = Path(project.path) / "node_modules"
     if modules.is_dir() and not (folder / "node_modules").exists():
         exclude_locally(project.path, "/node_modules")
@@ -126,7 +129,11 @@ def share_untracked_files(project: Project, folder: Path) -> None:
     if dotenv.is_file() and not (folder / ".env").exists():
         ignored = ask(project.path, "check-ignore", "-q", ".env")
         if ignored.returncode == 0:
-            shutil.copy2(dotenv, folder / ".env")
+            real = dotenv.resolve()
+            if real.is_relative_to(Path(project.path).resolve()):
+                shutil.copy2(real, folder / ".env")
+            else:
+                (folder / ".env").symlink_to(real)
 
 
 def remove_worktree(task: Task) -> None:

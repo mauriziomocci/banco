@@ -7,6 +7,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_noop as noop
 
 from workbench.services.engines.base import AgentSpec
+from workbench.services.modules import own_file
 
 DEFAULTS = [
     AgentSpec(
@@ -87,6 +88,9 @@ def available(project_path: str) -> list[AgentSpec]:
     found = {agent.name: agent for agent in DEFAULTS}
     for folder, source in ((Path.home(), "user"), (Path(project_path), "project")):
         for path in sorted((folder / ".claude" / "agents").glob("**/*.md")):
+            # The links of the user are theirs. One of a project may lead to any file of theirs.
+            if source == "project" and not own_file(folder, str(path.relative_to(folder))):
+                continue
             if agent := parse_agent(path, source):
                 found[agent.name] = agent
     return sorted(found.values(), key=lambda agent: (agent.source == "banco", agent.name))

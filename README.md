@@ -218,7 +218,7 @@ Manage them in **Model connections**. Each task can use a different one.
 
 **LM Studio:** start its local server, load a model that supports tool use with at least 32,000 tokens of context, then open Modelli, LM Studio, and pick the model.
 
-Banco's own engine has tools for files, search, commands, subagents, debugger, requests and browser. MCP servers and skills are available only with Claude Code, which also uses your `CLAUDE.md` files and permission settings.
+Banco's own engine has tools for files, search, commands, subagents, debugger, requests and browser. MCP servers and skills are available only with Claude Code, which also uses your `CLAUDE.md` files and permission settings. What Banco itself gives to a model, that is the `CLAUDE.md`, the agents and the Spec Kit steps of a project, has to be inside the project: a link to a file elsewhere is skipped. Claude Code, which reads those files by itself, follows such links.
 
 A project can bring its own settings for Claude Code: `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json`. They can run commands and start programs, so Banco shows them to you and uses them only after your yes. Claude Code also reads the `.mcp.json` of the folders above the project, and in a git worktree the local settings of its repository: Banco shows those too. A yes holds for the whole project until one of those files changes, a no for one conversation. After a no the agent still has the first 12,000 characters of `CLAUDE.md` and the agents of the project that are in its team, but not the skills of the project, its MCP servers, `.claude/rules` and `CLAUDE.local.md`, and what those settings forbid to the agent is not forbidden. When one of those files is longer than 1 MB or is not a text, Banco cannot show it to you: the agent does not start until you shorten it, fix it or remove it. The settings cannot change the address of the connection you chose. After a yes their commands and servers run with your rights, like any program you start, and can read what you can read, your login too: say yes only to who you trust. A skill or a command that brings permissions or hooks of its own asks when the agent wants to use it; after your yes it asks nothing more.
 
@@ -256,7 +256,7 @@ docker compose up -d --build
 | `BANCO_SIGNUP` | first account only | `1` opens sign-up of other accounts from this machine, `0` closes it altogether |
 | `BANCO_CHECK_TIMEOUT` | `900` | Seconds allowed for each check |
 
-New worktrees receive the project's `.env` and `node_modules`, and commands use its `.venv`. If the project is installed there to be edited (`pip install -e`), a command run in the copy of a task imports the code of the copy, not that of the project folder; a package that the task deleted or renamed is still found in the project folder. With an interpreter in a container nothing changes. For anything else, set a preparation command in the project settings.
+New worktrees receive the project's `.env` and `node_modules`, and commands use its `.venv`. An `.env` that is a link to a file outside the project stays a link. If the project is installed there to be edited (`pip install -e`), a command run in the copy of a task imports the code of the copy, not that of the project folder; a package that the task deleted or renamed is still found in the project folder. With an interpreter in a container nothing changes. For anything else, set a preparation command in the project settings.
 
 ## Status
 

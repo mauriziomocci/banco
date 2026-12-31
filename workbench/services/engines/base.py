@@ -4,8 +4,9 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
 from typing import Any, Protocol
+
+from workbench.services.modules import own_file
 
 CHARS_PER_TOKEN = 3.5
 # The part of the context that a handoff may take.
@@ -123,8 +124,8 @@ class Job:
 
 def guide(worktree: str) -> str:
     """What the project asks of whoever works on it, for an engine that does not read it."""
-    path = Path(worktree) / "CLAUDE.md"
-    if not path.is_file():
+    path = own_file(worktree, "CLAUDE.md")
+    if path is None:
         return ""
     with path.open(errors="replace") as file:
         return f"\n\nCLAUDE.md:\n{file.read(12_000)}"
