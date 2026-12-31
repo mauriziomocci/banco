@@ -146,7 +146,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
         <button className="icon" aria-label={t("Refresh")} title={t("Refresh")} disabled={busy} onClick={() => void load()}><Icon name="refresh" /></button>
       </div>
       {problem && <Failure text={problem} onRetry={() => void load()} />}{branches.error && <Refusal text={branches.error} onStash={onStash} />}
-      <div className="columns" onKeyDown={(event) => { if (event.key === "Escape" && row && !(event.target as Element).closest("dialog, .menu")) back(); }}>
+      <div className="columns" onKeyDown={(event) => { if (event.key === "Escape" && row && !(event.target as Element).closest(".branch-column")) back(); }}>
         {columns && <BranchColumn {...view} branches={branches} onNew={onNew} onStash={onStash} />}
         <ul ref={list} className="log-rows" style={{ "--lanes": lanes } as CSSProperties} aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{unsaved && <li className="mine"><button data-door tabIndex={stop === "" ? 0 : -1} onFocus={() => setLast("")} onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
           {rows?.map((item, at) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) show(item)(event.clientX, event.clientY); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
