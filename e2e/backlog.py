@@ -173,11 +173,17 @@ with sync_playwright() as pw:
         p.wait_for_timeout(800)
         route.fulfill(response=answer)
 
-    def delete(title):
-        card(title).focus()
+    def by_mouse(control):
+        control.click()
+
+    def by_key(control):
+        control.focus()
         p.keyboard.press('Enter')
-        button('Elimina…').click()
-        button('Elimina', p.get_by_role('dialog', name='Eliminare questa voce?')).click()
+
+    def delete(title, press):
+        press(card(title))
+        press(button('Elimina…'))
+        press(button('Elimina', p.get_by_role('dialog', name='Eliminare questa voce?')))
         expect(p.locator('dialog')).to_have_count(0)
         expect(card(title)).to_have_count(0)
         p.wait_for_timeout(300)
@@ -195,16 +201,16 @@ with sync_playwright() as pw:
         call(f"{address}{next(i['id'] for i in items() if i['title'] == title)}/", 'DELETE')
         expect(card(title)).to_have_count(0)
 
-    for order, wait in (('the answer first', slow_list), ('the list first', slow_answer)):
+    for order, wait, press in (('the answer first, by key', slow_list, by_key), ('the answer first, by mouse', slow_list, by_mouse), ('the list first, by key', slow_answer, by_key), ('the list first, by mouse', slow_answer, by_mouse)):
         for title in ('Terza', 'Seconda', 'Prima'):
             call(address, 'POST', {'title': title, 'state': 'blocked'})
         expect(card('Prima')).to_be_visible()
         p.route(f'**/api/{address}**', wait)
-        delete('Seconda')
+        delete('Seconda', press)
         keyboard(f'{order}: the keyboard is on the next item', card('Terza'))
-        delete('Terza')
+        delete('Terza', press)
         keyboard(f'{order}: after the last one, on the one before', card('Prima'))
-        delete('Prima')
+        delete('Prima', press)
         keyboard(f'{order}: with none left, on the column', lane('Bloccate').get_by_role('group'))
         p.unroute(f'**/api/{address}**')
     left_alone('after a deletion, a change of the board does not take the keyboard', 'Di un altro')
