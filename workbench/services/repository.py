@@ -641,6 +641,7 @@ def log(
     # Not %s: without a blank line under it, git joins the subject and the body.
     form = FIELD.join(["%H", "%P", "%an", "%aI", "%D", "%B"]) + RECORD
     args = ["log", f"-n{limit}", f"--skip={skip}", f"--format={form}", "--date-order"]
+    args.append("--decorate=full")
     if commit := _by_hash(task, text):
         args.append("--no-walk")
         ref = commit
@@ -670,11 +671,21 @@ def log(
                 "parents": parents.split(),
                 "author": author,
                 "date": date,
-                "refs": [item.removeprefix("HEAD -> ") for item in refs.split(", ") if item],
+                "refs": _names(refs),
                 "subject": message.partition("\n")[0],
             }
         )
     return rows
+
+
+def _names(refs: str) -> list[str]:
+    """What a commit is called: the branches here come before those of the remotes.
+
+    git says the remote ones first, and a row of the history has room for one name.
+    """
+    names = [item.removeprefix("HEAD -> ") for item in refs.split(", ") if item]
+    names.sort(key=lambda name: name.startswith("refs/remotes/"))
+    return [re.sub(r"^(tag: )?refs/(?:heads|remotes|tags)/", r"\1", name) for name in names]
 
 
 def _by_hash(task: Task, text: str) -> str:
