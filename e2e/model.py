@@ -58,6 +58,9 @@ with sync_playwright() as pw:
     until(lambda: {t['id'] for t in call('tasks/')}-before); planned=max(t['id'] for t in call('tasks/')); expect(p.locator('dialog[open]')).to_have_count(0)
     seen=proposed(); check('the choice of a new task is proposed at the next', seen==(plans,'scelto-alla-nascita'), seen)
     state=lambda: next(t for t in call('tasks/') if t['id']==planned)['state']; check('the new task comes to its plan', until(lambda: state()=='plan'), state())
+    # The plan opens by itself in the task that has one: the next task starts from its conversation, not from an empty plan.
+    p.goto(f'http://localhost:8799/#task-{planned}'); p.reload(); expect(p.locator('.right header').first).to_contain_text('Piano'); p.goto(f'http://localhost:8799/#task-{task}'); p.reload()
+    check('a task without a plan shows its conversation', until(button.is_visible), p.locator('.right').inner_text()[:120])
     go(task); window('Task','.window-body.tasks'); strip=p.locator('.tasks .waiting'); badge=p.locator('.stripe [title^="Task"] .badge')
     check('a plan waits in the strip, to open', until(lambda: strip.locator('button').all_inner_texts()==['Apri']), strip.all_inner_texts())
     check('the icon counts it', badge.all_inner_texts()==['1'], badge.all_inner_texts()); check('and so does the title of the tab', p.title()=='(1) Banco', p.title())

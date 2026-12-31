@@ -354,6 +354,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   useEffect(() => { void diff.reload(); void listing.reload(); }, [task.gate.tree, task.base_commit]);
   useEffect(() => { if (task.approvals.length) only(putRight)("agent"); }, [task.approvals.length]);
   useEffect(() => { if (task.plan_state === "draft" && task.plan) only(putRight)("plan"); }, [task.plan_state, task.plan]);
+  // It opens by itself, so it is not a choice to carry to a task without one: that starts from its conversation.
+  useEffect(() => { if (right === "plan" && !task.plan_state) putRight("agent"); }, []);
 
   const show = (path: string, line?: number, asDiff?: boolean) => { open.open(path, asDiff); setWide(false); setLarge(false); setTarget(line ? { path, line } : null); };
   const go = (path: string, line?: number, asDiff?: boolean) => { show(path, line, asDiff); if (narrow()) hideAll(); };
