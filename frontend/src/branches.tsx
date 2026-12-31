@@ -145,7 +145,12 @@ function useBranches({ task, onAct, onPush }: Work, /** Who has the keyboard aft
     hold();
     setBusy(label); setEnded(""); setProblem("");
     const { failure, found } = action === "push" ? await onPush() : await onAct(action, values);
-    if (failure) { setBusy(""); setProblem(failure); if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); return false; }
+    if (failure) {
+      setBusy("");
+      // The question says it already: one refusal is told once.
+      if (action === "delete" && failure.includes("not fully merged")) setForce((values as { name: string }).name); else setProblem(failure);
+      return false;
+    }
     turned();
     const words = halted(action, task, found) || done(found!);
     if (leave && onDone) { onDone(); if (words) notify(words); return true; }
