@@ -474,7 +474,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   };
 
   // --- shortcuts, the ones PyCharm users have in their fingers
-  const shift = useRef(0);
+  const shift = useRef(-Infinity);  // When the last Shift was pressed. Zero is the load of the page.
   const pressed = useRef<(event: KeyboardEvent) => void>(() => {});
   pressed.current = (event) => {
     if (event.key === "Shift" && !event.repeat) {
@@ -499,7 +499,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const inShell = (event: KeyboardEvent) => event.target instanceof Element && !!event.target.closest(".shell");
     const early = (event: KeyboardEvent) => {
       // Any other key parts two Shifts, also one that a menu or a card keeps for itself.
-      if (event.key !== "Shift") shift.current = 0;
+      if (event.key !== "Shift") shift.current = -Infinity;
       if (!inShell(event) || !(/^F\d+$/.test(event.key) || event.metaKey || (event.ctrlKey && (event.shiftKey || /^Digit/.test(event.code))))) return;
       pressed.current(event);
       if (event.defaultPrevented) event.stopPropagation();
