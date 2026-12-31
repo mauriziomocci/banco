@@ -4,6 +4,7 @@ import { api, useResource, type Interpreter, type Project, type RunConfig } from
 import { Icon } from "./icons";
 import { keys } from "./keys";
 import { Dialog, Field, Problem, useAction } from "./ui";
+import { type Edited, withChanges } from "./saving";
 
 export const LOCAL = "local";
 
@@ -44,13 +45,19 @@ const NEW: RunConfig = { name: "", type: "python", command: "", interpreter: "" 
 
 export function RunConfigs({ project, selected, onSaved, onClose }: { project: Project; selected: string; onSaved: (name: string) => void; onClose: () => void }) {
   const { busy, run } = useAction();
-  const [items, setItems] = useState<RunConfig[]>(project.run_configs.length ? project.run_configs : [{ ...NEW, name: t("Launch") }]);
+  const [opened] = useState(project.run_configs);
+  const [items, setItems] = useState<Edited<RunConfig>[]>(() => opened.length ? opened.map((config, was) => ({ ...config, was })) : [{ ...NEW, name: t("Launch") }]);
   const [index, setIndex] = useState(Math.max(project.run_configs.findIndex((item) => item.name === selected), 0));
   const item = items[index];
   const set = (values: Partial<RunConfig>) => setItems(items.map((old, at) => at === index ? { ...old, ...values } : old));
-  const add = (value: RunConfig) => { setItems([...items, value]); setIndex(items.length); };
+  const add = (value: Edited<RunConfig>) => { setItems([...items, { ...value, was: undefined }]); setIndex(items.length); };
   const save = async () => {
-    if (await run(() => api(`projects/${project.id}/`, "PATCH", { run_configs: items }))) onSaved(item?.name ?? "");
+    // Another window may have changed the list: what was done here goes on top of the list as it is now.
+    const write = async () => {
+      const { run_configs: now } = await api<Project>(`projects/${project.id}/`);
+      await api(`projects/${project.id}/`, "PATCH", { run_configs: withChanges(opened, items, now) });
+    };
+    if (await run(write)) onSaved(item?.name ?? "");
   };
   return (
     <Dialog title={t("Run configurations")} onClose={onClose}>

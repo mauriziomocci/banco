@@ -24,5 +24,15 @@ with sync_playwright() as pw:
     p.reload(); p.locator('.tree [role=treeitem]',has_text='manage.py').wait_for(); p.click('.gear summary'); p.click('text=Impostazioni del progetto'); p.fill('#p-checks','make test\n\nruff format .\n')
     p.locator('dialog[open] button.primary').click(); p.wait_for_timeout(1500); got=p.request.get(project).json()['checks']
     check(f'a blank line is not a check ({got})', got==['make test','ruff format .'] and p.locator('#p-checks').count()==0)
+    # The run configurations are one list: what was done here goes on top of the list as it is now.
+    api=project; run=lambda name,command: {'name':name,'type':'python','command':command,'interpreter':''}
+    p.request.patch(api,data={'run_configs':[run('Server','manage.py runserver'),run('Vecchia','manage.py check')]},headers=head); p.reload(); p.locator('.tree [role=treeitem]',has_text='manage.py').wait_for()
+    p.select_option('#run-config','\n'); expect(p.locator('#c-command')).to_have_value('manage.py runserver')
+    p.request.patch(api,data={'run_configs':[run('Server','manage.py runserver'),run('Vecchia','manage.py check'),run('Altra','manage.py shell')]},headers=head)
+    p.fill('#c-command','manage.py runserver 8011'); p.locator('dialog[open] .list button',has_text='Vecchia').click(); p.locator('dialog[open]').get_by_role('button',name='Elimina').click()
+    p.locator('dialog[open]').get_by_role('button',name='Aggiungi').click(); p.fill('#c-name','Nuova qui'); p.fill('#c-command','manage.py migrate')
+    p.locator('dialog[open] button.primary').click(); expect(p.locator('dialog[open]')).to_have_count(0)
+    got=[(c['name'],c['command']) for c in p.request.get(api).json()['run_configs']]
+    check(f'the lists are put together ({got})', got==[('Server','manage.py runserver 8011'),('Altra','manage.py shell'),('Nuova qui','manage.py migrate')])
     b.close()
 print('failed:',failed)
