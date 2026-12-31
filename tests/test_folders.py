@@ -39,5 +39,13 @@ def test_default_is_home_and_bad_paths_are_explained(api, tmp_path, monkeypatch)
     assert "cannot be opened" in str(api.get(URL, {"path": "/missing/x"}).json())
 
 
+@pytest.mark.parametrize(
+    "path", ["/tmp/a\0b", "~\0", "~nobody-of-this-name/code"], ids=["null", "home", "user"]
+)
+def test_a_folder_that_cannot_be_named_is_refused(api, path) -> None:
+    answer = api.get(URL, {"path": path})
+    assert answer.status_code == 409 and "cannot be opened" in answer.json()["detail"]
+
+
 def test_browsing_needs_a_login(client) -> None:
     assert client.get(URL).status_code == 403

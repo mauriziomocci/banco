@@ -140,6 +140,11 @@ def whole(command: Sequence[str]) -> Sequence[str]:
     return command
 
 
+def _unstartable(command: Sequence[str]) -> WorkbenchError:
+    """For a null in the folder or in a variable: `whole` has refused it in the words already."""
+    return WorkbenchError(_("Cannot start: {command}").format(command=command[0]))
+
+
 def capture(
     args: Sequence[str],
     cwd: str | Path,
@@ -161,6 +166,8 @@ def capture(
             errors="replace",
             check=False,
         )
+    except ValueError as error:
+        raise _unstartable(args) from error
     except FileNotFoundError as error:
         raise WorkbenchError(
             _("Command or folder not found: {name}").format(name=error.filename)
@@ -327,9 +334,12 @@ async def start(
     words, own = _with_own_label(whole(command))
 
     async def birth() -> Process:
-        process = await asyncio.create_subprocess_exec(
-            *words, start_new_session=True, env=public_env() if env is None else env, **options
-        )
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *words, start_new_session=True, env=public_env() if env is None else env, **options
+            )
+        except ValueError as error:
+            raise _unstartable(command) from error
         for old in [old for old in _started if not _goes_on(old)]:
             del _started[old]
         _started[process] = own
