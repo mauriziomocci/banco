@@ -362,6 +362,45 @@ def test_a_new_title_does_not_take_the_conversation_back(project, task) -> None:
     assert in_hands(task) == held
 
 
+@pytest.mark.parametrize("status", ["idle", "working"])
+def test_an_item_written_back_as_it_was_read_does_not_take_the_conversation_back(
+    api, project, board, task, status
+) -> None:
+    """The whole item with a new title: `state` and `task` are there, and are the same."""
+    left, held = (project.work_items.create(title=title) for title in ("Export", "Import"))
+    for item in (left, held):
+        cards.change(item, {"task": task, "state": "doing"})
+    Task.objects.filter(pk=task.pk).update(status=status)
+    read = next(item for item in api.get(board).data["items"] if item["id"] == left.pk)
+    sent = api.patch(f"{board}{left.pk}/", read | {"title": "Export sales"}, format="json")
+    assert (sent.status_code, sent.data.get("title")) == (200, "Export sales")
+    assert in_hands(task) == held
+
+
+def test_what_did_not_change_is_not_written_over_what_did_meanwhile(project, task) -> None:
+    item = project.work_items.create(title="Export", task=task, state="doing")
+    WorkItem.objects.filter(pk=item.pk).update(state="review")
+    cards.change(item, {"title": "Export sales", "state": "doing"})
+    item.refresh_from_db()
+    assert (item.title, item.state, in_hands(task)) == ("Export sales", "review", None)
+
+
+@pytest.mark.parametrize("state", ["todo", "doing"])
+@pytest.mark.parametrize("why", ["deleted", "of another project"])
+def test_a_conversation_that_is_not_in_the_project_takes_no_item(
+    project, other, task, state, why
+) -> None:
+    item = project.work_items.create(title="Export")
+    if why == "deleted":
+        Task.objects.filter(pk=task.pk).delete()
+    else:
+        Task.objects.filter(pk=task.pk).update(project=other)
+    with pytest.raises(WorkbenchError, match="no longer in the project"):
+        cards.change(item, {"task": task, "state": state})
+    item.refresh_from_db()
+    assert (item.state, item.task) == ("backlog", None)
+
+
 def test_an_agent_at_work_does_not_change_item(api, project, board, task) -> None:
     held, item = (project.work_items.create(title=title) for title in ("Export", "Import"))
     cards.change(held, {"task": task, "state": "doing"})

@@ -1606,3 +1606,7 @@ msgstr "Der Agent von „{task}“ arbeitet an diesem Eintrag. Warte, bis er fer
 #: workbench/services/board.py
 msgid "An item written by hand is not in a specification."
 msgstr "Ein von Hand geschriebener Eintrag steht in keiner Spezifikation."
+
+#: workbench/services/board.py
+msgid "This conversation is no longer in the project."
+msgstr "Diese Konversation ist nicht mehr im Projekt."

@@ -27,15 +27,20 @@ def add(project: Project, author: AbstractBaseUser, values: dict[str, Any]) -> W
 
 
 def change(item: WorkItem, values: dict[str, Any]) -> WorkItem:
-    """Write these values and no other: an agent may be changing the state in the meantime."""
-    if any(
-        values.get(name, getattr(item, name)) != getattr(item, name) for name in ("epic", "key")
-    ):
+    """Write what these values change and no other: an agent may be changing the state in the
+    meantime, and who sends the whole item back does not mean to undo it."""
+    fields = {
+        name: value
+        for name, value in values.items()
+        if name != "after" and value != getattr(item, name)
+    }
+    if {"epic", "key"} & fields.keys():
         raise WorkbenchError(_("An item written by hand is not in a specification."))
-    fields = {name: value for name, value in values.items() if name != "after"}
     for name, value in fields.items():
         setattr(item, name, value)
     with transaction.atomic():
+        if fields.get("task") and not item.project.tasks.filter(pk=item.task_id).exists():
+            raise WorkbenchError(_("This conversation is no longer in the project."))
         try:
             item.save(update_fields=[*fields, "updated_at"] if item.pk else None)
         except WorkItem.NotUpdated:
@@ -51,7 +56,8 @@ def change(item: WorkItem, values: dict[str, Any]) -> WorkItem:
 
 
 def _hand_over(item: WorkItem) -> None:
-    """In progress, an item is in the hands of its conversation. Otherwise of nobody."""
+    """The item that goes in progress goes in the hands of its conversation, which holds one:
+    the last. In any other state it is in the hands of nobody."""
     holder = item.task_id if item.state == WorkItem.State.DOING else None
     _let_go(item.workers.exclude(pk=holder))
     if not holder:
