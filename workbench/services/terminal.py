@@ -95,7 +95,7 @@ class Terminal:
 
     def kill(self) -> None:
         if self.alive:
-            with contextlib.suppress(ProcessLookupError):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(self.process.pid, signal.SIGHUP)
 
 
