@@ -44,8 +44,8 @@ MEASURE = """(at) => {
     if (e.checkVisibility() && pen.measureText(e.placeholder).width > e.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)) bad.push('cut: ' + e.placeholder);
   }
   for (const e of root.querySelectorAll('button, input, select')) {
-    const { width, height } = e.getBoundingClientRect();
-    if (e.checkVisibility() && Math.min(width, height) < least) bad.push('small: ' + (e.textContent || e.placeholder));
+    const { width, height } = (e.matches('[type=checkbox]') && e.closest('label') || e).getBoundingClientRect(); // Its label is pressed too.
+    if (e.checkVisibility() && Math.min(width, height) < least) bad.push('small: ' + (e.textContent || e.placeholder || e.getAttribute('aria-label')));
   }
   return bad;
 }"""
