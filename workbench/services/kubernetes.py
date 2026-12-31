@@ -111,12 +111,12 @@ def describe(item: dict[str, Any]) -> dict[str, Any]:
         ports = ", ".join(str(port["port"]) for port in spec.get("ports", []))
         text = f"{spec.get('type', '')} {ports}".strip()
     elif kind == "job":
-        text, healthy = (
-            _("{count} succeeded").format(count=status.get("succeeded", 0)),
-            not status.get("failed"),
-        )
+        done = status.get("succeeded", 0)
+        text = _("{count} succeeded").format(count=done)
+        # A failed attempt is not a problem any more when another one made up for it.
+        healthy = not status.get("failed") or done >= spec.get("completions", 1)
     elif kind == "cronjob":
-        text = spec.get("schedule", "")
+        text, spec = spec.get("schedule", ""), spec.get("jobTemplate", {}).get("spec", {})
     template = spec.get("template", {}).get("spec", {}) or spec
     images = [entry.get("image", "") for entry in template.get("containers", [])]
     return {
