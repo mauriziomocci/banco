@@ -4,12 +4,14 @@ import asyncio
 import csv
 import io
 import json
+import math
 import re
 import zipfile
+from codecs import BOM_UTF8
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import httpx
 from defusedxml import ElementTree
@@ -27,6 +29,8 @@ MAX_BYTES = 200_000_000
 MAX_SECONDS = 300  # For a download, all of it.
 WAIT = 30  # Seconds, for each wait of a download.
 GEOMETRY = re.compile(r"(?:\w+\.)?(geometry|geography)")
+GEOMETRIES = {"Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon"}
+GEOMETRIES |= {"GeometryCollection"}
 Feature = dict[str, Any]
 
 
@@ -35,7 +39,11 @@ def feature(geometry: dict[str, Any], **properties: Any) -> Feature:
 
 
 def point(longitude: str | float, latitude: str | float) -> dict[str, Any]:
-    return {"type": "Point", "coordinates": [float(longitude), float(latitude)]}
+    """ValueError when they are not numbers, and "nan" is not one."""
+    place = [float(longitude), float(latitude)]
+    if not all(map(math.isfinite, place)):
+        raise ValueError(place)
+    return {"type": "Point", "coordinates": place}
 
 
 def layer(name: str, features: list[Feature], **extra: Any) -> dict[str, Any]:
@@ -58,7 +66,7 @@ def read_file(task: Task, path: str) -> list[dict[str, Any]]:
 
         def from_folder(name: str) -> io.TextIOBase | None:
             place = target / name
-            return place.open(encoding="utf-8-sig", newline="") if place.is_file() else None
+            return decoded(place.open("rb")) if place.is_file() else None
 
         return gtfs(from_folder)
     if not target.is_file():
@@ -68,7 +76,7 @@ def read_file(task: Task, path: str) -> list[dict[str, Any]]:
     if target.suffix.lower() == ".zip":
         return zipped(target)
     if target.suffix.lower() == ".geojson":
-        return geojson(target.read_text(errors="replace"), target.name)
+        return geojson(target.read_text("utf-8-sig", errors="replace"), target.name)
     return siri(target.read_bytes())
 
 
@@ -76,14 +84,21 @@ def geojson(text: str, name: str) -> list[dict[str, Any]]:
     try:
         data = json.loads(text)
         kind = data["type"]
+        if kind == "FeatureCollection":
+            return [layer(name, list(data["features"]))]
+        if kind not in {"Feature", *GEOMETRIES}:
+            raise ValueError(kind)
     except (ValueError, KeyError, TypeError) as error:
         raise WorkbenchError(_("The file is not a valid GeoJSON.")) from error
-    if kind == "FeatureCollection":
-        return [layer(name, data.get("features", []))]
     return [layer(name, [data if kind == "Feature" else feature(data)])]
 
 
 # --- GTFS ------------------------------------------------------------------------------------
+def decoded(handle: IO[bytes]) -> io.TextIOBase:
+    """A feed should be in UTF-8. One that is not still has its positions."""
+    return io.TextIOWrapper(handle, "utf-8-sig", errors="replace", newline="")
+
+
 def zipped(path: Path) -> list[dict[str, Any]]:
     try:
         with zipfile.ZipFile(path) as archive:
@@ -96,7 +111,7 @@ def zipped(path: Path) -> list[dict[str, Any]]:
                     return None
                 if archive.getinfo(names[name]).file_size > 1_000_000_000:
                     raise WorkbenchError(_("{name} is too large.").format(name=name))
-                return io.TextIOWrapper(archive.open(names[name]), "utf-8-sig", newline="")
+                return decoded(archive.open(names[name]))
 
             return gtfs(opened)
     except zipfile.BadZipFile as error:
@@ -110,7 +125,8 @@ def gtfs(opened: Callable[[str], io.TextIOBase | None]) -> list[dict[str, Any]]:
             return
         with handle:
             for row in csv.DictReader(handle):
-                yield {(key or "").strip(): (value or "").strip() for key, value in row.items()}
+                # Under None are the values that go over the last column.
+                yield {key.strip(): (value or "").strip() for key, value in row.items() if key}
 
     problems: list[str] = []
     stops, seen = [], set()
@@ -225,6 +241,7 @@ def download(url: str) -> list[dict[str, Any]]:
         raise WorkbenchError(
             _("The service is not responding: {error}").format(error=error)
         ) from error
+    data = data.removeprefix(BOM_UTF8)
     if data.lstrip().startswith((b"{", b"[")):
         return geojson(data.decode(encoding, "replace"), "GeoJSON")
     return siri(data)
