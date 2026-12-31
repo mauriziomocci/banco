@@ -19,6 +19,8 @@ from rest_framework.test import APIClient
 from workbench.models import Project, Provider, Task
 from workbench.services import git
 
+# What is written in a file of the user that a model must not get.
+SECRET = "PRIVATE-7b1e"
 SERVICES = """\
 from shop.models import Ticket
 
@@ -235,3 +237,18 @@ def local(transactional_db: None, endpoint: Endpoint) -> Provider:
     return Provider.objects.create(
         name="Local test", kind="openai", base_url=endpoint.url, model="qwen3-coder"
     )
+
+
+@pytest.fixture
+def link(tmp_path: Path) -> Callable[..., Path]:
+    """Puts in a project a link to a file that is not in it."""
+
+    def make(root: str | Path, name: str, text: str = SECRET) -> Path:
+        private, place = tmp_path / "private" / Path(name).name, Path(root, name)
+        private.parent.mkdir(exist_ok=True)
+        private.write_text(text)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.symlink_to(private)
+        return place
+
+    return make

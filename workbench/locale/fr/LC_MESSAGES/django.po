@@ -1661,3 +1661,15 @@ msgstr "La copie de cette tâche demande des paquets que le dossier du projet n'
 #: workbench/services/git.py
 msgid "The commit is in another branch too: undo it with a revert."
 msgstr "Le commit est aussi dans une autre branche : annulez-le avec un revert."
+
+#: workbench/services/private_links.py
+msgid "I did not give these files to the model, because they are links to files outside the project:"
+msgstr "Je n'ai pas donné ces fichiers au modèle, car ce sont des liens vers des fichiers situés hors du projet :"
+
+#: workbench/services/private_links.py
+msgid "If the model needs one of them, put a copy in the project."
+msgstr "Si le modèle a besoin de l'un d'eux, mettez-en une copie dans le projet."
+
+#: workbench/services/private_links.py
+msgid "{path} leads to too many folders to look at. Remove the link that is in it, then send the message again."
+msgstr "{path} mène à trop de dossiers pour les examiner tous. Supprimez le lien qui s'y trouve, puis renvoyez le message."

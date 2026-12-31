@@ -1,13 +1,12 @@
 """A link of the project may lead to a file of the user: a model never gets what is in it."""
 
 import json
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.conftest import run
+from tests.conftest import SECRET, run
 from tests.test_file_tools import Person, use
 from tests.test_openai_engine import reply, sequence
 from tests.test_project_settings import AGENT, SETTINGS, answer, commit, hooks, send, started
@@ -19,25 +18,8 @@ from workbench.services.debug import DebugSession
 from workbench.services.runtime import runtime
 
 pytestmark = pytest.mark.django_db(transaction=True)
-SECRET = "PRIVATE-7b1e"
 ROLE = f"---\nname: helper\ndescription: Helps.\n---\n{SECRET}\n"
 SKILL = ".claude/skills/speckit-specify/SKILL.md"
-Link = Callable[..., Path]
-
-
-@pytest.fixture
-def link(tmp_path: Path) -> Link:
-    """Puts in a project a link to a file that is not in it."""
-
-    def make(root: str | Path, name: str, text: str = SECRET) -> Path:
-        private, place = tmp_path / "private" / Path(name).name, Path(root, name)
-        private.parent.mkdir(exist_ok=True)
-        private.write_text(text)
-        place.parent.mkdir(parents=True, exist_ok=True)
-        place.symlink_to(private)
-        return place
-
-    return make
 
 
 def test_the_instructions_of_a_project_are_its_own(make_task, local, endpoint, link) -> None:

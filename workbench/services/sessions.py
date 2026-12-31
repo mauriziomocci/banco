@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import unicodedata
+from collections.abc import Iterable
 from typing import Any
 
 from django.conf import settings
@@ -22,6 +23,7 @@ from workbench.services import (
     handoff,
     language,
     plans,
+    private_links,
     transcripts,
     vault,
 )
@@ -102,6 +104,10 @@ class TaskSink:
                 author=author,
                 text=visible,
             )
+
+    async def left_out(self, files: Iterable[str]) -> None:
+        if files:
+            await self._write(_note_once, self.task_id, private_links.note(files))
 
     async def activity(self, text: str, author: str = "", call_id: str = "") -> None:
         if call_id:
@@ -346,6 +352,12 @@ def _note(task_id: int, parts: list[str]) -> None:
         author="Banco",
         text="\n\n".join(parts),
     )
+
+
+def _note_once(task_id: int, text: str) -> None:
+    """What is the same at every turn is said the first time, and again when it changes."""
+    if not Message.objects.filter(task=task_id, author="Banco", text=text).exists():
+        _note(task_id, [text])
 
 
 def _unread(task_id: int, waiting: int) -> list[str]:

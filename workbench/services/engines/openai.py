@@ -16,7 +16,7 @@ import httpx
 from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
-from workbench.services import agent_tools, vault
+from workbench.services import agent_tools, private_links, vault
 from workbench.services.agent_tools import ToolError
 from workbench.services.engines.base import (
     CHARS_PER_TOKEN,
@@ -439,6 +439,7 @@ class OpenAIEngine(Engine):
             system = f"{RULES}\n\n{job.system_prompt}"
             if job.reach == Reach.ALL:
                 system += await in_thread(guide)(job.worktree)
+                await sink.left_out(await in_thread(private_links.for_banco)(job.worktree))
             given = allowed(job)
             return await self._loop(client, job, sink, system, history, MAX_STEPS, given)
 

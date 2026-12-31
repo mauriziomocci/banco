@@ -2,6 +2,7 @@
 
 import os
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
@@ -157,6 +158,9 @@ class Sink(Protocol):
 
     async def history(self, history: list[dict[str, Any]]) -> None: ...
     async def say(self, text: str, author: str = "") -> None: ...
+    async def left_out(self, files: Iterable[str]) -> None:
+        """Files of the project that the model does not get, since they lead out of it."""
+
     async def activity(self, text: str, author: str = "", call_id: str = "") -> None: ...
     async def agent_started(self, call_id: str, name: str, description: str) -> None: ...
     async def agent_linked(self, call_id: str, sdk_task_id: str) -> None: ...
