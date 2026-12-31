@@ -199,7 +199,6 @@ with sync_playwright() as pw:
     expect(dialog).to_have_count(0)
     expect(window).not_to_contain_text("mancano 2 pacchetti", timeout=60000)
     expect(p.locator("details.warn")).not_to_contain_text("mancano 2 pacchetti", timeout=60000)
-    check("the windows ask again where it was chosen", True)
     with p.expect_response("**/run-line/") as answer:
         run.click()
     line = answer.value.json()["text"]
