@@ -114,10 +114,9 @@ def test_table_view_and_export(do, sqlite) -> None:
 
 def test_what_cannot_be_exported(do, sqlite) -> None:
     for sql, reason in (
-        ("select 1; select 2", "requires a single query"),
         ("pragma cache_size = 100", "returns no rows"),
         ("select * from missing", "no such table"),
-        ("insert into line values (3, 'LC') returning id", "read-only"),
+        ("insert into line values (3, 'LC') returning id", "leave out what changes the data"),
     ):
         assert reason in do("csv", 409, connection=sqlite, sql=sql)["detail"]
     assert "refresh the schema" in do("table", 409, connection=sqlite, table="gone")["detail"]

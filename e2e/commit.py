@@ -149,6 +149,8 @@ with sync_playwright() as pw:
     free=comes(lambda: held) and comes(lambda: p.locator('dialog').count()==0); check('the window does not wait for the search of the work', free, len(held)); bad=p.locator('.notice.bad')
     if free: menu('Pull'); check('another command starts, and says how it failed', comes(bad.count) and 'Il remoto non risponde' in bad.inner_text(), p.locator('.notice').all_inner_texts())
     [route.continue_() for route in held]; p.unroute(re.compile(r'/log/')); p.wait_for_timeout(1500); check('what comes late does not cover it', bad.count()==1, p.locator('.notice').all_inner_texts()); expect(p.locator('dialog')).to_have_count(0)
+    # An error waits for who reads: a command that goes well elsewhere does not close it.
+    g('branch','-f',own,'altro'); said=merge(); check('a merge that goes well leaves the error of before', bad.count()==1 and 'Il remoto non risponde' in bad.inner_text(), p.locator('.notice').all_inner_texts()); bad.locator('button').click(); expect(bad).to_have_count(0)
     g('branch','--unset-upstream'); g('remote','set-url','origin',str(R/'r.git')); fresh()
     p.route(re.compile(r'/log/'),lambda route: route.abort()); said=merge(); check('a merge whose work cannot be looked for is not a failed merge', f'Il branch {own} è in sviluppo.' in said, said); p.unroute(re.compile(r'/log/'))
     p.select_option('#task',value=task); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); window('Commit') if not p.locator('.commit').count() else None; expect(p.locator('.commit >> text="Push"')).to_be_visible(); check('once merged the commit is not offered to undo', undo.count()==0); b.close()

@@ -42,7 +42,7 @@ def ask(cwd: str | Path, *args: str, **options: Any) -> CompletedProcess[str]:
 
 def ask_bytes(cwd: str | Path, *args: str, env: dict[str, str]) -> CompletedProcess[bytes]:
     """As ask, for the content of a file."""
-    return _start(cwd, *SILENT, *args, env=env, run=capture_bytes)
+    return _start(cwd, *SILENT, *args, env=env, as_bytes=True)
 
 
 def git(cwd: str | Path, *args: str, env: dict[str, str] | None = None, **options: Any) -> str:
@@ -56,9 +56,9 @@ def act(cwd: str | Path, *args: str, env: dict[str, str] | None = None, **option
 
 
 def _start(
-    cwd: str | Path, *args: str, run: Callable[..., Any] = capture, **options: Any
+    cwd: str | Path, *args: str, as_bytes: bool = False, **options: Any
 ) -> CompletedProcess[Any]:
-    return run(["git", *args], cwd, **options)
+    return (capture_bytes if as_bytes else capture)(["git", *args], cwd, **options)
 
 
 def _english(env: dict[str, str] | None) -> dict[str, str]:
