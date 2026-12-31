@@ -1,5 +1,5 @@
 import { t } from "./i18n";
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { keys as shown } from "./keys";
 import { useNarrow } from "./ui";
@@ -15,6 +15,19 @@ function Items({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
 const inside = (menu: Element) => [...menu.querySelectorAll<HTMLElement>("button:not(:disabled)")];
 const step = (items: HTMLElement[], by: number) => items[(items.indexOf(document.activeElement as HTMLElement) + by + items.length) % items.length]?.focus();
 
+/** A menu is shut by a press outside it, and when the window is left or changes size: it was placed for the one it was opened in. */
+function useShut(inside: RefObject<HTMLElement | null>, open: boolean, shut: () => void) {
+  const last = useRef(shut);
+  last.current = shut;
+  useEffect(() => {
+    if (!open) return;
+    const heard = (event: Event) => { if (event.type !== "pointerdown" || !inside.current?.contains(event.target as Node)) last.current(); };
+    const events = ["pointerdown", "blur", "resize"];
+    events.forEach((name) => window.addEventListener(name, heard));
+    return () => events.forEach((name) => window.removeEventListener(name, heard));
+  }, [open]);
+}
+
 /** The menu of the right button: it stays inside the window, and Esc goes back to where the reader was. */
 export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number }; items: MenuItem[]; onClose: () => void }) {
   const menu = useRef<HTMLDivElement>(null);
@@ -24,12 +37,7 @@ export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number
     setPlace({ left: Math.max(8, Math.min(at.x, innerWidth - offsetWidth - 8)), top: Math.max(8, Math.min(at.y, innerHeight - offsetHeight - 8)) });
   }, [at, items.length]);
   useLayoutEffect(() => inside(menu.current!)[0]?.focus(), [at]);
-  useEffect(() => {
-    const shut = (event: Event) => { if (event.type === "blur" || !menu.current?.contains(event.target as Node)) onClose(); };
-    window.addEventListener("pointerdown", shut);
-    window.addEventListener("blur", shut);
-    return () => { window.removeEventListener("pointerdown", shut); window.removeEventListener("blur", shut); };
-  }, [onClose]);
+  useShut(menu, true, onClose);
   const before = useRef(document.activeElement as HTMLElement | null);
   const leave = () => { onClose(); before.current?.focus(); };
   const press = (event: KeyboardEvent) => {
@@ -47,13 +55,7 @@ export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number
 export function MenuBar({ menus }: { menus: Menu[] }) {
   const [open, setOpen] = useState(-1);
   const bar = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (open < 0) return;
-    const shut = (event: Event) => { if (event.type === "blur" || !bar.current?.contains(event.target as Node)) setOpen(-1); };
-    window.addEventListener("pointerdown", shut);
-    window.addEventListener("blur", shut);
-    return () => { window.removeEventListener("pointerdown", shut); window.removeEventListener("blur", shut); };
-  }, [open]);
+  useShut(bar, open >= 0, () => setOpen(-1));
   // A menu that would hang past the side of the window comes back inside: with more room between the letters it grows.
   useLayoutEffect(() => {
     const menu = bar.current!.querySelector<HTMLElement>(".menu");

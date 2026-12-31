@@ -80,7 +80,15 @@ with sync_playwright() as pw:
             bar.locator(f'[data-menu="{index}"]').first.click(); box=bar.locator('.menu').bounding_box(); p.keyboard.press('Escape')
             if box['x']<0 or box['x']+box['width']>width: out[title]=(round(box['x']),round(box['x']+box['width']))
         check(f'{width}, spaced: every menu stays in the window', not out, out); p.screenshot(path=OUT/f'widths-spaced-{width}.png')
+    p.set_viewport_size({'width':1440,'height':900}); bar.locator('[data-menu]').last.click(); p.set_viewport_size({'width':701,'height':900}); p.wait_for_timeout(300); menus=bar.locator('.menu')
+    check('a window made narrower leaves no menu hanging out', menus.count()==0 or menus.bounding_box()['x']+menus.bounding_box()['width']<=693, menus.count() and menus.bounding_box()); p.keyboard.press('Escape')
     spaced.evaluate('e => e.remove()')
+    def narrowed(what, row):  # a menu of the right button was placed for the window it was opened in
+        p.set_viewport_size({'width':1440,'height':900}); row.click(button='right'); menus=p.locator('div.menu[role=menu]'); expect(menus).to_have_count(1)
+        p.set_viewport_size({'width':1100,'height':900}); p.wait_for_timeout(300); check(f'a window made narrower leaves no menu of {what} behind', menus.count()==0, menus.count()); p.keyboard.press('Escape')
+    narrowed('a tab', p.locator('.file-tabs .on').first)
+    p.set_viewport_size({'width':1440,'height':900}); menu('Vista','Progetto'); narrowed('the files', p.locator('.tree [role=treeitem]',has_text='manage.py').first); p.set_viewport_size({'width':1440,'height':900}); menu('Vista','Progetto')
+    p.set_viewport_size({'width':1440,'height':900})
     p.set_viewport_size({'width':1440,'height':900}); p.click('.gear summary'); mine=p.locator('.gear .menu button').all_inner_texts(); others=[]
     p.keyboard.press('Escape'); p.mouse.click(700,880)
     for index in range(len(every)): bar.locator(f'[data-menu="{index}"]').first.click(); others+=[x.split('\n')[0].strip('✓ ') for x in bar.locator('.menu button').all_inner_texts()]; p.keyboard.press('Escape')
