@@ -350,8 +350,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [views, setViews] = useStored<Record<string, "code" | "split" | "preview">>(`banco-views-${task.id}`, {});
   const [message, setMessage] = useStored(`banco-message-${task.id}`, "");
   const [request, setRequest] = useState(EMPTY_REQUEST);
-  const [lacking, setLacking] = useState("");
-  const [dialog, setDialog] = useState<"deleted" | "branches" | "create" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "keys" | null>(null);
+  const [lacking, setLacking] = useState<{ text: string; /** What was started says where it runs, and wins over the project. */ own: boolean } | null>(null);
+  const [dialog, setDialog] = useState<"deleted" | "branches" | "create" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "place" | "keys" | null>(null);
   // What another window proposes to a dialog: the branch a new one starts from, the command to run.
   const [asked, setAsked] = useState<string | null>(null);
   useEffect(() => {
@@ -433,14 +433,14 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [picked, setPicked] = useStored(`banco-run-${project.id}`, "");
   const config = project.run_configs.find((item) => item.name === picked) ?? project.run_configs[0];
   /** What the project lacks to start is for a dialog. Every other refusal goes on to the notice bar. */
-  const orExplained = <T,>(answer: Promise<T>) => answer.catch((error: Error) => { if (!explains(error.message)) throw error; setLacking(error.message); });
+  const orExplained = <T,>(answer: Promise<T>, what?: RunConfig) => answer.catch((error: Error) => { if (!explains(error.message)) throw error; setLacking({ text: error.message, own: !!what?.interpreter }); });
   const act = (action: DebugAction, what: RunConfig | undefined = config) => {
     if (action === "launch" && !what) { setDialog("configs"); return; }
     setBottom("debug");
     void run(async () => {
       await marking.current;
       await Promise.all(open.tabs.map(open.flush));
-      await orExplained(api(`tasks/${task.id}/debug/`, "POST", { action, ...(action === "launch" && { type: what!.type, command: what!.command, interpreter: what!.interpreter }) }));
+      await orExplained(api(`tasks/${task.id}/debug/`, "POST", { action, ...(action === "launch" && { type: what!.type, command: what!.command, interpreter: what!.interpreter }) }), what);
       await debug.reload();
     });
   };
@@ -449,7 +449,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (!what) { setDialog("configs"); return; }
     void run(async () => {
       await Promise.all(open.tabs.map(open.flush));
-      const line = await orExplained(api<{ text: string }>(`tasks/${task.id}/run-line/`, "POST", what));
+      const line = await orExplained(api<{ text: string }>(`tasks/${task.id}/run-line/`, "POST", what), what);
       if (line) shell(what.name, line.text);
     });
   };
@@ -488,7 +488,6 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       shift.current = event.timeStamp;
       return;
     }
-    shift.current = 0;
     const mod = event.metaKey || event.ctrlKey;
     const name = `${mod ? "Mod-" : ""}${event.altKey ? "Alt-" : ""}${event.shiftKey ? "Shift-" : ""}${event.altKey && /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : event.key.length === 1 ? event.key.toLowerCase() : event.key}`;
     const paused = view?.state === "stopped";
@@ -505,6 +504,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     // take before it only what no shell uses, that is function keys, Cmd, and Ctrl with Shift or a digit.
     const inShell = (event: KeyboardEvent) => event.target instanceof Element && !!event.target.closest(".shell");
     const early = (event: KeyboardEvent) => {
+      // Any other key parts two Shifts, also one that a menu or a card keeps for itself.
+      if (event.key !== "Shift") shift.current = 0;
       if (!inShell(event) || !(/^F\d+$/.test(event.key) || event.metaKey || (event.ctrlKey && (event.shiftKey || /^Digit/.test(event.code))))) return;
       pressed.current(event);
       if (event.defaultPrevented) event.stopPropagation();
@@ -722,7 +723,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               {left === "commit" && <Commit task={task} base={project.base_branch} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} onMerge={mergeInFolder} />}
               {left === "tasks" && tree}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
-              {left === "endpoints" && <Endpoints key={project.interpreter} task={task} onOpen={go} onRequest={(item, method) => { setRequest(forRoute(request, method, item.route)); setBottom("http"); }} />}
+              {left === "endpoints" && <Endpoints key={project.interpreter} task={task} onChoose={general.interpreter} onOpen={go} onRequest={(item, method) => { setRequest(forRoute(request, method, item.route)); setBottom("http"); }} />}
             </Window>}</div><Splitter axis="x" label={t("Width of {0}", leftTitle)} min={180} max={700} onSize={(left) => setSize({ ...size, left })} onReset={() => setSize({ ...size, left: SIZES.left })} /></>}
             <main className="editors" ref={editors}>
               {open.tabs.length > 0 && <Halves open={open.files} nodeOf={nodeOf} tab={tabOf} top={topOf} after={previewOf} onPick={pick} onClose={(path) => open.close(path)} onMenu={(x, y, path) => setMenuAt({ x, y, items: tabMenu(path) })} />}
@@ -740,7 +741,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
           {bottom && <>{!tall && <Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} onReset={() => setSize({ ...size, bottom: SIZES.bottom })} />}<div className={`under ${tall ? "tall" : ""}`} style={{ height: tall ? undefined : size.bottom }}><Window title={TITLES[bottom]} onHide={() => openBottom(null)}
             extra={spacious(bottom) && <button className="icon expand" title={tall ? t("Move back below") : t("Expand")} aria-label={bottom === "git" ? t("Expand the window of git") : t("Expand the backlog")} aria-pressed={tall} onClick={() => setLarge(!tall)}><Icon name="expand" /></button>}>
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
-            {bottom === "database" && <DatabaseWindow taskId={task.id} interpreter={project.interpreter} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
+            {bottom === "database" && <DatabaseWindow taskId={task.id} projectId={project.id} onChoose={general.interpreter} interpreter={project.interpreter} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}
             {bottom === "backlog" && <Backlog project={project} />}
             {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} tall={tall} onBranch={onBranch} onPush={() => gitAction("push", {})} onNew={startFrom} onStash={() => setDialog("stash")} changed={changes.length} onCommit={() => setLeft("commit")} />}
@@ -767,10 +768,10 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {dialog === "create" && task.in_place && <NewBranch task={task} from={asked ?? ""} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={onBranch} />}
       {dialog === "request" && <MergeRequest task={task} onClose={() => setDialog(null)} />}
       {dialog === "quick" && <QuickOpen files={listing.data} problem={listing.error} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
-      {lacking && <CannotStart projectId={project.id} text={lacking} onClose={() => setLacking("")} onChoose={() => { setLacking(""); general.interpreter(); }} />}
-      {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
+      {lacking && <CannotStart projectId={project.id} text={lacking.text} onClose={() => setLacking(null)} onChoose={() => { setLacking(null); if (lacking.own) setDialog("place"); else general.interpreter(); }} />}
+      {(dialog === "configs" || dialog === "place") && <RunConfigs project={project} selected={config?.name ?? ""} onPlace={dialog === "place"} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
       {dialog === "keys" && <Dialog title={t("Keyboard shortcuts")} onClose={() => setDialog(null)}><ul className="keys">{commands.map((item) => <li key={`${item.menu}-${item.label}`}><span>{item.label}</span><kbd>{keys(item.keys!)}</kbd></li>)}</ul><p className="muted">{t("In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.")}</p>{!MAC && <p className="muted">{t("In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.")}</p>}</Dialog>}
-      {dialog === "manage" && <ManageDialog taskId={task.id} asked={asked ?? ""} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={() => { setDialog(null); setAsked(null); }} />}
+      {dialog === "manage" && <ManageDialog task={task} onChoose={() => { setDialog(null); general.interpreter(); }} asked={asked ?? ""} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={() => { setDialog(null); setAsked(null); }} />}
       {discarding && <Confirm title={t("Delete what you wrote?")} text={t("What you wrote in {0} is only here: it is not on the disk.", discarding)} action={t("Delete my text")} onClose={() => setDiscarding(null)} onYes={() => { void open.close(discarding, false); setDiscarding(null); }} />}
       {dialog === "delete" && <Confirm busy={busy} title={task.in_place ? t("Delete the conversation?") : t("Delete the task?")} action={task.in_place ? t("Delete the conversation") : t("Delete task")} onClose={() => setDialog(null)} text={task.in_place ? t("The conversation with the agent will be lost. Your files and branches stay as they are.") : t("The conversation and the uncommitted changes will be lost.{0}", task.gate.committed || task.commit_sha ? t(" The branch {0} stays in the repository with its commits.", task.branch) : "")}
         onYes={() => run(() => api(`tasks/${task.id}/`, "DELETE"), t("Task deleted.")).then((ok) => { if (!ok) return; forgetBuffers(task.id); setDialog(null); onPick(null); })} />}

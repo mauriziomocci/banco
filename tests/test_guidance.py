@@ -157,6 +157,30 @@ def test_the_changes_of_a_pyproject_go_in_the_project_folder_first(task, sample,
     assert paragraphs[1] == f"{first}Create the project's environment, from a terminal:"
 
 
+BRING = "bring the changes of `pyproject.toml` there first. "
+
+
+@pytest.mark.parametrize("lock", [{}, {"uv.lock": ""}])
+@pytest.mark.parametrize("python", [True, False], ids=["here", "no python"])
+def test_a_pyproject_that_only_the_copy_has_goes_in_the_project_folder_first(
+    task, sample, machine, python, lock
+) -> None:
+    """Also when no package is known to be missing: there would be nothing to install there."""
+    sample({"manage.py": MANAGE})
+    asks = """[project]\ndependencies = ["celery; python_version < '3'"]\n"""
+    write(Path(task.worktree), {"pyproject.toml": asks} | lock)
+    if not python:
+        (machine / "python").unlink()
+    assert BRING in refusal(lambda: django_tools.inspect_project(task))
+
+
+def test_a_copy_without_its_list_has_nothing_to_bring(task, sample) -> None:
+    asks = '[project]\ndependencies = ["celery"]\n'
+    sample({"manage.py": MANAGE, "pyproject.toml": asks, "uv.lock": ""})
+    Path(task.worktree, "pyproject.toml").unlink()
+    assert "there first" not in refusal(lambda: django_tools.inspect_project(task))
+
+
 @pytest.mark.parametrize(
     "files",
     [
@@ -233,8 +257,8 @@ def test_compose_comes_first_with_its_services(task, sample, docker) -> None:
     sample({"requirements.txt": "celery\n", "docker-compose.local.yml": COMPOSE})
     paragraphs = refusal(lambda: start(task)).split("\n\n")
     assert paragraphs[1] == (
-        "**With Docker**\nThe project has `docker-compose.local.yml`. In the project settings, "
-        "under Interpreter, choose where it runs: `web`, `worker`."
+        "**With Docker**\nThe project has `docker-compose.local.yml`. Choose in which service it "
+        "runs: `web`, `worker`."
     )
     assert paragraphs[2] == (
         "**Without Docker**\nCreate the project's environment, from a terminal:"

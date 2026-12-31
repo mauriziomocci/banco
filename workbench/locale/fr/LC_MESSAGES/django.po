@@ -1583,8 +1583,8 @@ msgid "Python {version} on this machine does not have {count} packages of the pr
 msgstr "Il manque {count} paquets du projet à Python {version} sur cette machine ; la liste est à la fin."
 
 #: workbench/services/guidance.py
-msgid "The project has {file}. In the project settings, under Interpreter, choose where it runs: {services}."
-msgstr "Le projet a {file}. Dans les paramètres du projet, sous Interpréteur, choisissez où il s'exécute : {services}."
+msgid "The project has {file}. Choose in which service it runs: {services}."
+msgstr "Le projet a {file}. Choisissez dans quel service il tourne : {services}."
 
 #: workbench/services/guidance.py
 msgid "The project has {file}, but Docker does not tell its services: check that it is installed."
@@ -1650,6 +1650,24 @@ msgstr "Vous n'avez pas le droit de modifier ce dossier : vérifiez ses permissi
 msgid "You may not read this file: check its permissions, then try again."
 msgstr "Vous n'avez pas le droit de lire ce fichier : vérifiez ses permissions, puis réessayez."
 
+#: workbench/services/board.py
+msgid "This conversation is no longer in the project."
+msgstr "Cette conversation n’est plus dans le projet."
+
+#: workbench/serializers.py
+msgid "Write a title."
+msgstr "Écrivez un titre."
+
+#: workbench/serializers.py
+#, python-brace-format
+msgid "The title can have at most {max_length} characters."
+msgstr "Le titre peut avoir au plus {max_length} caractères."
+
+#: workbench/serializers.py
+#, python-brace-format
+msgid "The description can have at most {max_length} characters."
+msgstr "La description peut avoir au plus {max_length} caractères."
+
 #: workbench/services/guidance.py
 msgid "Without Docker"
 msgstr "Sans Docker"
@@ -1657,7 +1675,6 @@ msgstr "Sans Docker"
 #: workbench/services/guidance.py
 msgid "The copy of this task asks for packages that the project folder does not have: bring the changes of {source} there first."
 msgstr "La copie de cette tâche demande des paquets que le dossier du projet n'a pas : reportez-y d'abord les modifications de {source}."
-
 #: workbench/services/git.py
 msgid "The commit is in another branch too: undo it with a revert."
 msgstr "Le commit est aussi dans une autre branche : annulez-le avec un revert."

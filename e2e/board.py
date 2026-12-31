@@ -37,6 +37,12 @@ MEASURE = """(at) => {
     const hidden = getComputedStyle(e).overflowY === 'hidden' && e.scrollHeight > e.clientHeight + 1;
     if (e.checkVisibility() && !e.matches('.said') && (e.scrollWidth > e.clientWidth + 1 || hidden)) bad.push('cut: ' + e.textContent.slice(0, 40));
   }
+  const pen = document.createElement('canvas').getContext('2d');
+  for (const e of root.querySelectorAll('input[placeholder]')) {
+    const { font, paddingLeft, paddingRight } = getComputedStyle(e);
+    pen.font = font;
+    if (e.checkVisibility() && pen.measureText(e.placeholder).width > e.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)) bad.push('cut: ' + e.placeholder);
+  }
   for (const e of root.querySelectorAll('button, input, select')) {
     const { width, height } = e.getBoundingClientRect();
     if (e.checkVisibility() && Math.min(width, height) < least) bad.push('small: ' + (e.textContent || e.placeholder));

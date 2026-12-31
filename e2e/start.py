@@ -44,6 +44,17 @@ def check(name, ok, seen=""):
         failed.append(name)
 
 
+# How much of what has the keyboard can be seen, in a dialog whose last row stays in sight.
+# Past the last button the keyboard goes to the browser, and then comes back.
+SEEN = """() => { const e = document.activeElement; if (!e.closest("dialog")) return null; const box = e.getBoundingClientRect(), around = e.closest("dialog").getBoundingClientRect(), foot = document.querySelector("dialog .foot");
+  const end = foot && !foot.contains(e) ? foot.getBoundingClientRect().top : around.bottom;
+  return [e.getAttribute("aria-label") || e.textContent.trim().slice(0, 30) || e.tagName, Math.round(Math.min(box.bottom, end) - Math.max(box.top, around.top)), Math.round(Math.min(box.height, 24))]; }"""
+# From the last row to the edge of the dialog: a line of text that goes by there is cut.
+UNDER = """() => { const dialog = document.querySelector("dialog"), edge = dialog.getBoundingClientRect().top + dialog.clientTop + dialog.clientHeight; return Math.round(edge - dialog.querySelector(".foot").getBoundingClientRect().bottom); }"""
+# The ring is drawn outside the button, and what scrolls cuts it.
+RING = """(e) => { e.focus({ focusVisible: true }); const look = getComputedStyle(e); return e.getBoundingClientRect().top - e.closest(".db-side").getBoundingClientRect().top - parseFloat(look.outlineWidth) - parseFloat(look.outlineOffset); }"""
+
+
 def within(part, whole):
     """How many pixels of the part are under the edge of what contains it."""
     inside, around = part.bounding_box(), whole.bounding_box()
@@ -142,6 +153,8 @@ with sync_playwright() as pw:
     choice.wait_for()
     titles = dialog.locator("strong").all_inner_texts()
     check("the two ways have a title", titles == ["Con Docker", "Senza Docker", "Pacchetti che mancano"], titles)
+    weights = {item.evaluate("(e) => getComputedStyle(e).fontWeight") for item in dialog.locator("strong").all()}
+    check("the titles have the weight of every other title", weights == {"600"}, weights)
     labels = [item.get_attribute("aria-label") for item in dialog.locator(".code button").all()]
     check("the two texts to copy have different names", labels == ["Copia i comandi", "Copia l'elenco"], labels)
     for theme in ("light", "dark"):
@@ -151,12 +164,27 @@ with sync_playwright() as pw:
             p.wait_for_timeout(150)
             check(f"{theme} {width}: nothing is cut", not (cut := p.evaluate(CUT)), cut or "")
             check(f"{theme} {width}: the way on is in sight", within(choice, dialog) <= 0, within(choice, dialog))
+            check(f"{theme} {width}: no line goes by under it", p.evaluate(UNDER) <= 0, p.evaluate(UNDER))
             if width in (375, 1440):
                 p.screenshot(path=OUT / f"start-{theme}-{width}.png")
         if AXE:
             p.evaluate(Path(AXE).read_text())
             wrong = p.evaluate("async () => (await axe.run('dialog')).violations.map((v) => `${v.id}: ${v.nodes[0].html.slice(0, 80)}`)")
             check(f"{theme}: axe finds nothing", not wrong, wrong or "")
+    # A page made four times larger, from the keyboard: what has it is not behind the button.
+    for width, height in ((427, 240), (320, 256)):
+        p.set_viewport_size({"width": width, "height": height})
+        dialog.locator("button").first.focus()
+        behind, met = [], set()
+        for _ in range(8):
+            p.keyboard.press("Tab")
+            p.wait_for_timeout(80)
+            if found := p.evaluate(SEEN):
+                name, seen, enough = found
+                met.add(name)
+                if seen < enough:
+                    behind.append((name, seen))
+        check(f"{width}x{height}: what has the keyboard can be seen", {"Copia i comandi", "Copia l'elenco", "Scegli dove gira"} <= met and not behind, behind or met)
     p.set_viewport_size({"width": 1440, "height": 900})
     p.keyboard.press("Escape")
 
@@ -168,6 +196,9 @@ with sync_playwright() as pw:
     expect(window).to_contain_text("mancano 2 pacchetti")
     text = window.inner_text()
     check("Endpoints explains, then gives the error", text.index("mancano 2") < text.index("No module named 'banco_not_there'") and "Traceback" not in text)
+    way = p.locator("button", has_text="Scegli dove gira")
+    p.wait_for_timeout(1000)
+    check("without a container there is no way to one", way.count() == 0)
     p.screenshot(path=OUT / "start-endpoints.png")
     p.click('[aria-label="Altre finestre"]')
     p.click('.menu [role=menuitem]:has-text("Database")')
@@ -175,6 +206,8 @@ with sync_playwright() as pw:
     expect(p.locator("details.warn")).to_contain_text("mancano 2 pacchetti")
     check("Database explains", "Traceback" not in p.locator("details.warn").inner_text())
     p.screenshot(path=OUT / "start-database.png")
+    ring = p.locator('.db-side [aria-label="Aggiungi connessione"]').evaluate(RING)
+    check("the ring of the first button of Database is whole", ring >= 0, ring)
     side, last = p.locator(".db-side"), p.locator("details.warn .explained > :last-child")
     for width in (1024, 1280, 1440):
         p.set_viewport_size({"width": width, "height": 900})
@@ -187,19 +220,33 @@ with sync_playwright() as pw:
     expect(p.locator("details.warn")).to_contain_text("Con Docker")
     window.locator("button", has_text="Riprova").click()
     expect(window).to_contain_text("Con Docker")
+    where = p.locator("#p-interpreter")
+    for place, name in ((window, "Endpoints"), (p.locator("details.warn"), "Database")):
+        there = place.locator("button", has_text="Scegli dove gira")
+        p.wait_for_timeout(1000)  # it comes when the places are known
+        there.click() if there.count() else None
+        check(f"{name} has the way to choose it", where.count() == 1 and where.evaluate("(e) => e === document.activeElement"))
+        p.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
 
     # From the explanation to a program that runs, in a real container.
     run.click()
     choice.click()
-    where = p.locator("#p-interpreter")
     check("the choice is where the keyboard is", where.evaluate("(e) => e === document.activeElement"))
     expect(where.locator("option", has_text="servizio web")).to_have_count(1)
     where.select_option("compose:web")
+    held = []
+    p.route("**/databases/", held.append)
     dialog.locator(".primary").first.click()
     expect(dialog).to_have_count(0)
+    p.wait_for_timeout(500)
+    told = p.locator(".db-side").inner_text()
+    check("Database says that it reads again, and drops the old advice", "Leggo i database" in told and "mancano 2" not in told, told[:80])
+    for route in held:
+        route.continue_()
+    p.unroute("**/databases/")
     expect(window).not_to_contain_text("mancano 2 pacchetti", timeout=60000)
     expect(p.locator("details.warn")).not_to_contain_text("mancano 2 pacchetti", timeout=60000)
-    check("the windows ask again where it was chosen", True)
     with p.expect_response("**/run-line/") as answer:
         run.click()
     line = answer.value.json()["text"]
@@ -207,6 +254,21 @@ with sync_playwright() as pw:
         ends("3, 13")
         check("the program runs in the service that was chosen", True)
         p.screenshot(path=OUT / "start-container.png")
+        # A configuration may have a place of its own, which wins over the one of the project: the way leads there.
+        change(run_configs=[program | {"interpreter": "local"}])
+        run.click()
+        text = dialog.inner_text()
+        check("the advice does not name a place that would change nothing", "impostazioni del progetto" not in text and "in quale servizio" in text, text[:200])
+        choice.click()
+        where = p.locator("#c-where")
+        check("from its own place, the way leads to the configuration", where.count() == 1 and where.evaluate("(e) => e === document.activeElement"))
+        if where.count():
+            where.select_option("compose:web")
+            dialog.locator(".primary").first.click()
+            expect(dialog).to_have_count(0)
+            run.click()
+            ends("3, 13")
+            check("and following it the program starts", dialog.count() == 0)
     finally:
         name = re.search(r"-p (\S+)", line)[1]
         down = ["docker", "compose", "-p", name, "-f", "docker-compose.local.yml", "down"]

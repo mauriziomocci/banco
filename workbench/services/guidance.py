@@ -2,7 +2,8 @@
 
 It only explains: nothing is installed, and nobody chooses in the place of who is working. The
 words go in the `detail` of an answer, for a dialog and for the windows that show an error as it
-is: paragraphs divided by an empty line, and what is to be copied four spaces to the right.
+is: paragraphs divided by an empty line, and what is to be copied four spaces to the right. In a
+paragraph the page draws `names` and **titles**, as in the messages of a conversation.
 """
 
 import json
@@ -206,10 +207,7 @@ def _docker(task: Task, root: Path) -> str:
         return ""
     env = project_env(task.project.path, task.worktree)
     if services := interpreters.services(str(root), files[0], env):
-        text = _(
-            "The project has {file}. In the project settings, under Interpreter, choose where it "
-            "runs: {services}."
-        )
+        text = _("The project has {file}. Choose in which service it runs: {services}.")
     else:
         text = _(
             "The project has {file}, but Docker does not tell its services: check that it is "
@@ -225,7 +223,7 @@ def _environment(task: Task, root: Path, gap: Gap, docker: bool) -> Iterator[str
         yield _("Install there the package that it comes from.")
         return
     lock, said = _lock(Path(task.project.path)), []
-    if gap.missing and _only_in_copy(task, gap) and (lock or gap.source == PYPROJECT):
+    if gap.source and _only_in_copy(task, gap) and (lock or gap.source == PYPROJECT):
         text = _(
             "The copy of this task asks for packages that the project folder does not have: bring "
             "the changes of {source} there first."

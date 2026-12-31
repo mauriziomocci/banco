@@ -41,14 +41,15 @@ export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number
   const before = useRef(document.activeElement as HTMLElement | null);
   const leave = () => { onClose(); before.current?.focus(); };
   const press = (event: KeyboardEvent) => {
+    // An open menu has the whole keyboard: a key of the window would act on what lies under it.
+    event.stopPropagation();
+    if (event.key === "Enter" || event.key === " ") return;  // They press the item.
+    event.preventDefault();
     if (event.key === "Escape" || event.key === "Tab") leave();
     else if (event.key === "ArrowDown") step(buttonsOf(menu.current!), 1);
     else if (event.key === "ArrowUp") step(buttonsOf(menu.current!), -1);
-    else return;
-    event.preventDefault();
-    event.stopPropagation();
   };
-  return <div className="menu" role="menu" ref={menu} style={place} onKeyDown={press}><Items items={items} onDone={leave} /></div>;
+  return <div className="menu" role="menu" tabIndex={-1} ref={menu} style={place} onKeyDown={press}><Items items={items} onDone={leave} /></div>;
 }
 
 /** The menus of a desktop program: click to open, then move with the mouse or the arrows. On a narrow page one button lists them. */

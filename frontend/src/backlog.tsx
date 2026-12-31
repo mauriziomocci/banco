@@ -43,7 +43,7 @@ export function Backlog({ project }: { project: Project }) {
   return (
     <div className="backlog" ref={root}>
       {data.items.length > 0 && <div className="window-tools">
-        <input ref={search} type="search" aria-label={t("Search the backlog")} placeholder={t("Search the backlog")} value={wanted} onChange={(event) => setWanted(event.target.value)} />
+        <input ref={search} type="search" aria-label={t("Search the backlog")} placeholder={t("Search")} value={wanted} onChange={(event) => setWanted(event.target.value)} />
         <span className="grow" />{add}
         <select className="pick" aria-label={t("Column")} value={visible} onChange={(event) => setColumn(event.target.value as WorkState)}>{COLUMNS.map(([state, name]) => <option key={state} value={state} disabled={!!text && !count(state)}>{`${name} (${count(state)})`}</option>)}</select>
       </div>}
