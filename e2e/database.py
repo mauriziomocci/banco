@@ -1,6 +1,7 @@
 """The Database window never loses a value or a change: long cells, a window closed too early, the CSV."""
 import json, os, pathlib, shutil, sqlite3, subprocess
 from playwright.sync_api import sync_playwright, expect
+from board import RING_CONTRAST
 URL=os.environ.get('E2E_URL','http://localhost:8799/'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); R=OUT/'databasedemo'; failed=[]; AXE=pathlib.Path(os.environ['AXE']).read_text() if 'AXE' in os.environ else ''
 shutil.rmtree(R,ignore_errors=True); R.mkdir(parents=True); (R/'notes.md').write_text('# Notes\n')
 for command in (['init','-q','-b','main'],['config','user.name','Dev'],['config','user.email','dev@example.com'],['add','-A'],['commit','-qm','chore: start']): subprocess.run(['git',*command],cwd=R,check=True)
@@ -183,6 +184,9 @@ with sync_playwright() as pw:
     check('who does not see it is told',pending.get_attribute('role')=='alert',pending.get_attribute('role'))
     # From the keyboard: the button that is pressed keeps it until the change is closed, then nothing that can be pressed twice by mistake has it.
     hold('action','rollback'); discard.focus(); p.keyboard.press('Enter'); route,answer=held_one(); p.wait_for_timeout(200); check('while it is discarded the keyboard is still there',on(discard),p.evaluate('document.activeElement.outerHTML.slice(0, 80)')); p.keyboard.press('Enter'); p.wait_for_timeout(200)
+    for theme in ('dark','light'):
+        p.emulate_media(color_scheme=theme); p.wait_for_timeout(150); p.screenshot(path=OUT/f'closing-{theme}.png')
+        for button in (pending.locator('.primary'),discard): button.focus(); ring=button.evaluate(RING_CONTRAST); check(f'{theme}, {button.inner_text()}: while it waits the ring of the keyboard does not fade',ring>=3,ring)
     route.fulfill(response=answer); expect(pending).to_have_count(0); p.unroute('**/databases/'); p.wait_for_timeout(200); data=p.locator('.db-results'); check('discarded: the keyboard is on the data',on(data),p.evaluate('document.activeElement.outerHTML.slice(0, 80)')); check('and pressing twice is not a second command',not p.locator('.notice',has_text='non è partito').count(),p.locator('.notice').all_inner_texts())
     stale(2500); hide(); show(); expect(pending).to_be_visible(); discard.focus(); expect(pending).to_have_count(0); p.wait_for_timeout(200); check('its time ends under the keyboard: the same',on(data),p.evaluate('document.activeElement.outerHTML.slice(0, 80)')); bad.count() and bad.locator('button').click()
     stale(2500); hide(); show(); expect(pending).to_be_visible(); field=p.locator('#db-filter'); field.focus(); expect(pending).to_have_count(0); p.wait_for_timeout(200); check('whoever is writing elsewhere goes on',on(field)); bad.count() and bad.locator('button').click()

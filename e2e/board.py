@@ -54,6 +54,19 @@ RULES = """async (at) => {
   return violations.map((v) => v.id + ': ' + v.nodes[0].html.slice(0, 160));
 }"""
 
+# How well the ring of the keyboard is seen on a control: its contrast with what is under it, whatever fades it. Without a ring, 1.
+RING_CONTRAST = """(e) => {
+  const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const px = (...all) => { pen.clearRect(0, 0, 1, 1); for (const one of all) { pen.fillStyle = one; pen.fillRect(0, 0, 1, 1); } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const under = []; let left = getComputedStyle(e).opacity;
+  for (let n = e.parentElement; n; n = n.parentElement) { under.unshift(getComputedStyle(n).backgroundColor); left *= getComputedStyle(n).opacity; }
+  const { outlineStyle, outlineColor } = getComputedStyle(e), back = px(...under), ring = px(outlineColor).map((v, at) => v * left + back[at] * (1 - left));
+  if (outlineStyle === 'none' || e !== document.activeElement) return 1;
+  const light = (all) => { const [r, g, b] = all.map((v) => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+  const [a, b] = [light(back), light(ring)];
+  return Math.round((Math.max(a, b) + .05) / (Math.min(a, b) + .05) * 100) / 100;
+}"""
+
 
 def sound(page, name, root='.backlog'):
     """Nothing cut, small or sideways, and nothing that axe finds, as the page is now."""
