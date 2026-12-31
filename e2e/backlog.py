@@ -1,7 +1,9 @@
 """The board of a project: an item is written, looked for, opened, corrected, moved to another column and deleted."""
 import re
+import shutil
+import subprocess
 from playwright.sync_api import sync_playwright, expect
-from board import OUT, URL, check, done, sound, start
+from board import OUT, SAMPLE, URL, check, done, sound, start
 
 with sync_playwright() as pw:
     expect.set_options(timeout=10000)
@@ -388,6 +390,34 @@ with sync_playwright() as pw:
     for language in ('en', 'fr', 'es', 'de'):
         p.context.add_cookies([{'name': 'banco_language', 'value': language, 'url': URL}])
         for width in (320, 1280): look(width, language)
-    noise = [line for line in noise if '409' not in line]
+    noise[:] = [line for line in noise if '409' not in line]
     check('no errors in the console', not noise, noise or '')
+    noise.clear()
+
+    # The project is removed in another window while this one has no connection. When it comes back the projects are read before
+    # the conversations: for a moment the conversation is still there, and under it there is another project.
+    second = SAMPLE.parent / 'billing-of-the-board'
+    shutil.rmtree(second, ignore_errors=True)
+    subprocess.run(['git', 'clone', '-q', str(SAMPLE), str(second)], check=True)
+    other = call('projects/', 'POST', {'path': str(second)})['id']
+    call(f'projects/{other}/backlog/', 'POST', {'title': 'Di un altro progetto', 'state': 'todo'})
+    lines = []
+    p.route_web_socket('**/ws/', lambda line: (line.connect_to_server(), lines.append(line)))
+    p.set_viewport_size({'width': 1440, 'height': 900})
+    p.reload()
+    board.locator('[type=search]').fill('Avvisare')
+    card('Avvisare').focus()
+    held = []
+    p.route('**/api/tasks/', held.append)
+    call(f'projects/{project}/', 'DELETE')
+    lines[-1].close(code=1012)
+    try: expect(card('Di un altro progetto')).to_be_visible()
+    except AssertionError: pass
+    check('with another project under it the board starts again: its work, and no search of the one before', card('Di un altro progetto').count() == 1, (p.evaluate('document.body.innerText.length'), board.all_inner_texts()))
+    for route in held: route.continue_()
+    p.unroute('**/api/tasks/')
+    shutil.rmtree(second)
+    # What was removed is no longer found: that is an answer, not a page that breaks.
+    broken = [line for line in noise if 'Failed to load resource' not in line]
+    check('and nothing breaks', not broken, broken or '')
 done()
