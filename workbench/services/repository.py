@@ -133,10 +133,15 @@ def _git_folder(task: Task) -> Path:
     return Path(task.worktree, core.git(task.worktree, "rev-parse", "--git-dir").strip())
 
 
+def _halfway(task: Task) -> list[str]:
+    """What waits to be finished: a cherry-pick may wait inside a rebase."""
+    folder = _git_folder(task)
+    return [name for file, name in OPERATIONS.items() if (folder / file).exists()]
+
+
 def operation(task: Task) -> str:
     """The merge, rebase, cherry-pick or revert left halfway, if any."""
-    folder = _git_folder(task)
-    return next((name for file, name in OPERATIONS.items() if (folder / file).exists()), "")
+    return next(iter(_halfway(task)), "")
 
 
 def prepared_message(task: Task) -> str:
@@ -395,7 +400,10 @@ def _bring(task: Task, action: str, *args: str) -> None:
         prepared = core.ask(task.worktree, "diff", "--cached", "--quiet").returncode
         if prepared or not any(words in str(error) for words in EMPTY):
             raise
-        if operation(task):
+        # Of several, the next ones wait in a list. A commit asked for now is not one of them.
+        going_on = args[0] in ("--continue", "--skip")
+        listed = (_git_folder(task) / "sequencer").exists()
+        if going_on if listed else action in _halfway(task):
             _bring(task, action, "--skip")
         raise WorkbenchError(f"{NOTHING}.") from error
 

@@ -1,5 +1,5 @@
 """The Database window never loses a value or a change: long cells, a window closed too early, the CSV."""
-import os, pathlib, shutil, sqlite3, subprocess
+import json, os, pathlib, shutil, sqlite3, subprocess
 from playwright.sync_api import sync_playwright, expect
 URL=os.environ.get('E2E_URL','http://localhost:8799/'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); R=OUT/'databasedemo'; failed=[]; AXE=pathlib.Path(os.environ['AXE']).read_text() if 'AXE' in os.environ else ''
 shutil.rmtree(R,ignore_errors=True); R.mkdir(parents=True); (R/'notes.md').write_text('# Notes\n')
@@ -67,6 +67,15 @@ with sync_playwright() as pw:
     check('and can be saved',bodies()[2]=='kept',bodies()[2]); hide(); show(); p.wait_for_timeout(500); check('once saved it is not asked again',not pending.count())
     run("update note set body='lost' where id=2"); there(pending); p.reload(); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); check('it is there also after the page is read again',there(pending))
     if pending.count(): p.click('.pending button:has-text("Annulla")'); expect(pending).to_have_count(0)
+    # The server may give the query another name, when the one sent is taken: that is the one to answer with.
+    real,said=[],[]
+    def renamed(route):
+        body=route.request.post_data_json or {}
+        if body.get('action')=='run': answer=route.fetch(); real.append(answer.json()['pending']); return route.fulfill(response=answer,json=answer.json()|{'pending':'another'})
+        if 'token' in body and real: said.append(body['token']); return route.continue_(post_data=json.dumps(body|{'token':real[0]}))
+        route.continue_()
+    p.route('**/databases/',renamed); run("update note set body='named' where id=2"); expect(pending).to_be_visible(); p.click('.pending button:has-text("Annulla")'); expect(pending).to_have_count(0); p.unroute('**/databases/')
+    check('a change is answered with the name the server gave it',said==['another'],said)
     run("update note set body='later' where id=2"); check('once discarded another one can start',there(pending)); hide()
     # The server is slow to answer: the change is still there to be saved.
     p.route('**/databases/',lambda route: route.abort() if (route.request.post_data_json or {}).get('action')=='commit' else route.continue_()); show()

@@ -8,7 +8,7 @@ import { Backlog } from "./backlog";
 import { NONE, connected, remembered, startFrom } from "./connections";
 import { waitingTasks } from "./waiting";
 import { Icon } from "./icons";
-import { type Commands, forgetBuffers, forgetGone, Ide, saveAll, type Unsaved } from "./ide";
+import { type Commands, forgetGone, Ide, saveAll, type Unsaved } from "./ide";
 import { MODES, MODE_NOTES } from "./talk";
 import { TaskTree } from "./tree";
 import { submitKey } from "./review";
@@ -279,7 +279,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
       {dialog === "task" && target && connections && <NewTask project={target} origin={origin} providers={connections} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
       {(dialog === "settings" || dialog === "interpreter") && project && <ProjectSettings project={project} onInterpreter={dialog === "interpreter"} onClose={close} onChange={() => void projects.reload()}
-        onRemoved={() => { tasks.data?.forEach((item) => { if (item.project === project.id) forgetBuffers(item.id); }); void projects.reload(); }} />}
+        onRemoved={() => { void projects.reload(); void tasks.reload(); }} />}
       {dialog === "providers" && providers.data && <Providers providers={providers.data} system={system.data} onClose={close} onChange={() => void providers.reload()} />}
     </Notice.Provider>
   );

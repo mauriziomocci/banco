@@ -1057,10 +1057,6 @@ msgstr "Es gibt keine Kommentare zum Senden."
 msgid "There are still conflicts to resolve in: "
 msgstr "Es gibt noch Konflikte zu lösen in: "
 
-#: workbench/services/interpreters.py
-msgid "There is no Docker Compose file in the worktree."
-msgstr "Im Worktree gibt es keine Docker-Compose-Datei."
-
 #: workbench/services/debug.py
 msgid "There is no debugger for this command. For Node, start with node, npm, npx, yarn or pnpm; for Java, with java, mvn or gradle. Without && or |."
 msgstr "Für diesen Befehl gibt es keinen Debugger. Beginne für Node mit node, npm, npx, yarn oder pnpm, für Java mit java, mvn oder gradle. Ohne && und |."
@@ -1583,8 +1579,8 @@ msgid "Python {version} on this machine does not have {count} packages of the pr
 msgstr "Python {version} auf diesem Rechner fehlen {count} Pakete des Projekts, unten aufgelistet."
 
 #: workbench/services/guidance.py
-msgid "The project has {file}. In the project settings, under Interpreter, choose where it runs: {services}."
-msgstr "Das Projekt hat {file}. Wähle in den Projekteinstellungen unter Interpreter, wo es läuft: {services}."
+msgid "The project has {file}. Choose in which service it runs: {services}."
+msgstr "Das Projekt hat {file}. Wähle, in welchem Dienst es läuft: {services}."
 
 #: workbench/services/guidance.py
 msgid "The project has {file}, but Docker does not tell its services: check that it is installed."
@@ -1650,6 +1646,24 @@ msgstr "Du darfst diesen Ordner nicht ändern: Prüfe seine Berechtigungen und v
 msgid "You may not read this file: check its permissions, then try again."
 msgstr "Du darfst diese Datei nicht lesen: Prüfe ihre Berechtigungen und versuche es erneut."
 
+#: workbench/services/board.py
+msgid "This conversation is no longer in the project."
+msgstr "Diese Konversation ist nicht mehr im Projekt."
+
+#: workbench/serializers.py
+msgid "Write a title."
+msgstr "Schreib einen Titel."
+
+#: workbench/serializers.py
+#, python-brace-format
+msgid "The title can have at most {max_length} characters."
+msgstr "Der Titel kann höchstens {max_length} Zeichen haben."
+
+#: workbench/serializers.py
+#, python-brace-format
+msgid "The description can have at most {max_length} characters."
+msgstr "Die Beschreibung kann höchstens {max_length} Zeichen haben."
+
 #: workbench/services/guidance.py
 msgid "Without Docker"
 msgstr "Ohne Docker"
@@ -1657,3 +1671,21 @@ msgstr "Ohne Docker"
 #: workbench/services/guidance.py
 msgid "The copy of this task asks for packages that the project folder does not have: bring the changes of {source} there first."
 msgstr "Die Kopie dieser Aufgabe verlangt Pakete, die der Projektordner nicht hat: Übertrage zuerst die Änderungen von {source} dorthin."
+#: workbench/services/git.py
+msgid "The commit is in another branch too: undo it with a revert."
+msgstr "Der Commit ist auch in einem anderen Branch: Mach ihn mit einem Revert rückgängig."
+
+#: workbench/services/interpreters.py
+#, python-brace-format
+msgid "The copy of this task has no Docker Compose file. Commit it on the branch “{branch}” and create a new task, or choose “{machine}” as the interpreter."
+msgstr "Die Kopie dieser Aufgabe hat keine Docker-Compose-Datei. Mach im Branch „{branch}“ einen Commit davon und erstelle eine neue Aufgabe, oder wähle „{machine}“ als Interpreter."
+
+#: workbench/services/interpreters.py
+#, python-brace-format
+msgid "The project has no Docker Compose file. Choose “{machine}” as the interpreter."
+msgstr "Das Projekt hat keine Docker-Compose-Datei. Wähle „{machine}“ als Interpreter."
+
+#: workbench/services/guidance.py
+#, python-brace-format
+msgid "The copy of this task does not have {services}: commit {file} on the branch {branch} and create a new task."
+msgstr "Die Kopie dieser Aufgabe hat {services} nicht: Mach im Branch {branch} einen Commit von {file} und erstelle eine neue Aufgabe."

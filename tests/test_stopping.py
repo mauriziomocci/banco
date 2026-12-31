@@ -15,7 +15,7 @@ from tests.test_openai_engine import call, sequence
 from tests.test_sessions import settled
 from workbench.errors import WorkbenchError
 from workbench.models import Approval, Project, Task
-from workbench.services import agent_tools, debug, django_tools, sessions, shell, toolbox
+from workbench.services import agent_tools, debug, requests, sessions, shell, toolbox
 from workbench.services.debug import DebugSession, NodeSession, debugger
 from workbench.services.interpreters import Interpreter
 from workbench.services.runtime import runtime
@@ -500,8 +500,8 @@ def test_two_requests_of_the_agent_together_lose_nothing(
 
 
 def test_a_refused_start_does_not_hold_the_requests_of_the_agent(task, monkeypatch) -> None:
-    answer = {"status": 200, "reason": "OK", "ms": 1, "body": "whole"}
-    monkeypatch.setattr(django_tools, "send_request", lambda *_words: answer)
+    answer = {"status": 200, "reason": "OK", "ms": 1, "body": "whole", "cut": ""}
+    monkeypatch.setattr(requests, "send", lambda *_words: answer)
     Project.objects.update(interpreter="image:node:22")
     with pytest.raises(WorkbenchError, match="only on this machine"):
         ask_to_debug(Task.objects.get(pk=task.pk), "node app.js")

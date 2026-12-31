@@ -1,14 +1,9 @@
 """Who waits for an answer: one rule for the number on the icon, the strip and the list."""
 
-import shutil
-from pathlib import Path
-
-import pytest
-
+from tests.node import needs_node
 from tests.test_connections import ask
 
-SOURCE = Path(__file__).parent.parent / "frontend/src/waiting.ts"
-pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="Node is not installed")
+pytestmark = needs_node
 
 
 def task(number: int, state: str, archived: bool = False) -> dict[str, object]:
@@ -16,7 +11,7 @@ def task(number: int, state: str, archived: bool = False) -> dict[str, object]:
 
 
 def waiting(tasks: list[dict[str, object]], open_one: int | None = None) -> object:
-    return ask("m.waitingTasks(a, b).map((item) => item.id)", tasks, open_one, source=SOURCE)
+    return ask("m.waitingTasks(a, b).map((item) => item.id)", tasks, open_one, source="waiting.ts")
 
 
 def test_a_plan_to_approve_waits_like_a_permission() -> None:

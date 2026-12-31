@@ -163,7 +163,7 @@ def gtfs(opened: Callable[[str], io.TextIOBase | None]) -> list[dict[str, Any]]:
     points: dict[str, list[tuple[float, float, float]]] = defaultdict(list)
     for row in rows("shapes.txt"):
         try:
-            order = float(row["shape_pt_sequence"])
+            order = finite(row["shape_pt_sequence"])
             place = finite(row["shape_pt_lon"]), finite(row["shape_pt_lat"])
         except (KeyError, ValueError):
             problems.append(

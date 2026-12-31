@@ -8,13 +8,15 @@ import sys
 from pathlib import Path
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from tests.conftest import reply, run, serving, wait_for
 from tests.test_openai_engine import SO, HalfAnEmoji, call, sequence
 from tests.test_sessions import settled
 from tests.test_tools import write
 from workbench.models import Task
-from workbench.services import git
+from workbench.services import git, review
 from workbench.services.review import parse_report, reviews
 from workbench.services.sessions import manager
 
@@ -79,6 +81,15 @@ def test_the_reviewer_reads_the_first_request_and_the_last_ones(
     prompt = endpoint.requests[0]["messages"][-1]["content"]
     assert re.findall(r"Richiesta (\d\d)\.", prompt) == [f"{number:02}" for number in read]
     assert re.findall(r"Requests left out here: (\d+)\.", prompt) == left_out
+
+
+def test_a_long_conversation_is_not_read_whole_for_the_reviewer(task) -> None:
+    for number in range(30):
+        task.messages.create(role="user", text=f"Richiesta {number}.")
+    with CaptureQueriesContext(connection) as seen:
+        assert review._requests(task).count("Richiesta") == 10
+    texts = [query["sql"] for query in seen if '"text"' in query["sql"]]
+    assert texts and all("LIMIT" in sql for sql in texts)
 
 
 def test_a_comment_of_the_reviewer_quotes_the_change_it_read(api, task, local, endpoint) -> None:  # noqa: F811

@@ -426,6 +426,9 @@ def undo_commit(task: Task) -> None:
         raise WorkbenchError(
             _("The commit has already been pushed to the remote: undo it with a revert.")
         )
+    # In the folder of the project a branch may be a bookmark: there the page warns, and no more.
+    if not task.in_place and is_merged(task):
+        raise WorkbenchError(_("The commit is in another branch too: undo it with a revert."))
     act(task.worktree, "reset", "--soft", "HEAD~1")
 
 

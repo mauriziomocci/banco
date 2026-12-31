@@ -238,6 +238,23 @@ def test_an_item_that_makes_no_sense_is_not_written(api, project, board, values)
     assert not project.work_items.exists()
 
 
+@pytest.mark.parametrize(
+    ("values", "said"),
+    [
+        ({"title": " "}, {"title": ["Write a title."]}),
+        ({"description": "a"}, {"title": ["Write a title."]}),
+        ({"title": "x" * 201}, {"title": ["The title can have at most 200 characters."]}),
+        (
+            {"title": "a", "description": "x" * 20_001},
+            {"description": ["The description can have at most 20000 characters."]},
+        ),
+    ],
+)
+def test_what_is_refused_names_its_field(api, board, values, said) -> None:
+    # The page shows the sentence alone, and the window has two fields.
+    assert api.post(board, values, format="json").data == said
+
+
 def test_items_are_written_only_in_a_project_that_exists(api, project) -> None:
     url = f"/api/projects/{project.pk + 1}/backlog/"
     assert api.post(url, {"title": "Export"}, format="json").status_code == 404
@@ -360,6 +377,45 @@ def test_a_new_title_does_not_take_the_conversation_back(project, task) -> None:
         cards.change(item, {"task": task, "state": "doing"})
     cards.change(left, {"title": "Export sales"})
     assert in_hands(task) == held
+
+
+@pytest.mark.parametrize("status", ["idle", "working"])
+def test_an_item_written_back_as_it_was_read_does_not_take_the_conversation_back(
+    api, project, board, task, status
+) -> None:
+    """The whole item with a new title: `state` and `task` are there, and are the same."""
+    left, held = (project.work_items.create(title=title) for title in ("Export", "Import"))
+    for item in (left, held):
+        cards.change(item, {"task": task, "state": "doing"})
+    Task.objects.filter(pk=task.pk).update(status=status)
+    read = next(item for item in api.get(board).data["items"] if item["id"] == left.pk)
+    sent = api.patch(f"{board}{left.pk}/", read | {"title": "Export sales"}, format="json")
+    assert (sent.status_code, sent.data.get("title")) == (200, "Export sales")
+    assert in_hands(task) == held
+
+
+def test_what_did_not_change_is_not_written_over_what_did_meanwhile(project, task) -> None:
+    item = project.work_items.create(title="Export", task=task, state="doing")
+    WorkItem.objects.filter(pk=item.pk).update(state="review")
+    cards.change(item, {"title": "Export sales", "state": "doing"})
+    item.refresh_from_db()
+    assert (item.title, item.state, in_hands(task)) == ("Export sales", "review", None)
+
+
+@pytest.mark.parametrize("state", ["todo", "doing"])
+@pytest.mark.parametrize("why", ["deleted", "of another project"])
+def test_a_conversation_that_is_not_in_the_project_takes_no_item(
+    project, other, task, state, why
+) -> None:
+    item = project.work_items.create(title="Export")
+    if why == "deleted":
+        Task.objects.filter(pk=task.pk).delete()
+    else:
+        Task.objects.filter(pk=task.pk).update(project=other)
+    with pytest.raises(WorkbenchError, match="no longer in the project"):
+        cards.change(item, {"task": task, "state": state})
+    item.refresh_from_db()
+    assert (item.state, item.task) == ("backlog", None)
 
 
 def test_an_agent_at_work_does_not_change_item(api, project, board, task) -> None:

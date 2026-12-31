@@ -1,29 +1,21 @@
 """Which connection the page proposes for a new piece of work, and for a review."""
 
 import json
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 
-SOURCE = Path(__file__).parent.parent / "frontend/src/connections.ts"
-pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="Node is not installed")
+from tests.node import evaluate, needs_node
+
+pytestmark = needs_node
 
 SUBSCRIPTION = {"id": 1, "kind": "subscription", "is_default": True, "has_key": False}
 CONSOLE = {"id": 2, "kind": "anthropic", "is_default": False, "has_key": False}
 STUDIO = {"id": 3, "kind": "openai", "is_default": False, "has_key": False}
 
 
-def ask(expression: str, *values: object, source: Path = SOURCE) -> object:
-    """Asks a module of the page, read by node: `m` is the module, `a` to `d` the values."""
-    code = f"""import * as m from {json.dumps(source.as_uri())};
-const [a, b, c, d] = {json.dumps(values)};
-console.log(JSON.stringify({expression}));"""
-    command = ["node", "--no-warnings", "--input-type=module", "-e", code]
-    done = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
-    assert not done.returncode, done.stderr
-    return json.loads(done.stdout)
+def ask(expression: str, *values: object, source: str = "connections.ts") -> object:
+    """Asks a module of the page: `m` is the module, `a` to `d` the values."""
+    return evaluate(source, f"(([a, b, c, d]) => {expression})({json.dumps(values)})")
 
 
 def seen(logged_in: bool) -> list[dict[str, object]]:

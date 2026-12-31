@@ -571,6 +571,18 @@ def test_usages(api, code, at) -> None:
     ]
 
 
+def test_a_usage_in_a_file_that_is_not_utf_8_is_listed(api, code, at) -> None:
+    """jedi finds it: leaving it out, and calling the list exact, said there was none."""
+    old = "from shop.models import cheap\n\nlabel = 'perché'\ncheap(1)\n"
+    Path(code.worktree, "shop/old.py").write_bytes(old.encode("latin-1"))
+    data = api.get(f"/api/tasks/{code.pk}/usages/", at("shop/models.py", "cheap(ticket")).json()
+    assert data["exact"]
+    assert [(h["line"], h["text"]) for h in data["hits"] if h["path"] == "shop/old.py"] == [
+        (1, "from shop.models import cheap"),
+        (4, "cheap(1)"),
+    ]
+
+
 def test_windows_line_endings_and_wide_characters_survive(code, do, at) -> None:
     text = 'icon = "🎫"; value = 1\r\nprint(value)\r\n'
     write(code.worktree, {"shop/other.py": ""})
@@ -645,6 +657,17 @@ def test_typescript_refactorings(web, do, at) -> None:
     accept(do, do(action="move", to="web/util.ts", **at("web/price.ts", "price(")))
     assert "function price" in read(web, "web/util.ts")
     assert './util"' in read(web, "web/app.tsx")
+
+
+@needs_node
+def test_a_typescript_usage_in_a_file_that_is_not_utf_8_is_listed(api, web, at) -> None:
+    """One such file refused the whole list, without saying which one."""
+    old = 'import { total } from "./price";\n\nconst label = "perché";\ntotal([]);\n'
+    Path(web.worktree, "web/old.ts").write_bytes(old.encode("latin-1"))
+    answer = api.get(f"/api/tasks/{web.pk}/usages/", at("web/price.ts", "total"))
+    assert answer.status_code == 200
+    hits = answer.json()["hits"]
+    assert [h["line"] for h in hits if h["path"] == "web/old.ts"] == [1, 4]
 
 
 @needs_node

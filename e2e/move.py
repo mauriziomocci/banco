@@ -56,7 +56,7 @@ with sync_playwright() as pw:
     check('it goes above another one, and stays there', titles('Da fare') == ['Terza', 'Prima'], titles('Da fare'))
     first = lane('Da fare').locator('.card').first
     lift('Prima', 'Da fare', 'Terza')
-    over = first.evaluate("(e) => e.getBoundingClientRect().top - 5 - e.closest('.cards').getBoundingClientRect().top")
+    over = first.evaluate("(e) => e.getBoundingClientRect().top + parseFloat(getComputedStyle(e.closest('li'), '::before').top) - e.closest('.cards').getBoundingClientRect().top")
     check('the line above the first card is not cut', over >= 0, over)
 
     # What moves nothing.
@@ -125,9 +125,29 @@ with sync_playwright() as pw:
     press('Alt+ArrowUp')
     p.keyboard.press('Shift+F10')
     expect(menu.get_by_role('menuitem', name='Sposta su')).to_be_disabled()
+    menu.get_by_role('menuitem', name='Sposta su').click(force=True)
     p.keyboard.press('Escape')
+    p.wait_for_timeout(200)
+    shut = menu.count() == 0
+    check('a click on what cannot be chosen leaves the keyboard to the menu', shut)
+    if not shut:
+        p.mouse.click(5, 5)
+        card('Prima').focus()
     expect(card('Prima')).to_be_focused()
     check('nothing goes over the first', not calls, calls)
+    p.keyboard.press('Shift+F10')
+    there = menu.get_by_role('menuitem', name='Bloccate')
+    for _ in range(10):
+        if there.evaluate('(e) => e === document.activeElement'): break
+        p.keyboard.press('ArrowDown')
+    p.keyboard.press('Enter')
+    p.wait_for_timeout(500)
+    moved = titles('Bloccate') == ['Prima']
+    check('in the menu, arrows and Enter are enough', moved, titles('Bloccate'))
+    if moved:
+        settled()
+        press('Alt+ArrowLeft')
+    else: p.keyboard.press('Escape')
 
     # One at a time: until the server has answered, the card stays where it was put.
     waiting = []
@@ -139,6 +159,28 @@ with sync_playwright() as pw:
     check('a second move waits for the first', len(waiting) == 1 and titles('Bloccate') == ['Prima'], len(waiting))
     waiting[0].continue_()
     p.unroute(f'**/api/{address}*/')
+    settled()
+
+    # A reading that left before the move knows nothing of it: the board waits for the next one.
+    late, second = [], next(i['id'] for i in call(address)['items'] if i['title'] == 'Seconda')
+    def hold(route):
+        if route.request.method != 'GET' or late: return route.continue_()
+        late.append((route, route.fetch()))
+    p.route(f'**/api/{address}', hold)
+    call(f'{address}{second}/', 'PATCH', {'priority': 'P1'})
+    for _ in range(50):
+        if late: break
+        p.wait_for_timeout(100)
+    assert late, 'the reading was never held'
+    card('Prima').focus()
+    with p.expect_response(lambda r: r.request.method == 'PATCH' and '/backlog/' in r.url): p.keyboard.press('Alt+ArrowLeft')
+    p.wait_for_timeout(300)
+    check('a card does not go back while the board is read again', len(late) == 1 and titles('Bloccate') == [] and board.locator('.lanes').get_attribute('aria-busy') == 'true', titles('Bloccate'))
+    late[0][0].fulfill(response=late[0][1])
+    settled()
+    p.unroute(f'**/api/{address}')
+    check('and it is where it was put', titles('Bloccate') == [])
+    p.keyboard.press('Alt+ArrowRight')
     settled()
 
     # Where one column at a time fits, the keyboard is not lost with the card.
