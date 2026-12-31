@@ -31,7 +31,7 @@ with sync_playwright() as pw:
         assert p.locator('dialog button.primary').count()==0; p.locator('.branches .name',has_text='feature/pagamenti').first.click(); assert p.locator('dialog button.primary').all_inner_texts()==['Unisci in main'], p.locator('dialog button.primary').all_inner_texts()
         for theme in ('light','dark'):
             for width,height in ((1440,900),(375,800)): p.set_viewport_size({'width':width,'height':height}); p.emulate_media(color_scheme=theme); p.evaluate("(t) => document.documentElement.dataset.theme = t",theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'gitflow-merge-{width}-{theme}.png')
-        p.set_viewport_size({'width':1440,'height':900}); p.locator('.branches .name',has_text='feature/pagamenti').first.dblclick(); expect(p.locator('.unfinished')).to_contain_text('services.py'); p.locator('.conflict-bar').first.wait_for(); shot('conflict')
+        p.set_viewport_size({'width':1440,'height':900}); p.locator('.branches .name',has_text='feature/pagamenti').first.dblclick(); expect(p.locator('.unfinished')).to_contain_text('services.py'); p.locator('.conflict-bar').first.wait_for(); shot('conflict'); assert not p.locator('.notice',has_text='Unito in').count()
         p.keyboard.press('ControlOrMeta+k'); expect(p.locator('#commit')).to_have_value("Merge branch 'feature/pagamenti'"); p.screenshot(path=OUT/'gitflow-message.png'); p.keyboard.press('ControlOrMeta+1')
         expect(p.locator('.unfinished').get_by_role('button',name='Continua merge')).to_be_disabled()
         p.locator('.cm-content').click(); p.keyboard.press('ControlOrMeta+a'); p.keyboard.insert_text(base.replace('return len(ticket.validations)','return len(list(ticket.validations)) or 1')); p.wait_for_timeout(1800)
@@ -39,7 +39,7 @@ with sync_playwright() as pw:
         for theme in ('light','dark'):
             for width,height in ((1440,900),(375,800)): p.set_viewport_size({'width':width,'height':height}); p.evaluate("(t) => document.documentElement.dataset.theme = t",theme); p.wait_for_timeout(200); p.screenshot(path=OUT/f'gitflow-resolved-{width}-{theme}.png')
         p.set_viewport_size({'width':1440,'height':900})
-        p.click('.unfinished >> text=Continua'); expect(p.locator('.unfinished')).to_have_count(0); assert len(g('log','-1','--format=%P').split())==2; step('merge with conflict')
+        p.click('.unfinished >> text=Continua'); expect(p.locator('.unfinished')).to_have_count(0); expect(p.locator('.notice[role=status]')).to_contain_text('Unito in main.'); assert len(g('log','-1','--format=%P').split())==2; step('merge with conflict')
         # history
         p.click('[aria-label^="Git ("]'); expect(p.locator('.log-rows')).to_contain_text('count payments'); p.locator('.log-rows button',has_text='count payments').click(); expect(p.locator('.history-diff')).to_contain_text('or 1'); shot('history'); step('history')
         # partial commit + push

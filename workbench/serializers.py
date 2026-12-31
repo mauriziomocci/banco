@@ -406,7 +406,6 @@ def gate(task: Task) -> dict[str, Any]:
     if task.in_place:
         # The user's folder works like any IDE: checks and comments warn, they do not block.
         pushed = git.is_pushed(task)
-        remote = bool(git.git(task.worktree, "remote").strip())
         return {
             "checks": result,
             "open_comments": open_comments,
@@ -414,17 +413,24 @@ def gate(task: Task) -> dict[str, Any]:
             "tree": tree,
             "committed": not changed and commit == task.commit_sha,
             "can_undo": commit == task.commit_sha and not pushed,
-            "can_push": remote and not git.is_sent(task) and not task.branch.startswith("HEAD "),
+            "can_push": git.has_remote(task)
+            and not git.is_sent(task)
+            and not task.branch.startswith("HEAD "),
             "ready": changed and not task.is_busy,
         }
+    undoable = not changed and commit == task.commit_sha
     return {
         "checks": result,
         "open_comments": open_comments,
         "changed": changed,
         "tree": tree,
         "committed": not changed and commit != task.base_commit,
-        "can_undo": not changed and commit == task.commit_sha and commit != task.pushed_sha,
-        "can_push": not changed and commit != task.base_commit and commit != task.pushed_sha,
+        "can_undo": undoable and not git.is_pushed(task) and not git.is_merged(task),
+        "can_push": (
+            not changed
+            and commit not in {task.base_commit, task.pushed_sha}
+            and git.has_remote(task)
+        ),
         "ready": (
             changed
             and not task.is_busy

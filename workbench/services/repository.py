@@ -89,22 +89,33 @@ def open_folder(project: Project) -> Task:
     )
 
 
+FOLLOWED = ("branch", "base_commit", "commit_sha", "pushed_sha")
+
+
 def sync(task: Task) -> None:
-    """Follow the branch and the commit the folder is on: they may change outside Banco."""
-    if not task.in_place:
-        return
-    head = core.ask(task.worktree, "rev-parse", "HEAD")
-    if head.returncode:
+    """Follow the branch the folder is on, and in the user's one the commit: both change outside.
+
+    In the copy of a task the commit it started from stays. On no branch, as halfway through a
+    rebase, it keeps the last one.
+    """
+    head = Path(task.worktree).is_dir() and core.ask(task.worktree, "rev-parse", "HEAD")
+    if not head or head.returncode:
         return
     commit = head.stdout.strip()
     name = core.ask(task.worktree, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
-    values = {"branch": name or f"HEAD {commit[:8]}", "base_commit": commit}
-    if values["branch"] != task.branch:
-        values |= {"commit_sha": "", "pushed_sha": ""}
-    if any(getattr(task, field) != value for field, value in values.items()):
-        Task.objects.filter(pk=task.pk).update(**values)
-        for field, value in values.items():
-            setattr(task, field, value)
+    before = {field: getattr(task, field) for field in FOLLOWED}
+    if task.in_place:
+        task.branch, task.base_commit = name or f"HEAD {commit[:8]}", commit
+    else:
+        task.branch = name or task.branch
+    if task.branch != before["branch"]:
+        # What was sent belongs to the branch: one that is taken again was sent already.
+        task.pushed_sha = core.last_sent(task)
+        task.commit_sha = "" if task.in_place else task.commit_sha
+    now = {field: getattr(task, field) for field in FOLLOWED}
+    # Only what changed: a commit made since the task was read has written the rest.
+    if changed := {field: value for field, value in now.items() if value != before[field]}:
+        Task.objects.filter(pk=task.pk).update(**changed)
 
 
 def _git_folder(task: Task) -> Path:
@@ -186,7 +197,7 @@ def state(task: Task) -> dict[str, Any]:
     return {
         "operation": operation(task),
         "conflicts": conflicts(task),
-        "remote": bool(core.git(task.worktree, "remote").strip()),
+        "remote": core.has_remote(task),
         **upstream(task),
     }
 

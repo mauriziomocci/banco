@@ -87,5 +87,23 @@ with sync_playwright() as pw:
     p.evaluate("async () => { const { csrf } = await (await fetch('/api/auth/')).json(); await fetch('/api/projects/1/', { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ checks: [] }) }); }")
     p.click('#new-task'); p.fill('#prompt','Aggiungi un file'); p.click('text=Apri senza agente'); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); copy=Path(g('worktree','list','--porcelain').split('worktree ')[-1].split('\n')[0]); (copy/'copy.txt').write_text('new\n')
     fresh(); window('Commit') if not p.locator('#commit').count() else None; expect(p.locator('.changes')).to_contain_text('copy.txt'); p.fill('#commit','feat: add a file'); p.get_by_role('button',name='Commit',exact=True).click(); push=p.locator('.commit >> text="Push"'); push.click(); sent=p.locator('.notice',has_text='Branch inviato'); expect(sent).to_be_visible()
-    check('a push from a copy calls nothing uncommitted', 'Non committati' not in sent.inner_text() and g('ls-tree','--name-only',g('branch','--show-current',cwd=copy),'copy.txt',cwd=R/'r.git')=='copy.txt', sent.inner_text().replace('\n',' ')); b.close()
+    check('a push from a copy calls nothing uncommitted', 'Non committati' not in sent.inner_text() and g('ls-tree','--name-only',g('branch','--show-current',cwd=copy),'copy.txt',cwd=R/'r.git')=='copy.txt', sent.inner_text().replace('\n',' '))
+    # Merged into the branch of the folder, whatever its name: Banco says so, and offers no way back that is not one.
+    # The agent may have changed branch in the copy: merging the one of the task then leaves the last commit out, and git says yes.
+    own=g('branch','--show-current',cwd=copy); g('switch','-qc','altro',cwd=copy); (copy/'later.txt').write_text('new\n'); fresh(); expect(p.locator('.changes')).to_contain_text('later.txt'); p.fill('#commit','feat: add another'); p.get_by_role('button',name='Commit',exact=True).click(); undo=p.locator('.commit >> text=Annulla commit'); expect(undo).to_be_visible(); task=p.input_value('#task'); g('switch','-qc','sviluppo')
+    p.select_option('#task',label='Cartella del progetto'); expect(p.locator('.status .branch')).to_contain_text('sviluppo')
+    menu=lambda name: (p.click('.menubar >> text=Git'), p.locator('.menubar .menu button',has_text=name).click()); ask=lambda: (menu('Merge…'), p.locator('.branches .name',has_text=own).first.dblclick())
+    def merge():
+        ask(); expect(p.locator('dialog')).to_have_count(0); return news.inner_text().replace('\n',' ') if comes(news.count) else ''
+    said=merge(); check('a merge that leaves the last commit out says so, and where it is', 'Unito' not in said and "L'ultimo commit del task non è in sviluppo. Si trova qui: altro." in said and not (S/'later.txt').exists(), said); look('left-out')
+    g('branch','-qf',own,'altro'); said=merge(); check('a merge says it is done, and where', 'Unito in sviluppo.' in said and (S/'later.txt').exists(), said); look('merged')
+    said=merge(); check('with nothing to merge it does not say so', 'Unito' not in said and 'sviluppo ha già questi commit' in said, said)
+    # The search holds nobody: the window closes and another command starts. What comes late does not cover how that one ended.
+    g('branch','-qu','origin/main'); g('remote','set-url','origin',str(R/'nowhere')); fresh(); held=[]; p.route(re.compile(r'/log/'),lambda route: held.append(route)); ask()
+    free=comes(lambda: held) and comes(lambda: p.locator('dialog').count()==0); check('the window does not wait for the search of the work', free, len(held)); bad=p.locator('.notice.bad')
+    if free: menu('Pull'); check('another command starts, and says how it failed', comes(bad.count) and 'Il remoto non risponde' in bad.inner_text(), p.locator('.notice').all_inner_texts())
+    p.unroute(re.compile(r'/log/')); [route.continue_() for route in held]; p.wait_for_timeout(1500); check('what comes late does not cover it', bad.count()==1, p.locator('.notice').all_inner_texts()); expect(p.locator('dialog')).to_have_count(0)
+    g('branch','--unset-upstream'); g('remote','set-url','origin',str(R/'r.git')); fresh()
+    p.route(re.compile(r'/log/'),lambda route: route.abort()); said=merge(); check('a merge whose work cannot be looked for is not a failed merge', f'Il branch {own} è in sviluppo.' in said, said); p.unroute(re.compile(r'/log/'))
+    p.select_option('#task',value=task); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); window('Commit') if not p.locator('.commit').count() else None; expect(p.locator('.commit >> text="Push"')).to_be_visible(); check('once merged the commit is not offered to undo', undo.count()==0); b.close()
 print('failed:',failed); sys.exit(1 if failed else 0)

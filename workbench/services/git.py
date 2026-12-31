@@ -25,6 +25,7 @@ SILENT = (
     *("-c", "core.fsmonitor=false"),
     *("-c", "log.showSignature=false"),
 )
+OWN_BRANCH = "task/"  # followed by the name of the folder of the copy
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$")
 
 
@@ -99,7 +100,7 @@ def exclude_locally(root: str, pattern: str) -> None:
 
 def create_worktree(project: Project, title: str, key: str) -> dict[str, str]:
     slug = f"{slugify(title)[:40].strip('-') or 'task'}-{key}"
-    branch = f"task/{slug}"
+    branch = OWN_BRANCH + slug
     folder = settings.BANCO_HOME / "worktrees" / f"{project.pk}-{slugify(project.name)}" / slug
     folder.parent.mkdir(parents=True, exist_ok=True)
     base = git(project.path, "rev-parse", project.base_branch).strip()
@@ -122,7 +123,10 @@ def share_untracked_files(project: Project, folder: Path) -> None:
 
 
 def remove_worktree(task: Task) -> None:
-    """Remove the folder. The branch stays when it holds commits."""
+    """Remove the folder and the branch made with it, unless it holds commits.
+
+    The copy may be on another branch by now: that one is not Banco's to delete.
+    """
     root = task.project.path
     if task.in_place or Path(task.worktree).resolve() == Path(root).resolve():
         # The user's own folder and branch: only Banco's private refs go away.
@@ -132,10 +136,11 @@ def remove_worktree(task: Task) -> None:
         act(root, "worktree", "remove", "--force", task.worktree, timeout=300)
     ask(root, "worktree", "prune")
     forget_checkpoints(task)
-    tip = ask(root, "rev-parse", "--verify", "-q", f"refs/heads/{task.branch}")
+    own = OWN_BRANCH + Path(task.worktree).name
+    tip = ask(root, "rev-parse", "--verify", "-q", f"refs/heads/{own}")
     if tip.stdout.strip() == task.base_commit:
         # As act, but git may refuse: another worktree may have it open.
-        _start(root, "branch", "-D", task.branch)
+        _start(root, "branch", "-D", own)
 
 
 def snapshot(task: Task) -> str:
@@ -364,6 +369,20 @@ def is_pushed(task: Task) -> bool:
     return not git(task.worktree, "rev-list", "-1", "HEAD", "--not", "--remotes")
 
 
+def is_merged(task: Task) -> bool:
+    """Whether another branch here has the last commit too: undoing it would leave it there.
+
+    The star is on the branch the folder is on, which the agent may have changed.
+    """
+    form = "--format=%(HEAD)%(refname)"
+    found = git(task.worktree, "for-each-ref", form, "--contains=HEAD", "refs/heads")
+    return any(not line.startswith("*") for line in found.splitlines())
+
+
+def has_remote(task: Task) -> bool:
+    return bool(_home(task))
+
+
 def is_sent(task: Task) -> bool:
     """Whether there is nothing to push. A branch deleted on the remote can be sent again."""
     target = _target(task)
@@ -375,6 +394,11 @@ def is_sent(task: Task) -> bool:
 
 def _is_in(task: Task, place: str) -> bool:
     return ask(task.worktree, "merge-base", "--is-ancestor", "HEAD", place).returncode == 0
+
+
+def last_sent(task: Task) -> str:
+    """The last commit Banco sent from the branch of the task, or nothing."""
+    return ask(task.worktree, "rev-parse", "--verify", "-q", _mark(task)).stdout.strip()
 
 
 def _mark(task: Task) -> str:
@@ -401,7 +425,9 @@ def push(task: Task) -> str:
         raise WorkbenchError(_("You are not on a branch: create one before pushing."))
     env = public_env({"GIT_TERMINAL_PROMPT": "0"})
     follow = [] if _followed(task) else ["-u"]
-    act(task.worktree, "push", *follow, remote, task.branch, env=env, timeout=180)
+    # What is on the disk, not what a name says: a copy may be on no branch.
+    place = f"HEAD:refs/heads/{task.branch}"
+    act(task.worktree, "push", *follow, remote, place, env=env, timeout=180)
     git(task.worktree, "update-ref", _mark(task), "HEAD")
     return remote
 

@@ -10,7 +10,7 @@ from django.test import Client
 from tests.conftest import run, wait_for
 from tests.test_sessions import settled
 from workbench.models import Project, Provider, Task
-from workbench.services import checks, git
+from workbench.services import checks, git, repository
 
 pytestmark = pytest.mark.django_db(transaction=True)
 FIX = "    if ticket.used:\n        return False\n    ticket.used = True\n"
@@ -90,6 +90,75 @@ def test_commit_undo_and_push(api, task, repo, tmp_path) -> None:
     assert task.branch in run(tmp_path / "remote.git", "git", "branch")
 
 
+def committed(api, task) -> dict:
+    """The task with its fix committed, as the button of the page does."""
+    fix(task)
+    body = {"message": "fix(shop): reject", "tree": check(api, task)["gate"]["tree"]}
+    answer = api.post(f"/api/tasks/{task.pk}/commit/", body, format="json")
+    assert answer.status_code == 200, answer.json()
+    return answer.json()["gate"]
+
+
+def test_a_task_is_pushed_only_where_there_is_a_remote(api, task, repo, tmp_path) -> None:
+    assert not committed(api, task)["can_push"]
+    run(tmp_path, "git", "init", "-q", "--bare", "remote.git")
+    run(repo, "git", "remote", "add", "origin", str(tmp_path / "remote.git"))
+    assert detail(api, task)["gate"]["can_push"]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["branch follows", "merge commit"])
+def test_a_merged_commit_is_not_offered_to_undo(api, task, repo, moved) -> None:
+    """Undone in the copy, it would stay in the branch it was merged into, whatever its name."""
+    run(repo, "git", "switch", "-qc", "develop")
+    if moved:
+        (repo / "other.txt").write_text("x\n")
+        run(repo, "git", "add", "other.txt")
+        run(repo, "git", "commit", "-qm", "docs: other")
+    assert committed(api, task)["can_undo"]
+    folder = api.post(f"/api/projects/{task.project_id}/open/").json()["id"]
+    body = {"action": "merge", "name": task.branch}
+    assert api.post(f"/api/tasks/{folder}/git/", body, format="json").status_code == 200
+    assert not detail(api, task)["gate"]["can_undo"]
+    run(repo, "git", "switch", "-q", "main")  # it is still in develop
+    assert not detail(api, task)["gate"]["can_undo"]
+
+
+def test_a_commit_on_another_branch_of_the_copy_is_not_merged(api, task) -> None:
+    """The agent may change branch in the copy: the one of the task then lacks the commit."""
+    run(Path(task.worktree), "git", "switch", "-qc", "aside")
+    assert committed(api, task)["can_undo"]
+    run(Path(task.worktree), "git", "branch", "-m", "elsewhere")
+    assert detail(api, task)["gate"]["can_undo"]
+    run(Path(task.worktree), "git", "branch", "-qf", task.branch, "elsewhere")
+    assert not detail(api, task)["gate"]["can_undo"]  # now that one has it too
+
+
+def test_push_sends_the_branch_the_copy_is_on(api, task, repo, tmp_path) -> None:
+    """The agent, or the terminal, may change branch in the copy: "sent" is said of that one."""
+    remote = tmp_path / "remote.git"
+    run(tmp_path, "git", "init", "-q", "--bare", "remote.git")
+    run(repo, "git", "remote", "add", "origin", str(remote))
+    copy, url = Path(task.worktree), f"/api/tasks/{task.pk}/push/"
+
+    def sent(branch: str) -> bool:
+        there = run(remote, "git", "for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}")
+        return there == run(copy, "git", "rev-parse", "HEAD")
+
+    run(copy, "git", "switch", "-qc", "aside")
+    committed(api, task)
+    assert api.post(url).status_code == 200 and sent("aside")
+    assert detail(api, task)["branch"] == "aside"
+    gate = detail(api, task)["gate"]
+    assert (gate["can_push"], gate["can_undo"]) == (False, False)
+    run(copy, "git", "branch", "-m", "renamed")  # not there yet under this name, but public
+    gate = detail(api, task)["gate"]
+    assert (gate["can_push"], gate["can_undo"]) == (True, False)
+    run(copy, "git", "switch", "-q", "--detach")
+    run(copy, "git", "commit", "-q", "--allow-empty", "-m", "test: on no branch")
+    assert detail(api, task)["branch"] == "renamed"  # the last one it was seen on
+    assert api.post(url).status_code == 200 and sent("renamed")
+
+
 def test_code_edited_after_the_checks_makes_them_stale(api, task) -> None:
     fix(task)
     check(api, task)
@@ -148,6 +217,42 @@ def test_create_and_delete_a_task(api, project, subscription, repo, fake_claude)
     assert api.delete(f"/api/tasks/{pk}/").status_code == 204
     assert not Path(task.worktree).exists()
     assert "task/" not in run(repo, "git", "branch")
+
+
+@pytest.mark.parametrize("in_place", [False, True])
+def test_a_branch_left_and_taken_again_is_still_sent(api, task, repo, tmp_path, in_place) -> None:
+    """What was sent belongs to the branch: with it the link of the merge request comes back."""
+    run(tmp_path, "git", "init", "-q", "--bare", "remote.git")
+    run(repo, "git", "remote", "add", "origin", str(tmp_path / "remote.git"))
+    if in_place:
+        task = repository.open_folder(task.project)
+        run(repo, "git", "switch", "-qc", "feature")
+        run(repo, "git", "commit", "-q", "--allow-empty", "-m", "test: feature")
+    else:
+        committed(api, task)
+    url, folder, born = f"/api/tasks/{task.pk}/push/", task.worktree, detail(api, task)["branch"]
+    sent = api.post(url).json()["pushed_sha"]
+    assert sent
+    run(Path(folder), "git", "switch", "-qc", "aside")
+    assert detail(api, task)["pushed_sha"] == ""  # this one never left
+    run(Path(folder), "git", "switch", "-q", born)
+    back = detail(api, task)
+    assert (back["pushed_sha"], back["gate"]["can_push"]) == (sent, False)
+
+
+def test_deleting_a_task_takes_only_the_branch_made_for_it(api, task, repo) -> None:
+    """The copy may be on a branch of the user, as new as its own: that one is not Banco's."""
+    run(repo, "git", "branch", "develop")
+    run(Path(task.worktree), "git", "switch", "-q", "develop")
+    assert detail(api, task)["id"] == task.pk
+    assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
+    left = run(repo, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+    assert left == ["develop", "main"]
+
+
+def test_a_task_whose_copy_is_gone_can_be_deleted(api, task) -> None:
+    git.git(task.project.path, "worktree", "remove", "--force", task.worktree)
+    assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
 
 
 def test_task_without_a_prompt_is_a_plain_worktree(api, project, subscription) -> None:

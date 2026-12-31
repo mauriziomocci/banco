@@ -172,6 +172,17 @@ def test_push_goes_where_git_would_send_it(
     assert refused.status_code == 409 and "already been pushed" in refused.json()["detail"]
 
 
+def test_a_request_that_began_before_a_commit_does_not_forget_it(api, repo, folder, detail) -> None:
+    """Two requests cross: the first read the task before the commit, and looks at git after it."""
+    (repo / "c.txt").write_text("c")
+    body = {"message": "feat: c", "tree": detail()["gate"]["tree"]}
+    late = Task.objects.get(pk=folder.pk)
+    made = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json").json()["commit_sha"]
+    repository.sync(late)
+    after = detail()
+    assert (after["commit_sha"], after["gate"]["can_undo"]) == (made, True)
+
+
 def test_a_commit_pushed_to_an_address_is_public(api, repo, remote, folder, detail, tmp_path):
     """Git keeps no record of a remote that has no name: Banco remembers its own push."""
     run(tmp_path, "git", "init", "-q", "--bare", "fork.git")
