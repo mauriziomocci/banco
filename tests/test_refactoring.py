@@ -363,7 +363,8 @@ def test_a_file_the_disk_does_not_move_is_said(api, code) -> None:
         answer = api.post(f"/api/tasks/{code.pk}/files/", body, format="json")
     finally:
         shop.chmod(before)
-    assert answer.status_code == 409 and "Permission denied" in answer.json()["detail"]
+    detail = "You may not change this folder: check its permissions, then try again."
+    assert (answer.status_code, answer.json()) == (409, {"detail": detail})
 
 
 def test_undo_takes_a_renamed_file_back_with_its_imports(api, code, do) -> None:
