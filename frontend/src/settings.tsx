@@ -3,6 +3,7 @@ import { InterpreterSelect, LOCAL } from "./run";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { type Project, type Provider, type System, api, nameOf, type Model } from "./api";
 import { Confirm, Dialog, Field, useAction } from "./ui";
+import { changedFields } from "./saving";
 
 const KINDS: Record<Provider["kind"], [string, string]> = {
   subscription: [t("Claude subscription"), t("Uses Claude Code with this machine's login. It counts against your plan's limits.")],
@@ -108,13 +109,16 @@ export function Providers({ providers, system, onChange, onClose }: { providers:
 
 export function ProjectSettings({ project, onInterpreter = false, onChange, onRemoved, onClose }: { project: Project; /** For who comes to choose where it runs. */ onInterpreter?: boolean; onChange: () => void; onRemoved: () => void; onClose: () => void }) {
   const { busy, run } = useAction();
-  const [data, setData] = useState({ ...project, checks: project.checks.join("\n") });
+  const [opened] = useState(() => ({ ...project, checks: project.checks.join("\n") }));
+  const [data, setData] = useState(opened);
   // After the dialog, which puts the keyboard in its first field.
   useLayoutEffect(() => { if (onInterpreter) document.getElementById("p-interpreter")?.focus(); }, []);
   const [removing, setRemoving] = useState(false);
   const set = (values: Partial<typeof data>) => setData({ ...data, ...values });
   const save = async () => {
-    if (await run(() => api(`projects/${project.id}/`, "PATCH", { ...data, checks: data.checks.split("\n") }), t("Project saved."))) { onChange(); onClose(); }
+    const changed: Record<string, unknown> = changedFields(opened, data);
+    if ("checks" in changed) changed.checks = data.checks.split("\n");
+    if (await run(() => api(`projects/${project.id}/`, "PATCH", changed), t("Project saved."))) { onChange(); onClose(); }
   };
   return (
     <Dialog title={t("Settings of {0}", project.name)} onClose={onClose}>
