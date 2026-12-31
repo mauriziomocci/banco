@@ -744,7 +744,7 @@ const it = {
   "Search": "Cerca",
   "Search files for “{0}”": "Cerca «{0}» nei file",
   "Search in files, then Enter": "Cerca nei file, poi Invio",
-  "Search messages": "Cerca nei messaggi",
+  "Search messages or hash": "Cerca messaggio o hash",
   "Searching…": "Cerco…",
   "Search|noun": "Ricerca",
   "See the two versions and what came out of them": "Vedi le due versioni e che cosa ne è uscito",

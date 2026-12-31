@@ -30,6 +30,7 @@ OPERATIONS = {
 DIRTY = lazy(
     "You have uncommitted changes: commit them or put them aside with Stash, then try again"
 )
+NOTHING = lazy("What this commit changes is already here: there is nothing to bring")
 HINTS = (
     (
         "would be overwritten",
@@ -49,6 +50,10 @@ HINTS = (
         lazy("This branch is already open in a task or in another worktree"),
     ),
     ("already checked out", lazy("This branch is already open in a task or in another worktree")),
+    ("cherry-pick is now empty", NOTHING),
+    ("nothing to commit", NOTHING),
+    ("nothing added to commit", NOTHING),
+    ("no changes added to commit", NOTHING),
     ("not fully merged", lazy("The branch has commits that are not in the current one")),
     ("Could not read from remote", lazy("The remote is not responding or rejects the credentials")),
     (
@@ -56,6 +61,10 @@ HINTS = (
         lazy("The remote asks for credentials: run a pull from the Terminal once"),
     ),
 )
+
+
+class NothingToBring(WorkbenchError):
+    """Git was asked for a commit that would change nothing."""
 
 
 def run(task: Task, *args: str, timeout: float = 60) -> str:
@@ -66,7 +75,8 @@ def run(task: Task, *args: str, timeout: float = 60) -> str:
     except WorkbenchError as error:
         text = str(error)
         hint = next((message for needle, message in HINTS if needle in text), "")
-        raise WorkbenchError(f"{hint}.\n{text}" if hint else text) from error
+        kind = NothingToBring if hint is NOTHING else WorkbenchError
+        raise kind(f"{hint}.\n{text}" if hint else text) from error
 
 
 # --- the project's own folder ------------------------------------------------------------
@@ -338,6 +348,21 @@ def _interruptible(task: Task, *args: str) -> None:
             history.remember(task, path, history.CONFLICT)
 
 
+def _bring(task: Task, action: str, *args: str) -> None:
+    """Start a cherry-pick, or go on with one or with a revert.
+
+    Git stops halfway on a commit that changes nothing, and there is no going on: it is left out.
+    Never one with something prepared: a hook may refuse it with the same words as git.
+    """
+    try:
+        _interruptible(task, action, *args)
+    except NothingToBring:
+        prepared = core.ask(task.worktree, "diff", "--cached", "--quiet").returncode
+        if not prepared:
+            _bring(task, action, "--skip")
+        raise
+
+
 def _resume(task: Task) -> None:
     refuse_markers(task)
     current = operation(task)
@@ -347,8 +372,11 @@ def _resume(task: Task) -> None:
     if current == "merge":
         # Without an editor git would keep its own notes on the conflicts in the message.
         run(task, "commit", "--no-edit", "--cleanup=strip", timeout=300)
+    elif current == "rebase":
+        # Git itself leaves out a commit that has become empty.
+        _interruptible(task, "rebase", "--continue")
     else:
-        _interruptible(task, current, "--continue")
+        _bring(task, current, "--continue")
 
 
 def refuse_markers(task: Task) -> None:
@@ -502,7 +530,7 @@ def _perform(task: Task, action: str, data: dict[str, Any]) -> None:
         case "rebase":
             _interruptible(task, "rebase", valid_revision(task, name))
         case "cherry-pick":
-            _interruptible(task, "cherry-pick", valid_revision(task, name))
+            _bring(task, "cherry-pick", valid_revision(task, name))
         case "revert":
             _interruptible(task, "revert", "--no-edit", valid_revision(task, name))
         case "continue":
@@ -532,10 +560,13 @@ def log(
     # Not %s: without a blank line under it, git joins the subject and the body.
     form = FIELD.join(["%H", "%P", "%an", "%aI", "%D", "%B"]) + RECORD
     args = ["log", f"-n{limit}", f"--skip={skip}", f"--format={form}", "--date-order"]
-    if text:
+    if commit := _by_hash(task, text):
+        args.append("--no-walk")
+        ref = commit
+    elif text:
         args += ["-i", "-F", f"--grep={text}"]
     if ref == "*":
-        args += ["--branches", "--remotes", "HEAD"]
+        args += ["--branches", "--remotes", "--tags", "HEAD"]
     elif ref:
         args.append(valid_revision(task, ref))
     if path:
@@ -559,6 +590,19 @@ def log(
             }
         )
     return rows
+
+
+def _by_hash(task: Task, text: str) -> str:
+    """The commit whose hash starts like this, from the seven characters git writes.
+
+    A shorter one may be a year or a ticket.
+    """
+    if not re.fullmatch(r"[0-9a-f]{7,}", text, re.IGNORECASE):
+        return ""
+    name = f"{text}^{{commit}}"
+    found = core.ask(task.worktree, "rev-parse", "--verify", "-q", name).stdout.strip()
+    # A branch may have such a name too.
+    return found if found.startswith(text.lower()) else ""
 
 
 def show(task: Task, sha: str) -> dict[str, Any]:

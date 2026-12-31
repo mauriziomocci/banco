@@ -745,7 +745,7 @@ const de: Record<Phrase, string> = {
   "Search": "Suchen",
   "Search files for “{0}”": "„{0}“ in den Dateien suchen",
   "Search in files, then Enter": "In Dateien suchen, dann Enter",
-  "Search messages": "In den Nachrichten suchen",
+  "Search messages or hash": "Nachricht oder Hash",
   "Searching…": "Suche läuft…",
   "Search|noun": "Suche",
   "See the two versions and what came out of them": "Beide Versionen und das Ergebnis ansehen",
