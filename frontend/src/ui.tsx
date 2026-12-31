@@ -54,7 +54,8 @@ export function LanguageField({ bare = false }: { bare?: boolean }) {
   return bare ? select : <label className="language">{t("Language")}{select}</label>;
 }
 
-/** Who had the keyboard before a dialog that another one takes the place of. */
+/** Who had the keyboard before a dialog that another one takes the place of. React takes the old one away and mounts
+    the new one in the same turn: what empties this comes after both, so it never reaches a dialog opened later. */
 let left: HTMLElement | null = null;
 
 /** The `close` of a dialog inside this one comes up to here too: only its own counts.

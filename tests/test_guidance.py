@@ -266,6 +266,14 @@ def test_compose_comes_first_with_its_services(task, sample, docker) -> None:
     )
 
 
+def test_the_advice_lists_the_services_as_the_settings_do(task, sample, docker) -> None:
+    """`ToContainer` in run.tsx offers its button only when the two lists are the same."""
+    sample({"requirements.txt": "celery\n", "docker-compose.local.yml": COMPOSE})
+    _local, *offered = [item["id"] for item in interpreters.available(task.project)]
+    listed = ", ".join(f"`{name.removeprefix('compose:')}`" for name in offered)
+    assert offered and f": {listed}." in refusal(lambda: start(task))
+
+
 def test_compose_without_docker(task, sample) -> None:
     sample({"requirements.txt": "celery\n", "compose.yaml": COMPOSE})
     said = refusal(lambda: start(task))
