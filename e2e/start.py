@@ -318,6 +318,21 @@ with sync_playwright() as pw:
         p.unroute("**/databases/")
         told = p.locator("details.warn").text_content()
         check("Database is of the last choice", "of the last" in told, told)
+        # A command that a window proposes goes with its dialog, also by the way to the places.
+        empty = {"key": "django:default", "name": "db", "engine": "sqlite", "origin": "django"}
+        found = {"connections": [empty], "problem": ""}
+        p.route("**/databases/", lambda route: route.fulfill(json=[] if route.request.method == "POST" else found))
+        change(interpreter="local")
+        p.locator(".db-side button", has_text="Esegui le migrazioni").click()
+        check("the dialog has the command that was proposed", p.locator("#manage").input_value() == "migrate")
+        choice.click()
+        p.locator("#p-interpreter").wait_for()
+        p.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        p.click("button.branch")
+        p.locator("#branch-filter").wait_for()
+        check("and the next dialog does not", p.locator("#new-branch").count() == 0)
+        p.unroute("**/databases/")
     finally:
         name = re.search(r"-p (\S+)", line)[1]
         down = ["docker", "compose", "-p", name, "-f", "docker-compose.local.yml", "down"]

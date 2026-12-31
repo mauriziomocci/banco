@@ -80,6 +80,12 @@ export function Files({ title, onHide, name, files, status, active, locked, reve
   };
   const key = (event: React.KeyboardEvent) => {
     const row = rows.find((item) => item.node.path === selected);
+    if (event.key === "ContextMenu" && row) {
+      event.preventDefault();
+      const { left, bottom } = list.current!.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
+      setMenu({ x: left, y: bottom, node: row.node });
+      return;
+    }
     const file = row && !row.node.children ? row.node.path : "";
     if (file && (event.key === "Delete" || event.key === "F6" && event.shiftKey)) { event.preventDefault(); onAction(event.key === "Delete" ? "delete" : "rename", file); return; }
     moveInTree(event, rows, row, { select: ({ node }) => setSelected(node.path), toggle: ({ node }) => toggle(node.path), activate: ({ node }) => activate(node) });
