@@ -69,10 +69,12 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
   const itemsOf = () => { const menu = bar.current!.querySelector(".menu"); return menu ? buttonsOf(menu) : []; };
   const compact = useNarrow(700), first = ".menu button:not(:disabled)", list = menus.length;
   useEffect(() => setOpen(-1), [compact]);
+  const leave = () => move(-1, `[data-menu="${compact ? list : open}"]`);
   const keys = (event: KeyboardEvent) => {
-    if (open >= 0) event.stopPropagation();  // As in every other menu: an open one has the whole keyboard.
+    // As in every other menu: an open one has the whole keyboard, and Enter and the space press the item.
+    if (open >= 0) { event.stopPropagation(); if (event.key !== "Enter" && event.key !== " ") event.preventDefault(); }
     const side = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (event.key === "Escape" && open >= 0) move(-1, `[data-menu="${compact ? list : open}"]`);
+    if ((event.key === "Escape" || event.key === "Tab") && open >= 0) leave();
     else if (side && !compact) {
       const now = Number((document.activeElement as HTMLElement).dataset.menu ?? open);
       const next = (now + side + menus.length) % menus.length;
@@ -89,10 +91,10 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
       {!compact ? menus.map((menu, index) => (
         <div key={menu.title}>
           <button data-menu={index} aria-haspopup="menu" aria-expanded={open === index} onClick={() => setOpen(open === index ? -1 : index)} onPointerEnter={() => { if (open >= 0) setOpen(index); }}>{menu.title}</button>
-          {open === index && <div className="menu" role="menu" tabIndex={-1}><Items items={menu.items} onDone={() => setOpen(-1)} /></div>}
+          {open === index && <div className="menu" role="menu" tabIndex={-1}><Items items={menu.items} onDone={leave} /></div>}
         </div>)) : <div>
         <button data-menu={list} aria-haspopup="menu" aria-expanded={open >= 0} onClick={() => setOpen(open < 0 ? list : -1)}>{t("Menu")}</button>
-        {open >= 0 && <div className="menu" role="menu" tabIndex={-1}><Items onDone={() => setOpen(-1)} items={open === list ? menus.map(({ title }, index) => ({ label: title, run: () => move(index, first) }))
+        {open >= 0 && <div className="menu" role="menu" tabIndex={-1}><Items onDone={leave} items={open === list ? menus.map(({ title }, index) => ({ label: title, run: () => move(index, first) }))
           : [{ label: `‹ ${menus[open].title}`, run: () => move(list, first) }, "-", ...menus[open].items]} /></div>}
       </div>}
     </nav>

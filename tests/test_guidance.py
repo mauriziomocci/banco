@@ -328,6 +328,32 @@ def test_a_compose_file_that_only_the_copy_has_is_not_offered(task, sample, dock
     assert "Docker" not in refusal(lambda: start(task))
 
 
+def test_a_compose_file_that_the_copy_lacks_is_not_offered(task, sample, docker) -> None:
+    """The program runs in the copy: a service of a file that is not there would not start."""
+    sample({"requirements.txt": "celery\n", "docker-compose.local.yml": COMPOSE})
+    Path(task.worktree, "docker-compose.local.yml").unlink()
+    assert "Docker" not in refusal(lambda: start(task))
+
+
+@pytest.mark.parametrize(
+    ("in_place", "expected"),
+    [
+        (
+            False,
+            "The copy of this task has no Docker Compose file. Add it to git and create a new "
+            "task, or choose “This machine” as the interpreter.",
+        ),
+        (
+            True,
+            "The project has no Docker Compose file. Choose “This machine” as the interpreter.",
+        ),
+    ],
+)
+def test_a_container_without_its_file_says_the_way_out(task, in_place, expected) -> None:
+    task.in_place = in_place
+    assert refusal(lambda: interpreters.compose_command(task)) == expected
+
+
 @pytest.mark.parametrize("language", ["en", "it", "fr", "es", "de"])
 def test_the_page_finds_the_services_in_the_advice(language: str) -> None:
     """`ToContainer` in run.tsx looks for them after the colon, up to the full stop."""

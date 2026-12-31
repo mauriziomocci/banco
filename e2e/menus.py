@@ -23,4 +23,11 @@ with sync_playwright() as pw:
     # The menus at the top as well: with one open a shortcut starts nothing, and Esc closes it also after a click on an item that is off.
     started=[]; p.on('request',lambda r:'/run-line/' in r.url and started.append(r.url)); p.focus('.menubar [data-menu="0"]'); p.keyboard.press('ArrowDown'); p.keyboard.press('Shift+F10'); p.wait_for_timeout(300); assert not started, 'with a menu open Shift+F10 starts the program'; p.keyboard.press('Escape'); expect(p.locator('[data-menu="0"]')).to_be_focused()
     p.click('.menubar >> text=Esegui >> nth=0'); off=p.locator('.menubar .menu button:disabled').first.bounding_box(); p.mouse.click(off['x']+9,off['y']+9); p.keyboard.press('Escape'); expect(p.locator('.menubar .menu')).to_have_count(0)
+    # The keyboard never stays behind an open menu, nor at the top of the page after what was opened from one.
+    has=lambda index: expect(p.locator(f'.menubar [data-menu="{index}"]')).to_be_focused()
+    p.focus('.menubar [data-menu="0"]'); p.keyboard.press('ArrowDown'); p.keyboard.press('Tab'); expect(p.locator('.menubar .menu')).to_have_count(0); has(0)
+    help=p.locator('.menubar [data-menu]').count()-1
+    for key in ('Enter','Space'):
+        p.click(f'.menubar [data-menu="{help}"]'); p.locator('.menubar .menu button',has_text='Scorciatoie').focus(); p.keyboard.press(key); expect(p.locator('dialog[open]')).to_have_count(1); p.keyboard.press('Escape'); expect(p.locator('dialog[open]')).to_have_count(0); has(help)
+    p.evaluate("window.left=[]; addEventListener('keydown',e=>setTimeout(()=>{if(!e.defaultPrevented)left.push(e.key)}),true)"); p.focus('.menubar [data-menu="0"]'); p.keyboard.press('ArrowDown'); p.keyboard.press('ControlOrMeta+p'); p.wait_for_timeout(100); found=p.evaluate("left.filter(key=>key==='p')"); assert not found, 'with a menu open a shortcut goes to the browser'; p.keyboard.press('Escape')
     p.click('.menubar >> text=Vista') ; p.click('.menubar >> text=Refactor') ; p.click('.menubar >> text=Refactor'); p.click('.menubar >> text=Esegui >> nth=0'); p.wait_for_timeout(200); p.screenshot(path='/tmp/menu.png'); print(errors,'ok')

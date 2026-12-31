@@ -62,7 +62,16 @@ def which_file(files: list[str]) -> str:
 def compose_command(task: Task) -> list[str]:
     found = compose_files(task.worktree)
     if not found:
-        raise WorkbenchError(_("There is no Docker Compose file in the worktree."))
+        if task.in_place:
+            text = _(
+                "The project has no Docker Compose file. Choose “{machine}” as the interpreter."
+            )
+        else:
+            text = _(
+                "The copy of this task has no Docker Compose file. Add it to git and create a new "
+                "task, or choose “{machine}” as the interpreter."
+            )
+        raise WorkbenchError(text.format(machine=_("This machine")))
     if len(found) > 1:
         raise WorkbenchError(which_file(found))
     return ["docker", "compose", "-p", task.docker_name, "-f", found[0]]

@@ -246,6 +246,8 @@ with sync_playwright() as pw:
 
     gap = p.locator("details.warn").evaluate(GAP)
     check("Database: the buttons are apart from the text", gap >= 8, gap)
+    after = p.locator(".db-side").evaluate("side => parseFloat(getComputedStyle(side).rowGap)")
+    check("and from what comes after them", after >= 8, after)
 
     # From the explanation to a program that runs, in a real container.
     run.click()
