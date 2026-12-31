@@ -35,7 +35,8 @@ def stand_in(tmp_path: Path, monkeypatch, script: str) -> Path:
     return log
 
 
-SWITCHED_OFF, SILENT = "echo cannot connect >&2; exit 1", "exec sleep 30"
+SWITCHED_OFF = "echo cannot connect >&2; exit 1"
+SILENT = ": silent; exec sleep 30"  # Told by its first word: others too sleep.
 
 
 @pytest.mark.parametrize("script", [SWITCHED_OFF, SILENT])
