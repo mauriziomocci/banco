@@ -1095,6 +1095,10 @@ msgstr "Für diese Datei gibt es keine Vorschau."
 msgid "This file requires Prettier installed in the project."
 msgstr "Für diese Datei muss Prettier im Projekt installiert sein."
 
+#: workbench/services/board.py
+msgid "This item is no longer on the board."
+msgstr "Dieser Eintrag ist nicht mehr auf dem Board."
+
 #: workbench/services/databases.py
 msgid "This looks like a production database: to write to it, confirm its name."
 msgstr "Das sieht nach einer Produktionsdatenbank aus: Bestätige ihren Namen, um darin zu schreiben."
@@ -1251,6 +1255,7 @@ msgstr "Fahrzeug ohne Position: {name}"
 msgid "Vehicles"
 msgstr "Fahrzeuge"
 
+#: workbench/services/board.py
 #: workbench/services/sessions.py
 #: workbench/views.py
 msgid "Wait for the running checks to finish."
@@ -1589,3 +1594,15 @@ msgstr "Das Projekt hat mehrere Docker-Compose-Dateien: {files}. Banco wählt ni
 #: workbench/services/vault.py
 msgid "The saved key has a character that cannot be sent: enter it again."
 msgstr "Der gespeicherte Schlüssel enthält ein Zeichen, das nicht gesendet werden kann: Gib ihn erneut ein."
+
+#: workbench/services/board.py
+msgid "The agent of “{task}” is working on another item."
+msgstr "Der Agent von „{task}“ arbeitet an einem anderen Eintrag."
+
+#: workbench/services/board.py
+msgid "The agent of “{task}” is working on this item. Wait for it to finish, or stop it."
+msgstr "Der Agent von „{task}“ arbeitet an diesem Eintrag. Warte, bis er fertig ist, oder halte ihn an."
+
+#: workbench/services/board.py
+msgid "An item written by hand is not in a specification."
+msgstr "Ein von Hand geschriebener Eintrag steht in keiner Spezifikation."

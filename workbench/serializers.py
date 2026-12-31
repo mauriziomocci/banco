@@ -1,8 +1,10 @@
 from typing import Any
 from uuid import uuid4
 
+from django.db.models import QuerySet
 from django.utils.translation import gettext as _
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
 
 from workbench.errors import WorkbenchError
 from workbench.models import (
@@ -14,6 +16,7 @@ from workbench.models import (
     Project,
     Provider,
     Task,
+    WorkItem,
 )
 from workbench.services import checks, git, gitlab, repository, tree, vault
 from workbench.services.review import reviews
@@ -156,6 +159,54 @@ class CommentSerializer(serializers.ModelSerializer):
         model = Comment
         fields = ["id", "path", "line", "side", "line_text", "body", "author", "state"]
         read_only_fields = ["author", "state"]
+
+
+class OfTheProject(serializers.PrimaryKeyRelatedField):
+    """A row of the project in the address. One of another project is not found: 404 in the body
+    too, as the approved design of the board says."""
+
+    def get_queryset(self) -> QuerySet:
+        return super().get_queryset().filter(project=self.context["view"].kwargs["project"])
+
+    def fail(self, key: str, **values: Any) -> None:
+        if key == "does_not_exist":
+            raise NotFound
+        super().fail(key, **values)
+
+
+class WorkItemSerializer(serializers.ModelSerializer):
+    description = serializers.CharField(max_length=20_000, required=False, allow_blank=True)
+    author = serializers.CharField(source="author.username", default="", read_only=True)
+    task = OfTheProject(queryset=Task.objects.all(), required=False, allow_null=True)
+    # The card to go under: null for the first place.
+    after = OfTheProject(
+        queryset=WorkItem.objects.all(), required=False, allow_null=True, write_only=True
+    )
+    # An item by hand has no line to lose.
+    attached = serializers.ReadOnlyField(default=True)
+    comments = serializers.IntegerField(source="comment_count", read_only=True)
+
+    class Meta:
+        model = WorkItem
+        fields = [
+            "id",
+            "epic",
+            "key",
+            "number",
+            "title",
+            "description",
+            "state",
+            "priority",
+            "author",
+            "task",
+            "after",
+            "attached",
+            "comments",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["number"]
+        extra_kwargs = {"title": {"required": True, "allow_blank": False}}
 
 
 class CheckRunSerializer(serializers.ModelSerializer):

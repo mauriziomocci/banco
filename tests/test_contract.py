@@ -26,8 +26,12 @@ from rest_framework import serializers
 
 DELIVERED = Path(__file__).with_name("contract.json")
 # The routes approved after the last delivery, with their methods, and the serializers they bring.
-ADDED: dict[str, list[str]] = {}
-ADDED_SHAPES: set[str] = set()
+BACKLOG = r"projects/(?P<project>\d+)/backlog/"
+ADDED: dict[str, list[str]] = {
+    BACKLOG: ["get", "post"],
+    BACKLOG + r"(?P<pk>\d+)/": ["delete", "patch"],
+}
+ADDED_SHAPES = {"WorkItemSerializer"}
 
 
 def routes(patterns: list[URLPattern | URLResolver], before: str = "") -> dict[str, list[str]]:
