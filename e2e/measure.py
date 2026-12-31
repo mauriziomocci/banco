@@ -5,7 +5,7 @@
 # A box that scrolls must be tall enough to show a line of what is inside.
 CUT = """() => {
   const out = [], pen = document.createElement('canvas').getContext('2d');
-  const shown = (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !e.closest('.cm-editor, .xterm, .said, option, svg');
+  const shown = (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !e.closest('.cm-editor, .xterm, .said, option, svg') && !(e.matches('.changes .where') && e.closest('[title]')?.title.includes(e.textContent));  // the folder of a changed file gives way to its name: the row says the whole path
   const modal = document.querySelector('dialog[open]');
   for (const e of (modal ?? document).querySelectorAll('svg[viewBox]')) {
     const r = e.getBoundingClientRect(), v = e.viewBox.baseVal;
