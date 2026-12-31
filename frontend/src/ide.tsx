@@ -6,6 +6,8 @@ import { Talk } from "./talk";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type AgentSpec, type BlameLine, type DebugView, type DiffFile, type LogRow, type Project, type RunConfig, type Provider, type SourceFile, type System, type Task, type TaskItem, ApiError, api, useResource } from "./api";
 import { type EditAction, Editor, type EditorHandle, placeComment } from "./editor";
+import { HttpClient } from "./http";
+import { EMPTY_REQUEST, forRoute } from "./postman";
 import { beside, closed, Halves, moved, renamed, shown, useOpenFiles, useRoom } from "./halves";
 import { Splitter } from "./splitter";
 import { Backlog } from "./backlog";
@@ -14,7 +16,7 @@ import { Preview, previewKind } from "./preview";
 import { FileIcon, Icon } from "./icons";
 import { MAC, keys } from "./keys";
 import { changedText, Checks, Commit, Draft, Note, checkText } from "./review";
-import { type DebugAction, Debugger, Docker, EMPTY_REQUEST, Endpoints, type FileAction, Files, HttpClient, ManageDialog, QuickOpen, Search } from "./tools";
+import { type DebugAction, Debugger, Docker, Endpoints, type FileAction, Files, ManageDialog, QuickOpen, Search } from "./tools";
 import { type ShellCommand, Terminals } from "./terminal";
 import { testCommand } from "./testline";
 import { type Place, RefactorDialog, type Refactoring, SHORTCUTS, type Usages, UsageList, refactorTitle, refactorings } from "./refactor";
@@ -698,7 +700,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               {left === "commit" && <Commit task={task} base={project.base_branch} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} onMerge={mergeInFolder} />}
               {left === "tasks" && tree}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
-              {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest({ ...request, method, url: `${request.url.match(/^https?:\/\/[^/]+/)?.[0] ?? "http://localhost:8001"}${item.route}` }); setBottom("http"); }} />}
+              {left === "endpoints" && <Endpoints task={task} onOpen={go} onRequest={(item, method) => { setRequest(forRoute(request, method, item.route)); setBottom("http"); }} />}
             </Window>}</div><Splitter axis="x" label={t("Width of {0}", leftTitle)} min={180} max={700} onSize={(left) => setSize({ ...size, left })} onReset={() => setSize({ ...size, left: SIZES.left })} /></>}
             <main className="editors" ref={editors}>
               {open.tabs.length > 0 && <Halves open={open.files} nodeOf={nodeOf} tab={tabOf} top={topOf} after={previewOf} onPick={pick} onClose={(path) => open.close(path)} onMenu={(x, y, path) => setMenuAt({ x, y, items: tabMenu(path) })} />}
@@ -725,7 +727,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
             {bottom === "kubernetes" && <div className="window-body"><Kubernetes task={task} onOpen={(path) => go(path)} /></div>}
             {bottom === "checks" && <div className="window-body"><Checks task={task} onSettings={onProject} /></div>}
             {bottom === "evidence" && <div className="window-body"><EvidenceList task={task} /></div>}
-            {bottom === "http" && <div className="window-body"><HttpClient taskId={task.id} draft={request} setDraft={setRequest} /></div>}
+            {bottom === "http" && <div className="window-body"><HttpClient taskId={task.id} request={request} setRequest={setRequest} /></div>}
           </Window></div></>}
         </div>
       </div>

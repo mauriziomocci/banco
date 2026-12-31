@@ -1,9 +1,8 @@
 import { t } from "./i18n";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
+import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
 import { IN_A_FILE, firstOf } from "./hits";
-import { evidenceOf } from "./http-evidence";
 import { FileIcon, Icon, type IconName } from "./icons";
 import { Dialog, Letter, Problem, Window, useAction, moveInTree } from "./ui";
 
@@ -164,8 +163,7 @@ export function QuickOpen({ files, problem, onOpen, onSearch, onClose }: { /** N
   );
 }
 
-// --- Django: endpoints, HTTP client, commands --------------------------------------------------
-const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+// --- Django: endpoints, commands ---------------------------------------------------------------
 
 export function Endpoints({ task, onOpen, onRequest }: { task: Task; onOpen: (path: string, line: number) => void; onRequest: (endpoint: Endpoint, method: string) => void }) {
   const { data, error, reload } = useResource<DjangoInfo>(`tasks/${task.id}/django/`, () => false);
@@ -184,32 +182,6 @@ export function Endpoints({ task, onOpen, onRequest }: { task: Task; onOpen: (pa
           <div className="row">{(item.methods.length ? item.methods : ["GET"]).map((method) => <button key={method} className={`method ${method}`} title={t("Prepare the request")} onClick={() => onRequest(item, method)}>{method}</button>)}</div>
         </li>))}</ul>
       {!found.length && <p className="empty">{t("No endpoints")}</p>}
-    </div>
-  );
-}
-
-export type RequestDraft = { method: string; url: string; headers: string; body: string };
-export const EMPTY_REQUEST: RequestDraft = { method: "GET", url: "http://localhost:8001/", headers: "Content-Type: application/json", body: "" };
-
-const CUT: Record<HttpAnswer["cut"], string> = { "": "", size: t("Response cut: it is too long. This is its beginning."), time: t("Response interrupted: the server had not finished.") };
-
-export function HttpClient({ taskId, draft, setDraft }: { taskId: number; draft: RequestDraft; setDraft: (draft: RequestDraft) => void }) {
-  const { busy, run } = useAction();
-  const [answer, setAnswer] = useState<HttpAnswer | null>(null);
-  const send = () => run(async () => {
-    const headers = Object.fromEntries(draft.headers.split("\n").filter((row) => row.includes(":")).map((row) => [row.slice(0, row.indexOf(":")).trim(), row.slice(row.indexOf(":") + 1).trim()]));
-    setAnswer(await api(`tasks/${taskId}/http/`, "POST", { ...draft, headers }));
-  });
-  const set = (values: Partial<RequestDraft>) => setDraft({ ...draft, ...values });
-  return (
-    <div className="split"><form className="stack" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      <div className="row"><select id="http-method" aria-label={t("Method")} value={draft.method} onChange={(e) => set({ method: e.target.value })}>{METHODS.map((m) => <option key={m}>{m}</option>)}</select>
-        <input id="http-url" className="grow mono" aria-label={t("Address")} value={draft.url} onChange={(e) => set({ url: e.target.value })} /><button className="primary" disabled={busy}>{busy ? t("Sending…") : t("Send")}</button></div>
-      <textarea id="http-headers" className="mono" rows={2} aria-label={t("Headers")} placeholder={t("Headers, one per line")} value={draft.headers} onChange={(e) => set({ headers: e.target.value })} />
-      {draft.method !== "GET" && <textarea id="http-body" className="mono" rows={6} aria-label={t("Body")} placeholder={t("{\"field\": \"value\"}")} value={draft.body} onChange={(e) => set({ body: e.target.value })} />}
-    </form>
-      <div className="stack">{answer ? <><p><b className={answer.status < 400 ? "ok" : "warn"}>{answer.status} {answer.reason}</b> <span className="muted">{answer.ms} ms</span> <button className="link" disabled={busy} onClick={() => void run(() => api(`tasks/${taskId}/evidence/`, "POST", evidenceOf(draft, answer, CUT)), t("Saved to evidence."))}>{t("Save as evidence")}</button></p>{answer.cut && <p className="warn">{CUT[answer.cut]}</p>}<pre className="output">{answer.body || t("Empty response")}</pre>
-        <details><summary>{t("Headers")}</summary><pre>{Object.entries(answer.headers).map(([key, value]) => `${key}: ${value}`).join("\n")}</pre></details></> : <p className="empty">{t("The response appears here. The project's server must be running.")}</p>}</div>
     </div>
   );
 }
