@@ -70,7 +70,7 @@ with sync_playwright() as pw:
     hint=p.get_by_role('button',name='Commit',exact=True).get_attribute('title') or ''; check('the button says its shortcut', hint.startswith('Commit (') and ('Enter' in hint or '↩' in hint), hint)
     p.clock.install(); news=p.locator('.notice[role=status]'); wait=lambda seconds: (p.clock.run_for(seconds*1000), p.wait_for_timeout(100))
     enter(); check('the shortcut commits', comes(lambda: asked) and len(asked)==1, len(asked)); said=p.locator('.notice').first; expect(said).to_be_visible(); check('the private file stays out, and Banco says it', 'Fuori: notes.txt.' in said.inner_text() and g('show','--name-only','--format=','HEAD').split()==['feature.py','local.txt'], said.inner_text().replace('\n',' ')); expect(box('local.txt')).to_have_count(0)
-    wait(8); early=news.count(); wait(3); check('a good news stays ten seconds, then leaves', (early,news.count())==(1,0), (early,news.count()))
+    wait(5); early=news.count(); wait(6); check('a good news stays ten seconds, then leaves', (early,news.count())==(1,0), (early,news.count()))
     check('the message is empty for the next one', p.input_value('#commit')==''); check('one file is one', icon()==['1 file cambiato']*2, icon()); expect(p.locator('.commit >> text="Push"')).to_be_visible(); check('with nothing ticked the filled button is Push', filled()==['Push'], filled()); look('pushed')
     put('scratch.py','X = 2\n'); fresh(); expect(box('scratch.py')).to_be_visible(); check('a file that comes back is new again', not box('scratch.py').is_checked()); (S/'scratch.py').unlink(); fresh()
     p.click('.commit >> text=Annulla commit'); expect(box('feature.py')).to_be_visible(); check('undoing the commit finds the same ticks', box('feature.py').is_checked() and not box('notes.txt').is_checked())
@@ -148,7 +148,7 @@ with sync_playwright() as pw:
     g('fetch','-q','origin'); g('branch','-qu','origin/main'); g('remote','set-url','origin',str(R/'nowhere')); fresh(); held=[]; p.route(re.compile(r'/log/'),lambda route: held.append(route)); ask()
     free=comes(lambda: held) and comes(lambda: p.locator('dialog').count()==0); check('the window does not wait for the search of the work', free, len(held)); bad=p.locator('.notice.bad')
     if free: menu('Pull'); check('another command starts, and says how it failed', comes(bad.count) and 'Il remoto non risponde' in bad.inner_text(), p.locator('.notice').all_inner_texts())
-    [route.continue_() for route in held]; p.unroute(re.compile(r'/log/')); p.wait_for_timeout(1500); check('what comes late does not cover it', bad.count()==1, p.locator('.notice').all_inner_texts()); expect(p.locator('dialog')).to_have_count(0)
+    [route.continue_() for route in held]; p.unroute(re.compile(r'/log/')); p.wait_for_timeout(1500); check('what comes late does not cover it', bad.count()==1, p.locator('.notice').all_inner_texts()); check('and what is old by then is not told', news.count()==0, news.all_inner_texts()); expect(p.locator('dialog')).to_have_count(0)
     # An error waits for who reads: a command that goes well elsewhere does not close it.
     g('branch','-f',own,'altro'); said=merge(); check('a merge that goes well leaves the error of before', bad.count()==1 and 'Il remoto non risponde' in bad.inner_text(), p.locator('.notice').all_inner_texts()); bad.locator('button').click(); expect(bad).to_have_count(0)
     g('branch','--unset-upstream'); g('remote','set-url','origin',str(R/'r.git')); fresh()

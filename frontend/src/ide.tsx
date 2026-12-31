@@ -24,7 +24,8 @@ import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
 import { ReadAgain } from "./reread";
 import { readConflicts } from "./conflicts";
-import { Branches, MergeRequest, NewBranch, type Outcome, StashDialog, halted, onNoBranch } from "./branches";
+import { Branches, MergeRequest, NewBranch, type Outcome, StashDialog, halted } from "./branches";
+import { onNoBranch } from "./leave";
 import { type News, mergeNews } from "./merge";
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
@@ -279,7 +280,7 @@ export type Commands = Record<"project" | "settings" | "interpreter" | "models" 
 type Props = {
   general: Commands;
   id: number; project: Project; projects: ReactNode; providers: Provider[]; agents: AgentSpec[]; system: System | null; dark: boolean; online: boolean; tasks: TaskItem[]; tree: ReactNode; waiting: number;
-  front: Unsaved | null; onPick: (id: number | null) => void; onNew: () => void; onProject: () => void; onProjectChange: () => void; menu: ReactNode; notice: ReactNode;
+  front: Unsaved | null; /** The branch a task has sent here to be merged, or nothing. */ toMerge: string; onPick: (id: number | null, toMerge?: string) => void; onNew: () => void; onProject: () => void; onProjectChange: () => void; menu: ReactNode; notice: ReactNode;
 };
 
 export function Ide(props: Props) {
@@ -290,11 +291,8 @@ export function Ide(props: Props) {
   return <TaskIde {...props} task={task} onRefresh={reload} />;
 }
 
-/** The branch a task sends to the window that merges, in the folder of the project. It dies with the page: a merge is never asked again by itself. */
-let handed: { folder: number; branch: string } | null = null;
-
 // taste-exempt: one component holds what the windows, menus and shortcuts of a task share; splitting it is a rework of its own, not part of a fix.
-function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onNew, onProject, onProjectChange, onRefresh, menu, general, notice, front }: Props & { task: Task; onRefresh: () => Promise<void> }) {
+function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onNew, onProject, onProjectChange, onRefresh, menu, general, notice, front, toMerge }: Props & { task: Task; onRefresh: () => Promise<void> }) {
   const { busy, run } = useAction();
   const say = useContext(Notice);
   const [left, putLeft] = useStored<Left | null>("banco-left", "files");
@@ -351,18 +349,13 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [message, setMessage] = useStored(`banco-message-${task.id}`, "");
   const [request, setRequest] = useState(EMPTY_REQUEST);
   const [lacking, setLacking] = useState<{ text: string; /** What was started says where it runs, and wins over the project. */ own: boolean } | null>(null);
-  const [dialog, setDialog] = useState<"deleted" | "branches" | "create" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "place" | "keys" | null>(null);
+  const [dialog, setDialog] = useState<"deleted" | "branches" | "create" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "place" | "keys" | null>(toMerge ? "merge" : null);
   // What another window proposes to a dialog: the branch a new one starts from, the command to run.
-  const [asked, setAsked] = useState<string | null>(null);
+  const [asked, setAsked] = useState<string | null>(toMerge || null);
   const shut = () => { setDialog(null); setAsked(null); };
-  useEffect(() => {
-    if (handed?.folder === task.id) { setAsked(handed.branch); setDialog("merge"); }
-    handed = null;
-  }, []);
   const mergeInFolder = async () => {
     const { id: folder } = await api<{ id: number }>(`projects/${project.id}/open/`, "POST");
-    handed = { folder, branch: task.branch };
-    onPick(folder);
+    onPick(folder, task.branch);
   };
   const [fileDialog, setFileDialog] = useState<{ action: FileAction; path: string; to: string } | null>(null);
   const handles = useRef(new Map<string, EditorHandle>());
