@@ -1,13 +1,19 @@
 """Database client: read-only by default, writes confirmed, passwords never shown."""
 
+import json
 import os
 import sqlite3
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
+import psycopg
 import pytest
 
+from tests.test_editor import FRONTEND, in_node
+from tests.test_editor import pytestmark as needs_page
 from workbench.errors import WorkbenchError
 from workbench.models import Database, Integration, Project
 from workbench.services import databases, integrations, vault
@@ -133,12 +139,253 @@ def test_values_as_they_are_shown() -> None:
         assert databases.show(value) == shown
 
 
+def in_page(name: str, *values: object) -> Any:
+    """What a function of the page that writes queries answers."""
+    source = json.dumps((FRONTEND / "src/sql.ts").as_uri())
+    call = f"{name}({', '.join(json.dumps(value) for value in values)})"
+    return in_node(f"import {{ {name} }} from {source}; console.log(JSON.stringify({call}));")
+
+
+def query_of(row: list, index: int, engine: str = "postgres") -> str | None:
+    """The query that the page prepares for a cell of the table `note`."""
+    columns = [{"name": name, "type": "", "pk": name == "id"} for name in ("id", "body", "other")]
+    schema = "main" if engine == "sqlite" else "public"
+    table = {"schema": schema, "name": "note", "columns": columns}
+    return in_page("changeOf", table, row, index, engine)
+
+
+@needs_page
+@pytest.mark.parametrize("engine", ["postgres", "sqlite"])
+@pytest.mark.parametrize("value", ["a" * 5001, "\U0001f68b" * 5001, b"a" * 201, ["a" * 5000]])
+def test_a_value_shown_in_part_does_not_go_into_a_query(value, engine) -> None:
+    cut = databases.show(value)
+    assert query_of([1, cut, "x"], 1, engine) is None
+    assert query_of([cut, "x", "x"], 1, engine) is None
+    assert (
+        query_of([1, cut, "it's"], 2, engine) == "UPDATE note\nSET other = 'it''s'\nWHERE id = 1;"
+    )
+
+
+@needs_page
+@pytest.mark.parametrize("engine", ["postgres", "sqlite"])
+@pytest.mark.parametrize(
+    "value", ["a" * 5000, "\U0001f68b" * 5000, "a" * 4999 + "\u2026", b"a" * 200]
+)
+def test_a_value_shown_whole_does(value, engine) -> None:
+    shown = databases.show(value)
+    query = f"UPDATE note\nSET body = '{shown}'\nWHERE id = 1;"
+    unclear = engine == "sqlite" and isinstance(value, bytes)
+    assert query_of([1, shown, "x"], 1, engine) == (None if unclear else query)
+    # As the key of the row, to change another cell.
+    by_key = f"UPDATE note\nSET body = 'x'\nWHERE id = '{shown}';"
+    assert query_of([shown, "x", "x"], 1, engine) == (None if unclear else by_key)
+
+
+def queries_of_first_row(do, key: str, engine: str, schema: str) -> dict[str, str | None]:
+    """For each column of the table `odd`, the query that the page prepares."""
+    table = next(t for t in do("schema", connection=key) if t["name"] == "odd")
+    row = do("table", connection=key, schema=schema, table="odd")["results"][0]["rows"][0]
+    names = [column["name"] for column in table["columns"]]
+    return {name: in_page("changeOf", table, row, at, engine) for at, name in enumerate(names)}
+
+
+@needs_page
+def test_a_prepared_query_keeps_the_value_and_its_kind_in_sqlite(do, sqlite, task) -> None:
+    """Run as it is, it changes nothing: SQLite keeps bytes, text and numbers apart."""
+    values = {
+        "id integer primary key": 1,
+        "word": "it's",
+        "body text": "plain",
+        "price real": 0.1,
+        "large integer": 2**60,
+        # The page sees the same text for these and for something else: it writes no query.
+        "raw blob": b"ab",
+        "none_at_all blob": b"",
+        "bare": b"cd",
+        "text_in_blob blob": "\\x6162",
+        "text_in_bare": "\\x6162",
+        "text_in_number integer": "\\x6162",
+        "endless real": float("-inf"),
+        "word_in_real real": "inf",
+        "untyped": 0.1,
+        "digits blob": "12",
+        "bytes_in_text varchar(9)": b"ef",
+        "looks_like_bytes text": "\\x6162",
+    }
+    names = [column.split()[0] for column in values]
+    everything = ", ".join(f"{name}, typeof({name})" for name in names)
+    with sqlite3.connect(f"{task.worktree}/app.db") as connection:
+        connection.execute(f"create table odd ({', '.join(values)})")
+        marks = ", ".join("?" * len(values))
+        connection.execute(f"insert into odd values ({marks})", list(values.values()))
+        connection.commit()
+        before = connection.execute(f"select {everything} from odd").fetchall()
+        queries = queries_of_first_row(do, sqlite, "sqlite", "main")
+        assert [name for name, query in queries.items() if query is None] == names[5:]
+        for query in filter(None, queries.values()):
+            assert connection.execute(query).rowcount == 1, query
+        assert connection.execute(f"select {everything} from odd").fetchall() == before
+
+
+@needs_page
+@needs_postgres
+def test_a_prepared_query_keeps_the_value_and_its_kind_in_postgres(do, postgres) -> None:
+    do("write", connection=postgres, writable=True)
+    make = """create table shop.odd (id bytea primary key, raw bytea, body text, price float8);
+        insert into shop.odd values ('\\x0102', '\\x6162', '\\x6162', 0.1)"""
+    do("commit", token=do("run", connection=postgres, sql=make)["pending"])
+
+    def stored() -> list:
+        return do("run", connection=postgres, sql="select * from shop.odd")["results"][0]["rows"]
+
+    before = stored()
+    for query in queries_of_first_row(do, postgres, "postgres", "shop").values():
+        changed = do("run", connection=postgres, sql=query)
+        assert changed["results"][0]["count"] == 1
+        do("commit", token=changed["pending"])
+    assert stored() == before
+
+
+@needs_page
+def test_the_csv_is_that_of_the_rows_on_screen(do, sqlite) -> None:
+    """The server gives back the start of each statement: the query is the one that was sent."""
+
+    def exported(query: str) -> str:
+        sql = in_page("rowsOf", query, False)
+        return do("csv", connection=sqlite, sql=sql)["csv"]
+
+    # Its first 300 characters are a query too, with another result.
+    short, long = "select 1 as a", f"select 2 as b where 1 = 1{' or 1 = 1' * 40}"
+    assert exported(short) == exported(f"{long}; {short}") == "a\r\n1\r\n"
+    assert exported(long) == exported(f"{short}; {long};") == "b\r\n2\r\n"
+    assert exported("select 1 as a limit 10 offset 0") == "a\r\n1\r\n"
+    view = do("table", connection=sqlite, schema="main", table="line")["sql"]
+    assert in_page("rowsOf", view, True) == view.removesuffix("\nLIMIT 200 OFFSET 0")
+
+
+def test_a_missing_table_is_not_taken_for_a_refused_write(do, sqlite) -> None:
+    """What was refused is told by the kind of the error, and not by its words."""
+    for action in ("run", "csv"):
+        told = do(action, 409, connection=sqlite, sql='select * from "read-only"')["detail"]
+        assert told == "no such table: read-only"
+    other_language = psycopg.errors.ReadOnlySqlTransaction("transazione in sola lettura")
+    assert databases._is_refused_write(other_language)
+
+
+def test_the_csv_runs_all_the_text_and_writes_nothing(do, sqlite, task) -> None:
+    do("write", connection=sqlite, writable=True)
+    change = "update line set name = 'X'; select name from line"
+    told = do("csv", 409, connection=sqlite, sql=change)["detail"]
+    assert "without writing" in told and "attempt to write a readonly database" in told
+    pragma = "select 1; pragma user_version = 1"
+    assert "without writing" in str(do("csv", 409, connection=sqlite, sql=pragma))
+    without_rows = "select 1; create temp table other (id integer)"
+    assert "no rows" in str(do("csv", 409, connection=sqlite, sql=without_rows))
+    assert "Write a query" in str(do("csv", 409, connection=sqlite, sql=" -- nothing"))
+    do("csv", 409, connection=sqlite, sql="select 1; commit")
+    with sqlite3.connect(f"{task.worktree}/app.db") as connection:
+        assert connection.execute("select name from line").fetchall() == [("LA",), ("LB",)]
+        assert connection.execute("pragma user_version").fetchone() == (0,)
+    assert may_write(task, sqlite)
+
+
+@needs_postgres
+def test_the_csv_has_the_rows_of_the_schema_on_screen(do, postgres) -> None:
+    do("write", connection=postgres, writable=True)
+    text = "set search_path to shop; select name from line"
+    assert do("csv", connection=postgres, sql=text)["csv"] == "name\r\nLA\r\n"
+    hidden = "set default_transaction_read_only = off; select shop.touch()"
+    assert "without writing" in str(do("csv", 409, connection=postgres, sql=hidden))
+    count = do("run", connection=postgres, sql="select count(*) from shop.line")
+    assert count["results"][0]["rows"] == [[1]]
+
+
 def test_production_needs_its_name(do, sqlite) -> None:
     body = {"name": "shop-prod", "engine": "sqlite", "database": "app.db", "connection": sqlite}
     do("save", **body)
     do("write", 409, connection=sqlite, writable=True)
     data = do("write", connection=sqlite, writable=True, confirm="shop-prod")
     assert data["connections"][0]["writable"]
+
+
+@needs_page
+def test_the_page_forgets_a_change_when_the_server_does() -> None:
+    source = json.dumps((FRONTEND / "src/sql.ts").as_uri())
+    kept = in_node(f"import {{ PENDING_MS }} from {source}; console.log(PENDING_MS);")
+    assert kept == databases.PENDING_SECONDS * 1000
+
+
+def may_write(task, key: str) -> bool:
+    return databases.target(task, key).writable
+
+
+def test_writing_does_not_follow_a_connection_to_another_database(do, sqlite, task, make_task):
+    """Production needs its name typed also when a connection that may write is moved there."""
+    second = make_task(title="Second")
+    do("write", connection=sqlite, writable=True)
+    assert not may_write(second, sqlite)
+    databases.set_writable(second, sqlite, True, "")
+    body = {"name": "Locale", "engine": "sqlite", "database": "app.db", "connection": sqlite}
+    data = do("save", **(body | {"database": "production.db"}))
+    assert [item["writable"] for item in data["connections"]] == [False]
+    assert not may_write(second, sqlite)
+    do("write", 409, connection=sqlite, writable=True)
+    # Nobody turned it on again.
+    do("save", **body)
+    assert not may_write(task, sqlite) and not may_write(second, sqlite)
+
+
+def test_writing_can_be_turned_off(do, sqlite) -> None:
+    do("write", connection=sqlite, writable=True)
+    data = do("write", connection=sqlite, writable=False)
+    assert [item["writable"] for item in data["connections"]] == [False]
+    do("run", 409, connection=sqlite, sql="delete from ticket")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "shop-prod"},
+        {"database": "other"},
+        {"host": "db.example.com"},
+        {"port": 5433},
+        {"user": "admin"},
+        {"engine": "sqlite"},
+    ],
+)
+def test_writing_was_allowed_there_and_nowhere_else(do, task, change) -> None:
+    body = {"name": "A", "engine": "postgres", "database": "d", "host": "h", "user": "u"}
+    key = do("save", **body)["connections"][0]["key"]
+    do("write", connection=key, writable=True)
+    assert may_write(task, key)
+    do("save", **(body | change | {"connection": key}))
+    assert not may_write(task, key)
+
+
+def test_a_new_connection_with_the_number_of_a_removed_one_is_read_only(do, sqlite, task) -> None:
+    do("write", connection=sqlite, writable=True)
+    do("remove", connection=sqlite)
+    values = {"name": "New", "engine": "sqlite", "database": "new.db"}
+    Database.objects.create(pk=int(sqlite), project=task.project, **values)
+    assert not may_write(task, sqlite)
+
+
+def test_writing_does_not_follow_the_settings_of_django(do, task, monkeypatch) -> None:
+    value = {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": "shop",
+        "USER": "u",
+        "PASSWORD": "",
+        "HOST": "localhost",
+        "PORT": "",
+    }
+    monkeypatch.setattr(databases, "django_settings", lambda task: {"default": value})
+    do("write", connection="django:default", writable=True)
+    assert may_write(task, "django:default")
+    value["HOST"] = "prod.example.com"
+    assert not may_write(task, "django:default")
+    value["HOST"] = "localhost"
+    assert not may_write(task, "django:default")
 
 
 def test_passwords_stay_on_the_server(do, home) -> None:
@@ -279,6 +526,97 @@ def test_postgres_query_can_be_stopped(do, postgres, task) -> None:
     thread.join(10)
     assert "stopped" in answers[0]
     assert time.monotonic() - started < 8
+
+
+SLOW = """with recursive c (n) as (select 1 union all select n + 1 from c where n < {0})
+    select max(n) from c"""
+
+
+@pytest.fixture
+def asked(do, task, sqlite):
+    """A change that still runs, asked by a page that is gone: its thread, and what it answers."""
+    do("write", connection=sqlite, writable=True)
+    threads = []
+
+    def ask(
+        size: int, change: str = "update line set name = 'new'"
+    ) -> tuple[threading.Thread, list]:
+        text = f"{change} where id = 1; {SLOW.format(size)}; {change} where id = 2"
+        answers = []
+
+        def run() -> None:
+            try:
+                answers.append(databases.execute(task, sqlite, text, "tok"))
+            except Exception as error:
+                answers.append(error)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        threads.append(thread)
+        while thread.is_alive() and "tok" not in databases._running:
+            time.sleep(0.01)
+        time.sleep(0.2)
+        return thread, answers
+
+    yield ask
+    for thread in threads:
+        thread.join(30)
+
+
+def _lines(task) -> list[str]:
+    with sqlite3.connect(f"{task.worktree}/app.db") as connection:
+        return [row[0] for row in connection.execute("select name from line order by id")]
+
+
+def test_a_change_that_still_runs_is_saved_whole_when_it_ends(do, task, asked, monkeypatch) -> None:
+    read = databases._read
+    monkeypatch.setattr(databases, "_read", lambda *args: (time.sleep(0.5), read(*args))[1])
+    thread, answers = asked(1)  # The page asks to save between one statement and the next.
+    do("commit", token="tok")
+    thread.join(20)
+    assert _lines(task) == ["new", "new"], answers
+
+
+def test_a_change_that_still_runs_is_stopped_when_it_is_discarded(do, task, asked) -> None:
+    started = time.monotonic()
+    thread, answers = asked(40_000_000)
+    do("rollback", token="tok")
+    thread.join(20)
+    assert time.monotonic() - started < 5
+    assert "stopped" in str(answers[0]) or "interrupted" in str(answers[0])
+    assert _lines(task) == ["LA", "LB"]
+
+
+def test_a_query_that_changes_nothing_is_not_said_to_be_saved(do, task, asked) -> None:
+    thread, answers = asked(6_000_000, "select name from line")
+    assert "no longer open" in do("commit", 409, token="tok")["detail"]
+    thread.join(20)
+    assert not answers[0]["pending"]
+
+
+@needs_postgres
+def test_postgres_waits_for_a_change_that_still_runs_and_stops_a_discarded_one(
+    do, postgres, task
+) -> None:
+    do("write", connection=postgres, writable=True)
+    made = do("run", connection=postgres, sql="create table shop.slow (n int)")
+    do("commit", token=made["pending"])
+
+    def ask(text: str) -> None:
+        with suppress(WorkbenchError):  # The one that is stopped.
+            databases.execute(task, postgres, text, "tok")
+
+    for action, seconds, kept in (("rollback", 20, 0), ("commit", 1, 1)):
+        text = f"insert into shop.slow values (1); select pg_sleep({seconds})"
+        thread = threading.Thread(target=ask, args=(text,))
+        thread.start()
+        time.sleep(0.5)
+        started = time.monotonic()
+        do(action, token="tok")
+        thread.join(5)
+        assert time.monotonic() - started < 10
+        found = do("run", connection=postgres, sql="select count(*) from shop.slow")["results"]
+        assert found[0]["rows"] == [[kept]]
 
 
 @needs_postgres

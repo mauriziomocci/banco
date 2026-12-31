@@ -153,18 +153,33 @@ def capture(
     timeout: float = 60,
     stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    given = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
+    return _finished(args, cwd, timeout, env, text=True, errors="replace", **given)
+
+
+def capture_bytes(
+    args: Sequence[str], cwd: str | Path, env: dict[str, str]
+) -> subprocess.CompletedProcess[bytes]:
+    """For the content of a file: as text it would lose what is not UTF-8, and its line ends."""
+    return _finished(args, cwd, 60, env, stdin=subprocess.DEVNULL)
+
+
+def _finished(
+    args: Sequence[str],
+    cwd: str | Path,
+    timeout: float,
+    env: dict[str, str] | None,
+    **options: Any,
+) -> subprocess.CompletedProcess[Any]:
     try:
         return subprocess.run(
             whole(args),
             cwd=cwd,
             env=public_env() if env is None else env,
             timeout=timeout,
-            input=stdin,
-            stdin=subprocess.DEVNULL if stdin is None else None,
             capture_output=True,
-            text=True,
-            errors="replace",
             check=False,
+            **options,
         )
     except ValueError as error:
         raise _unstartable(args) from error

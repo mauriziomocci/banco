@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import "@fontsource-variable/jetbrains-mono";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { type AgentSpec, type Project, type Provider, type System, type TaskItem, api, choiceOf, connect, setToken, useLive, useResource, titleOf } from "./api";
@@ -161,11 +161,22 @@ function useWaiting(tasks: TaskItem[], open?: number) {
   return waitingTasks(tasks, open).length;
 }
 
+function Said({ text, bad = false, place, onClose }: { text: string; bad?: boolean; place?: Ref<HTMLDivElement>; onClose: () => void }) {
+  return <div ref={place} className={`notice ${bad ? "bad" : ""}`} role={bad ? "alert" : "status"}><span className="grow">{text}</span><button className="icon" aria-label={t("Close notice")} onClick={onClose}><Icon name="close" /></button></div>;
+}
+
 function Workbench({ onLogout }: { onLogout: () => void }) {
   const { dark, toggle } = useDark();
-  const [notice, setNotice] = useState<{ text: string; bad: boolean; stays?: boolean; over?: Element }>({ text: "", bad: false });
+  // What stays until it is closed, and what leaves by itself: the second never takes the place of the first.
+  const [notice, setNotice] = useState<{ text: string; bad: boolean; over?: Element } | null>(null);
+  const [news, setNews] = useState<{ text: string } | null>(null);
   // What goes wrong in a dialog is said in it: the page behind cannot be read nor reached.
-  const notify = useCallback((text: string, bad = false, stays = bad) => setNotice({ text, bad, stays, over: stays ? [...document.querySelectorAll("dialog[open]")].pop() : undefined }), []);
+  const notify = useCallback((text: string, bad = false, stays = bad, only?: string) => {
+    if (only !== undefined) return setNotice((now) => now?.text === only ? null : now);
+    if (!text) { setNews(null); return setNotice((now) => now?.bad ? now : null); }
+    setNews(stays ? null : { text });
+    if (stays) setNotice({ text, bad, over: [...document.querySelectorAll("dialog[open]")].pop() });
+  }, []);
   const [online, setOnline] = useState(true);
   const projects = useResource<Project[]>("projects/", never);
   const providers = useResource<Provider[]>("providers/", never);
@@ -181,10 +192,10 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   // Good news leaves by itself, but not while somebody is reading it or is about to close it.
   const shown = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!notice.text || notice.stays) return;
-    const timer = setInterval(() => { if (!shown.current?.matches(":hover, :focus-within")) setNotice({ text: "", bad: false }); }, 10000);
+    if (!news) return;
+    const timer = setInterval(() => { if (!shown.current?.matches(":hover, :focus-within")) setNews(null); }, 10000);
     return () => clearInterval(timer);
-  }, [notice]);
+  }, [news]);
   useLive((event) => { if (event.type === "reconnected") setOnline(true); });
 
   const connections = providers.data?.map((item) => ({ ...item, connected: connected(item, system.data?.claude.logged_in) }));
@@ -209,7 +220,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       if (text) { const note = new Notification(titleOf(item), { body: text, tag: `task-${item.id}` }); note.onclick = () => { window.focus(); pick(item.id); }; }
     }
   }, [tasks.data]);
-  const pick = (id: number | null) => { setTaskId(id); store("banco-task", String(id ?? "")); setNotice({ text: "", bad: false }); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
+  const pick = (id: number | null) => { setTaskId(id); store("banco-task", String(id ?? "")); setNotice(null); setNews(null); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
   // Like any IDE: opening a project shows its folder, on the branch it is on.
   const openFolder = async (id: number) => {
     pick(null);
@@ -235,9 +246,9 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       <button onClick={toggle}>{dark ? t("Light theme") : t("Dark theme")}</button><button onClick={onLogout}>{t("Sign out")}</button>
       <span onClick={(e) => e.stopPropagation()}><LanguageField /></span></div></details>);
   const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), interpreter: () => setDialog("interpreter"), models: () => setDialog("providers"), theme: toggle, logout: onLogout };
-  const said = notice.text ? <div ref={shown} className={`notice ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}><span className="grow">{notice.text}</span><button className="icon" aria-label={t("Close notice")} onClick={() => setNotice({ text: "", bad: false })}><Icon name="close" /></button></div> : null;
+  const said = notice && <Said text={notice.text} bad={notice.bad} onClose={() => setNotice(null)} />;
   // A dialog takes its errors with it. What is not an error is about another command: the page says it too, for when the dialog is gone.
-  const banner = <>{(!notice.over || !notice.bad) && said}{notice.over?.isConnected && createPortal(said, notice.over)}</>;
+  const banner = <>{(!notice?.over || !notice.bad) && said}{notice?.over?.isConnected && createPortal(said, notice.over)}{news && <Said place={shown} text={news.text} onClose={() => setNews(null)} />}</>;
 
   return (
     <Notice.Provider value={notify}>

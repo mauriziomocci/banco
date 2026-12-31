@@ -2,24 +2,29 @@ import { type Language, LANGUAGES, choose, language, t } from "./i18n";
 import { Icon } from "./icons";
 import { Fragment, useCallback, type KeyboardEvent, type ReactNode, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-/** What went wrong stays until it is closed, and so does what is said with "stays". */
-export const Notice = createContext<(text: string, bad?: boolean, stays?: boolean) => void>(() => {});
+/** What went wrong stays until it is closed, and so does what is said with "stays". With "only", nothing changes unless that is what is said now. An empty text takes away what was said before, but not what went wrong. */
+export const Notice = createContext<(text: string, bad?: boolean, stays?: boolean, only?: string) => void>(() => {});
 
 /** Run an action once at a time and report its failure in the notice bar. */
 export function useAction() {
   const notify = useContext(Notice);
   const [busy, setBusy] = useState(false);
   const refused = useRef(false);
+  const left = useRef(""); // What this left on screen until somebody closes it.
+  const leave = (text: string, bad: boolean) => { left.current = text; notify(text, bad, true); };
   const run = async (action: () => Promise<unknown>, done?: string) => {
-    if (busy) { refused.current = true; notify(t("The last command did not start: the one before was still running. If you still need it, give it again."), false, true); return false; }
+    if (busy) { refused.current = true; leave(t("The last command did not start: the one before was still running. If you still need it, give it again."), false); return false; }
     setBusy(true);
     refused.current = false;
     try {
       await action();
-      if (!refused.current) notify(done ?? ""); // what was refused meanwhile stays in sight
+      if (refused.current) return true; // what was refused meanwhile stays in sight
+      if (left.current) notify("", false, false, left.current); // Its own trouble is over. That of another action is not.
+      left.current = "";
+      if (done) notify(done);
       return true;
     } catch (error) {
-      notify((error as Error).message, true);
+      leave((error as Error).message, true);
       return false;
     } finally {
       setBusy(false);
@@ -211,12 +216,13 @@ export function Rich({ text, opener }: { text: string; opener?: Opener }) {
 }
 
 /** What the browser keeps for the next visit: a browser that keeps nothing is not an error. */
-export function stored(key: string) {
-  try { return localStorage.getItem(key) ?? ""; } catch { return ""; }
+export function stored(key: string, tab = false) {
+  try { return (tab ? sessionStorage : localStorage).getItem(key) ?? ""; } catch { return ""; }
 }
 
-export function store(key: string, value: string) {
-  try { localStorage.setItem(key, value); } catch { /* it may be full or off */ }
+/** Whether it was kept: the storage may be full or off. With "tab" only this tab sees it, also after the page is read again. */
+export function store(key: string, value: string, tab = false) {
+  try { (tab ? sessionStorage : localStorage).setItem(key, value); return true; } catch { return false; }
 }
 
 /** State that comes back at the next visit. */

@@ -16,7 +16,8 @@ from django.utils.translation import gettext_noop as noop
 from workbench.errors import WorkbenchError
 from workbench.models import FileVersion, Message, Task
 from workbench.services import git
-from workbench.services.modules import MAX_FILE_BYTES, bytes_of, read_file, safe_path
+from workbench.services.modules import MAX_FILE_BYTES, bytes_of, own_path, read_file, safe_path
+from workbench.services.shell import public_env
 
 KEEP_DAYS, KEEP_VERSIONS = 60, 150
 # Autosave writes every second: one version per minute of typing is enough.
@@ -29,9 +30,11 @@ CONFLICT = noop("resolving the conflicts")
 def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
     """Keep the file as it is now, before something changes it.
 
-    The label is kept in English, and translated for who reads the history.
+    The label is kept in English, and translated for who reads the history. What is written
+    through a link changes the file it leads to: the version belongs to that file.
     """
     target = safe_path(task.worktree, path)
+    path = str(target.relative_to(Path(task.worktree).resolve()))
     if not target.is_file() or target.stat().st_size > MAX_FILE_BYTES:
         return
     versions = FileVersion.objects.filter(project=task.project, root=task.worktree, path=path)
@@ -50,8 +53,14 @@ def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
     FileVersion.objects.filter(created_at__lt=now - timedelta(days=KEEP_DAYS)).delete()
 
 
+def remember_itself(task: Task, path: str, label: str) -> None:
+    """Before the path is removed, moved or replaced: a link takes nothing away with it."""
+    if not own_path(task.worktree, path).is_symlink():
+        remember(task, path, label)
+
+
 def versions(task: Task, path: str) -> list[dict[str, Any]]:
-    safe_path(task.worktree, path)
+    own_path(task.worktree, path)
     rows = [
         {
             "id": f"{'m' if item.label == CONFLICT else 'v'}{item.pk}",
@@ -65,8 +74,7 @@ def versions(task: Task, path: str) -> list[dict[str, Any]]:
     seen = ""
     turns = Message.objects.filter(task=task).exclude(checkpoint="").order_by("-id")[:60]
     for message in turns:
-        place = f"{message.checkpoint}:{path}"
-        blob = git.ask(task.worktree, "rev-parse", "-q", "--verify", place).stdout.strip()
+        blob = _blob(task, message.checkpoint, path)
         if blob and blob != seen:
             label = (
                 _("Before: {text}").format(text=message.text.strip().splitlines()[0][:80])
@@ -80,6 +88,13 @@ def versions(task: Task, path: str) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda item: item["date"], reverse=True)
 
 
+def _blob(task: Task, commit: str, path: str) -> str:
+    """The object that holds a file. Of a link git keeps where it leads: it is not a version."""
+    command = "--literal-pathspecs", "ls-tree", "--full-tree", commit, "--", path
+    mode, _kind, blob = (git.ask(task.worktree, *command).stdout.split() or ["", "", ""])[:3]
+    return blob if mode.startswith("100") else ""
+
+
 def deleted(task: Task) -> list[dict[str, Any]]:
     """Files that have a version but are gone, the most recent first."""
     rows: dict[str, dict[str, Any]] = {}
@@ -91,17 +106,27 @@ def deleted(task: Task) -> list[dict[str, Any]]:
 
 
 def content(task: Task, path: str, version: str) -> str:
-    safe_path(task.worktree, path)
+    """To be read by a person: only `raw` can go back to the disk."""
+    return raw(task, path, version).decode(errors="replace")
+
+
+def raw(task: Task, path: str, version: str) -> bytes:
+    own_path(task.worktree, path)
     if version[:1] in {"m", "v"} and version[1:].isdigit():
         item = FileVersion.objects.filter(
             pk=int(version[1:]), project=task.project, root=task.worktree, path=path
         ).first()
         if item:
-            return zlib.decompress(bytes(item.content)).decode(errors="replace")
+            return zlib.decompress(bytes(item.content))
     elif Message.objects.filter(task=task, checkpoint=version[1:]).exclude(checkpoint="").exists():
-        result = git.ask(task.worktree, "show", f"{version[1:]}:{path}")
-        if not result.returncode:
-            return result.stdout
+        if blob := _blob(task, version[1:], path):
+            # With the rules of then, as git writes the file. Line ends that git itself put in
+            # order when it kept the file, for example a mix of the two, do not come back.
+            rules = public_env({"GIT_ATTR_SOURCE": version[1:]})
+            command = "cat-file", "--filters", f"--path={path}", blob
+            result = git.ask_bytes(task.worktree, *command, env=rules)
+            if not result.returncode:
+                return result.stdout
     raise WorkbenchError(_("This version is gone."))
 
 
@@ -112,15 +137,24 @@ def compare(task: Task, path: str, version: str) -> list[dict[str, Any]]:
     from workbench.services.git import parse_diff
 
     old = content(task, path, version).replace("\r\n", "\n")
-    exists = safe_path(task.worktree, path).is_file()
+    place = own_path(task.worktree, path)
+    exists = place.is_file() and not place.is_symlink()
     new = read_file(task.worktree, path).replace("\r\n", "\n") if exists else ""
     lines = difflib.unified_diff(old.split("\n"), new.split("\n"), "a", "b", lineterm="")
     return parse_diff("\n".join([f"diff --git a/{path} b/{path}", *list(lines)[2:]]))
 
 
 def restore(task: Task, path: str, version: str) -> None:
-    text = content(task, path, version)
+    """Put back the file. A link that took its place is not replaced: links have no versions."""
+    before = raw(task, path, version)
+    target = own_path(task.worktree, path)
+    if target.is_symlink():
+        # Both come from the project: they must not add lines to what Banco says.
+        name, leads = (" ".join(str(item).split()) for item in (path, target.readlink()))
+        text = _(
+            "“{path}” is now a link to “{target}”. Delete the link, then restore this version."
+        ).format(path=name, target=leads)
+        raise WorkbenchError(text)
     remember(task, path, noop("restoring a version"))
-    target = safe_path(task.worktree, path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(text.encode())
+    target.write_bytes(before)

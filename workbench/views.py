@@ -817,14 +817,14 @@ class TaskViewSet(
             if name == "create":
                 modules.create_file(task.worktree, path)
             elif name == "rename":
-                history.remember(task, path, noop("rename"))
+                history.remember_itself(task, path, noop("rename"))
                 target = str(request.data.get("to", ""))
                 if request.data.get("imports") is True:
                     refactoring.move_file(task, path, target)
                 else:
                     modules.rename_file(task.worktree, path, target)
             elif name == "delete":
-                history.remember(task, path, noop("deletion"))
+                history.remember_itself(task, path, noop("deletion"))
                 modules.delete_file(task.worktree, path)
             else:
                 raise WorkbenchError(_("Unknown file action."))

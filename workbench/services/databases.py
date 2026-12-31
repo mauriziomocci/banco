@@ -62,6 +62,11 @@ class Target:
     def production(self) -> bool:
         return bool(PRODUCTION.search(f"{self.name} {self.host} {self.database}"))
 
+    @property
+    def place(self) -> tuple[str, ...]:
+        """Which database this is: writing is allowed there, not wherever the key leads later."""
+        return self.name, self.engine, self.database, self.host, str(self.port), self.user
+
     def view(self) -> dict[str, Any]:
         shown = ("key", "name", "engine", "database", "host", "port", "user", "writable", "origin")
         return {key: getattr(self, key) for key in shown} | {"production": self.production}
@@ -69,7 +74,8 @@ class Target:
 
 # --- connections ----------------------------------------------------------------------------
 _django: dict[int, tuple[float, dict[str, dict[str, str]]]] = {}
-_writable: set[tuple[int, str]] = set()
+# Where each task may write with a connection, by the key of the connection.
+_writable: dict[tuple[int, str], tuple[str, ...]] = {}
 
 
 def django_settings(task: Task) -> dict[str, dict[str, str]]:
@@ -115,52 +121,74 @@ def published(task: Task, host: str, port: int) -> tuple[str, int]:
     )
 
 
+ENGINES = {
+    "postgresql": "postgres",
+    "postgis": "postgres",
+    "sqlite3": "sqlite",
+    "spatialite": "sqlite",
+}
+
+
+def _django_targets(task: Task) -> list[Target]:
+    found = []
+    for name, value in django_settings(task).items():
+        engine = ENGINES.get(value["ENGINE"].rsplit(".", 1)[-1])
+        if engine is None:
+            continue
+        database = value["NAME"]
+        if engine == "sqlite":
+            database = Interpreter(task).local_path(database)
+        found.append(
+            Target(
+                f"django:{name}",
+                f"Django, {name}",
+                engine,
+                database,
+                value["HOST"],
+                int(value["PORT"] or 5432) if engine == "postgres" else 0,
+                value["USER"],
+                value["PASSWORD"],
+                origin="django",
+            )
+        )
+    return found
+
+
+def _saved_target(item: Database) -> Target:
+    return Target(
+        str(item.pk),
+        item.name,
+        item.engine,
+        item.database,
+        item.host,
+        item.port or 5432,
+        item.user,
+        vault.get(vault_key(item)),
+    )
+
+
 def targets(task: Task) -> tuple[list[Target], str]:
     found, problem = [], ""
     try:
-        for name, value in django_settings(task).items():
-            engine = value["ENGINE"].rsplit(".", 1)[-1]
-            kind = {"postgresql": "postgres", "postgis": "postgres", "sqlite3": "sqlite"}.get(
-                engine
-            )
-            kind = "sqlite" if engine == "spatialite" else kind
-            if kind is None:
-                continue
-            database = value["NAME"]
-            if kind == "sqlite":
-                database = Interpreter(task).local_path(database)
-            key = f"django:{name}"
-            found.append(
-                Target(
-                    key,
-                    f"Django, {name}",
-                    kind,
-                    database,
-                    value["HOST"],
-                    int(value["PORT"] or 5432) if kind == "postgres" else 0,
-                    value["USER"],
-                    value["PASSWORD"],
-                    (task.pk, key) in _writable,
-                    "django",
-                )
-            )
+        found = _django_targets(task)
     except WorkbenchError as error:
         problem = str(error)
-    for item in task.project.databases.all():
-        found.append(
-            Target(
-                str(item.pk),
-                item.name,
-                item.engine,
-                item.database,
-                item.host,
-                item.port or 5432,
-                item.user,
-                vault.get(vault_key(item)),
-                (task.pk, str(item.pk)) in _writable,
-            )
-        )
+    found += [_saved_target(item) for item in task.project.databases.all()]
+    for item in found:
+        item.writable = _writes_or_forgets(task, item)
     return found, problem
+
+
+def _writes_or_forgets(task: Task, item: Target) -> bool:
+    """Whether the task may write there. If the connection leads elsewhere the permission ends.
+
+    It ends for good: when the connection comes back, it has to be asked again.
+    """
+    known = task.pk, item.key
+    if _writable.get(known) == item.place:
+        return True
+    _writable.pop(known, None)
+    return False
 
 
 def target(task: Task, key: str) -> Target:
@@ -179,7 +207,16 @@ def set_writable(task: Task, key: str, writable: bool, confirm: str) -> None:
         raise WorkbenchError(
             _("This looks like a production database: to write to it, confirm its name.")
         )
-    (_writable.add if writable else _writable.discard)((task.pk, key))
+    if writable:
+        _writable[task.pk, key] = item.place
+    else:
+        _writable.pop((task.pk, key), None)
+
+
+def _read_only_again(item: Database) -> None:
+    """In every task that could write with this connection, not only in the one that changes it."""
+    for known in [known for known in list(_writable) if known[1] == str(item.pk)]:
+        _writable.pop(known, None)
 
 
 def save(task: Task, data: dict[str, Any]) -> None:
@@ -208,6 +245,7 @@ def save(task: Task, data: dict[str, Any]) -> None:
         for name, value in values.items():
             setattr(item, name, value)
         item.save()
+        _read_only_again(item)
         if password or moved:
             vault.put(vault_key(item), password)
     else:
@@ -218,6 +256,7 @@ def save(task: Task, data: dict[str, Any]) -> None:
 def remove(task: Task, key: str) -> None:
     item = task.project.databases.get(pk=int(key))
     vault.put(vault_key(item), "")
+    _read_only_again(item)
     item.delete()
 
 
@@ -381,6 +420,7 @@ class Running:
     connection: Any
     engine: str
     timer: threading.Timer | None = None
+    ended: threading.Event = field(default_factory=threading.Event)
 
 
 _running: dict[str, Running] = {}
@@ -504,9 +544,17 @@ def _has_written(running: Running, wrote: bool) -> bool:
     return running.connection.execute(query).fetchone()[0]
 
 
+def _is_refused_write(error: Exception) -> bool:
+    """By its kind: the words may be in the name of a table, or in another language."""
+    if isinstance(error, sqlite3.Error):
+        code = getattr(error, "sqlite_errorcode", 0)  # The low byte is the kind, the rest the case.
+        return code & 0xFF == sqlite3.SQLITE_READONLY
+    return isinstance(error, psycopg.errors.ReadOnlySqlTransaction)
+
+
 def _explain(error: Exception, item: Target) -> str:
     text = str(error).strip()
-    if "read-only" in text or "readonly" in text:
+    if _is_refused_write(error):
         return _("The connection is read-only: to write, turn on writing.\n{text}").format(
             text=text
         )
@@ -520,6 +568,7 @@ def _wait(token: str, running: Running) -> None:
     running.timer = threading.Timer(PENDING_SECONDS, _finish, [token], {"commit": False})
     running.timer.daemon = True
     running.timer.start()
+    running.ended.set()
 
 
 def _finish(token: str, commit: bool) -> bool:
@@ -537,6 +586,7 @@ def _finish(token: str, commit: bool) -> bool:
                 running.connection.execute("rollback")
     finally:
         running.connection.close()
+        running.ended.set()
     return True
 
 
@@ -550,7 +600,17 @@ def _own(task: Task, token: str) -> Running:
 
 
 def close(task: Task, token: str, commit: bool) -> None:
-    _own(task, token)
+    """Save or discard a change: whole, so what is still running ends before, or is stopped.
+
+    A page that was read again meanwhile knows the token, and not whether there was an answer.
+    Saving waits as long as the query runs: SQLite sets no limit, and discarding is what stops it.
+    """
+    running = _own(task, token)
+    while not commit and not running.ended.wait(0.2):
+        cancel(task, token)  # Again: between two statements there is nothing to stop.
+    running.ended.wait()
+    if commit:
+        _own(task, token)  # It has failed, or it changed nothing: nothing can be saved.
     try:
         _finish(token, commit)
     except (psycopg.Error, sqlite3.Error) as error:
@@ -563,7 +623,8 @@ def cancel(task: Task, token: str) -> None:
     running = _running.get(token)
     if running and running.task_id == task.pk and running.timer is None:
         stop = "interrupt" if running.engine == "sqlite" else "cancel"
-        getattr(running.connection, stop)()
+        with suppress(psycopg.Error, sqlite3.Error):  # It has just ended by itself.
+            getattr(running.connection, stop)()
 
 
 def table_query(task: Task, key: str, data: dict[str, Any]) -> str:
@@ -596,16 +657,17 @@ def table_query(task: Task, key: str, data: dict[str, Any]) -> str:
 
 
 def export(task: Task, key: str, text: str) -> str:
-    """The rows of one query as CSV."""
+    """The rows of the last query as CSV. Those before it run too: they may decide what it reads."""
     todo = statements(text)
-    if len(todo) != 1:
-        raise WorkbenchError(_("Exporting requires a single query."))
+    if not todo:
+        raise WorkbenchError(_("Write a query."))
     refuse_escapes(todo)
     item = target(task, key)
     item.writable = False
     connection = connect(task, item)
     try:
-        cursor = _run(connection, item, todo[0])
+        for statement in todo:
+            cursor = _run(connection, item, statement)
         if not cursor.description:
             raise WorkbenchError(_("This query returns no rows."))
         output = io.StringIO()
@@ -618,6 +680,12 @@ def export(task: Task, key: str, text: str) -> str:
             )
         return output.getvalue()
     except (psycopg.Error, sqlite3.Error) as error:
+        if _is_refused_write(error):
+            why = _(
+                "The CSV runs the text again, without writing: leave out what changes the data."
+                "\n{text}"
+            )
+            raise WorkbenchError(why.format(text=str(error).strip())) from error
         raise WorkbenchError(_explain(error, item)) from error
     finally:
         connection.close()

@@ -15,7 +15,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
-from workbench.services.shell import capture, public_env
+from workbench.services.shell import capture, capture_bytes, public_env
 
 MAX_LINES_PER_FILE = 3000
 READS = 5
@@ -40,6 +40,11 @@ def ask(cwd: str | Path, *args: str, **options: Any) -> CompletedProcess[str]:
     return _start(cwd, *SILENT, *args, **options)
 
 
+def ask_bytes(cwd: str | Path, *args: str, env: dict[str, str]) -> CompletedProcess[bytes]:
+    """As ask, for the content of a file."""
+    return _start(cwd, *SILENT, *args, env=env, run=capture_bytes)
+
+
 def git(cwd: str | Path, *args: str, env: dict[str, str] | None = None, **options: Any) -> str:
     """As ask, but in English, and git has to succeed."""
     return _words(ask(cwd, *args, env=_english(env), **options), args[0])
@@ -50,8 +55,10 @@ def act(cwd: str | Path, *args: str, env: dict[str, str] | None = None, **option
     return _words(_start(cwd, *args, env=_english(env), **options), args[0])
 
 
-def _start(cwd: str | Path, *args: str, **options: Any) -> CompletedProcess[str]:
-    return capture(["git", *args], cwd, **options)
+def _start(
+    cwd: str | Path, *args: str, run: Callable[..., Any] = capture, **options: Any
+) -> CompletedProcess[Any]:
+    return run(["git", *args], cwd, **options)
 
 
 def _english(env: dict[str, str] | None) -> dict[str, str]:

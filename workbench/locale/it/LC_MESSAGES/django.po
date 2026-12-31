@@ -334,8 +334,9 @@ msgid "Exception: {detail}"
 msgstr "Eccezione: {detail}"
 
 #: workbench/services/databases.py
-msgid "Exporting requires a single query."
-msgstr "Per esportare serve una sola query."
+#, python-brace-format
+msgid "The CSV runs the text again, without writing: leave out what changes the data.\n{text}"
+msgstr "Il CSV esegue di nuovo il testo senza scrivere: togli quello che cambia i dati.\n{text}"
 
 #: workbench/services/modules.py
 msgid "File too large for the editor."
@@ -1171,6 +1172,11 @@ msgstr "Questo nome utente esiste già."
 #: workbench/services/history.py
 msgid "This version is gone."
 msgstr "Questa versione non c'è più."
+
+#: workbench/services/history.py
+#, python-brace-format
+msgid "“{path}” is now a link to “{target}”. Delete the link, then restore this version."
+msgstr "“{path}” adesso è un collegamento a “{target}”. Elimina il collegamento, poi ripristina questa versione."
 
 #: workbench/services/refactoring.py
 msgid "This way {path} would no longer be valid: {error}, line {line}."

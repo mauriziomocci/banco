@@ -2,6 +2,7 @@
 
 import ast
 import contextlib
+import os
 import posixpath
 import re
 import sys
@@ -45,10 +46,39 @@ def inside_git(path: Path) -> bool:
 
 def safe_path(root: str, relative: str) -> Path:
     base = Path(root).resolve()
-    try:
+    with _refusing_the_impossible():
         target = (base / relative).resolve()
+    return _inside(base, target)
+
+
+def own_path(root: str, relative: str) -> Path:
+    """As safe_path, but a link at the end is itself, and not the file it leads to."""
+    base, name = Path(root).resolve(), Path(relative).name
+    if name in {"", ".."}:
+        raise WorkbenchError(_("Path outside the worktree."))
+    with _refusing_the_impossible():
+        target = (base / relative).parent.resolve() / name
+        with contextlib.suppress(OSError):  # Only for its name: here it may be missing.
+            target.lstat()
+    return _inside(base, target)
+
+
+@contextlib.contextmanager
+def _refusing_the_impossible() -> Iterator[None]:
+    try:
+        yield
+    except RuntimeError as error:  # Python 3.12 does not follow a link that leads to itself
+        raise WorkbenchError(_("The file does not exist.")) from error
     except ValueError as error:  # a null, or half a character: no file has such a name
         raise WorkbenchError(_("Path outside the worktree.")) from error
+
+
+def is_taken(root: str, relative: str) -> bool:
+    """Whether the name is in use. That of a link that leads nowhere is, though nothing exists."""
+    return os.path.lexists(own_path(root, relative))
+
+
+def _inside(base: Path, target: Path) -> Path:
     if not target.is_relative_to(base) or inside_git(target.relative_to(base)):
         raise WorkbenchError(_("Path outside the worktree."))
     return target
@@ -160,7 +190,7 @@ def create_file(root: str, relative: str) -> None:
     path = safe_path(root, relative)
     if path == Path(root).resolve() or not relative.strip() or relative.endswith("/"):
         raise WorkbenchError(_("Enter the file name."))
-    if path.exists():
+    if is_taken(root, relative):
         raise WorkbenchError(_("It already exists."))
     with _changing(_("Cannot create it: {error}")):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -175,11 +205,14 @@ def _hides(source: Path, destination: Path) -> bool:
 
 
 def movable(root: str, relative: str, target: str) -> tuple[Path, Path]:
-    """The two ends of a rename of a file or of a folder, if it can be done."""
-    source, destination = safe_path(root, relative), safe_path(root, target)
-    if not source.exists():
+    """The two ends of a rename of a file or of a folder, if it can be done.
+
+    A link is renamed itself, and leads where it led.
+    """
+    source, destination = own_path(root, relative), own_path(root, target)
+    if not os.path.lexists(source):
         raise WorkbenchError(_("The file does not exist."))
-    if destination.exists() or _hides(source, destination):
+    if is_taken(root, target) or _hides(source, destination):
         raise WorkbenchError(_("A file with that name already exists."))
     return source, destination
 
@@ -191,14 +224,17 @@ def relocate(source: Path, destination: Path) -> None:
 
 
 def rename_file(root: str, relative: str, target: str) -> None:
-    if safe_path(root, relative).is_dir():
+    """A link to a folder is renamed too: a folder is not."""
+    source = own_path(root, relative)
+    if source.is_dir() and not source.is_symlink():
         raise WorkbenchError(_("The file does not exist."))
     relocate(*movable(root, relative, target))
 
 
 def delete_file(root: str, relative: str) -> None:
-    path = safe_path(root, relative)
-    if not path.is_file():
+    """Of a link only the link goes away: the file it leads to stays."""
+    path = own_path(root, relative)
+    if not (path.is_symlink() or path.is_file()):
         raise WorkbenchError(_("The file does not exist."))
     with _changing(_("Cannot write it: {error}")):
         path.unlink()

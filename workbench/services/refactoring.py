@@ -38,6 +38,7 @@ from workbench.services.modules import (
     SCRIPT_SUFFIXES,
     list_files,
     movable,
+    own_path,
     read_file,
     relocate,
     rename_file,
@@ -653,6 +654,8 @@ def move_file(task: Task, path: str, target: str) -> None:
         edits = Python(task).run("move_file", path, 0, 0, {"to": target})[0]
     elif path.endswith(SCRIPTS):
         edits = script_edits(root, scripts(task, "move_file", path, 0, 0, {"to": target}))
+    if own_path(root, path).is_symlink():  # What it leads to does not move.
+        edits = [edit for edit in edits if edit.path != path]
     if not edits:
         rename_file(root, path, target)
         return
