@@ -531,7 +531,7 @@ export function Commit({ task, base, files, problem, providers, unsaved, onOpen,
       {files.filter((file) => !added.includes(file)).map(row)}
       {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("All new files ({0})", added.length)}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
       {added.map(row)}
-      {problem && <li className="bad" role="alert">{problem}</li>}
+      {problem && <li className="bad"><span role="alert">{problem}</span></li>}
       {!files.length && !problem && <li className="empty">{t("No changes")}</li>}
     </ul>
   );
