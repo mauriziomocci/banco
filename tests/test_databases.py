@@ -4,9 +4,11 @@ import os
 import sqlite3
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
+from workbench.errors import WorkbenchError
 from workbench.models import Database, Integration, Project
 from workbench.services import databases, integrations, vault
 
@@ -104,6 +106,33 @@ def test_table_view_and_export(do, sqlite) -> None:
     assert text == "a,b\r\n1,'=1+1\r\n"
 
 
+def test_what_cannot_be_exported(do, sqlite) -> None:
+    for sql, reason in (
+        ("select 1; select 2", "requires a single query"),
+        ("pragma cache_size = 100", "returns no rows"),
+        ("select * from missing", "no such table"),
+        ("insert into line values (3, 'LC') returning id", "read-only"),
+    ):
+        assert reason in do("csv", 409, connection=sqlite, sql=sql)["detail"]
+    assert "refresh the schema" in do("table", 409, connection=sqlite, table="gone")["detail"]
+
+
+def test_values_as_they_are_shown() -> None:
+    long = "x" * (databases.CELL + 1)
+    for value, shown in (
+        (None, None),
+        (True, True),
+        (2**53, str(2**53)),  # a page would round it
+        (2**53 - 1, 2**53 - 1),
+        (b"\x00\xff", "\\x00ff"),
+        (b"a" * 201, f"\\x{'61' * 200}…"),
+        ({"à": [1]}, '{"à": [1]}'),
+        (long, f"{long[:-1]}…"),
+        (long[:-1], long[:-1]),
+    ):
+        assert databases.show(value) == shown
+
+
 def test_production_needs_its_name(do, sqlite) -> None:
     body = {"name": "shop-prod", "engine": "sqlite", "database": "app.db", "connection": sqlite}
     do("save", **body)
@@ -141,6 +170,41 @@ def test_django_databases_are_found(do, api, task, monkeypatch) -> None:
     found = data["connections"][0]
     assert (found["key"], found["engine"], found["port"]) == ("django:default", "postgres", 5432)
     assert "hidden" not in str(data)
+
+
+def test_the_server_of_a_compose_file_is_reached_where_it_publishes(
+    task, tmp_path, monkeypatch
+) -> None:
+    place = ("db", 5432)
+    assert databases.published(task, *place) == place  # no Compose file: the name is a real one
+    Path(task.worktree, "compose.yaml").write_text("services: {db: {image: postgres}}\n")
+    for host in ("", "localhost", "127.0.0.1", "db.example.com"):
+        assert databases.published(task, host, 5432) == (host, 5432)
+    program, told = tmp_path / "docker", tmp_path / "told"
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    asked = f"-f compose.yaml port db 5432\ncompose -p {task.docker_name} -f compose.yaml port db"
+
+    def answering(body: str) -> None:
+        program.write_text(f'#!/bin/sh\necho "$@" >> "{told}"\n{body}\n')
+        program.chmod(0o755)
+
+    answering('case "$*" in *" -p "*) echo 0.0.0.0:49153; echo "[::]:49153" ;; esac')
+    assert databases.published(task, *place) == ("127.0.0.1", 49153)
+    assert asked in told.read_text()  # started by hand first, then by Banco
+    for silent in ("exit 1", "echo no container; exit 1", "true"):
+        answering(silent)
+        with pytest.raises(WorkbenchError, match=r"db is a Docker Compose .* publishes port 5432"):
+            databases.published(task, *place)
+
+
+def test_settings_that_cannot_be_read_are_told(do, api, task) -> None:
+    Path(task.worktree, "manage.py").write_text("raise SystemExit('no such settings')\n")
+    shown = api.get(f"/api/tasks/{task.pk}/databases/").json()
+    assert shown["connections"] == []
+    assert shown["problem"].startswith("Cannot read DATABASES:") and "no such" in shown["problem"]
+    failed = do("schema", 409, connection="django:default")
+    assert "no such settings" in failed["detail"]
+    assert do("schema", 409, connection="77")["detail"] == "Connection not found."
 
 
 def test_a_new_django_project_has_no_tables_and_no_error(do, task, monkeypatch) -> None:
@@ -249,7 +313,7 @@ def test_no_text_writes_in_postgres_before_the_confirmation(do, postgres, writab
     do("commit", token=made["pending"])
     do("write", connection=postgres, writable=writable)
     do("run", 409, connection=postgres, sql=text)
-    do("export", 409, connection=postgres, sql=text.split(";")[0])
+    do("csv", 409, connection=postgres, sql=text.split(";")[0])
     rows = do("run", connection=postgres, sql="select n from guard")["results"][0]["rows"]
     assert rows == [[1]]
 
@@ -261,6 +325,22 @@ def test_no_text_writes_in_postgres_before_the_confirmation(do, postgres, writab
 def test_postgres_stays_read_only_until_the_end(do, postgres, way) -> None:
     problem = do("run", 409, connection=postgres, sql=f"{way}; create table guard2 (n int)")
     assert "read" in problem["detail"]
+
+
+@needs_postgres
+def test_a_commit_that_fails_changes_nothing(do, postgres) -> None:
+    do("write", connection=postgres, writable=True)
+    late = (
+        "drop table if exists seat; create table seat (id int primary key, "
+        "beside int references seat (id) deferrable initially deferred);"
+    )
+    do("commit", token=do("run", connection=postgres, sql=late)["pending"])
+    done = do("run", connection=postgres, sql="insert into seat values (1, 77)")
+    failed = do("commit", 409, token=done["pending"])["detail"]
+    assert failed.startswith("Commit of the transaction failed: ") and "beside" in failed
+    rows = do("run", connection=postgres, sql="select count(*) from seat")["results"][0]["rows"]
+    assert rows == [[0]]
+    do("commit", 409, token=done["pending"])  # it is over: there is nothing to confirm again
 
 
 @needs_postgres
