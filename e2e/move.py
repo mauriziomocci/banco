@@ -137,8 +137,8 @@ with sync_playwright() as pw:
     p.keyboard.press('Alt+ArrowRight')
     p.wait_for_timeout(300)
     check('a second move waits for the first', len(waiting) == 1 and titles('Bloccate') == ['Prima'], len(waiting))
-    p.unroute(f'**/api/{address}*/')
     waiting[0].continue_()
+    p.unroute(f'**/api/{address}*/')
     settled()
 
     # Where one column at a time fits, the keyboard is not lost with the card.

@@ -288,15 +288,15 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     const query = matchMedia("(max-width: 900px)");
     const fit = () => {
       if (!query.matches || !right) return;
-      // A form is part of its window: closing that one would lose what is written in it.
-      if (document.querySelector(".under dialog[open]")) { putLeft(null); putRight(null); }
+      // What takes the whole page is what one is looking at. And a form is part of its window: closing that one would lose what is written in it.
+      if (tall || document.querySelector(".under dialog[open]")) { putLeft(null); putRight(null); }
       else if (leftSide.current?.querySelector("dialog[open]")) { putRight(null); putBottom(null); }
       else { putLeft(null); putBottom(null); }
     };
     fit();
     query.addEventListener("change", fit);
     return () => query.removeEventListener("change", fit);
-  }, [right]);
+  }, [right, tall]);
   // How wide the conversation was made by hand; until then the style sheet shares the room with the editor.
   const [talkWidth, setTalkWidth] = useStored<number | null>("banco-talk-width", null);
   const [wide, setWide] = useStored(`banco-wide-${task.id}`, false);
