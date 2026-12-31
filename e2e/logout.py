@@ -64,10 +64,10 @@ with sync_playwright() as pw:
     fresh(home,refuse); write('# elsewhere\n'); p.wait_for_timeout(2500); p.select_option('#project','add'); p.click('dialog summary'); p.fill('#path',str(SECOND)); p.locator('dialog form button').click(); p.click('text=Mi fido, aggiungi'); expect(p).not_to_have_url(home); p.locator('.tree [role=treeitem]').first.wait_for(); other=p.url; leave()
     check('a text that waits in another task takes one back there', held() and p.url==home)
 
-    fresh(other,refuse); write('# gone\n'); p.wait_for_timeout(2500); p.select_option('#project',label='ticketing-api'); expect(p).to_have_url(home)
+    fresh(other,refuse); write('# gone\n'); entry('manage.py'); p.locator('.cm-line:visible').first.click(); p.keyboard.type('# gone too\n'); p.wait_for_timeout(2500); p.select_option('#project',label='ticketing-api'); expect(p).to_have_url(home)
     deleted=p.evaluate("(id) => fetch('/api/auth/').then((r) => r.json()).then((s) => fetch(`/api/tasks/${id}/`, { method: 'DELETE', headers: { 'X-CSRFToken': s.csrf } })).then((r) => r.status)", int(other.split('-')[-1]))
     check('another window deletes the task of a waiting text',deleted==204)
-    check('the loss of the text is said at once', shows(p.locator('.notice:visible',has_text='Il testo che non avevi salvato in Dockerfile è perso: il suo task è stato eliminato'))); leave()
+    check('the loss of every text is said at once', shows(p.locator('.notice:visible',has_text='Il testo che non avevi salvato in Dockerfile, manage.py è perso: il suo task è stato eliminato'))); leave()
     check('a text of a task that is no more does not keep one in', left())
 
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)

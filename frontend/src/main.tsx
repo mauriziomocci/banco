@@ -175,8 +175,8 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   useLive((event) => { if (event.type === "reconnected") setOnline(true); });
   // What was typed in a task that is no more can never be saved: that is said as soon as it is known.
   useEffect(() => {
-    const lost = tasks.data && forgetGone(tasks.data.map((item) => item.id));
-    if (lost) notify(t("The text you had not saved in {0} is lost: its task was deleted.", lost), true);
+    const lost = tasks.data ? forgetGone(tasks.data.map((item) => item.id)) : [];
+    if (lost.length) notify(t("The text you had not saved in {0} is lost: its task was deleted.", lost.join(", ")), true);
   }, [tasks.data]);
 
   const list = projects.data ?? [];

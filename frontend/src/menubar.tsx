@@ -17,13 +17,15 @@ const step = (items: HTMLElement[], by: number) => items[(items.indexOf(document
 
 /** A menu is shut by a press outside it, and when the window is left or changes size: it was placed for the one it was opened in. */
 function useShut(inside: RefObject<HTMLElement | null>, open: boolean, shut: () => void) {
+  const last = useRef(shut);
+  last.current = shut;
   useEffect(() => {
     if (!open) return;
-    const heard = (event: Event) => { if (event.type !== "pointerdown" || !inside.current?.contains(event.target as Node)) shut(); };
+    const heard = (event: Event) => { if (event.type !== "pointerdown" || !inside.current?.contains(event.target as Node)) last.current(); };
     const events = ["pointerdown", "blur", "resize"];
     events.forEach((name) => window.addEventListener(name, heard));
     return () => events.forEach((name) => window.removeEventListener(name, heard));
-  }, [open, shut]);
+  }, [open]);
 }
 
 /** The menu of the right button: it stays inside the window, and Esc goes back to where the reader was. */
