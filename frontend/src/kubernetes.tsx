@@ -43,8 +43,8 @@ export function Kubernetes({ task, onOpen }: { task: Task; onOpen: (path: string
   return (
     <div className="stack">
       <div className="row">
-        <select id="k8s-context" className="auto" aria-label={t("Context")} value={chosen} onChange={(e) => pick(e.target.value)}><option value="">{t("Choose the context")}</option>{data.contexts.map((name) => <option key={name}>{name}</option>)}</select>
-        {listing && <select id="k8s-namespace" className="auto" aria-label={t("Namespace")} value={listing.namespace} onChange={(e) => { setNamespace(e.target.value); void refresh(e.target.value); }}>{listing.namespaces.map((name) => <option key={name}>{name}</option>)}</select>}
+        <select id="k8s-context" className="auto" disabled={busy} aria-label={t("Context")} value={chosen} onChange={(e) => pick(e.target.value)}><option value="">{t("Choose the context")}</option>{data.contexts.map((name) => <option key={name}>{name}</option>)}</select>
+        {listing && <select id="k8s-namespace" className="auto" disabled={busy} aria-label={t("Namespace")} value={listing.namespace} onChange={(e) => { setNamespace(e.target.value); void refresh(e.target.value); }}>{listing.namespaces.map((name) => <option key={name}>{name}</option>)}</select>}
         {chosen && <button className="icon" aria-label={t("Refresh")} title={t("Refresh")} disabled={busy} onClick={() => refresh(listing?.namespace)}><Icon name="refresh" /></button>}
         {isProduction(chosen) && <b className="production">{t("Production")}</b>}{busy && <span className="muted">{t("Querying the cluster…")}</span>}
       </div>
