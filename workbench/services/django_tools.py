@@ -1,18 +1,11 @@
 """What Banco learns by asking the Django project itself: endpoints and commands."""
 
-import contextlib
-import json
 from pathlib import Path
 from typing import Any
 
-import httpx
-from django.utils.translation import gettext as _
-
-from workbench.errors import WorkbenchError
 from workbench.models import Task
 from workbench.services.guidance import ask
 from workbench.services.interpreters import Interpreter
-from workbench.text import storable
 
 SCRIPT = r"""
 import inspect, json
@@ -60,23 +53,3 @@ def inspect_project(task: Task) -> dict[str, Any]:
         path = Path(interpreter.local_path(row.pop("file")))
         row["path"] = str(path.relative_to(root)) if path.is_relative_to(root) else ""
     return {"django": True, **data}
-
-
-def send_request(method: str, url: str, headers: dict[str, str], body: str) -> dict[str, Any]:
-    """The HTTP client: runs on the server, so no CORS and the same network as the project."""
-    try:
-        with httpx.Client(timeout=30, follow_redirects=False) as client:
-            response = client.request(method, url, headers=headers, content=body.encode() or None)
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
-        raise WorkbenchError(_("Request failed: {error}").format(error=error)) from error
-    text = response.text[:500_000]
-    if "json" in response.headers.get("content-type", ""):
-        with contextlib.suppress(ValueError, RecursionError):
-            text = storable(json.dumps(response.json(), indent=2, ensure_ascii=False))[:500_000]
-    return {
-        "status": response.status_code,
-        "reason": response.reason_phrase,
-        "ms": round(response.elapsed.total_seconds() * 1000),
-        "headers": dict(response.headers),
-        "body": text,
-    }

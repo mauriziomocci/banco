@@ -702,6 +702,8 @@ const fr: Record<Phrase, string> = {
   "Resolve the {0} open comments": "Fermez les {0} commentaires ouverts",
   "Resolve with the agent": "Résoudre avec l'agent",
   "resolved": "résolu",
+  "Response cut: it is too long. This is its beginning.": "Réponse coupée, trop longue : en voici le début.",
+  "Response interrupted: the server had not finished.": "Réponse interrompue : le serveur n'avait pas terminé.",
   "Restart": "Redémarrer",
   "Restart {0}/{1}?": "Redémarrer {0}/{1} ?",
   "Restarting": "Redémarrage",

@@ -601,7 +601,12 @@ msgstr "Fermata ripetuta: {key}"
 msgid "Request"
 msgstr "Richiesta"
 
-#: workbench/services/django_tools.py
+#: workbench/services/maps.py
+#: workbench/services/requests.py
+msgid "The server did not answer in time."
+msgstr "Il server non ha risposto in tempo."
+
+#: workbench/services/requests.py
 msgid "Request failed: {error}"
 msgstr "Richiesta non riuscita: {error}"
 
@@ -988,10 +993,6 @@ msgid "The selected environments already have this version."
 msgstr "Gli ambienti scelti hanno già questa versione."
 
 #: workbench/services/maps.py
-msgid "The server did not answer in time."
-msgstr "Il server non ha risposto in tempo."
-
-#: workbench/services/maps.py
 msgid "The service is not responding: {error}"
 msgstr "Il servizio non risponde: {error}"
 
@@ -1186,6 +1187,10 @@ msgstr "Troppi terminali aperti: chiudine uno."
 #: workbench/services/evidence.py
 msgid "Too much evidence for this task: delete some of it."
 msgstr "Troppe prove per questo task: eliminane qualcuna."
+
+#: workbench/services/evidence.py
+msgid "Only the first {count} characters are kept."
+msgstr "Restano solo i primi {count} caratteri."
 
 #: workbench/services/maps.py
 msgid "Trip {trip} with a nonexistent route: {route}"

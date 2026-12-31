@@ -701,6 +701,8 @@ const it = {
   "Resolve the {0} open comments": "Chiudi i {0} commenti aperti",
   "Resolve with the agent": "Risolvi con l'agente",
   "resolved": "risolto",
+  "Response cut: it is too long. This is its beginning.": "Risposta tagliata, troppo lunga: questo è l'inizio.",
+  "Response interrupted: the server had not finished.": "Risposta interrotta: il server non aveva finito.",
   "Restart": "Riavvia",
   "Restart {0}/{1}?": "Riavviare {0}/{1}?",
   "Restarting": "Riavvio",

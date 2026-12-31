@@ -27,11 +27,14 @@ def record(
         raise WorkbenchError(_("Unknown evidence type."))
     if task.evidence.count() >= MAX_ITEMS:
         raise WorkbenchError(_("Too much evidence for this task: delete some of it."))
+    if len(text) > LIMIT:
+        note = _("Only the first {count} characters are kept.").format(count=LIMIT)
+        text = f"{text[:LIMIT]}\n{note}"
     item = Evidence.objects.create(
         task=task,
         kind=kind,
         title=title.strip()[:200] or Evidence.Kind(kind).label,
-        text=text[:LIMIT],
+        text=text,
         passed=passed,
         image=image,
         author=author,

@@ -80,6 +80,7 @@ from workbench.services import (
     refactoring,
     releases,
     repository,
+    requests,
     speckit,
     transcripts,
     tree,
@@ -710,9 +711,7 @@ class TaskViewSet(
         data = request.data
         headers = {str(key): str(value) for key, value in dict(data.get("headers") or {}).items()}
         return Response(
-            django_tools.send_request(
-                str(data["method"]), str(data["url"]), headers, str(data.get("body", ""))
-            )
+            requests.send(str(data["method"]), str(data["url"]), headers, str(data.get("body", "")))
         )
 
     @action(detail=True, methods=["post"], url_path="checks/run")

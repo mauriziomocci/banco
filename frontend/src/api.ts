@@ -84,7 +84,7 @@ export type DockerView = {
 export type Hit = { path: string; line: number; text: string };
 export type Endpoint = { route: string; name: string; view: string; path: string; line: number; methods: string[] };
 export type DjangoInfo = { django: boolean; endpoints: Endpoint[]; commands: { name: string; app: string }[] };
-export type HttpAnswer = { status: number; reason: string; ms: number; headers: Record<string, string>; body: string };
+export type HttpAnswer = { status: number; reason: string; ms: number; headers: Record<string, string>; body: string; /** Why it is not whole, if so. */ cut: "" | "size" | "time" };
 export type System = {
   host: string; claude: { logged_in: boolean; plan?: string }; ide: boolean;
 };

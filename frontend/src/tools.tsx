@@ -3,6 +3,7 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
 import { IN_A_FILE, firstOf } from "./hits";
+import { evidenceOf } from "./http-evidence";
 import { FileIcon, Icon, type IconName } from "./icons";
 import { Dialog, Letter, Problem, Window, useAction, moveInTree } from "./ui";
 
@@ -190,6 +191,8 @@ export function Endpoints({ task, onOpen, onRequest }: { task: Task; onOpen: (pa
 export type RequestDraft = { method: string; url: string; headers: string; body: string };
 export const EMPTY_REQUEST: RequestDraft = { method: "GET", url: "http://localhost:8001/", headers: "Content-Type: application/json", body: "" };
 
+const CUT: Record<HttpAnswer["cut"], string> = { "": "", size: t("Response cut: it is too long. This is its beginning."), time: t("Response interrupted: the server had not finished.") };
+
 export function HttpClient({ taskId, draft, setDraft }: { taskId: number; draft: RequestDraft; setDraft: (draft: RequestDraft) => void }) {
   const { busy, run } = useAction();
   const [answer, setAnswer] = useState<HttpAnswer | null>(null);
@@ -205,7 +208,7 @@ export function HttpClient({ taskId, draft, setDraft }: { taskId: number; draft:
       <textarea id="http-headers" className="mono" rows={2} aria-label={t("Headers")} placeholder={t("Headers, one per line")} value={draft.headers} onChange={(e) => set({ headers: e.target.value })} />
       {draft.method !== "GET" && <textarea id="http-body" className="mono" rows={6} aria-label={t("Body")} placeholder={t("{\"field\": \"value\"}")} value={draft.body} onChange={(e) => set({ body: e.target.value })} />}
     </form>
-      <div className="stack">{answer ? <><p><b className={answer.status < 400 ? "ok" : "warn"}>{answer.status} {answer.reason}</b> <span className="muted">{answer.ms} ms</span> <button className="link" disabled={busy} onClick={() => void run(() => api(`tasks/${taskId}/evidence/`, "POST", { kind: "http", title: `${draft.method} ${draft.url}`, text: `${draft.method} ${draft.url}\n${draft.body}\n\n${answer.status} ${answer.reason} (${answer.ms} ms)\n${answer.body}` }), t("Saved to evidence."))}>{t("Save as evidence")}</button></p><pre className="output">{answer.body || t("Empty response")}</pre>
+      <div className="stack">{answer ? <><p><b className={answer.status < 400 ? "ok" : "warn"}>{answer.status} {answer.reason}</b> <span className="muted">{answer.ms} ms</span> <button className="link" disabled={busy} onClick={() => void run(() => api(`tasks/${taskId}/evidence/`, "POST", evidenceOf(draft, answer, CUT)), t("Saved to evidence."))}>{t("Save as evidence")}</button></p>{answer.cut && <p className="warn">{CUT[answer.cut]}</p>}<pre className="output">{answer.body || t("Empty response")}</pre>
         <details><summary>{t("Headers")}</summary><pre>{Object.entries(answer.headers).map(([key, value]) => `${key}: ${value}`).join("\n")}</pre></details></> : <p className="empty">{t("The response appears here. The project's server must be running.")}</p>}</div>
     </div>
   );
