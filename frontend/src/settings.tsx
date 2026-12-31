@@ -46,7 +46,8 @@ const EMPTY = { name: "", kind: "openai" as Provider["kind"], base_url: ADDRESSE
 
 function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone: () => void }) {
   const { busy, run } = useAction();
-  const [data, setData] = useState({ ...EMPTY, ...provider, api_key: "" });
+  const [opened] = useState(() => ({ ...EMPTY, ...provider, api_key: "" }));
+  const [data, setData] = useState(opened);
   const [removing, setRemoving] = useState(false);
   // An address somebody wrote or saved is theirs: only a proposed one follows the type.
   const [written, setWritten] = useState(!!provider?.base_url);
@@ -54,8 +55,10 @@ function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone:
   const retype = (kind: Provider["kind"]) => set({ kind, base_url: written ? data.base_url : ADDRESSES[kind] ?? data.base_url });
   const remote = data.kind === "openai" || data.kind === "anthropic_compatible";
   const save = async () => {
-    const { api_key, ...rest } = data;
-    const body = { ...rest, base_url: remote ? rest.base_url : "", ...(api_key ? { api_key } : {}) };
+    const value = { ...data, base_url: remote ? data.base_url : "" };
+    const { api_key, ...rest } = provider ? changedFields(opened, value) : value;
+    // A key goes with the address read on screen, never with one that was changed elsewhere meanwhile.
+    const body = api_key ? { ...rest, api_key, kind: value.kind, base_url: value.base_url } : rest;
     if (await run(() => api(provider ? `providers/${provider.id}/` : "providers/", provider ? "PATCH" : "POST", body), t("Model saved."))) onDone();
   };
   return (

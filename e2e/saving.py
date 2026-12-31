@@ -34,5 +34,18 @@ with sync_playwright() as pw:
     p.locator('dialog[open] button.primary').click(); expect(p.locator('dialog[open]')).to_have_count(0)
     got=[(c['name'],c['command']) for c in p.request.get(api).json()['run_configs']]
     check(f'the lists are put together ({got})', got==[('Server','manage.py runserver 8011'),('Altra','manage.py shell'),('Nuova qui','manage.py migrate')])
+    # A model connection, as the settings of the project: and a key goes with the address that was read.
+    base='http://localhost:8799/api/providers/'
+    model=p.request.post(base,data={'name':'Prova','kind':'openai','base_url':'http://localhost:1111/v1','model':'m'},headers=head).json(); one=f"{base}{model['id']}/"
+    p.reload(); p.locator('.tree [role=treeitem]',has_text='manage.py').wait_for()
+    def edit():
+        p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.locator('dialog li',has_text='Prova').get_by_role('button',name='Modifica').click(); expect(p.locator('#provider-name')).to_have_value('Prova')
+    def saved():
+        p.locator('dialog[open] form button.primary').click(); expect(p.locator('#provider-name')).to_have_count(0); return p.request.get(one).json()
+    edit(); p.request.patch(one,data={'base_url':'http://localhost:2222/v1'},headers=head); p.fill('#provider-model','n'); got=saved()
+    check(f"an address moved elsewhere stays ({got['base_url']})", got['base_url']=='http://localhost:2222/v1' and got['model']=='n')
+    p.keyboard.press('Escape'); p.reload(); p.locator('.tree [role=treeitem]',has_text='manage.py').wait_for()
+    edit(); p.request.patch(one,data={'base_url':'http://localhost:3333/v1'},headers=head); p.fill('#provider-key','secret-key'); got=saved()
+    check(f"a key goes with the address that was on screen ({got['base_url']})", got['base_url']=='http://localhost:2222/v1' and got['has_key'])
     b.close()
 print('failed:',failed)
