@@ -13,7 +13,7 @@ La finestra è in «Vista › Git», oppure Cmd/Ctrl + 9. A sinistra ci sono i b
 
 Le modifiche che non hai committato vengono con te, e Banco lo dice. Se l'altro branch dovesse sovrascriverle, git rifiuta e non si sposta niente: premi «Stash…» nel messaggio, mettile da parte e riprova.
 
-Un branch sotto «Remoti» non è ancora su questo computer. Quando ci passi, Banco ne fa una copia locale che lo segue. Se un altro branch ha già quel nome non si sposta niente, e Banco dice quale.
+I branch stanno sotto due titoli, «Locali» e «Remoti», e un clic sul titolo li ripiega. «Fetch» chiede al remoto che cosa c'è di nuovo. Quando passi a un branch del remoto che non è ancora su questo computer, Banco ne fa una copia locale che lo segue. Se un altro branch ha già quel nome non si sposta niente, e Banco dice quale.
 
 ## Creare un branch
 

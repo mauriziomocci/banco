@@ -446,6 +446,7 @@ const it = {
   "Line wrap": "Manda a capo le righe lunghe",
   "Linked modules": "Moduli collegati",
   "LM Studio or OpenAI-compatible API": "LM Studio o API compatibile OpenAI",
+  "Local": "Locali",
   "Local file history": "Storia locale del file",
   "Local history": "Storia locale",
   "Local history: {0}": "Storia locale: {0}",

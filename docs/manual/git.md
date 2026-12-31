@@ -13,7 +13,7 @@ The window is in «View › Git», or Cmd/Ctrl + 9. The branches are on the left
 
 The changes you have not committed come with you, and Banco says so. If the other branch would overwrite them, git refuses and nothing moves: press «Stash…» in the message, put them aside, and try again.
 
-A branch under «Remotes» is not on this computer yet. When you switch to it, Banco makes a local copy that follows it. If another branch already has that name, nothing moves and Banco says which one.
+The branches are under two titles, «Local» and «Remotes», and a click on a title folds it. «Fetch» asks the remote what is new. When you switch to a branch of the remote that is not on this computer yet, Banco makes a local copy that follows it. If another branch already has that name, nothing moves and Banco says which one.
 
 ## Start a new branch
 

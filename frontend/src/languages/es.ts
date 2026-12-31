@@ -447,6 +447,7 @@ const es: Record<Phrase, string> = {
   "Line wrap": "Ajuste de línea",
   "Linked modules": "Módulos relacionados",
   "LM Studio or OpenAI-compatible API": "LM Studio o API compatible con OpenAI",
+  "Local": "Locales",
   "Local file history": "Historial local del archivo",
   "Local history": "Historial local",
   "Local history: {0}": "Historial local: {0}",

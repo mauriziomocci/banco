@@ -447,6 +447,7 @@ const de: Record<Phrase, string> = {
   "Line wrap": "Zeilenumbruch",
   "Linked modules": "Verbundene Module",
   "LM Studio or OpenAI-compatible API": "LM Studio oder OpenAI-kompatible API",
+  "Local": "Lokal",
   "Local file history": "Lokaler Dateiverlauf",
   "Local history": "Lokaler Verlauf",
   "Local history: {0}": "Lokaler Verlauf: {0}",
