@@ -400,10 +400,10 @@ def _bring(task: Task, action: str, *args: str) -> None:
         prepared = core.ask(task.worktree, "diff", "--cached", "--quiet").returncode
         if prepared or not any(words in str(error) for words in EMPTY):
             raise
-        # Of several reverts git keeps no commit halfway then, only the list of the next ones.
+        # Of several, the next ones wait in a list. A commit asked for now is not one of them.
         going_on = args[0] in ("--continue", "--skip")
-        several = going_on and (_git_folder(task) / "sequencer").exists()
-        if several or action in _halfway(task):
+        listed = (_git_folder(task) / "sequencer").exists()
+        if going_on if listed else action in _halfway(task):
             _bring(task, action, "--skip")
         raise WorkbenchError(f"{NOTHING}.") from error
 

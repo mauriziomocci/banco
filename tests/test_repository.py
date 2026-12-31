@@ -1346,16 +1346,24 @@ def test_a_revert_that_brings_nothing_does_not_stop_the_ones_after_it(
     assert not (repo / ".git/sequencer").exists()
 
 
-def test_a_commit_that_brings_nothing_leaves_the_ones_of_the_terminal(repo, folder, call) -> None:
-    """Several reverts wait there: one asked for here is not theirs, and skips none of them."""
+@pytest.mark.parametrize("action", ["cherry-pick", "revert"])
+def test_a_commit_that_brings_nothing_leaves_the_ones_of_the_terminal(
+    repo, folder, call, action
+) -> None:
+    """Several wait there: one asked for here is not theirs, and skips none of them."""
     add(repo, "a.txt", "one\n", "feat: one")
     made = sh(repo, "rev-parse", "HEAD")
-    run(repo, "git", "revert", "--no-edit", made)
+    if action == "revert":
+        run(repo, "git", "revert", "--no-edit", made)
+    run(repo, "git", "switch", "-qc", "other")
     add(repo, "b.txt", "two\n", "feat: two")
-    subprocess.run(["git", "revert", "--no-edit", made, "HEAD"], cwd=repo, capture_output=True)
-    assert "nothing to bring" in str(call("revert", 409, name=made))
+    if action == "cherry-pick":
+        run(repo, "git", "switch", "-q", "main")
+    before = sh(repo, "rev-parse", "HEAD")
+    subprocess.run(["git", action, made, "other"], cwd=repo, capture_output=True)
+    call(action, 409, name=made)
+    assert sh(repo, "rev-parse", "HEAD") == before
     assert len((repo / ".git/sequencer/todo").read_text().splitlines()) == 2
-    assert (repo / "b.txt").exists()
 
 
 def test_an_empty_commit_is_left_out_also_when_the_next_one_conflicts(
