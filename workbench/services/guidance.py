@@ -207,10 +207,7 @@ def _docker(task: Task, root: Path) -> str:
         return ""
     env = project_env(task.project.path, task.worktree)
     if services := interpreters.services(str(root), files[0], env):
-        text = _(
-            "The project has {file}. In the project settings, under Interpreter, choose where it "
-            "runs: {services}."
-        )
+        text = _("The project has {file}. Choose in which service it runs: {services}.")
     else:
         text = _(
             "The project has {file}, but Docker does not tell its services: check that it is "

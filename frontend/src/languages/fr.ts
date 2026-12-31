@@ -614,6 +614,7 @@ const fr: Record<Phrase, string> = {
   "Reading the folders…": "Lecture des dossiers…",
   "Reading the files…": "Lecture des fichiers…",
   "Reading the models…": "Lecture des modèles…",
+  "Reading the project's databases…": "Lecture des bases de données du projet…",
   "Reading the project's endpoints…": "Lecture des endpoints du projet…",
   "Reading the versions…": "Lecture des versions…",
   "Reads and prepares a plan, and changes nothing": "Lit et prépare un plan, sans rien changer",

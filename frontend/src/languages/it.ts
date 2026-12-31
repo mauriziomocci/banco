@@ -613,6 +613,7 @@ const it = {
   "Reading the folders…": "Leggo le cartelle…",
   "Reading the files…": "Leggo i file…",
   "Reading the models…": "Leggo i modelli…",
+  "Reading the project's databases…": "Leggo i database del progetto…",
   "Reading the project's endpoints…": "Leggo gli endpoint del progetto…",
   "Reading the versions…": "Lettura delle versioni…",
   "Reads and prepares a plan, and changes nothing": "Legge e prepara un piano, e non cambia niente",

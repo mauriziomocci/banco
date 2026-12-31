@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type Hit, type HttpAnswer, type Project, type Task, type Variable, api, useLive, useResource } from "./api";
 import { IN_A_FILE, firstOf } from "./hits";
 import { FileIcon, Icon, type IconName } from "./icons";
+import { Lacking } from "./run";
 import { Dialog, Letter, Problem, Window, useAction, moveInTree } from "./ui";
 
 // --- project files --------------------------------------------------------------------
@@ -166,10 +167,10 @@ export function QuickOpen({ files, problem, onOpen, onSearch, onClose }: { /** N
 // --- Django: endpoints, HTTP client, commands --------------------------------------------------
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
-export function Endpoints({ task, onOpen, onRequest }: { task: Task; onOpen: (path: string, line: number) => void; onRequest: (endpoint: Endpoint, method: string) => void }) {
+export function Endpoints({ task, onChoose, onOpen, onRequest }: { task: Task; onChoose: () => void; onOpen: (path: string, line: number) => void; onRequest: (endpoint: Endpoint, method: string) => void }) {
   const { data, error, reload } = useResource<DjangoInfo>(`tasks/${task.id}/django/`, () => false);
   const [filter, setFilter] = useState("");
-  if (error) return <div className="window-body"><Problem text={error} /><button onClick={() => void reload()}>{t("Retry")}</button></div>;
+  if (error) return <div className="window-body"><Lacking projectId={task.project} text={error} onChoose={onChoose}><button onClick={() => void reload()}>{t("Retry")}</button></Lacking></div>;
   if (!data) return <p className="empty">{t("Reading the project's endpoints…")}</p>;
   if (!data.django) return <p className="empty">{t("This window is for Django projects: there is no manage.py here.")}</p>;
   const found = data.endpoints.filter((item) => `${item.route} ${item.view} ${item.name}`.toLowerCase().includes(filter.toLowerCase()));
@@ -212,8 +213,8 @@ export function HttpClient({ taskId, draft, setDraft }: { taskId: number; draft:
 }
 
 /** `asked` is the command another window proposes: it is read here before it runs. */
-export function ManageDialog({ taskId, asked, onRun, onClose }: { taskId: number; asked: string; onRun: (command: string) => void; onClose: () => void }) {
-  const { data, error } = useResource<DjangoInfo>(`tasks/${taskId}/django/`, () => false);
+export function ManageDialog({ task, asked, onChoose, onRun, onClose }: { task: Task; asked: string; onChoose: () => void; onRun: (command: string) => void; onClose: () => void }) {
+  const { data, error } = useResource<DjangoInfo>(`tasks/${task.id}/django/`, () => false);
   const [text, setText] = useState(asked);
   const word = text.trim().split(/\s+/)[0] ?? "";
   const found = data?.commands.filter((item) => item.name.includes(word)) ?? [];
@@ -221,7 +222,7 @@ export function ManageDialog({ taskId, asked, onRun, onClose }: { taskId: number
   return (
     <Dialog title={t("manage.py commands")} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) go(text.trim()); }}><input id="manage" className="mono" autoFocus aria-label={t("Command")} placeholder={t("migrate, makemigrations app, dbshell…")} value={text} onChange={(e) => setText(e.target.value)} /></form>
-      {error && <Problem text={error} />}
+      {error && <Lacking projectId={task.project} text={error} onChoose={onChoose} />}
       {data && !data.django && <p>{t("There is no manage.py here.")}</p>}
       <ul className="quick">{found.map((item) => <li key={item.name}><button onClick={() => go(item.name)}>{item.name}<span className="where">{item.app}</span></button></li>)}</ul>
     </Dialog>

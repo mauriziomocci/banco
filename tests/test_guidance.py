@@ -257,8 +257,8 @@ def test_compose_comes_first_with_its_services(task, sample, docker) -> None:
     sample({"requirements.txt": "celery\n", "docker-compose.local.yml": COMPOSE})
     paragraphs = refusal(lambda: start(task)).split("\n\n")
     assert paragraphs[1] == (
-        "**With Docker**\nThe project has `docker-compose.local.yml`. In the project settings, "
-        "under Interpreter, choose where it runs: `web`, `worker`."
+        "**With Docker**\nThe project has `docker-compose.local.yml`. Choose in which service it "
+        "runs: `web`, `worker`."
     )
     assert paragraphs[2] == (
         "**Without Docker**\nCreate the project's environment, from a terminal:"

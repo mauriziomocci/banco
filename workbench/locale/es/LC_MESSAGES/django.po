@@ -1543,8 +1543,8 @@ msgid "Python {version} on this machine does not have {count} packages of the pr
 msgstr "A Python {version} de esta máquina le faltan {count} paquetes del proyecto, listados al final."
 
 #: workbench/services/guidance.py
-msgid "The project has {file}. In the project settings, under Interpreter, choose where it runs: {services}."
-msgstr "El proyecto tiene {file}. En la configuración del proyecto, en Intérprete, elige dónde se ejecuta: {services}."
+msgid "The project has {file}. Choose in which service it runs: {services}."
+msgstr "El proyecto tiene {file}. Elige en qué servicio se ejecuta: {services}."
 
 #: workbench/services/guidance.py
 msgid "The project has {file}, but Docker does not tell its services: check that it is installed."
