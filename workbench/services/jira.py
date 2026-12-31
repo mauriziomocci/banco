@@ -12,7 +12,8 @@ from workbench.services import integrations
 
 MINE = "assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"
 FIELDS = "summary,status,priority,issuetype,updated"
-KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*-\d+$")
+KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*-\d+\Z")
+BLOCK = re.compile(r"\{(code|noformat)(?::(\w+)(?=[|}]))?[^}]*\}(.*?)(?:\{\1\}|\Z)", re.DOTALL)
 
 
 def connection() -> Integration:
@@ -124,16 +125,27 @@ def answer(task: Task, text: str, transition: str) -> None:
 # --- text formats ------------------------------------------------------------------------
 def markdown(text: str) -> str:
     """Jira's wiki markup, close enough to Markdown to be read by people and models."""
-    text = text.replace("\r\n", "\n")
-    text = re.sub(r"\{code(?::(\w+))?[^}]*\}", lambda m: f"```{m[1] or ''}", text)
-    text = re.sub(r"\{noformat[^}]*\}", "```", text)
+    text, parts, end = text.replace("\r\n", "\n"), [], 0
+    for block in BLOCK.finditer(text):
+        parts += [_prose(text[end : block.start()]), _code(block[2] or "", block[3])]
+        end = block.end()
+    return "".join([*parts, _prose(text[end:])]).strip()
+
+
+def _code(language: str, body: str) -> str:
+    """As it is: a "#" in it is a comment, not a list."""
+    if "\n" not in body:
+        return f"```{body}```"
+    return f"```{language}\n{body.strip(chr(10))}\n```"
+
+
+def _prose(text: str) -> str:
     text = re.sub(r"\{(?:color|panel|quote)[^}]*\}", "", text)
     text = re.sub(r"^#+ ", "1. ", text, flags=re.MULTILINE)
     text = re.sub(r"^h([1-6])\.\s*", lambda m: "#" * int(m[1]) + " ", text, flags=re.MULTILINE)
     text = re.sub(r"^(\*+) ", lambda m: "  " * (len(m[1]) - 1) + "- ", text, flags=re.MULTILINE)
     text = re.sub(r"\{\{(.+?)\}\}", r"`\1`", text)
-    text = re.sub(r"\[([^\]|\n]+)\|([^\]|\n]+)(?:\|[^\]\n]*)?\]", r"[\1](\2)", text)
-    return text.strip()
+    return re.sub(r"\[([^\]|\n]+)\|([^\]|\n]+)(?:\|[^\]\n]*)?\]", r"[\1](\2)", text)
 
 
 def wiki(text: str) -> str:
