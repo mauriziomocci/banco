@@ -9,6 +9,7 @@ import pytest
 from workbench.errors import WorkbenchError
 from workbench.services import git
 
+from .test_review import check
 from .test_tools import write
 
 
@@ -86,3 +87,15 @@ def test_in_the_folder_of_the_project_only_a_commit_of_everything_is_refused(
         "one",
         "chosen.txt",
     ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_checks_beside_a_file_that_may_not_be_read_say_why(api, task) -> None:
+    """What they looked at is told at their end, in the background: the result must not vanish."""
+    task.project.checks = ["true"]
+    task.project.save(update_fields=["checks"])
+    write(task.worktree, {"data/dump": "x\n"})
+    with closed(Path(task.worktree, "data/dump")):
+        result = check(api, task)
+    assert result["gate"]["checks"]["state"] == "failed"
+    assert "Cannot read data/dump. Check its permissions" in result["checks"][-1]["output"]
