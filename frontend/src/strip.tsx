@@ -17,11 +17,12 @@ const MORE_LEFT: Entry<Left>[] = [["endpoints", "endpoints", TITLES.endpoints]];
 const BOTTOM: Entry<Bottom>[] = [["git", "branch", t("Git ({0})", keys("⌘9"))], ["checks", "checks", TITLES.checks], ["debug", "bug", t("Debug ({0})", keys("⌘5"))], ["terminal", "terminal", t("Terminal ({0})", keys("⌥F12"))]];
 const MORE_BOTTOM: Entry<Bottom>[] = [["backlog", "backlog", t("Backlog ({0})", keys("⌘7"))], ["database", "database", TITLES.database], ["run", "docker", TITLES.run], ["kubernetes", "kubernetes", TITLES.kubernetes], ["evidence", "evidence", TITLES.evidence]];
 
-export function Strip({ left, bottom, onLeft, onBottom, badges }: { left: Left | null; bottom: Bottom | null; onLeft: Put<Left>; onBottom: Put<Bottom>; badges: Partial<Record<Left | Bottom, number>> }) {
+export function Strip({ left, bottom, onLeft, onBottom, badges, changed }: { left: Left | null; bottom: Bottom | null; onLeft: Put<Left>; onBottom: Put<Bottom>; badges: Partial<Record<Left | Bottom, number>>; changed: string }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const button = <T extends Left | Bottom>([key, icon, label]: Entry<T>, open: T | null, put: Put<T>) => {
     const count = badges[key];
-    return <button key={key} className="icon" title={label} aria-label={count ? `${label}, ${count}` : label} aria-pressed={open === key} onClick={() => put(open === key ? null : key)}><Icon name={icon} />{count ? <span className="badge">{count}</span> : null}</button>;
+    const told = count ? `${label}, ${key === "commit" ? changed : count}` : label;
+    return <button key={key} className="icon" title={key === "commit" ? told : label} aria-label={told} aria-pressed={open === key} onClick={() => put(open === key ? null : key)}><Icon name={icon} />{count ? <span className="badge">{count}</span> : null}</button>;
   };
   const item = <T extends Left | Bottom>([key, , label]: Entry<T>, open: T | null, put: Put<T>) => ({ label, on: open === key, run: () => put(open === key ? null : key) });
   return (

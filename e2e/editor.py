@@ -88,7 +88,7 @@ with sync_playwright() as pw:
     # The agent at work holds it too: the words are of the turn, here and in the Commit window.
     def turning(route): answer=route.fetch(); body=answer.json(); body['status']='working'; route.fulfill(response=answer,json=body)
     p.unroute(detail,checking); p.route(detail,turning); look(); check('during a turn it says so', comes(lambda: 'Si salva alla fine del turno' in state.inner_text()), state.inner_text()); whole('turn')
-    p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Commit').first.click(); check('and so does the Commit window', comes(lambda: 'Si salva alla fine del turno' in p.locator('.gates .warn').all_inner_texts()), p.locator('.gates .warn').all_inner_texts()); p.keyboard.press('ControlOrMeta+1')
+    p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Commit').first.click(); check('and so does the Commit window', comes(lambda: 'Si salva alla fine del turno' in p.locator('#commit-why.warn').all_inner_texts()), p.locator('#commit-why.warn').all_inner_texts()); p.keyboard.press('ControlOrMeta+1')
     said=p.locator('.notice',has_text='prices.txt resta aperto'); check('the notice does not say when: it would grow old', all('alla fine' not in text for text in said.all_inner_texts()), said.all_inner_texts())
     for language in ('en','it','fr','es','de'): alone(language)
     # A task with a long name, with commits to take and to send: the bar needs two rows on a phone.

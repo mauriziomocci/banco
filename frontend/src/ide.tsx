@@ -13,7 +13,7 @@ import { Kubernetes } from "./kubernetes";
 import { Preview, previewKind } from "./preview";
 import { FileIcon, Icon } from "./icons";
 import { MAC, keys } from "./keys";
-import { Checks, Commit, Draft, Note, checkText } from "./review";
+import { changedText, Checks, Commit, Draft, Note, checkText } from "./review";
 import { type DebugAction, Debugger, Docker, EMPTY_REQUEST, Endpoints, type FileAction, Files, HttpClient, ManageDialog, QuickOpen, Search } from "./tools";
 import { type ShellCommand, Terminals } from "./terminal";
 import { testCommand } from "./testline";
@@ -676,7 +676,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {notice}
       {task.in_place && <Unfinished key={task.id} task={task} asking={providers.length > 0} onOpen={(path) => go(path)} onReview={(path) => { setReviewed(true); setOlder(path); }} onAct={git} onAsk={askFor} />}
       <div className="work">
-        <Strip left={beside.left} bottom={bottom} onLeft={setLeft} onBottom={openBottom} badges={{ commit: changes.length, tasks: waiting, checks: task.gate.checks.failed }} />
+        <Strip left={beside.left} bottom={bottom} onLeft={setLeft} onBottom={openBottom} changed={changedText(changes.length, task.in_place)} badges={{ commit: task.gate.changed ? changes.length : 0, tasks: waiting, checks: task.gate.checks.failed }} />
         <div className="center">
           <div hidden={tall} className={`upper ${alone ? "talking" : ""}`}>
             {left && <><div ref={leftSide} className="side" style={{ width: size.left }}>{left === "files" ? <Files title={leftTitle} onHide={() => setLeft(null)} name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} onAside={(path) => { open.aside(path); setWide(false); setTarget(null); }} /> : <Window title={leftTitle} onHide={() => setLeft(null)}>
