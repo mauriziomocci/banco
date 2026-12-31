@@ -225,7 +225,9 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       if (text) { const note = new Notification(titleOf(item), { body: text, tag: `task-${item.id}` }); note.onclick = () => { window.focus(); pick(item.id); }; }
     }
   }, [tasks.data]);
-  const pick = (id: number | null) => { setTaskId(id); setFront(null); store("banco-task", String(id ?? "")); setNotice(null); setNews(null); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
+  // A branch to merge goes with this choice alone: the next one, or the page read again, does not ask for it.
+  const [toMerge, setToMerge] = useState("");
+  const pick = (id: number | null, branch = "") => { setTaskId(id); setToMerge(branch); setFront(null); store("banco-task", String(id ?? "")); setNotice(null); setNews(null); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
   // Like any IDE: opening a project shows its folder, on the branch it is on.
   const openFolder = async (id: number) => {
     pick(null);
@@ -267,7 +269,7 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   return (
     <Notice.Provider value={notify}>
       {selected && project && connections
-        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={connections} agents={agents.data ?? []} system={system.data} dark={dark} online={online} front={front} tasks={mine} tree={tree} waiting={waiting}
+        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={connections} agents={agents.data ?? []} system={system.data} dark={dark} online={online} front={front} toMerge={toMerge} tasks={mine} tree={tree} waiting={waiting}
           onPick={pick} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu}</header>{banner}
           {board && project ? <main className="work"><Window title={t("Backlog")} onHide={() => setBoard(false)}><Backlog key={project.id} project={project} /></Window></main>

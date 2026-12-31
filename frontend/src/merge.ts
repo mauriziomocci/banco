@@ -7,7 +7,8 @@ export type News = { text: string; stays: boolean };
 /** How many copies, and pages of the history, are read to find the work: the server looks at every file of a copy it tells of. Past them Banco says only what git did. */
 const COPIES = 20, PAGES = 5;
 
-/** The task a branch was made for: its copy has the same name, whatever branch it is on now. The list tells neither, so the copies are read one at a time, the newest first. */
+/** The task a branch was made for: its copy has the same name, whatever branch it is on now. The list tells neither, so the copies are read one at a time, the newest first.
+ *  No single request answers: the folder has the branch that was merged, but knows neither which copy it was made for nor where that copy is now, and only the copy tells its last commit. */
 async function taskOf(branch: string, tasks: TaskItem[]): Promise<Task | null> {
   const [kind, copy] = branch.split("/");
   if (kind !== "task" || !copy) return null;
