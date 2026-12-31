@@ -1,6 +1,7 @@
 """Problems shown while typing, and formatting."""
 
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -17,6 +18,8 @@ from workbench.services.typing_server import type_servers
 
 # Without the project's packages these only say that a library is missing.
 UNRESOLVED = {2307, 2792, 7016, 2688}
+# Their programs accept comments and trailing commas, which the format does not have.
+WITH_NOTES = re.compile(r"(^|/)([tj]sconfig[^/]*|devcontainer|\.vscode/[^/]+)\.json$")
 
 
 def _ruff(task: Task) -> list[str]:
@@ -35,7 +38,7 @@ def inspect(task: Task, path: str, text: str) -> list[dict[str, Any]]:
     if path.endswith(refactoring.SCRIPTS):
         found = refactoring.scripts(task, "diagnostics", path, 0, 0, {})["diagnostics"]
         return [item for item in found if item["code"] not in UNRESOLVED]
-    if path.endswith(".json"):
+    if path.endswith(".json") and not WITH_NOTES.search(path):
         try:
             json.loads(text or "null")
         except json.JSONDecodeError as error:
