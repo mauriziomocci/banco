@@ -13,6 +13,8 @@ import os
 import re
 import shutil
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,7 @@ from workbench.services.shell import capture, project_env, site_packages
 
 SCRIPTS = tuple(end for end in SCRIPT_SUFFIXES if end != ".vue")
 MAX_LOOSE = 400
+MAX_NOTES = 100
 # Before a key of the stamps: not a file that was read, but one that the apply has to rename.
 MOVE = "move:"
 
@@ -57,6 +60,28 @@ class Edit:
     text: str
     # False when only the text matches: strings, templates, or code whose type is not known.
     sure: bool = True
+
+
+def cannot_read(path: str, error: object) -> WorkbenchError:
+    return WorkbenchError(_("Cannot read {path}. {error}").format(path=path, error=error))
+
+
+@contextmanager
+def naming_locked_files(root: str) -> Iterator[None]:
+    """Rope and jedi read the project by themselves, and stop at a file they may not read."""
+    try:
+        yield
+    except PermissionError as error:
+        reason = _("You may not read this file: check its permissions, then try again.")
+        raise cannot_read(os.path.relpath(error.filename, root), reason) from error
+
+
+def to_change(root: str, path: str) -> str:
+    """A file that has to change. It is not skipped: half a rename breaks the code."""
+    try:
+        return normalized(root, path)
+    except WorkbenchError as error:
+        raise cannot_read(path, error) from error
 
 
 def normalized(root: str, path: str) -> str:
@@ -130,14 +155,15 @@ class Python:
                 moves += moved
             elif hasattr(change, "new_contents"):
                 path = change.resource.path
-                edits += difference(path, normalized(self.root, path), change.new_contents)
+                edits += difference(path, to_change(self.root, path), change.new_contents)
             elif hasattr(change, "new_resource"):
                 moves.append({"from": change.resource.path, "to": change.new_resource.path})
         return edits, moves
 
     def run(self, action: str, path: str, start: int, end: int, data: dict[str, Any]) -> Any:
         try:
-            return self._run(action, path, start, end, data)
+            with naming_locked_files(self.root):
+                return self._run(action, path, start, end, data)
         except RopeError as error:
             raise WorkbenchError(
                 _("This cannot be done here: {error}").format(error=error)
@@ -278,7 +304,7 @@ def scripts(task: Task, action: str, path: str, start: int, end: int, data: Any)
 def script_edits(root: str, answer: dict[str, Any]) -> list[Edit]:
     edits = []
     for item in answer["edits"]:
-        text = "" if item["create"] else normalized(root, item["path"])
+        text = "" if item["create"] else to_change(root, item["path"])
         start, end = from_utf16(text, item["start"]), from_utf16(text, item["end"])
         edits.append(Edit(item["path"], start, end, item["text"]))
     return edits
@@ -326,27 +352,34 @@ def existing(root: str, path: str, *endings: str) -> str:
     return path
 
 
-def loose(root: str, word: str, name: str, known: set[tuple[str, int]]) -> list[Edit]:
-    """The same word elsewhere: templates, strings, comments, code that could not be resolved."""
+def loose(
+    root: str, word: str, name: str, known: set[tuple[str, int]]
+) -> tuple[list[Edit], list[str]]:
+    """The same word elsewhere: templates, strings, comments, code that could not be resolved.
+
+    With the files that have it and could not be read.
+    """
     result = ask(root, "grep", "-lIwFz", "--untracked", "-e", word)
     edits: list[Edit] = []
+    unread: list[str] = []
     for path in sorted(filter(None, result.stdout.split("\0"))):
         try:
             text = normalized(root, path)
-        except WorkbenchError:
+        except WorkbenchError as error:
+            unread.append(f"{path}: {error}")
             continue
         for start in words(text, word):
             if (path, start) not in known:
                 edits.append(Edit(path, start, start + len(word), name, sure=False))
         if len(edits) > MAX_LOOSE:
             break
-    return edits[:MAX_LOOSE]
+    return edits[:MAX_LOOSE], shortened(unread)
 
 
 def rename_edits(
     task: Task, path: str, start: int, end: int, data: Any
-) -> tuple[list[Edit], list[dict[str, str]]]:
-    """The words to change, and the files or folders to rename: a module is both."""
+) -> tuple[list[Edit], list[dict[str, str]], list[str]]:
+    """The words to change, the files or folders to rename (a module is both), and the notes."""
     root = str(Path(task.worktree).resolve())
     name = valid_name(str(data.get("name", "")).strip())
     source = normalized(root, path)
@@ -367,7 +400,8 @@ def rename_edits(
             sure += renamed_words(changed, old, applied(old, edits), word, name)
     elif path.endswith(SCRIPTS):
         sure = script_edits(root, scripts(task, "rename", path, first, last, {"name": name}))
-    return sure + loose(root, word, name, {(edit.path, edit.start) for edit in sure}), moves
+    others, unread = loose(root, word, name, {(edit.path, edit.start) for edit in sure})
+    return sure + others, moves, unread
 
 
 def applied(text: str, edits: list[Edit]) -> str:
@@ -397,7 +431,7 @@ def preview(task: Task, action: str, path: str, data: dict[str, Any]) -> dict[st
     notes: list[str] = []
     moves: list[dict[str, str]] = []
     if action == "rename":
-        edits, moves = rename_edits(task, path, start, end, data)
+        edits, moves, notes = rename_edits(task, path, start, end, data)
     elif action == "signature":
         if not path.endswith(".py"):
             raise WorkbenchError(_("Changing the signature is currently possible only in Python."))
@@ -423,7 +457,7 @@ def preview(task: Task, action: str, path: str, data: dict[str, Any]) -> dict[st
         "edits": rows,
         "stamps": {name: fingerprint(root, name) for name in changed}
         | {MOVE + move["from"]: move["to"] for move in moves},
-        "notes": [*map(move_note, moves), *notes][:100],
+        "notes": [*map(move_note, moves), *notes],
         "files": diff(root, [edit for edit in edits if edit.sure]) if action != "rename" else [],
     }
 
@@ -548,13 +582,17 @@ def signature_edits(
         places[name[0]].add(name[1])
     opened, closed = definition.source.parenthesis(first)
     edits = [Edit(path, opened, closed, plan.header())]
-    notes = []
+    unread, notes = [], []
     word = source[first:last]
     for other in [name for name in list_files(root) if name.endswith(".py")]:
-        text = normalized(root, other)
         found, doubts = [], []
-        if places[other]:
-            found, doubts = signatures.rewrite_calls(text, places[other], plan)
+        try:
+            text = normalized(root, other)
+            if places[other]:
+                found, doubts = signatures.rewrite_calls(text, places[other], plan)
+        except WorkbenchError as error:  # it may call the function: the user is told to look
+            unread.append(f"{other}: {error}")
+            continue
         edits += [Edit(other, *item) for item in found]
         for place in words(text, word):
             if place not in places[other] and text[place + len(word) :].lstrip(" ")[:1] == "(":
@@ -562,7 +600,14 @@ def signature_edits(
                 reason = _("another definition with the same name") if "def " in before else ""
                 doubts.append((place, reason or _("not sure it is this function")))
         notes += [f"{other}:{spot(text, place)[0]}, {why}" for place, why in sorted(doubts)]
-    return edits, notes
+    return edits, shortened(unread + notes)
+
+
+def shortened(notes: list[str]) -> list[str]:
+    more = len(notes) - MAX_NOTES
+    if more <= 0:
+        return notes
+    return [*notes[:MAX_NOTES], _("Other places not listed here: {count}.").format(count=more)]
 
 
 def still_valid(root: str, edits: list[Edit]) -> None:
@@ -585,7 +630,9 @@ def references(root: str, path: str, source: str, start: int) -> list[tuple[str,
     column = start - (source.rfind("\n", 0, start) + 1)
     script = jedi.Script(source, path=Path(root, path), project=jedi.Project(root))
     found = []
-    for name in script.get_references(row, column, include_builtins=False):
+    with naming_locked_files(root):
+        names = script.get_references(row, column, include_builtins=False)
+    for name in names:
         if not name.module_path or not Path(name.module_path).is_relative_to(root):
             continue
         file = str(Path(name.module_path).relative_to(root))

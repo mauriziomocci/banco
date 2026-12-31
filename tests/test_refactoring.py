@@ -248,6 +248,87 @@ def test_signature_tells_what_it_cannot_change(code, do, at) -> None:
     assert any("used without being called" in note for note in found["notes"])
 
 
+@pytest.mark.parametrize(
+    ("other", "why"), [("gone", "The file does not exist."), ("not text", "The file is not UTF-8.")]
+)
+def test_a_new_signature_tells_the_file_it_could_not_read(
+    code, do, at, monkeypatch, other, why
+) -> None:
+    place = at("shop/models.py", "cheap(ticket")
+    unread, list_files = Path(code.worktree, "shop/other.py"), refactoring.list_files
+
+    def then_gone(root):
+        names = list_files(root)
+        unread.unlink()
+        return names
+
+    if other == "gone":
+        monkeypatch.setattr(refactoring, "list_files", then_gone)
+    else:
+        unread.write_bytes(b"\xff\xfe")
+    wanted = [{"name": "currency", "new": True, "value": '"EUR"'}, {"name": "ticket"}]
+    found = do(action="signature", parameters=wanted, **place)
+    assert {edit["path"] for edit in found["edits"]} == {"shop/models.py", "shop/views.py"}
+    assert f"shop/other.py: {why}" in found["notes"]
+
+
+CURRENCY = [{"name": "currency", "new": True, "value": '"EUR"'}, {"name": "ticket"}]
+
+
+@pytest.mark.parametrize(("doubts", "left_out"), [(99, 0), (100, 1), (103, 4)])
+def test_the_file_not_read_comes_before_a_long_list_of_doubts(
+    code, do, at, doubts, left_out
+) -> None:
+    write(code.worktree, {"shop/a.py": "x.cheap(1)\n" * doubts})
+    Path(code.worktree, "shop/other.py").write_bytes(b"\xff\xfe")
+    place = at("shop/models.py", "cheap(ticket")
+    notes = do(action="signature", parameters=CURRENCY, **place)["notes"]
+    assert notes[0] == "shop/other.py: The file is not UTF-8."
+    assert notes[100:] == ([f"Other places not listed here: {left_out}."] if left_out else [])
+
+
+def test_a_new_signature_passes_a_file_with_a_syntax_error(code, do, at) -> None:
+    broken = "from shop.models import cheap\n\ncheap(1)\n\nif\n"
+    write(code.worktree, {"shop/other.py": broken})
+    found = do(action="signature", parameters=CURRENCY, **at("shop/models.py", "cheap(ticket"))
+    assert {edit["path"] for edit in found["edits"]} == {"shop/models.py", "shop/views.py"}
+    assert found["notes"][0].startswith("shop/other.py: The code has a syntax error: ")
+
+
+def test_a_rename_names_the_file_it_cannot_read(code, do, at) -> None:
+    old = "# coding: latin-1\nfrom shop.models import cheap\n\nword = 'perché'\ncheap(1)\n"
+    Path(code.worktree, "shop/old.py").write_bytes(old.encode("latin-1"))
+    found = do(409, action="rename", name="is_cheap", **at("shop/models.py", "cheap(ticket"))
+    assert found["detail"] == "Cannot read shop/old.py. The file is not UTF-8."
+
+
+def test_a_rename_says_which_files_it_did_not_search(code, do, at) -> None:
+    write(code.worktree, {"templates/old.html": ""})
+    Path(code.worktree, "templates/old.html").write_bytes("{{ cheap }} perché".encode("latin-1"))
+    found = do(action="rename", name="is_cheap", **at("shop/models.py", "cheap(ticket"))
+    assert found["notes"] == ["templates/old.html: The file is not UTF-8."]
+
+
+@pytest.mark.parametrize("act", ["rename", "signature", "inline", "usages", "file rename"])
+def test_a_module_that_may_not_be_read_is_named(api, code, do, at, act) -> None:
+    write(code.worktree, {"shop/old.py": "from shop.models import cheap\n\ncheap(1)\n"})
+    locked, place = Path(code.worktree, "shop/old.py"), at("shop/models.py", "cheap(ticket")
+    locked.chmod(0)
+    try:
+        if act == "usages":
+            answer = api.get(f"/api/tasks/{code.pk}/usages/", place)
+        elif act == "file rename":
+            to = {"action": "rename", "path": "shop/models.py", "to": "shop/m.py", "imports": True}
+            answer = api.post(f"/api/tasks/{code.pk}/files/", to, format="json")
+        else:
+            body = {"action": act, "name": "is_cheap", "parameters": CURRENCY, **place}
+            answer = api.post(f"/api/tasks/{code.pk}/refactor/", body, format="json")
+    finally:
+        locked.chmod(0o644)
+    assert answer.status_code == 409
+    assert answer.json()["detail"].startswith("Cannot read shop/old.py. You may not read this")
+
+
 def test_renaming_a_module_updates_its_imports(api, code) -> None:
     body = {"action": "rename", "path": "shop/models.py", "to": "shop/entities.py", "imports": True}
     assert api.post(f"/api/tasks/{code.pk}/files/", body, format="json").status_code == 200
@@ -574,6 +655,14 @@ def test_typescript_usages_and_file_rename(api, web, at) -> None:
     body = {"action": "rename", "path": "web/price.ts", "to": "web/lib/cost.ts", "imports": True}
     assert api.post(f"/api/tasks/{web.pk}/files/", body, format="json").status_code == 200
     assert 'from "./lib/cost"' in read(web, "web/app.tsx")
+
+
+@needs_node
+def test_a_typescript_rename_names_the_file_it_cannot_read(web, do, at) -> None:
+    old = 'import { total } from "./price";\nconst word = "perché";\ntotal(1);\n'
+    Path(web.worktree, "web/old.ts").write_bytes(old.encode("latin-1"))
+    found = do(409, action="rename", name="price", **at("web/price.ts", "total"))
+    assert found["detail"] == "Cannot read web/old.ts. The file is not UTF-8."
 
 
 def test_a_file_that_is_not_the_expected_one_is_refused(tmp_path, settings, monkeypatch) -> None:

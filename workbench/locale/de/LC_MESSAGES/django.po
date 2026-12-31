@@ -1499,6 +1499,14 @@ msgstr "Diese Unterhaltung läuft ohne die Einstellungen des Projekts für Claud
 msgid "A new conversation will ask you again."
 msgstr "Eine neue Unterhaltung fragt dich erneut."
 
+#: workbench/services/refactoring.py
+msgid "Cannot read {path}. {error}"
+msgstr "{path} kann nicht gelesen werden. {error}"
+
+#: workbench/services/modules.py
+msgid "Definition not found, but some files could not be read. {files}"
+msgstr "Definition nicht gefunden, aber einige Dateien konnten nicht gelesen werden. {files}"
+
 #: workbench/services/engines/claude.py
 #, python-brace-format
 msgid "{path} tells Claude what to run, and I cannot show it to you: {why}"
@@ -1511,6 +1519,10 @@ msgstr "Die Datei ist größer als 1 MB. Kürze oder entferne sie und sende die 
 #: workbench/services/engines/claude.py
 msgid "I cannot read it as a text. Fix it or remove it, then send the message again."
 msgstr "Ich kann die Datei nicht als Text lesen. Korrigiere oder entferne sie und sende die Nachricht dann erneut."
+
+#: workbench/services/refactoring.py
+msgid "Other places not listed here: {count}."
+msgstr "Weitere Stellen, die hier nicht aufgeführt sind: {count}."
 
 #: workbench/services/sessions.py
 msgid "The conversations of this project use its Claude Code settings, until one of those files changes."
@@ -1627,3 +1639,7 @@ msgstr "Ein von Hand geschriebener Eintrag steht in keiner Spezifikation."
 #: workbench/services/modules.py
 msgid "You may not change this folder: check its permissions, then try again."
 msgstr "Du darfst diesen Ordner nicht ändern: Prüfe seine Berechtigungen und versuche es erneut."
+
+#: workbench/services/modules.py
+msgid "You may not read this file: check its permissions, then try again."
+msgstr "Du darfst diese Datei nicht lesen: Prüfe ihre Berechtigungen und versuche es erneut."

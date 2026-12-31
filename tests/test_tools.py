@@ -121,6 +121,62 @@ def test_a_definition_is_found_past_a_module_that_cannot_be_read(task, monkeypat
     assert found == {"path": "web/b.ts", "line": 1}
 
 
+def test_a_definition_not_found_names_the_module_that_was_not_read(api, task) -> None:
+    write(task.worktree, {"web/app.ts": 'import { price } from "./a";\nprice();\n'})
+    Path(task.worktree, "web/a.ts").write_bytes(b"\xff\xfe")
+    answer = api.get(f"/api/tasks/{task.pk}/definition/?path=web/app.ts&line=2&column=2")
+    assert answer.status_code == 409
+    assert answer.json()["detail"] == (
+        "Definition not found, but some files could not be read. web/a.ts: The file is not UTF-8."
+    )
+
+
+def refused(*_args: object, **_more: object) -> bytes:
+    raise PermissionError(13, "Permission denied")
+
+
+def test_a_file_that_may_not_be_read_says_so(api, task) -> None:
+    write(task.worktree, {"web/app.ts": "price();\n"})
+    Path(task.worktree, "web/app.ts").chmod(0)
+    answer = api.get(f"/api/tasks/{task.pk}/file/?path=web/app.ts")
+    assert answer.status_code == 409
+    assert answer.json()["detail"] == (
+        "You may not read this file: check its permissions, then try again."
+    )
+
+
+@pytest.mark.parametrize("name", ["rename", "delete"])
+def test_a_file_that_may_not_be_read_is_not_moved_or_deleted(api, task, name) -> None:
+    """Its history could not keep it."""
+    write(task.worktree, {"web/app.ts": "price();\n"})
+    locked = Path(task.worktree, "web/app.ts")
+    locked.chmod(0)
+    body = {"action": name, "path": "web/app.ts", "to": "web/b.ts"}
+    answer = api.post(f"/api/tasks/{task.pk}/files/", body, format="json")
+    assert (answer.status_code, locked.exists()) == (409, True)
+    assert "You may not read this file" in answer.json()["detail"]
+
+
+@pytest.mark.parametrize("other", ["a folder that is now a file", "not allowed"])
+def test_the_links_of_a_file_pass_one_that_cannot_be_read(task, monkeypatch, other) -> None:
+    app = 'import { price } from "./b";\n'
+    write(task.worktree, {"web/app.ts": app, "web/b.ts": "", "web/old/a.ts": app})
+    names, read_text = modules.list_files(task.worktree), Path.read_text
+    if other == "not allowed":
+
+        def read(path, *args, **more):
+            return refused() if path.name == "a.ts" else read_text(path, *args, **more)
+
+        monkeypatch.setattr(Path, "read_text", read)
+    else:
+        monkeypatch.setattr(modules, "list_files", lambda _root: names)
+        Path(task.worktree, "web/old/a.ts").unlink()
+        Path(task.worktree, "web/old").rmdir()
+        write(task.worktree, {"web/old": ""})
+    found = modules.links(task.worktree, "web/b.ts")
+    assert found["used_by"] == ["web/app.ts"]
+
+
 @pytest.mark.parametrize("odd", ["\f", "\v", "\x1c", "\x85", "\u2028"])
 def test_a_definition_is_on_the_line_of_the_editor(task, odd) -> None:
     """Python ends a line at these characters too, and the editor does not."""

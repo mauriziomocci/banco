@@ -16,7 +16,7 @@ from django.utils.translation import gettext_noop as noop
 from workbench.errors import WorkbenchError
 from workbench.models import FileVersion, Message, Task
 from workbench.services import git
-from workbench.services.modules import MAX_FILE_BYTES, read_file, safe_path
+from workbench.services.modules import MAX_FILE_BYTES, bytes_of, read_file, safe_path
 
 KEEP_DAYS, KEEP_VERSIONS = 60, 150
 # Autosave writes every second: one version per minute of typing is enough.
@@ -39,7 +39,7 @@ def remember(task: Task, path: str, label: str, *, always: bool = True) -> None:
     now = timezone.now()
     if last and not always and last.label == label and now - last.created_at < QUIET:
         return
-    content = zlib.compress(target.read_bytes())
+    content = zlib.compress(bytes_of(target))
     if last and bytes(last.content) == content and (label != CONFLICT or last.label == CONFLICT):
         return
     FileVersion.objects.create(
