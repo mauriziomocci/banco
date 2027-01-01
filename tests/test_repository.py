@@ -1592,6 +1592,7 @@ def test_a_namesake_is_not_the_copy_of_a_remote_branch(repo, remote, folder, cal
     before = sh(repo, "branch", "--show-current")
     said = call("switch", 409, name="origin/release")["detail"]
     assert "release" in said and (follows or "origin/release") in said
+    assert said.endswith("To work on origin/release, create a branch with another name.")
     assert sh(repo, "branch", "--show-current") == before
     # The one that follows it is its copy, whoever made it.
     run(repo, "git", "branch", "-q", "-u", "origin/release", "release")

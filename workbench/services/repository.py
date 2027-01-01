@@ -372,11 +372,12 @@ def switch(task: Task, name: str) -> None:
     if follows:
         said = _(
             "There is already a branch {copy}, which follows {other} and not {name}. "
-            "Nothing has changed."
+            "Nothing has changed. To work on {name}, create a branch with another name."
         )
     else:
         said = _(
-            "There is already a branch {copy}, which does not follow {name}. Nothing has changed."
+            "There is already a branch {copy}, which does not follow {name}. "
+            "Nothing has changed. To work on {name}, create a branch with another name."
         )
     raise WorkbenchError(said.format(copy=local, other=follows, name=name))
 

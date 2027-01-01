@@ -724,12 +724,12 @@ msgid "The branch goes to another remote: open the merge request from the page o
 msgstr "Le branch va vers un autre dépôt distant : ouvrez la merge request depuis la page de GitLab."
 
 #: workbench/services/repository.py
-msgid "There is already a branch {copy}, which does not follow {name}. Nothing has changed."
-msgstr "Il existe déjà un branch {copy}, qui ne suit pas {name}. Rien n'a changé."
+msgid "There is already a branch {copy}, which does not follow {name}. Nothing has changed. To work on {name}, create a branch with another name."
+msgstr "Il existe déjà un branch {copy}, qui ne suit pas {name}. Rien n'a changé. Pour travailler sur {name}, créez un branch avec un autre nom."
 
 #: workbench/services/repository.py
-msgid "There is already a branch {copy}, which follows {other} and not {name}. Nothing has changed."
-msgstr "Il existe déjà un branch {copy}, qui suit {other} et non {name}. Rien n'a changé."
+msgid "There is already a branch {copy}, which follows {other} and not {name}. Nothing has changed. To work on {name}, create a branch with another name."
+msgstr "Il existe déjà un branch {copy}, qui suit {other} et non {name}. Rien n'a changé. Pour travailler sur {name}, créez un branch avec un autre nom."
 
 #: workbench/services/repository.py
 msgid "What this commit changes is already here: there is nothing to bring"

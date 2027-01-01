@@ -13,14 +13,16 @@ La finestra è in «Vista › Git», oppure Cmd/Ctrl + 9. A sinistra ci sono i b
 
 Le modifiche che non hai committato vengono con te, e Banco lo dice. Se l'altro branch dovesse sovrascriverle, git rifiuta e non si sposta niente: premi «Stash…» nel messaggio, mettile da parte e riprova.
 
-I branch stanno sotto due titoli, «Locali» e «Remoti», e nella colonna a sinistra un clic sul titolo li ripiega. «Fetch» chiede al remoto che cosa c'è di nuovo. Quando passi a un branch del remoto che non è ancora su questo computer, Banco ne fa una copia locale che lo segue. Se un altro branch ha già quel nome non si sposta niente, e Banco dice quale.
+I branch stanno sotto due titoli, «Locali» e «Remoti», e nella colonna a sinistra un clic sul titolo li ripiega: restano in vista quello in cui sei e quello che hai scelto. «Fetch» chiede al remoto che cosa c'è di nuovo. Quando passi a un branch del remoto che non è ancora su questo computer, Banco ne fa una copia locale che lo segue.
+
+Quando un comando su un branch non si può usare resta al suo posto, spento, con il motivo. Succede, per esempio, con `team/main` quando hai già un `main` che segue `origin/main`: per lavorarci scegli «Nuovo branch da qui» e dagli un altro nome.
 
 ## Creare un branch
 
 1. Premi «Nuovo branch…» per partire da dove sei. Per partire da un altro punto, scegli «Nuovo branch da qui» nel menu di un branch o di un commit.
 2. Scrivi il nome e premi «Crea».
 
-Sei subito sul branch nuovo.
+Sei subito sul branch nuovo. Un branch che non ha ancora commit sta in cima ai «Locali», con scritto «ancora nessun commit».
 
 ## Prendere e inviare i commit
 
@@ -77,7 +79,7 @@ Gli ultimi due chiedono conferma prima di partire, e per un commit di merge non 
 
 ## Mettere da parte le modifiche
 
-1. Premi «Stash…», scrivi che cosa sono e premi «Metti da parte le modifiche». I file tornano all'ultimo commit.
+1. Premi «Stash…», scrivi che cosa sono e premi «Metti da parte le modifiche». I file tornano all'ultimo commit, quindi su un branch senza commit il pulsante è spento.
 2. Per riaverle, apri di nuovo «Stash…». Fai clic su una riga per leggere che cosa contiene, poi premi «Riprendi».
 
 «Elimina» butta via uno stash per sempre, quindi Banco chiede conferma.

@@ -5,7 +5,7 @@ import { type DiffFile, type LogRow, type Task, api } from "./api";
 import { type Operation, oursOf } from "./boxes";
 import { DiffText } from "./changes";
 import { FileIcon, Icon } from "./icons";
-import { type Action, BranchColumn, BranchPick, type Found, OPERATIONS, type Outcome, Refusal, arrows, toResolve, useShown, useTurn } from "./branches";
+import { type Action, BranchColumn, BranchPick, type Found, Nothing, OPERATIONS, type Outcome, Refusal, arrows, itemsOf, toResolve, useShown, useTurn } from "./branches";
 import { ContextMenu } from "./menubar";
 import { type Cell, graphOf } from "./graph";
 import { Confirm, Letter, moment, useCopy, useNarrow, useStored } from "./ui";
@@ -88,7 +88,7 @@ function useLog(task: Task, { query, ref, path }: { query: string; ref: string; 
 }
 
 /** What can be done with a commit: one menu, from its row or from its detail. */
-function useCommit(task: Task, { local, remote, switchTo }: Found, onNew: (from: string) => void, onAct: GitAction) {
+function useCommit(task: Task, { local, remote, switchTo, why }: Found, onNew: (from: string) => void, onAct: GitAction) {
   const [asking, setAsking] = useState<{ action: "cherry-pick" | "revert"; row: LogRow } | null>(null);
   const copy = useCopy();
   const actionsOf = (row: LogRow): Action[] => {
@@ -96,8 +96,8 @@ function useCommit(task: Task, { local, remote, switchTo }: Found, onNew: (from:
     if (!task.in_place) return [hash];
     const names = [...local, ...remote].map((item) => item.name).filter((name) => name !== task.branch && row.refs.includes(name));
     return [hash, { label: t("New branch from here"), run: () => onNew(row.sha.slice(0, 10)) },
-      ...names.map((name) => ({ label: t("Switch to {0}", name), run: () => void switchTo(name) })),
-      ...row.merge ? [] : [{ label: t("Cherry-pick"), run: () => setAsking({ action: "cherry-pick", row }) }, { label: t("Revert"), run: () => setAsking({ action: "revert", row }) }]];
+      ...names.map((name) => ({ label: t("Switch to {0}", name), why: why("switch", name), run: () => void switchTo(name) })),
+      ...row.merge ? [] : [{ label: t("Cherry-pick"), run: () => setAsking({ action: "cherry-pick", row }) }, { label: t("Revert"), why: why("revert"), run: () => setAsking({ action: "revert", row }) }]];
   };
   const reverts = asking?.action === "revert";
   const question = asking && <Confirm title={reverts ? t("Revert this commit?") : t("Bring this commit here?")} text={t("{0}. A new commit is created on {1}.", asking.row.subject, task.branch)} action={reverts ? t("Create the revert") : t("Cherry-pick")} look="primary" onClose={() => setAsking(null)}
@@ -134,7 +134,8 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   const { actionsOf, question } = useCommit(task, branches, onNew, onAct);
   // It opens when the branches are read, and then it stays as it is: a command that comes later would move the others under the mouse.
   const [menu, setMenu] = useState<{ x: number; y: number; row: LogRow } | null>(null), read = !task.in_place || !!branches.data || !!branches.error;
-  const items = useMemo(() => menu && read ? actionsOf(menu.row) : null, [menu, read]);
+  const items = useMemo(() => menu && read ? itemsOf(actionsOf(menu.row)) : null, [menu, read]);
+  const none = query && rows && !rows.length ? t("No commits with “{0}”", query) : "";
   const { graph, lanes } = useGraph(rows, whose, task.branch);
   const show = (row: LogRow) => (x: number, y: number) => setMenu({ x, y, row });
   return (
@@ -147,12 +148,13 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
         <button className="icon" aria-label={t("Refresh")} title={t("Refresh")} disabled={busy} onClick={() => void load()}><Icon name="refresh" /></button>
       </div>
       {problem && <Failure text={problem} onRetry={() => void load()} />}{branches.error && <Refusal text={branches.error} onStash={onStash} />}
+      <Nothing words={none} />
       <div className="columns" onKeyDown={(event) => { if (event.key === "Escape" && row && !(event.target as Element).closest(".branch-column")) back(); }}>
         {columns && <BranchColumn {...view} branches={branches} onNew={onNew} onStash={onStash} />}
         <ul ref={list} className="log-rows" style={{ "--lanes": lanes } as CSSProperties} aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{unsaved && <li className="mine"><button data-door tabIndex={stop === "" ? 0 : -1} onFocus={() => setLast("")} onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{unread ? t("Uncommitted changes: they cannot be read") : t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
           {rows?.map((item, at) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) show(item)(event.clientX, event.clientY); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           {graph && <Lines cell={graph[at]} />}<span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} />{item.merge && <span className="said">{t("Merge commit")}</span>}<span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
-          {!rows && !problem && <li className="empty"><span role="status">{t("Reading the history…")}</span></li>}{rows && !rows.length && <li className="empty">{query ? <>{t("No commits with “{0}”", query)} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button data-door tabIndex={-1} onClick={(event) => { (event.currentTarget.parentElement!.previousElementSibling!.firstElementChild as HTMLElement).focus(); older(); }}>{t("More commits")}</button></li>}</ul>
+          {!rows && !problem && <li className="empty"><span role="status">{t("Reading the history…")}</span></li>}{rows && !rows.length && <li className="empty">{none ? <>{none} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button data-door tabIndex={-1} onClick={(event) => { (event.currentTarget.parentElement!.previousElementSibling!.firstElementChild as HTMLElement).focus(); older(); }}>{t("More commits")}</button></li>}</ul>
         {row ? <Commit key={row.sha} task={task} row={row} path={path} busy={!!branches.busy} onActions={show(row)} onBack={narrow || !tall ? back : undefined} onOpen={onOpen} /> : tall && <div className="log-detail">{rows && rows.length > 0 && <p className="empty">{t("Select a commit to see what changes")}</p>}</div>}
       </div>
       {menu && items && <ContextMenu at={menu} items={items} onClose={() => setMenu(null)} />}{question}{branches.asks}

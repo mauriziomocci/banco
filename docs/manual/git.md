@@ -13,14 +13,16 @@ The window is in «View › Git», or Cmd/Ctrl + 9. The branches are on the left
 
 The changes you have not committed come with you, and Banco says so. If the other branch would overwrite them, git refuses and nothing moves: press «Stash…» in the message, put them aside, and try again.
 
-The branches are under two titles, «Local» and «Remotes», and in the column on the left a click on a title folds it. «Fetch» asks the remote what is new. When you switch to a branch of the remote that is not on this computer yet, Banco makes a local copy that follows it. If another branch already has that name, nothing moves and Banco says which one.
+The branches are under two titles, «Local» and «Remotes», and in the column on the left a click on a title folds it: the one you are on and the one you chose stay in sight. «Fetch» asks the remote what is new. When you switch to a branch of the remote that is not on this computer yet, Banco makes a local copy that follows it.
+
+When something cannot be done on a branch, its command stays in its place, off, with the reason. It happens, for example, with `team/main` when you already have a `main` that follows `origin/main`: to work on it choose «New branch from here» and give it another name.
 
 ## Start a new branch
 
 1. Press «New branch…» to start from where you are. To start from another place, choose «New branch from here» in the menu of a branch or of a commit.
 2. Write the name and press «Create».
 
-You are on the new branch at once.
+You are on the new branch at once. A branch that has no commits yet is at the top of «Local», with the words «no commits yet».
 
 ## Take and send commits
 
@@ -77,7 +79,7 @@ The last two ask before they start, and are not there for a merge commit.
 
 ## Put changes aside
 
-1. Press «Stash…», write what they are and press «Stash the changes». The files go back to the last commit.
+1. Press «Stash…», write what they are and press «Stash the changes». The files go back to the last commit, so on a branch without commits the button is off.
 2. To have them back, open «Stash…» again. Click a line to read what is inside, then press «Pop».
 
 «Delete» throws a stash away for good, so Banco asks first.

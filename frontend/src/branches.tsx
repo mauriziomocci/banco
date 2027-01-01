@@ -1,10 +1,12 @@
-import { type KeyboardEvent, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type KeyboardEvent, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { type Repository, type Task, api, useResource } from "./api";
 import { Stashed } from "./changes";
+import { type Gesture, isCopied, whyNot } from "./gestures";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { leftBehind, onNoBranch } from "./leave";
-import { ContextMenu } from "./menubar";
+import { isUnborn, leftBehind, onNoBranch } from "./leave";
+import { ContextMenu, type MenuItem } from "./menubar";
 import { Confirm, Dialog, Field, Notice, moment, useAction, useStored } from "./ui";
 
 const never = () => false;
@@ -25,7 +27,7 @@ export function halted(action: string, before: Task, found?: Task) {
   return name ? t("{0} stopped: {1}.", name, toResolve(conflicts.length)) : `${t("Files in conflict")}: ${toResolve(conflicts.length)}.`;
 }
 type Work = { task: Task; onAct: (action: string, values?: object) => Promise<Outcome>; onPush: () => Promise<Outcome> };
-export type Action = { label: string; run: () => void; primary?: boolean; /** Not next to the others in a menu: it takes something away. */ apart?: boolean };
+export type Action = { label: string; run: () => void; primary?: boolean; /** Why it cannot be done now: it stays, off, with the reason next to it. */ why?: string; /** Not next to the others in a menu: it takes something away. */ apart?: boolean };
 
 // What git did here, in any window: the labels of the history and the lists of branches are read again.
 let turn = 0;
@@ -168,19 +170,22 @@ function useBranches({ task, onAct, onPush }: Work, /** Who has the keyboard aft
   };
   const { setForce, setOnto, question } = useQuestions(task, go);
   const { switchTo, create, leaving } = useMove(read, go, onCreate);
-  /** Where one is, or its copy on the remote: from there one switches to neither. */
-  const isHere = (name: string) => name === task.branch || data?.local.find((item) => item.name === task.branch)?.upstream === name;
-  const actionsOf = ({ name }: Branch, kind: Kind): Action[] => {
-    const create = { label: t("New branch from here"), run: () => onCreate(name) };
+  const place = { task, local: data?.local ?? [] };
+  const why = (gesture: Gesture, name?: string) => whyNot(gesture, place, name);
+  // Git does not list a branch before its first commit, but one is there.
+  const unborn = !!data && isUnborn(task) && !place.local.some((item) => item.name === task.branch);
+  const local = unborn ? [{ name: task.branch, upstream: "", track: "", date: "" }, ...place.local] : place.local;
+  const actionsOf = (item: Branch, kind: Kind): Action[] => {
+    const { name } = item, create = { label: t("New branch from here"), run: () => onCreate(refOf(item)) };
     if (kind === "local" && name === task.branch) return [create];
     // The reason the window was opened for comes first, and is the filled button and the double click.
     const nowhere = onNoBranch(task), merge = nowhere ? [] : [{ label: t("Merge into {0}", task.branch), primary: merging, run: () => void go("merge", { name }, { label: t("Merge…"), done: elsewhere, leave: true }) }];
-    const leave = isHere(name) ? [] : [{ label: t("Switch to {0}", name), primary: !merging, run: () => void switchTo(name) }];
-    return [...merging ? [...merge, ...leave, create] : [...leave, create, ...merge],
-      ...nowhere ? [] : [{ label: t("Rebase {0} onto this", task.branch), run: () => setOnto(name) }],
+    const leave = { label: t("Switch to {0}", name), primary: !merging, why: why("switch", name), run: () => void switchTo(name) };
+    return [...merging ? [...merge, leave, create] : [leave, create, ...merge],
+      ...nowhere ? [] : [{ label: t("Rebase {0} onto this", task.branch), why: why("rebase"), run: () => setOnto(name) }],
       ...kind === "local" ? [{ label: t("Delete"), apart: true, run: () => void go("delete", { name }, { done: () => t("Branch {0} deleted.", name) }) }] : []];
   };
-  return { data, local: data?.local ?? [], remote: data?.remote ?? [], isHere, error: problem || error, busy, ended, go, switchTo, create, reload, actionsOf, setForce, asks: leaving || question };
+  return { data, local, remote: data?.remote ?? [], why, isHere: (name: string) => name === task.branch || isCopied(place, name), error: problem || error, busy, ended, go, switchTo, create, reload, actionsOf, setForce, asks: leaving || question };
 }
 export type Found = ReturnType<typeof useBranches>;
 
@@ -199,20 +204,28 @@ export function useShown({ picked, next, onPick, onNew, ...work }: Work & { pick
 }
 type Shown = { task: Task; picked: string; branches: Found; onPick: (ref: string) => void };
 
+/** That a search has found nothing, for who does not see the list: in a line that is always there, because a screen reader tells only what changes in one it knows. */
+export const Nothing = ({ words }: { words: string }) => <p className="said" role="status">{words}</p>;
+
 /** The branches with a text in their name, and the field where it is written. */
-function useFilter({ local, remote }: Found, current: string, id: string) {
+function useFilter({ data, local, remote }: Found, current: string, id: string) {
   const [filter, setFilter] = useState("");
   const match = (item: Branch) => item.name.toLowerCase().includes(filter.trim().toLowerCase());
   const field = <input id={id} aria-label={t("Filter branches")} placeholder={t("Filter branches")} value={filter} onChange={(e) => setFilter(e.target.value)} />;
   // The one that one is on comes first: with forty branches it is not in sight elsewhere.
   const first = [...local.filter((item) => item.name === current), ...local.filter((item) => item.name !== current)];
-  return { local: first.filter(match), remote: remote.filter(match), field, filter };
+  const found = { local: first.filter(match), remote: remote.filter(match) };
+  const none = data && filter.trim() && !found.local.length && !found.remote.length ? t("No branches with “{0}”", filter.trim()) : "";
+  const clear = () => { setFilter(""); document.getElementById(id)?.focus(); };
+  return { ...found, field: <>{field}<Nothing words={none} /></>, filter, empty: none && <li className="empty">{none} <button onClick={clear}>{t("Clear the filter")}</button></li> };
 }
 
-/** The command for the branch that is chosen: always in sight, because a double click is not. */
-function SwitchTo({ picked, branches: { busy, switchTo, isHere } }: { picked: string; branches: Found }) {
-  const none = !picked || picked === "*" || isHere(picked);
-  return <button disabled={!!busy || none} title={none ? t("First choose another branch") : undefined} onClick={() => void switchTo(picked)}>{none ? t("Switch to another branch") : t("Switch to {0}", picked)}</button>;
+/** The command for the branch that is chosen: always in sight, because a double click is not. So is the reason when it cannot be done:
+ * its line is always there, even empty, and a screen reader tells what changes in it. */
+function SwitchTo({ task, picked, branches: { busy, switchTo, why } }: { task: Task; picked: string; branches: Found }) {
+  const none = !picked || picked === "*" || picked === task.branch, reason = none ? "" : why("switch", picked);
+  return <><button disabled={!!busy || none || !!reason} title={none ? t("First choose another branch") : undefined} aria-describedby={reason ? "switch-why" : undefined} onClick={() => void switchTo(picked)}>{none ? t("Switch to another branch") : t("Switch to {0}", picked)}</button>
+    <p id="switch-why" className="why" role="status">{reason}</p></>;
 }
 
 /** What git is doing, and how it ended. Always there, even empty: a screen reader tells what changes in a line it knows. */
@@ -223,20 +236,28 @@ const fetched = ({ branch, repository }: Task) => !repository!.upstream ? t("Fet
   : repository!.behind ? t("Fetch finished: {0} is behind by {1}.", branch, repository!.behind) : t("Fetch finished: {0} has nothing to take.", branch);
 
 /** What goes to the remote and what comes back. */
-function Sync({ task, branches: { go, busy } }: { task: Task; branches: Found }) {
+function Sync({ task, branches: { go, busy, why } }: { task: Task; branches: Found }) {
   const state = task.repository!;
   if (!state.remote) return null;
   const pull = (label: string, mode?: string) => <button disabled={!!busy || !state.upstream} onClick={() => void go("pull", mode ? { mode } : {}, { label: t("Pull…"), done: () => t("Branch updated.") })}>{label}</button>;
   return <><button disabled={!!busy} onClick={() => void go("fetch", {}, { label: t("Fetch…"), done: fetched })}>{t("Fetch")}</button>
     {state.ahead > 0 && state.behind > 0 ? <>{pull(t("Pull with merge"), "merge")}{pull(t("Pull with rebase"), "rebase")}</> : pull(`Pull${state.behind > 0 ? ` (${state.behind})` : ""}`)}
-    <button title={t("Send {0} to the remote", task.branch)} disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, { label: t("Push…"), done: () => t("Push finished: {0} is on the remote.", task.branch) })}>Push{state.upstream && state.ahead > 0 && ` (${state.ahead})`}</button></>;
+    <button title={why("push") || t("Send {0} to the remote", task.branch)} disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, { label: t("Push…"), done: () => t("Push finished: {0} is on the remote.", task.branch) })}>Push{state.upstream && state.ahead > 0 && ` (${state.ahead})`}</button></>;
 }
 
 /** How far a branch is from its remote, in words. */
-const trackOf = ({ track }: Branch) => track.replace("ahead", t("ahead by")).replace("behind", t("behind by")).replace("gone", t("remote deleted"));
+const trackOf = ({ track, date }: Branch) => !date ? t("no commits yet") : track.replace("ahead", t("ahead by")).replace("behind", t("behind by")).replace("gone", t("remote deleted"));
+
+/** The name to ask git with. A branch before its first commit has none yet: it is where one is. */
+const refOf = ({ name, date }: Branch) => date ? name : "";
+
+/** The choices of a menu. What cannot be done stays, off, with the reason under it. */
+export const itemsOf = (actions: Action[]): MenuItem[] => actions.flatMap(({ label, run, why, apart }, at) => [
+  ...apart ? ["-" as const] : [], { label, run, off: !!why, told: why ? `why-${at}` : undefined }, ...why ? [{ label: why, off: true, note: `why-${at}`, run }] : [],
+]);
 
 /** A menu, and where it opens. */
-export type Menu = { x: number; y: number; items: (Action | "-")[] };
+export type Menu = { x: number; y: number; items: MenuItem[] };
 
 /** What git refused. The first line says what happened, in our words when we know the case; the rest is for who wants it.
  * When what is not committed is in the way, the stash is one click from there. */
@@ -246,11 +267,12 @@ export function Refusal({ text, onStash }: { text: string; onStash?: () => void 
 }
 
 /** What was put aside, and what can be. */
-function Stashes({ task, branches: { data, busy, go, setForce } }: { task: Task; branches: Found }) {
+function Stashes({ task, branches: { data, busy, go, why, setForce } }: { task: Task; branches: Found }) {
   const [note, setNote] = useState("");
   const [open, setOpen] = useState("");
+  const reason = why("stash");
   return <>
-    <form className="row" onSubmit={(e) => { e.preventDefault(); void go("stash", { name: note.trim() }, { done: () => t("Changes put aside.") }).then(() => setNote("")); }}><input id="stash-note" className="grow" aria-label={t("Description")} placeholder={t("Description")} value={note} onChange={(e) => setNote(e.target.value)} /><button disabled={!!busy || !task.gate.changed}>{t("Stash the changes")}</button></form>
+    <form className="row" onSubmit={(e) => { e.preventDefault(); void go("stash", { name: note.trim() }, { done: () => t("Changes put aside.") }).then(() => setNote("")); }}><input id="stash-note" className="grow" aria-label={t("Description")} placeholder={t("Description")} value={note} onChange={(e) => setNote(e.target.value)} /><button disabled={!!busy || !task.gate.changed || !!reason} aria-describedby={reason ? "stash-why" : undefined}>{t("Stash the changes")}</button>{reason && <p id="stash-why" className="why">{reason}</p>}</form>
     <ul className="rows">{data?.stashes.map((item) => { const key = `${item.ref} ${item.date}`; return <li key={key}><button className="link grow" aria-expanded={open === key} onClick={() => setOpen(open === key ? "" : key)}>{item.text}<small className="muted"> {moment(item.date)}</small></button><button disabled={!!busy} onClick={() => void go("unstash", { name: item.ref }, { done: () => t("Changes restored from the stash") + "." })}>{t("Pop")}</button><button disabled={!!busy} onClick={() => setForce(item.ref)}>{t("Delete")}</button>{open === key && <Stashed task={task} name={item.ref} />}</li>; })}</ul></>;
 }
 
@@ -290,13 +312,18 @@ export function Branches({ about, from, onNew, onStash, onClose, ...work }: Work
   const [picked, setPicked] = useState(merging && from ? `local:${from}` : "");
   const branches = useBranches(work, "#branch-filter", onClose, onNew, merging);
   const { data, error, busy, actionsOf, asks } = branches;
-  const { local, remote, field } = useFilter(branches, task.branch, "branch-filter");
+  const { local, remote, field, empty } = useFilter(branches, task.branch, "branch-filter");
   const row = (item: Branch, kind: Kind) => {
-    const key = `${kind}:${item.name}`, open = picked === key, actions = actionsOf(item, kind);
+    const key = `${kind}:${item.name}`, open = picked === key, actions = actionsOf(item, kind), first = actions.find((action) => action.primary);
     return (
-      <li key={item.name} className={open ? "open" : ""}><button className="name" aria-expanded={open} onClick={() => setPicked(open ? "" : key)} onDoubleClick={() => actions.find((action) => action.primary)?.run()}>
+      <li key={item.name} className={open ? "open" : ""}><button className="name" aria-expanded={open} onClick={() => setPicked(open ? "" : key)} onDoubleClick={({ currentTarget }) => {
+        if (!first?.why) return first?.run();
+        // The reason is under the row: for the last one in sight, out of the list. Only now, or the second click would not find the row.
+        flushSync(() => setPicked(key)); currentTarget.closest("li")!.scrollIntoView({ block: "nearest" });
+      }}>
         <Icon name="branch" /><span>{item.name}</span>{kind === "local" && item.name === task.branch && <em>{t("current")}</em>}<small>{trackOf(item)}</small></button>
-        {open && <div className="row">{actions.map((action) => <button key={action.label} className={action.primary ? "primary" : ""} disabled={!!busy} onClick={action.run}>{action.label}</button>)}</div>}</li>);
+        {open && <div className="row">{actions.map((action, at) => <Fragment key={action.label}><button className={action.primary ? "primary" : ""} disabled={!!busy || !!action.why} aria-describedby={action.why ? `why-${at}` : undefined} onClick={action.run}>{action.label}</button>
+          {action.why && <p id={`why-${at}`} className="why">{action.why}</p>}</Fragment>)}</div>}</li>);
   };
   return (
     <Dialog title={merging ? t("Merge into {0}", task.branch) : t("Branch: {0}", task.branch)} onClose={onClose}>
@@ -305,7 +332,7 @@ export function Branches({ about, from, onNew, onStash, onClose, ...work }: Work
       <Progress branches={branches} /><Nowhere task={task} />
       {error && <Refusal text={error} onStash={onStash} />}
       {field}
-      <ul className="folders branches">{local.length > 0 && <li className="head">{t("Local")}</li>}{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
+      <ul className="folders branches">{local.length > 0 && <li className="head">{t("Local")}</li>}{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{empty || data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
       {asks}
     </Dialog>
   );
@@ -314,43 +341,41 @@ export function Branches({ about, from, onNew, onStash, onClose, ...work }: Work
 /** Where the column has no room: the same branches in a menu, and what goes to the remote and comes back. */
 export function BranchPick({ task, picked, branches, onPick }: Shown) {
   const { local, remote } = branches;
-  const others = [...local, ...remote].filter((item) => item.name !== task.branch);
-  return <><select id="log-ref" aria-label={t("Branch")} value={picked === task.branch ? "" : picked} onChange={(e) => onPick(e.target.value)}><option value="*">{t("All branches")}</option><option value="">{t("Current branch")}</option>{others.map((item) => <option key={item.name}>{item.name}</option>)}</select><SwitchTo picked={picked} branches={branches} />
+  const group = (label: string, items: Branch[]) => items.length > 0 && <optgroup label={label}>{items.map((item) => <option key={item.name}>{item.name}</option>)}</optgroup>;
+  return <><select id="log-ref" aria-label={t("Branch")} value={picked === task.branch ? "" : picked} onChange={(e) => onPick(e.target.value)}><option value="*">{t("All branches")}</option><option value="">{t("Current branch")}</option>{group(t("Local"), local.filter((item) => item.name !== task.branch))}{group(t("Remotes"), remote)}</select><SwitchTo task={task} picked={picked} branches={branches} />
     <Sync task={task} branches={branches} /><Progress branches={branches} /><Nowhere task={task} /></>;
 }
 
 /** The branches next to the history: a click shows the commits of one, a double click moves there, the three dots say the rest. */
 export function BranchColumn({ task, picked, branches, onPick, onNew, onStash }: Shown & { onNew: (from: string) => void; onStash: () => void }) {
   const { data, busy, actionsOf } = branches;
-  const { local, remote, field, filter } = useFilter(branches, task.branch, "column-filter");
+  const { local, remote, field, filter, empty } = useFilter(branches, task.branch, "column-filter");
   // A dozen is read at a glance.
   const many = branches.local.length + branches.remote.length > 12;
   const [menu, setMenu] = useState<Menu | null>(null);
   const [folded, setFolded] = useStored<Kind[]>("git-folded", []);
-  // Whoever looks for a branch finds it, also under a title that is folded.
-  const shown = (items: Branch[], kind: Kind) => filter || !folded.includes(kind) ? items : [];
-  // One stop of Tab for the list, on what is chosen. On no branch, or with it folded away, on the first row.
+  // Whoever looks for a branch finds it, also under a title that is folded. What is chosen and where one is stay in sight there too.
+  const unfolded = (kind: Kind) => !!filter || !folded.includes(kind);
+  const shown = (items: Branch[], kind: Kind) => unfolded(kind) ? items : items.filter((item) => item.name === picked || (kind === "local" && item.name === task.branch));
+  // One stop of Tab for the list, on what is chosen. On no branch, or with it left out by the filter, on the first row.
   const at = picked || task.branch, stop = [...shown(local, "local"), ...shown(remote, "remote")].some((item) => item.name === at) ? at : "*";
   const row = (item: Branch, kind: Kind) => {
-    const current = kind === "local" && item.name === task.branch, open = (from: HTMLElement, x: number, y: number) => setMenu({ x, y, items: actionsOf(item, kind).flatMap((action) => {
-      const chosen = { ...action, run: () => { from.focus(); action.run(); } };
-      return action.apart ? ["-" as const, chosen] : [chosen];
-    }) });
+    const current = kind === "local" && item.name === task.branch, open = (from: HTMLElement, x: number, y: number) => setMenu({ x, y, items: itemsOf(actionsOf(item, kind).map((action) => ({ ...action, run: () => { from.focus(); action.run(); } }))) });
     return (
-      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); if (!busy) open(event.currentTarget.querySelector<HTMLElement>("[data-row]")!, event.clientX, event.clientY); }}><button className="name" data-row tabIndex={stop === item.name ? 0 : -1} title={item.name} aria-current={(picked ? picked === item.name : current) || undefined} onClick={() => onPick(item.name)} onDoubleClick={() => { if (!busy) actionsOf(item, kind).find((action) => action.primary)?.run(); }}>
-        <Icon name="branch" /><span>{current ? <b>{item.name}</b> : item.name}</span>{current ? <em>{t("current")}</em> : <small>{trackOf(item)}</small>}</button>
+      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); if (!busy) open(event.currentTarget.querySelector<HTMLElement>("[data-row]")!, event.clientX, event.clientY); }}><button className="name" data-row tabIndex={stop === item.name ? 0 : -1} title={item.name} aria-current={(picked ? picked === item.name : current) || undefined} onClick={() => onPick(refOf(item))} onDoubleClick={() => { const first = actionsOf(item, kind).find((action) => action.primary); if (!busy && !first?.why) first?.run(); }}>
+        <Icon name="branch" /><span>{current ? <b>{item.name}</b> : item.name}</span>{current && <em>{t("current")}</em>}{(!current || !item.date) && <small>{trackOf(item)}</small>}</button>
         <button className="icon" tabIndex={stop === item.name ? 0 : -1} aria-haspopup="menu" title={t("Actions on {0}", item.name)} aria-label={t("Actions on {0}", item.name)} disabled={!!busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); open(event.currentTarget, left, bottom); }}><Icon name="dots" /></button></li>);
   };
   const section = (title: string, items: Branch[], kind: Kind) => {
     if (!items.length) return null;
-    const open = shown(items, kind).length > 0;
+    const open = unfolded(kind);
     return <><li className="head"><button data-door={filter ? undefined : true} tabIndex={-1} aria-expanded={open} disabled={!!filter} onClick={() => setFolded(open ? [...folded, kind] : folded.filter((one) => one !== kind))}><span className={`arrow ${open ? "open" : ""}`}><Icon name="chevron" /></span>{title}</button></li>{shown(items, kind).map((item) => row(item, kind))}</>;
   };
   return (
     <div className="branch-column"><div className="row"><Sync task={task} branches={branches} /></div>
       <Progress branches={branches} /><Nowhere task={task} />{(many || filter) && field}
-      <ul className="folders" aria-label={t("Branches")} onKeyDown={arrows}><li><button className="name" data-row tabIndex={stop === "*" ? 0 : -1} aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{section(t("Local"), local, "local")}{section(t("Remotes"), remote, "remote")}{data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
-      <div className="row"><SwitchTo picked={picked} branches={branches} /><button onClick={() => onNew("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
+      <ul className="folders" aria-label={t("Branches")} onKeyDown={arrows}><li><button className="name" data-row tabIndex={stop === "*" ? 0 : -1} aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{section(t("Local"), local, "local")}{section(t("Remotes"), remote, "remote")}{empty || data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
+      <div className="row"><SwitchTo task={task} picked={picked} branches={branches} /><button onClick={() => onNew("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}</div>
   );
 }
