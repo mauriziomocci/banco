@@ -149,6 +149,27 @@ def test_pull_push_and_remote_branches(api, repo, remote, folder, call, detail) 
     assert (data["repository"]["ahead"], data["gate"]["can_push"]) == (0, False)
 
 
+def test_the_branches_of_a_remote_stay_together(api, repo, folder) -> None:
+    """Newest first inside each remote: by date alone, those of two remotes are mixed."""
+    for name in ("origin", "backup", "team", "team/core"):
+        sh(repo, "config", f"remote.{name}.url", "nowhere")
+    made = ["origin/old", "backup/main", "origin/new", "team/core/main", "team/main"]
+    for day, name in enumerate(made, start=1):
+        when = f"GIT_COMMITTER_DATE=2026-01-0{day}T10:00:00+00:00"
+        commit = run(repo, "env", when, "git", "commit-tree", "-m", name, "HEAD^{tree}").strip()
+        sh(repo, "update-ref", f"refs/remotes/{name}", commit)
+
+    found = api.get(f"/api/tasks/{folder.pk}/git/").json()["remote"]
+
+    assert [item["name"] for item in found] == [
+        "backup/main",
+        "origin/new",
+        "origin/old",
+        "team/main",
+        "team/core/main",
+    ]
+
+
 @pytest.mark.parametrize(
     "commands, branch, goes, follows",
     [

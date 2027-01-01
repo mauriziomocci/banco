@@ -258,6 +258,9 @@ def branches(task: Task) -> dict[str, Any]:
             local.append(item | {"name": ref.removeprefix("refs/heads/")})
         elif not ref.endswith("/HEAD"):
             remote.append(item | {"name": ref.removeprefix("refs/remotes/")})
+    # Remote after remote, each with its newest branch first. The name of one may hold a slash.
+    places = sorted(core.git(task.worktree, "remote").split(), key=len, reverse=True)
+    remote.sort(key=lambda item: next((p for p in places if item["name"].startswith(f"{p}/")), ""))
     stashes = []
     listed = core.git(task.worktree, "stash", "list", f"--format=%gd{FIELD}%gs{FIELD}%cI")
     for line in filter(None, listed.split("\n")):
