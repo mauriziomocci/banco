@@ -58,6 +58,8 @@ with sync_playwright() as pw:
     waiting=[]; p.route(diffs,lambda route: waiting.append(route)); p.reload(); p.locator('#commit').wait_for()
     check('while the changes are read for the first time, it says so', reading.all_inner_texts()==['Leggo le modifiche…'] and 'Nessuna modifica' not in listed(), listed()); check('once: the commit has nothing to tick yet', why()=='Spunta almeno un file', why()); look('reading')
     [route.continue_() for route in waiting]; p.unroute(diffs); expect(p.locator('.changes')).to_contain_text('notes.txt'); check('once read, the words go', reading.count()==0, reading.count())
+    # Where the keyboard is: in the list of the files, or on a command.
+    on=lambda: p.evaluate("(() => { const e = document.activeElement; return e.closest('.changes') ? '.changes' : e.id === 'project' ? '#project' : e.innerText.slice(0, 40); })()")
     # Git or the agent propose a message while one is being written.
     def comes(what):  # a busy machine is slow, not wrong
         for _ in range(60):
@@ -78,7 +80,7 @@ with sync_playwright() as pw:
     wait(5); early=news.count(); wait(6); check('a good news stays ten seconds, then leaves', (early,news.count())==(1,0), (early,news.count()))
     check('the message is empty for the next one', p.input_value('#commit')==''); check('one file is one', icon()==['1 file cambiato']*2, icon()); expect(p.locator('.commit >> text="Push"')).to_be_visible(); check('with nothing ticked the filled button is Push', filled()==['Push'], filled()); look('pushed')
     put('scratch.py','X = 2\n'); fresh(); expect(box('scratch.py')).to_be_visible(); check('a file that comes back is new again', not box('scratch.py').is_checked()); (S/'scratch.py').unlink(); fresh()
-    p.click('.commit >> text=Annulla commit'); expect(box('feature.py')).to_be_visible(); check('undoing the commit finds the same ticks', box('feature.py').is_checked() and not box('notes.txt').is_checked())
+    p.click('.commit >> text=Annulla commit'); expect(box('feature.py')).to_be_visible(); check('undoing the commit finds the same ticks', box('feature.py').is_checked() and not box('notes.txt').is_checked()); check('and the keyboard goes to the list', comes(lambda: on()=='.changes'), on())
     news.hover(); wait(25); held=news.count(); p.mouse.move(700,700); wait(11); check('it stays under the pointer, and leaves after it', (held,news.count())==(1,0), (held,news.count()))
     # A merge in conflict, with one's own work around.
     p.fill('#commit','feat: add a value'); p.get_by_role('button',name='Commit',exact=True).click(); expect(box('feature.py')).to_have_count(0); put('local.txt','three\n')
@@ -127,7 +129,7 @@ with sync_playwright() as pw:
     if fold.count(): fold.locator('summary').click(); check('and one click shows them', 'copy.txt' in fold.locator('.changes').inner_text()); fold.locator('summary').click()
     fresh(); SURE='Il commit è nella copia del task. Non si annulla più da qui: è già in main, sul remoto o in un altro branch, oppure non l\'ha fatto Banco.'; check('once sent it says why there is no way back, and not that main lacks it', empty()==SURE, empty()); look('sent')
     (copy/'more.txt').write_text('new\n'); fresh(); more=p.locator('.changes button',has_text='more.txt'); more.wait_for(state='attached'); check('with something to commit the list is open and there is no merge', more.is_visible() and p.locator('#commit').is_visible() and bridge.count()==0)
-    p.fill('#commit','feat: add more'); p.get_by_role('button',name='Commit',exact=True).click(); expect(p.locator('.commit >> text=Annulla commit')).to_be_visible()
+    p.fill('#commit','feat: add more'); p.get_by_role('button',name='Commit',exact=True).click(); expect(p.locator('.commit >> text=Annulla commit')).to_be_visible(); check('the keyboard goes to what takes the commit back', comes(lambda: on()=='Annulla commit'), on())
     check('not sent, it says that main lacks it', empty()=='Il commit è nella copia del task. In main non c\'è ancora.', empty()); check('with a remote the filled button is Push', bridge.count()==1 and filled()==['Push'], filled()); look('where'); narrow('where')
     g('remote','remove','origin'); fresh(); check('without one it is the merge', filled()==['Unisci…'], filled()); look('where-local'); g('remote','add','origin',str(R/'r.git'))
     def gate(**values):  # the answer of the server, but for these values of the gate
@@ -146,7 +148,7 @@ with sync_playwright() as pw:
     else: check('there is a way to the window that merges', False)
     # Merged into the branch of the folder, whatever its name: Banco says so, and offers no way back that is not one.
     # The agent may have changed branch in the copy: merging the one of the task then leaves the last commit out, and git says yes.
-    g('switch','-qc','altro',cwd=copy); (copy/'later.txt').write_text('new\n'); fresh(); expect(p.locator('.changes')).to_contain_text('later.txt'); p.fill('#commit','feat: add another'); p.get_by_role('button',name='Commit',exact=True).click(); undo=p.locator('.commit >> text=Annulla commit'); expect(undo).to_be_visible(); task=p.input_value('#task')
+    g('switch','-qc','altro',cwd=copy); (copy/'later.txt').write_text('new\n'); fresh(); expect(p.locator('.changes')).to_contain_text('later.txt'); p.fill('#commit','feat: add another'); held=[]; p.route('**/commit/',held.append); p.get_by_role('button',name='Commit',exact=True).click(); comes(lambda: held); p.focus('#project'); [route.continue_() for route in held]; p.unroute('**/commit/'); undo=p.locator('.commit >> text=Annulla commit'); expect(undo).to_be_visible(); p.wait_for_timeout(500); check('who has gone elsewhere meanwhile stays there', on()=='#project', on()); task=p.input_value('#task')
     p.select_option('#task',label='Cartella del progetto'); expect(p.locator('.status .branch')).to_contain_text('sviluppo')
     menu=lambda name: (p.click('.menubar >> text=Git'), p.locator('.menubar .menu button',has_text=name).click()); ask=lambda: (menu('Merge…'), p.locator('.branches .name',has_text=own).first.dblclick())
     def merge():

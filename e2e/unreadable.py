@@ -130,6 +130,8 @@ def main(pw):
         # Without leaving the page, or coming back to it from the terminal.
         retry.click() if path == DUMP and retry.count() else back()
         check(f'{name}: with its permissions back the refusal goes away', soon(lambda: not alert.count()), alert.all_inner_texts())
+        if path == DUMP:
+            check(f'{name}: and the keyboard goes to the list', soon(lambda: page.evaluate("!!document.activeElement.closest('.changes')")), page.evaluate('document.activeElement.outerHTML.slice(0, 80)'))
         check(f'{name}: and the changes are those there are', soon(lambda: changed(DUMP).count() == 1) if path == DUMP else as_before(), commit.inner_text())
         DUMP.unlink(missing_ok=True)
 

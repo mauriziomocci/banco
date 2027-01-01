@@ -3,6 +3,7 @@ import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRe
 import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, choiceOf, useResource } from "./api";
 import { reviewerFor } from "./connections";
 import type { HalfComment } from "./editor";
+import { useFocusBack } from "./branches";
 import { Failure } from "./git";
 import { FileIcon, Icon, Mark } from "./icons";
 import { keys } from "./keys";
@@ -495,7 +496,16 @@ export function Commit({ task, base, files, reading, problem, onRefresh, provide
   const [amend, setAmend] = useState(false);
   const [undoing, setUndoing] = useState("");
   const [retrying, setRetrying] = useState(false);
-  const retry = async () => { setRetrying(true); await onRefresh(); setRetrying(false); };
+  const [committed, setCommitted] = useState(false);
+  // What was pressed may be gone: the keyboard goes to the first thing of the list or, after a commit, to what takes it back.
+  const hold = useFocusBack(busy || retrying ? "busy" : "", committed && gate.can_undo ? "#uncommit" : ".commit :is(summary,input,button):not(:disabled)");
+  /** A command ends when the window shows what it did. */
+  const act = (action: () => Promise<unknown>, done?: string, commits = false) => {
+    hold();
+    setCommitted(commits);
+    return run(async () => { try { await action(); } finally { await onRefresh(); } }, done);
+  };
+  const retry = async () => { hold(); setCommitted(false); setRetrying(true); await onRefresh(); setRetrying(false); };
   const pick = task.in_place;
   const { ticked, chosen: chosenFiles, tick, settle, restart, message, setMessage, newer, take } = useDraft(task, files);
   const added = pick ? files.filter((file) => file.status === "added") : [];
@@ -503,15 +513,15 @@ export function Commit({ task, base, files, reading, problem, onRefresh, provide
   const operation = task.repository?.operation;
   // A merge closes with a commit of its own, and before the first one there is none to add to.
   const amendable = !operation && !isUnborn(task);
-  const commit = (push: boolean) => run(async () => {
+  const commit = (push: boolean) => act(async () => {
     const paths = operation || chosenFiles.length < files.length ? chosenFiles.flatMap((file) => [...new Set([file.path, file.old_path])]) : undefined;
     await api(`tasks/${task.id}/commit/`, "POST", { message, tree: gate.tree, amend: amend && amendable, paths });
     setAmend(false);
     restart();
     if (task.in_place) settle();
     if (push) await api(`tasks/${task.id}/push/`, "POST", {});
-  }, (push ? t("Commit created and pushed.") : t("Commit created.")) + (operation ? "" : named(files.filter((file) => !ticked(file)), (names) => t("Left out: {0}.", names))));
-  const call = (action: string, body?: object, done?: string) => run(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
+  }, (push ? t("Commit created and pushed.") : t("Commit created.")) + (operation ? "" : named(files.filter((file) => !ticked(file)), (names) => t("Left out: {0}.", names))), true);
+  const call = (action: string, body?: object, done?: string) => act(() => api(`tasks/${task.id}/${action}/`, "POST", body ?? {}), done);
   const working = task.status === "working" || task.status === "queued";
   const drafts = task.comments.filter((c) => c.state === "draft").length;
   const chosen = reviewerFor(providers, task.provider, last, picked);
@@ -571,7 +581,7 @@ export function Commit({ task, base, files, reading, problem, onRefresh, provide
       <div className="row">
         {gate.can_push && <button className={next === "push" ? "primary" : ""} disabled={busy} onClick={() => call("push", undefined, t("Branch pushed to the remote.") + named(pick ? files : [], (names) => t("Not committed: {0}.", names)))}>{t("Push")}</button>}
         {mergeable && <button className={next === "merge" ? "primary" : ""} disabled={busy} onClick={() => void run(onMerge)}>{t("Merge into…")}</button>}
-        {gate.can_undo && <button disabled={busy} onClick={() => call("uncommit", undefined, t("Commit undone, changes kept."))}>{t("Undo commit")}</button>}
+        {gate.can_undo && <button id="uncommit" disabled={busy} onClick={() => call("uncommit", undefined, t("Commit undone, changes kept."))}>{t("Undo commit")}</button>}
         {undoing && <Confirm title={t("Discard the changes?")} text={t("{0} goes back to how it was in the last commit. If it is a new file, it is deleted.", undoing)} action={t("Discard changes")} onClose={() => setUndoing("")}
           onYes={() => { const file = files.find((item) => item.path === undoing)!; setUndoing(""); void call("git", { action: "rollback", paths: [...new Set([file.path, file.old_path])] }); }} />}
         {task.request_url && <a href={task.request_url} target="_blank" rel="noreferrer">{t("Open merge request")}</a>}

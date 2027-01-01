@@ -79,7 +79,7 @@ type Told = { label?: string; done: (found: Task) => string; leave?: boolean };
 
 /** Where the keyboard was when git started. Its button is off meanwhile, and the browser forgets the place: it is given back,
  * or `next` has it when the button has nothing left to do. */
-function useFocusBack(busy: string, next: string) {
+export function useFocusBack(busy: string, next: string) {
   const from = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const back = from.current;
