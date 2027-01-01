@@ -84,10 +84,13 @@ with sync_playwright() as pw:
     begin('eight'); close(); expect(tab).to_have_count(0); F.unlink(); row.dblclick(); expect(tab).to_have_count(1); expect(page).to_have_count(0); p.wait_for_timeout(500); F.write_text('eight\n'); look(); check('and so is one that was away', comes(lambda: page.count() and page.inner_text().strip()=='eight'), page.count())
     # Two news that agree are enough: after them, while the folder does not change, nobody reads the file again.
     detail=re.compile(r'/api/tasks/\d+/$'); readings=[]; count=lambda r: readings.append(r.url) if reading.search(r.url) else None; p.on('request',count)
+    under_way=set(); [p.on(event,done) for event,done in (('request',lambda r: under_way.add(r) if '/api/tasks/' in r.url else None),('requestfinished',under_way.discard),('requestfailed',under_way.discard))]
+    def quiet():  # what the page asks after a news has come, and nothing else is asked
+        for _ in range(3): p.wait_for_timeout(100); comes(lambda: not under_way)
     def hear(times):
         for _ in range(times):
             with p.expect_response(detail): look()
-            p.wait_for_timeout(250)
+            quiet()
         return len(readings)
     begin('eight'); settled=hear(4); check('a file already confirmed is not read at every news', (more:=hear(4)-settled)==0, more)
     F.write_bytes(b'\xff\xfe\x00'); look(); expect(page).to_have_count(0); settled=hear(4); check('nor is one that cannot be read', (more:=hear(4)-settled)==0, more)
@@ -96,7 +99,7 @@ with sync_playwright() as pw:
     old=[]
     def keep(route): old.append((route,route.fetch()))
     def hold_news(): p.route(detail,keep); look(); comes(lambda: old); p.unroute(detail,keep)
-    def late_news(): [route.fulfill(response=answer) for route,answer in old]; old.clear(); p.wait_for_timeout(400)
+    def late_news(): [route.fulfill(response=answer) for route,answer in old]; old.clear(); quiet()
     def put_back(name): F.write_text('eight\n'); hear(1); check(name, comes(lambda: page.inner_text().strip()=='eight'), page.inner_text().strip())
     def reopened(): begin('eight'); hear(4); close(); expect(tab).to_have_count(0)
     reopened(); hold_news(); F.write_text('for a moment\n'); row.dblclick(); expect(page).to_have_text('for a moment'); late_news(); put_back('a news from before the reading does not confirm it')
@@ -104,8 +107,19 @@ with sync_playwright() as pw:
     def both(): page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('mine'); F.write_text('eight\nmine')
     begin('eight'); hear(4)
     with p.expect_response(lambda r: r.request.method=='PUT' and '/file/' in r.url) as refused: both()
-    p.wait_for_timeout(400); check('a text that is already there is not written', refused.value.status==409, refused.value.status); put_back('the same words, found by a save, are read again')
-    reopened(); row.dblclick(); expect(page).to_have_text('eight'); hear(1); hold_news(); both(); late_news(); put_back('and so are those found by a reading')
+    quiet(); check('a text that is already there is not written', refused.value.status==409, refused.value.status); put_back('the same words, found by a save, are read again')
+    # The news after the closing forgets the file: opened again, it is read at the first news that comes, and that one was asked for before.
+    reopened(); hear(1); row.dblclick(); expect(page).to_have_text('eight'); hold_news(); both(); late_news(); expect(p.locator('.status')).not_to_contain_text('Salvo'); put_back('and so are those found by a reading')
+    # The folder has changed, and the file is for a moment what it was: a reading that finds nothing new proves nothing either.
+    def as_before(route): F.write_text('eight\n'); answer=route.fetch(); F.write_text('nine\n'); route.fulfill(response=answer)
+    begin('eight'); hear(4); F.write_text('nine\n'); p.route(reading,as_before); hear(1); p.unroute(reading,as_before); check('for a moment the file is as before', page.inner_text().strip()=='eight' and F.read_text()=='nine\n', page.inner_text().strip())
+    hear(2); check('after another hash too a reading waits for its proof', comes(lambda: page.inner_text().strip()=='nine'), page.inner_text().strip())
+    # Saved, taken back, and written again by another hand before the folder is looked at: its hash is the one of the first save.
+    begin('eight'); hear(4); page.click(); p.keyboard.press('ControlOrMeta+End')
+    with p.expect_response(detail): p.keyboard.type('mine'); p.keyboard.press('ControlOrMeta+s')
+    quiet(); waiting=[]; stop=lambda route: waiting.append(route); p.route(detail,stop); p.keyboard.press('ControlOrMeta+z'); p.keyboard.press('ControlOrMeta+s')
+    check('what was saved is taken back', comes(lambda: F.read_text()=='eight\n' and waiting), F.read_text()); F.write_text('eight\nmine'); p.unroute(detail,stop); [route.continue_() for route in waiting]; quiet(); hear(2)
+    check('and what another hand wrote then is read', comes(lambda: page.inner_text().split()==['eight','mine']), page.inner_text())
     # A tab does not close over what could not be saved.
     begin('eight')
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)

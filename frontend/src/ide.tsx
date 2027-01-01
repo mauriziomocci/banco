@@ -79,21 +79,22 @@ const KNOWN = ["disk", "deleted", "error", "conflict"] as const;
 
 /**
  * Reads again the open files of which something new is known since the last news, whoever found it. The hash of the
- * folder does not prove them: a file may be put back as it was. Two news that find nothing new do: the first may have
- * been asked for before the file was read, the second was not.
+ * folder does not prove them: a file may be put back as it was. Two news with the same hash that find nothing new do:
+ * the first may have been asked for before the file was read, the second was not.
  */
 function useProof(task: Task, buffers: Map<string, Buffer>, read: (path: string) => void) {
   const last = useRef(new Map<string, { known: Buffer; news: number }>());
   const tree = useRef("");
   useEffect(() => {
+    const other = tree.current !== task.gate.tree;  // with another hash all of them are read already
+    tree.current = task.gate.tree;
     last.current.forEach((_, path) => { if (!buffers.has(path)) last.current.delete(path); });
-    if (tree.current !== task.gate.tree) { tree.current = task.gate.tree; return; }  // all of them are read for that
     for (const [path, buffer] of buffers) {
       const before = last.current.get(path);
-      const news = before && KNOWN.every((fact) => before.known[fact] === buffer[fact]) ? before.news : 2;
+      const news = !other && before && KNOWN.every((fact) => before.known[fact] === buffer[fact]) ? before.news : 2;
       if (!news) continue;
       last.current.set(path, { known: { ...buffer }, news: news - 1 });
-      read(path);
+      if (!other) read(path);
     }
   }, [task]);
 }
