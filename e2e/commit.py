@@ -92,8 +92,11 @@ with sync_playwright() as pw:
         while waiting: waiting.pop().continue_(); p.wait_for_timeout(300)
     row=p.locator('.changes button',has_text='local.txt'); view=p.get_by_role('button',name='Differenze',exact=True); shut=p.locator('[aria-label="Chiudi local.txt"]')
     marked=lambda: comes(lambda: p.locator('.cm-changedLine').count()==1) and view.get_attribute('aria-pressed')=='true'; says=lambda word: comes(lambda: word in p.locator('.cm-content').inner_text())
+    # Every news has it read again: those that come meanwhile wait, after the last one asked for has been answered.
+    reread=re.compile(r'/api/tasks/\d+/(diff/)?$'); coming=set(); p.on('request',lambda r: coming.add(r) if reread.search(r.url) else None); p.on('requestfinished',coming.discard); p.on('requestfailed',coming.discard)
+    kept_back=[]; put_off=lambda route: kept_back.append(route); fresh(); p.route(reread,put_off); earlier=set(coming); comes(lambda: not earlier & coming); p.wait_for_timeout(100)
     originals=held('original'); row.click(); p.wait_for_timeout(700); times=len(originals); release(originals)
-    check('a file of the list opens with its differences', marked()); check('and is read once', times==1, times); look('differenze')
+    check('a file of the list opens with its differences', marked()); check('and is read once', times==1, times); p.unroute(reread,put_off); [route.continue_() for route in kept_back]; look('differenze')
     files=held('file'); put('local.txt','four\n'); fresh(); comes(lambda: files); view.click(); release(files)
     check('a view chosen while the file is read again stays', says('four') and view.get_attribute('aria-pressed')=='false'); p.unroute(re.compile(r'/file/\?path=local\.txt'))
     shut.click(); row.click(); comes(lambda: originals); put('local.txt','five\n'); fresh(); comes(lambda: len(originals)>1); times=len(originals); release(originals)
