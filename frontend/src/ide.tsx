@@ -104,7 +104,10 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   tip.current = task.base_commit;
   const tree = useRef(task.gate.tree);
   tree.current = task.gate.tree;
-  const unsure = useRef("");
+  // The files whose last reading found something new, each with the news still to confirm it: the hash of the folder does not prove it, the file may be put back as it was.
+  const unproven = useRef(new Map<string, number>());
+  /** Two news: the first may have been asked for before the reading, the second was not. */
+  const doubt = (path: string) => { unproven.current.set(path, 2); };
 
   /** The file, or why it cannot be shown. Without a server, or with one that breaks, it fails. */
   const read = (path: string) => api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`)
@@ -114,12 +117,14 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const old = buffers.current.get(path), text = values.text ?? "";
     const diff = asDiff.current.get(path) ?? (old !== undefined && old.diff && !old.deleted);
     asDiff.current.delete(path);
+    if (!old || old.disk !== text || old.deleted !== Boolean(values.deleted) || old.error !== (values.error ?? "")) doubt(path);
     buffers.current.set(path, { text, disk: text, loaded: { text }, original: "", diff, deleted: false, error: "", conflict: "", why: "", refused: null, uses: [], usedBy: [], ...values });
   };
 
   const forget = (path: string) => {
     settle(path);
     asDiff.current.delete(path);
+    unproven.current.delete(path);
     buffers.current.delete(path);
   };
 
@@ -138,13 +143,17 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       const source = change?.status === "deleted" ? null : await read(path);
       if (!landed(path, began)) return;
       const now = buffers.current.get(path);
-      const same = now && source && !(source instanceof ApiError) && now.disk === source.content && !now.error && !now.deleted;
-      if (!same) unsure.current = tree.current;
       const links = source && !(source instanceof ApiError) ? { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by } : {};
-      if (now && unsavedIn(now)) { Object.assign(now, links, { original }); meet(now, source); if (!now.conflict) schedule(path); }
+      if (now && unsavedIn(now)) {
+        const was = now.conflict;
+        Object.assign(now, links, { original });
+        meet(now, source);
+        if (now.conflict !== was) doubt(path);
+        if (!now.conflict) schedule(path);
+      }
       else if (!source) put(path, { original, deleted: true, diff: true });
       else if (source instanceof ApiError) throw source;
-      else if (same) Object.assign(now, links, { original });
+      else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original });
       else put(path, { ...links, original, text: source.content });
     } catch (error) {
       if (!landed(path, began) || unsavedIn(buffers.current.get(path))) return;
@@ -172,7 +181,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       await api(url, "PUT", { path, content: text, expected: buffer.disk });
       buffer.disk = text;
       buffer.conflict = "";  // the server compared it with the disk
-      unsure.current = tree.current;
+      doubt(path);
       settle(path);
     } catch (error) {
       // Either the file changed on disk, or a turn or check has just started: tell them apart.
@@ -243,8 +252,16 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   const again = () => Promise.all(tabs.map((path) => load(path)));
   const [seen, setSeen] = useState<string>();  // the last tree that all the open files were read for
   useEffect(() => { void again().then(() => { origin.current = task.base_commit; if (tree.current === task.gate.tree) setSeen(tree.current); }); }, [task.gate.tree, task.base_commit, changes]);
-  // After a save, or a reading that found something else, the hash of before proves nothing: the file may have been put back since.
-  useEffect(() => { if (unsure.current !== task.gate.tree) unsure.current = ""; else void again(); }, [task]);
+  const readFor = useRef(task.gate.tree);
+  useEffect(() => {
+    if (readFor.current !== task.gate.tree) { readFor.current = task.gate.tree; return; }  // all of them are read, just above
+    for (const path of tabs) {
+      const left = unproven.current.get(path);
+      if (!left) continue;
+      if (left > 1) unproven.current.set(path, left - 1); else unproven.current.delete(path);
+      void load(path);
+    }
+  }, [task]);
   useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (unsavedIn(b)) schedule(path); }); }, [task.status, task.gate.checks.state]);
   const pendingIn = (path: string) => {
     const buffer = buffers.current.get(path);

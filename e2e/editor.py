@@ -82,6 +82,20 @@ with sync_playwright() as pw:
     # What is read while the file is different for a moment does not stay: the folder says that nothing has changed.
     begin('eight'); close(); expect(tab).to_have_count(0); F.write_text('for a moment\n'); row.dblclick(); expect(page).to_have_text('for a moment'); F.write_text('eight\n'); look(); check('a file that is put back is read again', comes(lambda: page.inner_text().strip()=='eight'), page.inner_text().strip())
     begin('eight'); close(); expect(tab).to_have_count(0); F.unlink(); row.dblclick(); expect(tab).to_have_count(1); expect(page).to_have_count(0); p.wait_for_timeout(500); F.write_text('eight\n'); look(); check('and so is one that was away', comes(lambda: page.count() and page.inner_text().strip()=='eight'), page.count())
+    # Two news that agree are enough: after them, while the folder does not change, nobody reads the file again.
+    news=re.compile(r'/api/tasks/\d+/$'); asked=[]; p.on('request', lambda r: asked.append(r.url) if reading.search(r.url) else None)
+    def hear(times):
+        for _ in range(times):
+            with p.expect_response(news): look()
+            p.wait_for_timeout(250)
+        return len(asked)
+    begin('eight'); settled=hear(4); check('a file already confirmed is not read at every news', (more:=hear(4)-settled)==0, more)
+    F.write_bytes(b'\xff\xfe\x00'); look(); expect(page).to_have_count(0); settled=hear(4); check('nor is one that cannot be read', (more:=hear(4)-settled)==0, more)
+    # A news asked for before the reading proves nothing: it is the one after that counts.
+    begin('eight'); hear(4); close(); expect(tab).to_have_count(0); old=[]
+    def keep(route): old.append((route,route.fetch()))
+    p.route(news,keep); look(); comes(lambda: old); p.unroute(news,keep); F.write_text('for a moment\n'); row.dblclick(); expect(page).to_have_text('for a moment')
+    [route.fulfill(response=answer) for route,answer in old]; p.wait_for_timeout(500); F.write_text('eight\n'); hear(1); check('a news from before the reading does not confirm it', comes(lambda: page.inner_text().strip()=='eight'), page.inner_text().strip())
     # A tab does not close over what could not be saved.
     begin('eight'); detail=re.compile(r'/api/tasks/\d+/$')
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)
