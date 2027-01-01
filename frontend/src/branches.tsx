@@ -396,8 +396,8 @@ export function BranchColumn({ task, picked, branches, onPick, onNew, onStash }:
   // One stop of Tab for the list, on what is chosen. On no branch, or with it left out by the filter, on the first row.
   const at = picked || task.branch, stop = [...shown(local, "local"), ...shown(remote, "remote")].some((item) => item.name === at) ? at : "*";
   const place = useTwoClicks<HTMLDivElement>((key) => { const first = branches.primaryOf(key); if (!busy && !first?.why) first?.run(); });
-  // Its reason comes under the list, which has then less room.
-  useLayoutEffect(() => { place.current!.querySelector(".name[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [picked]);
+  // Its reason comes under the list, and what git refused above it: the list has then less room.
+  useLayoutEffect(() => { place.current!.querySelector(".name[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [picked, branches.error]);
   const row = (item: Branch, kind: Kind) => {
     const current = kind === "local" && item.name === task.branch, open = (from: HTMLElement, x: number, y: number) => setMenu({ x, y, items: itemsOf(actionsOf(item, kind).map((action) => ({ ...action, run: () => { from.focus(); action.run(); } }))) });
     return (

@@ -75,6 +75,9 @@ with sync_playwright() as pw:
     fresh(); dots=column.locator('li',has_text='mine/03').locator('.icon'); twice(dots.bounding_box(),10); check('the menu of a branch stays open', p.locator('.menu[role=menu]').count()==1 and not sent, sent); p.keyboard.press('Escape')
     rebase=lambda: (names.nth(all_names.index('mine/03')).click(button='right'), p.locator('.menu[role=menu]').wait_for()); fresh(); rebase(); p.wait_for_timeout(700); twice(p.get_by_role('menuitem',name='Rebase di main su questo').bounding_box()); check('nor an answer to the question it opens', not sent and box.count()==1, (sent,box.count())); p.keyboard.press('Escape')
 
+    # What git refuses is said above the list, which has then less room: the branch that was asked for stays in sight. Git itself refuses: another command holds its index.
+    p.unroute('**/git/',refused); lock=R/'.git/index.lock'; lock.write_text(''); fresh(); low=[one for one in all_names if one not in ('main','origin/main','team/main')][-1]; listed.evaluate('(e) => { e.scrollTop = e.scrollHeight; }'); names.nth(all_names.index(low)).dblclick(); alert=p.locator('.notice.bad[role=alert]'); alert.wait_for(); p.wait_for_timeout(300); check('refused, the chosen branch stays in sight', 'index.lock' in alert.inner_text() and bool(seen(names.nth(all_names.index(low)),listed)), (low,names.nth(all_names.index(low)).bounding_box(),listed.bounding_box())); p.screenshot(path=OUT/'twoclicks-refused.png'); lock.unlink(); p.route('**/git/',refused)
+
     # The window of the branches: the first click opens a row and closes the one above.
     def window(): p.locator('.status .branch').click(); rows.first.wait_for()
     wrong=[]; tried=[]; fresh(); window(); inner=rows.locator('> span').all_inner_texts(); p.keyboard.press('Escape')
