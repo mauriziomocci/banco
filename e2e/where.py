@@ -147,17 +147,17 @@ with sync_playwright() as pw:
       const press = () => { document.elementFromPoint(x, y)?.click?.(); (words ? [...card.querySelectorAll('button')].find((e) => e.textContent.includes(words)) : card.querySelector('.primary')).click(); window.again += 1; };
       press(); setTimeout(press, 300); }).observe(document.body, { childList: true, subtree: true }); }"""
     def twice(words=''):
-        button=request.first.locator('button',has_text=words) if words else p.locator('.request .primary').first; spot=button.bounding_box(); at=(spot['x']+spot['width']/2,spot['y']+spot['height']/2); p.evaluate(AGAIN,[*at,words]); p.mouse.click(*at); refresh()
+        button=request.first.locator('button',has_text=words) if words else p.locator('.request .primary').first
+        expect(button).to_have_attribute('aria-disabled','false')  # a card takes no answer in its first moments
+        spot=button.bounding_box(); at=(spot['x']+spot['width']/2,spot['y']+spot['height']/2); p.evaluate(AGAIN,[*at,words]); p.mouse.click(*at); refresh()
         expect(p.locator('#request-7001')).to_be_visible(); expect(p.locator('#request-7000')).to_have_count(0)
-        for _ in range(100):
-            if p.evaluate('window.again')==2: break
-            p.wait_for_timeout(100)
+        p.wait_for_function('() => window.again === 2')  # a function: the page allows no evaluated text. Without both presses, nothing is proved
         p.wait_for_timeout(150)
     for name,together in (('one after the other',1),('together',2)):
         left=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','rm -rf build'))]; given=[]; nothing()
         def two(route): response=route.fetch(); route.fulfill(response=response,json=response.json()|{'approvals':left[:together]})
         def yes(route): given.append(int(route.request.url.rstrip('/').split('/')[-1])); left[:]=[item for item in left if item['id']!=given[-1]]; route.fulfill(json={})
-        p.unroute(any_task); p.route(any_task,two); p.route('**/api/approvals/*/',yes); refresh(); expect(request.first).to_contain_text('make test'); p.evaluate(SETTLED); p.wait_for_timeout(600)
+        p.unroute(any_task); p.route(any_task,two); p.route('**/api/approvals/*/',yes); refresh(); expect(request.first).to_contain_text('make test'); p.evaluate(SETTLED)
         check(f'two requests {name}: one is shown', request.count()==1, request.count())
         told_box=p.locator('.right p.said[role=status]').element_handle(); p.evaluate("(e) => { window.spoken = 0; new MutationObserver((all) => { window.spoken += all.filter((one) => one.addedNodes.length).length; }).observe(e, {childList: true, subtree: true, characterData: true}); }",told_box)
         twice(); check(f'two requests {name}: a double click allows the first only', given==[7000], given); check(f'two requests {name}: the second is announced', p.evaluate('window.spoken')>0)
@@ -165,7 +165,7 @@ with sync_playwright() as pw:
         if together==2:
             left[:]=[{'id':7000+n,'tool':'Bash','payload':payload,'status':'pending'} for n,payload in enumerate(({'command':'make test'},after))]; given.clear(); p.set_viewport_size({'width':720,'height':450}); nothing(); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request).to_contain_text('make test'); p.locator('.request .primary').click(); refresh(); expect(p.locator('#request-7001')).to_be_visible(); p.evaluate(SETTLED); check('a long request behind a short one is read from its start', starts()[0], starts()); p.set_viewport_size({'width':1280,'height':900})
         for button in ('Consenti questo comando per tutto il turno','Nega'):
-            left[:]=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','make lint'))]; given.clear(); nothing(); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request.first).to_contain_text('make test'); p.wait_for_timeout(600)
+            left[:]=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','make lint'))]; given.clear(); nothing(); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request.first).to_contain_text('make test')
             twice(button); check(f'two requests {name}: a double click on «{button}» answers the first only', given==[7000], given)
         if together==2:
             left[:]=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','make lint'))]; nothing(); p.set_viewport_size({'width':720,'height':450}); talk_box.evaluate('(e) => { e.scrollTop = e.scrollHeight; }'); p.evaluate(SETTLED); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request).to_contain_text('make test'); p.evaluate(SETTLED); talk_box.evaluate('(e) => { e.scrollTop = 0; }'); p.wait_for_timeout(200)

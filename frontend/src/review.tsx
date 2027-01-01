@@ -467,7 +467,7 @@ const named = (files: DiffFile[], phrase: (names: string) => string) => {
 const clear = ({ checks }: Task["gate"]) => checks.state === "passed" || checks.state === "none";
 
 /** Why there is no commit yet, one reason at a time. The server decides: this says it in words. */
-function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean, message: string) {
+function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean, message: string, unread: boolean) {
   if (unsaved) return unsaved;
   if (!gate.ready) {
     // In the folder of the project checks and comments warn: only an agent at work stops a commit.
@@ -476,13 +476,14 @@ function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean
     if (!in_place && idle && !clear(gate)) return t("The checks must pass first");
     return t("The agent is working");
   }
-  if (!some) return t("Tick at least one file");
+  // Nothing is listed when the changes could not be read: there is nothing to tick.
+  if (!some) return unread ? t("The changes cannot be read: see above") : t("Tick at least one file");
   return message.trim() ? "" : t("Write the message");
 }
 
 // taste-exempt: one form, where what is ticked, written and missing decides every line and every button; splitting it is a rework of its own, not part of a fix.
-export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks, onMerge }: {
-  task: Task; base: string; files: DiffFile[]; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
+export function Commit({ task, base, files, problem, providers, unsaved, onOpen, onChecks, onMerge }: {
+  task: Task; base: string; files: DiffFile[]; /** Why the changes could not be read. */ problem: string; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
@@ -510,7 +511,7 @@ export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks
   const chosen = reviewerFor(providers, task.provider, last, picked);
   const some = chosenFiles.length > 0 || !!operation;
   // One answer for the two buttons and for the key.
-  const missing = whyNot(task, unsaved, some, message);
+  const missing = whyNot(task, unsaved, some, message, !!problem && !files.length);
   const committable = !busy && !missing;
   // What is committed in a copy still has to reach the branch of the project.
   const kept = !pick && gate.committed;
@@ -534,7 +535,8 @@ export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks
       {files.filter((file) => !added.includes(file)).map(row)}
       {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("All new files ({0})", added.length)}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
       {added.map(row)}
-      {!files.length && <li className="empty">{t("No changes")}</li>}
+      {problem && <li className="bad"><span role="alert">{problem}</span></li>}
+      {!files.length && !problem && <li className="empty">{t("No changes")}</li>}
     </ul>
   );
   return (

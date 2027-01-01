@@ -1689,3 +1689,7 @@ msgstr "El proyecto no tiene un archivo de Docker Compose. Elige «{machine}» c
 #, python-brace-format
 msgid "The copy of this task does not have {services}: commit {file} on the branch {branch} and create a new task."
 msgstr "La copia de esta tarea no tiene {services}: haz el commit de {file} en la rama {branch} y crea una tarea nueva."
+
+#: workbench/services/git.py
+msgid "Check its permissions, then try again: a file that git does not follow can also go in .gitignore."
+msgstr "Revisa sus permisos y vuelve a intentarlo: un archivo que git no sigue también puede ir en .gitignore."

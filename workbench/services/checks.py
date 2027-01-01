@@ -217,7 +217,13 @@ async def _run_all(task: Task, project: Project, run_ids: list[int]) -> None:
         )
         hub.task_changed(task.pk)
     # The snapshot comes last, so files that the checks themselves write do not void the result.
-    tree = await in_thread(git.snapshot)(task)
+    try:
+        tree = await in_thread(git.snapshot)(task)
+    except git.Unreadable as refusal:
+        # What they looked at cannot be told: the result stays, failed, with the reason.
+        tree = await in_thread(git.snapshot)(task, looking=True)
+        said = f"{ANSI.sub('', output)[-60_000:]}\n{refusal}"
+        await save(pk, status=CheckRun.Status.FAILED, exit_code=126, output=said)
     await in_thread(CheckRun.objects.filter(pk__in=run_ids).update)(tree=tree)
     hub.task_changed(task.pk)
 

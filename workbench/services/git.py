@@ -27,6 +27,14 @@ SILENT = (
 )
 OWN_BRANCH = "task/"  # followed by the name of the folder of the copy
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$")
+UNREAD = re.compile(r'open\("(.+)"\): Permission denied')
+CLOSED = re.compile(r"could not open directory '(.+)': Permission denied")
+# A line of a restore point: a folder git could not look into, so it is not in the point.
+LEFT_OUT = "closed: "
+
+
+class Unreadable(WorkbenchError):
+    """A file git may not read. The message names it and says how to get out."""
 
 
 def ask(cwd: str | Path, *args: str, **options: Any) -> CompletedProcess[str]:
@@ -150,12 +158,22 @@ def remove_worktree(task: Task) -> None:
         _start(root, "branch", "-D", own)
 
 
-def snapshot(task: Task) -> str:
-    """Hash of the working tree, untracked files included, without touching the user's index."""
+def snapshot(task: Task, looking: bool = False) -> str:
+    """Hash of the working tree, untracked files included, without touching the user's index.
+
+    For who only looks, a file that may not be read is left out. Everywhere else it is refused: a
+    point saved without it would delete it on the way back, and a review would not have seen it.
+    """
     with tempfile.TemporaryDirectory() as folder:
         env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
         git(task.worktree, "read-tree", "HEAD", env=env)
-        _add_all(git, task.worktree, env)
+        try:
+            _add_all(git, task.worktree, env)
+        except Unreadable:
+            if not looking:
+                raise
+            # It ends with an error all the same: what it could add is in the index.
+            ask(task.worktree, "add", "-A", "--ignore-errors", env=_english(env), timeout=120)
         return git(task.worktree, "write-tree", env=env).strip()
 
 
@@ -166,6 +184,13 @@ def _add_all(run: Callable[..., str], folder: str, env: dict[str, str] | None) -
             run(folder, "add", "-A", env=env, timeout=120)
             return
         except WorkbenchError as error:
+            if unread := UNREAD.search(str(error)):
+                way_out = _(
+                    "Check its permissions, then try again: "
+                    "a file that git does not follow can also go in .gitignore."
+                )
+                said = _("Cannot read {path}. {error}").format(path=unread[1], error=way_out)
+                raise Unreadable(said) from error
             if not left or "No such file or directory" not in str(error):
                 raise
 
@@ -179,9 +204,10 @@ def checkpoint(task: Task) -> str:
         for field, value in (("NAME", "Banco"), ("EMAIL", "banco@localhost"))
     }
     env = public_env(identity)
-    commit = git(
-        task.worktree, "commit-tree", tree, "-p", "HEAD", "-m", "checkpoint", env=env
-    ).strip()
+    listed = ask(task.worktree, "ls-files", "-o", "--exclude-standard", env=_english(None))
+    closed = [LEFT_OUT + name for name in CLOSED.findall(listed.stderr)]
+    message = "\n".join(["checkpoint", "", *closed])
+    commit = git(task.worktree, "commit-tree", tree, "-p", "HEAD", "-m", message, env=env).strip()
     git(task.worktree, "update-ref", f"refs/banco/{task.pk}/{commit}", commit)
     return commit
 
@@ -199,8 +225,12 @@ def restore(task: Task, commit: str) -> None:
         current,
         commit,
     )
+    said = git(task.worktree, "show", "-s", "--format=%B", commit).split("\n")
+    closed = tuple(line.removeprefix(LEFT_OUT) for line in said if line.startswith(LEFT_OUT))
     for name in filter(None, raw.split("\0")):
-        Path(task.worktree, name).unlink(missing_ok=True)
+        # Git did not look into that folder then: nothing says that the file is a new one.
+        if not name.startswith(closed):
+            Path(task.worktree, name).unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
         act(task.worktree, "read-tree", commit, env=env)

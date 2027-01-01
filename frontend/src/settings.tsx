@@ -3,6 +3,7 @@ import { InterpreterSelect, LOCAL } from "./run";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { type Project, type Provider, type System, api, nameOf, type Model } from "./api";
 import { Confirm, Dialog, Field, useAction } from "./ui";
+import { changedFields } from "./saving";
 
 const KINDS: Record<Provider["kind"], [string, string]> = {
   subscription: [t("Claude subscription"), t("Uses Claude Code with this machine's login. It counts against your plan's limits.")],
@@ -45,7 +46,8 @@ const EMPTY = { name: "", kind: "openai" as Provider["kind"], base_url: ADDRESSE
 
 function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone: () => void }) {
   const { busy, run } = useAction();
-  const [data, setData] = useState({ ...EMPTY, ...provider, api_key: "" });
+  const [opened] = useState(() => ({ ...EMPTY, ...provider, api_key: "" }));
+  const [data, setData] = useState(opened);
   const [removing, setRemoving] = useState(false);
   // An address somebody wrote or saved is theirs: only a proposed one follows the type.
   const [written, setWritten] = useState(!!provider?.base_url);
@@ -53,8 +55,10 @@ function ProviderForm({ provider, onDone }: { provider: Provider | null; onDone:
   const retype = (kind: Provider["kind"]) => set({ kind, base_url: written ? data.base_url : ADDRESSES[kind] ?? data.base_url });
   const remote = data.kind === "openai" || data.kind === "anthropic_compatible";
   const save = async () => {
-    const { api_key, ...rest } = data;
-    const body = { ...rest, base_url: remote ? rest.base_url : "", ...(api_key ? { api_key } : {}) };
+    const value = { ...data, base_url: remote ? data.base_url : "" };
+    const { api_key, ...rest } = provider ? changedFields(opened, value) : value;
+    // A key goes with the address read on screen, never with one that was changed elsewhere meanwhile.
+    const body = api_key ? { ...rest, api_key, kind: value.kind, base_url: value.base_url } : rest;
     if (await run(() => api(provider ? `providers/${provider.id}/` : "providers/", provider ? "PATCH" : "POST", body), t("Model saved."))) onDone();
   };
   return (
@@ -108,13 +112,16 @@ export function Providers({ providers, system, onChange, onClose }: { providers:
 
 export function ProjectSettings({ project, onInterpreter = false, onChange, onRemoved, onClose }: { project: Project; /** For who comes to choose where it runs. */ onInterpreter?: boolean; onChange: () => void; onRemoved: () => void; onClose: () => void }) {
   const { busy, run } = useAction();
-  const [data, setData] = useState({ ...project, checks: project.checks.join("\n") });
+  const [opened] = useState(() => ({ ...project, checks: project.checks.join("\n") }));
+  const [data, setData] = useState(opened);
   // After the dialog, which puts the keyboard in its first field.
   useLayoutEffect(() => { if (onInterpreter) document.getElementById("p-interpreter")?.focus(); }, []);
   const [removing, setRemoving] = useState(false);
   const set = (values: Partial<typeof data>) => setData({ ...data, ...values });
   const save = async () => {
-    if (await run(() => api(`projects/${project.id}/`, "PATCH", { ...data, checks: data.checks.split("\n") }), t("Project saved."))) { onChange(); onClose(); }
+    const changed: Record<string, unknown> = changedFields(opened, data);
+    if ("checks" in changed) changed.checks = data.checks.split("\n").filter((line) => line.trim());
+    if (await run(() => api(`projects/${project.id}/`, "PATCH", changed), t("Project saved."))) { onChange(); onClose(); }
   };
   return (
     <Dialog title={t("Settings of {0}", project.name)} onClose={onClose}>

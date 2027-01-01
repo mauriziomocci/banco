@@ -85,3 +85,4 @@ This happens when somebody opens a single commit from the terminal. The commits 
 - It does not force a push.
 - It does not create or delete tags, and it does not list them apart: you see them on their commits.
 - It does not delete a branch on the remote. «Delete» removes your copy, and asks again when its commits are not in the branch you are on.
+- It does not tell you that a folder may not be read, as a data folder that a container creates as root: what changed inside is missing from «Commit», with no word. To see it: `chmod 0` a folder of the project that `.gitignore` does not name, change nothing else, and open «Commit».
