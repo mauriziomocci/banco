@@ -140,7 +140,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       const now = buffers.current.get(path);
       const links = source && !(source instanceof ApiError) ? { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by } : {};
       if (now && unsavedIn(now)) { Object.assign(now, links, { original, from }); meet(now, source); if (!now.conflict) schedule(path); }
-      else if (!source) put(path, { original, from, deleted: true, diff: now?.deleted ? now.diff : true });
+      else if (!source) put(path, { original, from, deleted: true, diff: true });
       else if (source instanceof ApiError) put(path, { original, from, error: source.message });
       else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original, from, conflict: "" });
       else put(path, { ...links, original, from, text: source.content });
@@ -667,7 +667,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       { label: t("Go to file…"), keys: "⇧⇧", run: () => setDialog("quick") }, { label: t("Go to line…"), keys: "⌘L", off: !text, run: edit("line") }, { label: t("Go to definition"), keys: SHORTCUTS.definition, off: !text, run: () => define() }, { label: t("Find usages"), keys: SHORTCUTS.usages, off: !text, run: usages }, { label: t("Next problem"), keys: "F2", off: !text, run: edit("problem") }] },
     { title: t("Code"), items: [
       { label: t("Reformat file"), keys: "⌥⌘L", off: !writable, run: () => void run(async () => { await handles.current.get(open.active)?.reformat(); }) }, { label: t("Comment or uncomment"), keys: "⌘/", off: !writable, run: edit("comment") }, "-",
-      { label: t("Changes since last commit"), on: !!buffer?.diff, off: !text, run: () => open.toggleDiff(open.active) }, { label: t("Line authors"), on: annotated === open.active && !!open.active, off: !text, run: () => showAuthors(open.active) }, { label: t("Commit of this line"), off: !text, run: () => { const place = here(); if (place) void commitOfLine(place.path, place.line); } }, { label: t("Line wrap"), on: wrap, run: () => setWrap(!wrap) }, "-",
+      { label: t("Changes since last commit"), on: !!buffer?.diff, off: !text || !!buffer?.deleted, run: () => open.toggleDiff(open.active) }, { label: t("Line authors"), on: annotated === open.active && !!open.active, off: !text, run: () => showAuthors(open.active) }, { label: t("Commit of this line"), off: !text, run: () => { const place = here(); if (place) void commitOfLine(place.path, place.line); } }, { label: t("Line wrap"), on: wrap, run: () => setWrap(!wrap) }, "-",
       { label: t("Ask the agent"), keys: "⌥↩", off: !text, run: () => ask(open.active) }] },
     { title: t("Refactor"), items: [
       ...(["rename", "extract_variable", "extract_function", "inline", "move", "signature", "imports"] as Refactoring[]).map((action) => ({ label: `${refactorTitle(action)}…`, keys: SHORTCUTS[action], off: !possible.includes(action), run: () => refactor(action) })), "-",

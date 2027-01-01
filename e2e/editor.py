@@ -104,6 +104,8 @@ with sync_playwright() as pw:
     # Away only while the list of the changes was made.
     def away(route): F.unlink(); answer=route.fetch(); F.write_text('eight\n'); route.fulfill(response=answer)
     lists=re.compile(r'/api/tasks/\d+/diff/$'); begin('eight'); hear(); p.route(lists,away); (R/'other.txt').write_text('y\n'); hear(); p.unroute(lists,away); hear(); check('a file that was away for the list alone is shown', comes(lambda: page.count() and words()==['eight']), page.count())
+    # Deleted for good, all there is to see of it are its differences: they are not to be hidden.
+    begin('eight'); F.unlink(); hear(); p.click('.menubar >> text=Codice'); entry=p.locator('.menubar .menu button',has_text="Differenze con l'ultimo commit"); check('the differences of a deleted file are not hidden', entry.count()==1 and entry.is_disabled(), entry.count()); p.keyboard.press('Escape'); F.write_text('eight\n'); hear()
     # Undone while the save is on its way: what comes before its answer is not the last word.
     writing=re.compile(r'/api/tasks/\d+/file/$'); saving=[]; saves=lambda route: saving.append((route,route.fetch()))
     begin('eight'); hear(); end(); p.route(writing,saves); p.keyboard.type('mine'); check('a save is on its way', comes(lambda: saving)); [p.keyboard.press('Backspace') for _ in 'mine']
