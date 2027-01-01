@@ -40,7 +40,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Provider
-from workbench.services import agent_tools, git
+from workbench.services import agent_tools, git, private_links, transcripts
 from workbench.services.engines.base import (
     PROJECT_SETTINGS,
     Engine,
@@ -94,6 +94,15 @@ def project_settings(job: Job) -> dict[str, str]:
             shown[str(path) if name in shown else name] = text
     # A yes is found again by comparing texts: one order for the same files, wherever they are.
     return dict(sorted(shown.items()))
+
+
+def _obeyed(job: Job) -> list[str]:
+    """The texts of all the settings that hold in a project, with those of the user."""
+    own = transcripts.claude_folder() / "settings.json"
+    return [
+        *project_settings(job).values(),
+        *([own.read_text(errors="replace")] if own.is_file() else []),
+    ]
 
 
 def _shown(path: Path) -> str:
@@ -247,6 +256,7 @@ class ClaudeEngine(Engine):
         self._calls: dict[str, str] = {}
         self._trusted = True
         self._guide = ""
+        self._left_out: dict[str, Any] = {}
 
     async def run(self, job: Job, sink: Sink) -> str:
         errors: deque[str] = deque(maxlen=20)
@@ -296,7 +306,7 @@ class ClaudeEngine(Engine):
             "model": job.model or None,
             "can_use_tool": partial(self._allowed, job, sink),
             "env": found | credentials,
-            "settings": json.dumps({"env": address}),
+            "settings": json.dumps({"env": address} | self._left_out),
             "cli_path": settings.BANCO_CLAUDE_CLI,
             "stderr": errors.append,
             "max_buffer_size": 20 * 1024 * 1024,
@@ -377,6 +387,10 @@ class ClaudeEngine(Engine):
             self._trusted = await self._agreed(job, sink)
             # Without the settings of the project Claude Code does not read this either.
             self._guide = "" if self._trusted else await in_thread(guide)(job.worktree)
+            obeyed = await in_thread(_obeyed)(job) if self._trusted else []
+            links = await in_thread(private_links.for_claude)(job.worktree, job.companions, obeyed)
+            self._left_out = links.settings
+            await sink.left_out(links.files)
         client = ClaudeSDKClient(self._options(job, sink, resume, errors))
         self._client = client
         try:

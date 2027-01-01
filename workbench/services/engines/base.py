@@ -2,10 +2,12 @@
 
 import os
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
 from typing import Any, Protocol
+
+from workbench.services.modules import own_file
 
 CHARS_PER_TOKEN = 3.5
 # The part of the context that a handoff may take.
@@ -123,8 +125,8 @@ class Job:
 
 def guide(worktree: str) -> str:
     """What the project asks of whoever works on it, for an engine that does not read it."""
-    path = Path(worktree) / "CLAUDE.md"
-    if not path.is_file():
+    path = own_file(worktree, "CLAUDE.md")
+    if path is None:
         return ""
     with path.open(errors="replace") as file:
         return f"\n\nCLAUDE.md:\n{file.read(12_000)}"
@@ -156,6 +158,9 @@ class Sink(Protocol):
 
     async def history(self, history: list[dict[str, Any]]) -> None: ...
     async def say(self, text: str, author: str = "") -> None: ...
+    async def left_out(self, files: Iterable[str]) -> None:
+        """Files of the project that the model does not get, since they lead out of it."""
+
     async def activity(self, text: str, author: str = "", call_id: str = "") -> None: ...
     async def agent_started(self, call_id: str, name: str, description: str) -> None: ...
     async def agent_linked(self, call_id: str, sdk_task_id: str) -> None: ...

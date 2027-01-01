@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -9,9 +10,10 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Comment, Message, Provider, Task
-from workbench.services import git, vault
+from workbench.services import git, private_links, vault
 from workbench.services.engines import engine_for
 from workbench.services.engines.base import Decision, EngineError, Job, Reach
+from workbench.services.modules import holds_secrets
 from workbench.services.runtime import hub, in_thread, runtime
 
 PROMPT = """\
@@ -22,7 +24,7 @@ Request the change must satisfy:
 
 Read the changed files and the code around them, then review the diff below. Report only real \
 problems: wrong behaviour, missing cases, races, security, performance (for example N+1 queries), \
-tests that do not prove what they claim. No style remarks, no praise. Do not edit anything.
+tests that do not prove what they claim. No style remarks, no praise. Do not edit anything.{hidden}
 
 Finish with a fenced block whose language is `review`, holding a JSON array. Each item has "path", \
 "line" (line number in the new file, on a line of the diff) and "body" (the problem, how it fails \
@@ -31,6 +33,10 @@ and the fix, in the language of the request). Use an empty array if you found no
 ```diff
 {diff}
 ```"""
+HIDDEN = """
+
+These files changed too, but they may hold passwords or keys and are not in the diff. Do not open \
+or search them: {files}."""
 BLOCK = re.compile(r"```(?:review|json)\s*\n(.*?)\n\s*```", re.DOTALL)
 MAX_DIFF = 60_000
 MAX_REQUESTS = 10
@@ -46,6 +52,23 @@ def _requests(task: Task) -> str:
     return "\n\n".join(said) or task.title
 
 
+def _change(task: Task, tree: str) -> tuple[str, list[str]]:
+    """The diff to read, and the files that are not in it because they hold secrets.
+
+    One that had such a name stays out too: its diff shows the lines it had then.
+    """
+    found = [names for names in git.changed_names(task, tree) if any(map(holds_secrets, names))]
+    hidden = sorted(set().union(*found))
+    return git.raw_diff(task, tree, hidden), hidden
+
+
+def _prompt(task: Task, raw: str, hidden: list[str]) -> str:
+    if len(raw) > MAX_DIFF:
+        raw = f"{raw[:MAX_DIFF]}\n... diff cut here: read the files for the rest ..."
+    told = HIDDEN.format(files=", ".join(hidden)) if hidden else ""
+    return PROMPT.format(request=_requests(task), hidden=told, diff=raw)
+
+
 class ReviewSink:
     """Keeps nothing of the reviewer's work except its report, and allows no action."""
 
@@ -59,6 +82,7 @@ class ReviewSink:
 
     async def history(self, history: list[dict[str, Any]]) -> None: ...
     async def say(self, text: str, author: str = "") -> None: ...
+    async def left_out(self, files: Iterable[str]) -> None: ...
     async def activity(self, text: str, author: str = "", call_id: str = "") -> None: ...
     async def agent_started(self, call_id: str, name: str, description: str) -> None: ...
     async def agent_linked(self, call_id: str, sdk_task_id: str) -> None: ...
@@ -90,14 +114,17 @@ class Reviews:
         if task.pk in self.running:
             raise WorkbenchError(_("A review is already running."))
         tree = git.snapshot(task)
-        raw = git.raw_diff(task, tree)
-        if not raw.strip():
+        raw, hidden = _change(task, tree)
+        note = private_links.secrets_note(hidden) if hidden else ""
+        if not raw.strip() and not hidden:
             raise WorkbenchError(_("There are no changes to review."))
-        if len(raw) > MAX_DIFF:
-            raw = f"{raw[:MAX_DIFF]}\n... diff cut here: read the files for the rest ..."
+        if not raw.strip():
+            self._say(task.pk, provider.name, note)
+            hub.task_changed(task.pk)
+            return
         job = Job(
             task_id=task.pk,
-            prompt=PROMPT.format(request=_requests(task), diff=raw),
+            prompt=_prompt(task, raw, hidden),
             worktree=task.worktree,
             project_path=task.project.path,
             branch=task.branch,
@@ -113,20 +140,24 @@ class Reviews:
         )
         self.running.add(task.pk)
         hub.task_changed(task.pk)
-        runtime.spawn(self._run(job, provider.name, tree))
+        runtime.spawn(self._run(job, provider.name, tree, note))
 
-    async def _run(self, job: Job, name: str, tree: str) -> None:
+    async def _run(self, job: Job, name: str, tree: str, note: str) -> None:
         try:
             report = parse_report(await engine_for(job.kind).run(job, ReviewSink()))
             text = await in_thread(self._store)(job, report, tree)
         except Exception as error:
             text = _("Review failed: {error}").format(error=error)
-        message = {"role": Message.Role.SYSTEM, "author": f"{_('Reviewer')} ({name})", "text": text}
         try:
-            await in_thread(Message.objects.create)(task_id=job.task_id, **message)
+            await in_thread(self._say)(job.task_id, name, f"{text}\n\n{note}".strip())
         finally:
             self.running.discard(job.task_id)
             hub.task_changed(job.task_id)
+
+    @staticmethod
+    def _say(task_id: int, name: str, text: str) -> None:
+        author = f"{_('Reviewer')} ({name})"
+        Message.objects.create(task_id=task_id, role=Message.Role.SYSTEM, author=author, text=text)
 
     @staticmethod
     def _store(job: Job, report: list[dict[str, Any]], tree: str) -> str:

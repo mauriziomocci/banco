@@ -195,7 +195,7 @@ For every task, the Database window looks first at the services you started your
 
 ### 5. Review and commit
 
-**Commit** lists the changed files and opens them with their differences. You can fix them there, comment a line with the **+** in the gutter and send the comments to the agent, or ask another model for a review. **Restore to before**, on a message, takes the files back to that point.
+**Commit** lists the changed files and opens them with their differences. You can fix them there, comment a line with the **+** in the gutter and send the comments to the agent, or ask another model for a review. `.env` files and keys stay out of what Banco sends to the reviewer, and the conversation says which ones; a model with tools can still open a file of the project by itself. **Restore to before**, on a message, takes the files back to that point.
 
 The commit opens when checks pass and no comment is open. Afterwards you can undo it, push the branch or merge it into the one of the project folder.
 
@@ -218,7 +218,7 @@ Manage them in **Model connections**. Each task can use a different one.
 
 **LM Studio:** start its local server, load a model that supports tool use with at least 32,000 tokens of context, then open Modelli, LM Studio, and pick the model.
 
-Banco's own engine has tools for files, search, commands, subagents, debugger, requests and browser. MCP servers and skills are available only with Claude Code, which also uses your `CLAUDE.md` files and permission settings.
+Banco's own engine has tools for files, search, commands, subagents, debugger, requests and browser. MCP servers and skills are available only with Claude Code, which also uses your `CLAUDE.md` files and permission settings. What Banco itself gives to a model, that is the `CLAUDE.md`, the agents and the Spec Kit steps of a project, has to be inside the project: a link to a file elsewhere is skipped. Claude Code reads those files by itself, together with skills, commands, workflows and the style of the answers, and would follow such links: Banco tells it which ones to leave out, also in the other repositories of the job. A skill or an agent of yours that has the same name as one left out is off in that project too. The conversation names the files that were left out.
 
 A project can bring its own settings for Claude Code: `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json`. They can run commands and start programs, so Banco shows them to you and uses them only after your yes. Claude Code also reads the `.mcp.json` of the folders above the project, and in a git worktree the local settings of its repository: Banco shows those too. A yes holds for the whole project until one of those files changes, a no for one conversation. After a no the agent still has the first 12,000 characters of `CLAUDE.md` and the agents of the project that are in its team, but not the skills of the project, its MCP servers, `.claude/rules` and `CLAUDE.local.md`, and what those settings forbid to the agent is not forbidden. When one of those files is longer than 1 MB or is not a text, Banco cannot show it to you: the agent does not start until you shorten it, fix it or remove it. The settings cannot change the address of the connection you chose. After a yes their commands and servers run with your rights, like any program you start, and can read what you can read, your login too: say yes only to who you trust. A skill or a command that brings permissions or hooks of its own asks when the agent wants to use it; after your yes it asks nothing more.
 
@@ -256,7 +256,7 @@ docker compose up -d --build
 | `BANCO_SIGNUP` | first account only | `1` opens sign-up of other accounts from this machine, `0` closes it altogether |
 | `BANCO_CHECK_TIMEOUT` | `900` | Seconds allowed for each check |
 
-New worktrees receive the project's `.env` and `node_modules`, and commands use its `.venv`. If the project is installed there to be edited (`pip install -e`), a command run in the copy of a task imports the code of the copy, not that of the project folder; a package that the task deleted or renamed is still found in the project folder. With an interpreter in a container nothing changes. For anything else, set a preparation command in the project settings.
+New worktrees receive the project's `.env` and `node_modules`, and commands use its `.venv`. An `.env` that is a link to a file outside the project stays a link. If the rule that ignores `.env` is not yet in the branch the worktree starts from, Banco adds it to `.git/info/exclude`, so the task does not commit the file; if that branch has `!.env`, the worktree does not get it. If the project is installed there to be edited (`pip install -e`), a command run in the copy of a task imports the code of the copy, not that of the project folder; a package that the task deleted or renamed is still found in the project folder. With an interpreter in a container nothing changes. For anything else, set a preparation command in the project settings.
 
 ## Status
 

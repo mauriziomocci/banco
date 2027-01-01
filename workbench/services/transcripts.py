@@ -62,9 +62,13 @@ def forget(task_id: int) -> None:
         logger.warning("Task %s: its copy is still in %s: %s", task_id, _copies(task_id), error)
 
 
+def claude_folder() -> Path:
+    """Where Claude Code keeps what is of the user, who may have moved it."""
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
 def _original(worktree: str) -> Path:
-    home = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
-    return Path(home) / "projects" / project_key_for_directory(worktree)
+    return claude_folder() / "projects" / project_key_for_directory(worktree)
 
 
 def _copies(task_id: int) -> Path:

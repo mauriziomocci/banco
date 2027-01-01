@@ -195,7 +195,7 @@ Per ogni task, la finestra Database guarda prima i servizi che hai avviato tu co
 
 ### 5. Rivedi e committa
 
-**Commit** elenca i file cambiati e li apre con le differenze. Puoi correggerli lì, commentare una riga con il **+** sul margine e inviare i commenti all'agente, o chiedere una revisione a un altro modello. **Torna a prima**, su un messaggio, riporta i file a quel punto.
+**Commit** elenca i file cambiati e li apre con le differenze. Puoi correggerli lì, commentare una riga con il **+** sul margine e inviare i commenti all'agente, o chiedere una revisione a un altro modello. I file `.env` e le chiavi restano fuori da ciò che Banco manda al revisore, e la conversazione dice quali; un modello che ha gli strumenti può comunque aprire da solo un file del progetto. **Torna a prima**, su un messaggio, riporta i file a quel punto.
 
 Il commit si apre quando le verifiche passano e non ci sono commenti aperti. Dopo puoi annullarlo, inviare il branch al remoto o unirlo a quello della cartella del progetto.
 
@@ -218,7 +218,7 @@ Si gestiscono da **Modelli**. Ogni task può usarne uno diverso.
 
 **LM Studio:** avvia il server locale, carica un modello che sappia usare gli strumenti con almeno 32.000 token di contesto, poi apri Modelli, LM Studio, e scegli il modello.
 
-Il motore di Banco ha strumenti per file, ricerca, comandi, subagenti, debugger, richieste e browser. Server MCP e skill ci sono solo con Claude Code, che usa anche i tuoi `CLAUDE.md` e i permessi già impostati.
+Il motore di Banco ha strumenti per file, ricerca, comandi, subagenti, debugger, richieste e browser. Server MCP e skill ci sono solo con Claude Code, che usa anche i tuoi `CLAUDE.md` e i permessi già impostati. Ciò che è Banco a dare a un modello, cioè il `CLAUDE.md`, gli agenti e i passi di Spec Kit di un progetto, deve stare dentro il progetto: un collegamento a un file che sta altrove viene saltato. Claude Code legge da solo quei file, insieme a skill, comandi, workflow e stile delle risposte, e seguirebbe questi collegamenti: Banco gli dice quali lasciare fuori, anche negli altri repository dello stesso lavoro. In quel progetto resta spenta anche una tua skill, o un tuo agente, con lo stesso nome di uno lasciato fuori. La conversazione elenca i file lasciati fuori.
 
 Un progetto può portare le sue impostazioni per Claude Code: `.claude/settings.json`, `.claude/settings.local.json` e `.mcp.json`. Possono eseguire comandi e avviare programmi, quindi Banco te le mostra e le usa solo dopo il tuo sì. Claude Code legge anche i `.mcp.json` delle cartelle sopra il progetto e, in un worktree di git, le impostazioni locali del suo repository: Banco mostra anche quelli. Il sì vale per tutto il progetto finché uno di quei file non cambia, il no per una sola conversazione. Dopo un no l'agente ha ancora i primi 12.000 caratteri di `CLAUDE.md` e gli agenti del progetto che stanno nella sua squadra, ma non le skill del progetto, i suoi server MCP, `.claude/rules` e `CLAUDE.local.md`, e ciò che quelle impostazioni vietano all'agente non è vietato. Quando uno di quei file supera 1 MB o non è un testo, Banco non può mostrartelo: l'agente non parte finché non lo accorci, lo correggi o lo togli. Le impostazioni non possono cambiare l'indirizzo della connessione che hai scelto. Dopo un sì i loro comandi e i loro server girano con i tuoi permessi, come qualunque programma che avvii, e possono leggere ciò che leggi tu, anche il tuo login: di' di sì solo a chi conosci. Una skill o un comando che porta permessi o hook suoi chiede quando l'agente vuole usarlo; dopo il tuo sì non chiede più niente.
 
@@ -256,7 +256,7 @@ docker compose up -d --build
 | `BANCO_SIGNUP` | solo il primo account | `1` apre la registrazione di altri account da questa macchina, `0` la chiude del tutto |
 | `BANCO_CHECK_TIMEOUT` | `900` | Secondi per ogni verifica |
 
-I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usano il suo `.venv`. Se il progetto è installato lì per essere modificato (`pip install -e`), un comando lanciato nella copia di un task importa il codice della copia, non quello della cartella del progetto; un pacchetto che il task ha eliminato o rinominato si trova ancora nella cartella del progetto. Con un interprete in un container non cambia niente. Per il resto c'è il comando di preparazione nelle impostazioni del progetto.
+I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usano il suo `.venv`. Un `.env` che è un collegamento a un file fuori dal progetto resta un collegamento. Se la regola che ignora `.env` non è ancora nel branch da cui parte il worktree, Banco la aggiunge a `.git/info/exclude`, così il task non mette il file in un commit; se quel branch contiene `!.env`, il worktree non lo riceve. Se il progetto è installato lì per essere modificato (`pip install -e`), un comando lanciato nella copia di un task importa il codice della copia, non quello della cartella del progetto; un pacchetto che il task ha eliminato o rinominato si trova ancora nella cartella del progetto. Con un interprete in un container non cambia niente. Per il resto c'è il comando di preparazione nelle impostazioni del progetto.
 
 ## Stato
 

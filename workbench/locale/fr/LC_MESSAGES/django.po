@@ -1693,3 +1693,23 @@ msgstr "Il manque {services} dans la copie de cette tâche : faites le commit de
 #: workbench/services/git.py
 msgid "Check its permissions, then try again: a file that git does not follow can also go in .gitignore."
 msgstr "Vérifiez ses permissions, puis réessayez : un fichier que git ne suit pas peut aussi aller dans .gitignore."
+
+#: workbench/services/private_links.py
+msgid "I did not give these files to the model, because they are links to files outside the project:"
+msgstr "Je n'ai pas donné ces fichiers au modèle, car ce sont des liens vers des fichiers situés hors du projet :"
+
+#: workbench/services/private_links.py
+msgid "If the model needs one of them, put a copy in the project."
+msgstr "Si le modèle a besoin de l'un d'eux, mettez-en une copie dans le projet."
+
+#: workbench/services/private_links.py
+msgid "I did not give these files to the model, because files with these names may hold passwords or keys:"
+msgstr "Je n'ai pas donné ces fichiers au modèle, car les fichiers portant ces noms peuvent contenir des mots de passe ou des clés :"
+
+#: workbench/services/private_links.py
+msgid "If they are not meant for git, add them to `.gitignore`."
+msgstr "S'ils ne doivent pas être dans git, ajoutez-les à `.gitignore`."
+
+#: workbench/services/private_links.py
+msgid "{path} leads to too many folders to look at. Remove the link that is in it, then send the message again."
+msgstr "{path} mène à trop de dossiers pour les examiner tous. Supprimez le lien qui s'y trouve, puis renvoyez le message."

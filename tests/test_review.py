@@ -51,6 +51,55 @@ def test_worktree_is_isolated_and_gets_the_ignored_env_file(task, repo) -> None:
     assert "return False" not in (repo / "shop/services.py").read_text()
 
 
+def ignore(repo: Path, committed: str, local: str) -> None:
+    """What git ignores in the branch that tasks start from, and in the folder of the project."""
+    (repo / ".gitignore").write_text(committed)
+    run(repo, "git", "commit", "-qm", "chore: ignore", "--", ".gitignore")
+    (repo / ".gitignore").write_text(local)
+
+
+@pytest.mark.parametrize("branch", ["", "rules"], ids=["in no commit", "in another branch"])
+def test_an_env_ignored_only_in_the_project_stays_out_of_the_commit(
+    make_task, repo, branch
+) -> None:
+    ignore(repo, "*.log\n", ".env\n")
+    if branch:
+        run(repo, "git", "checkout", "-q", "-b", branch)
+        run(repo, "git", "commit", "-qm", "chore: ignore the env", "--", ".gitignore")
+    task = make_task()
+    fix(task)
+    git.commit(task, "fix: refuse a used ticket")
+    assert Path(task.worktree, ".env").read_text() == "TOKEN=local\n"
+    committed = run(Path(task.worktree), "git", "ls-tree", "-r", "--name-only", "HEAD").split()
+    assert "shop/services.py" in committed and ".env" not in committed
+
+
+@pytest.mark.parametrize(
+    ("committed", "local"),
+    [("!.env\n", ".env\n"), ("*.log\n", "*.log\n")],
+    ids=["the branch wants it", "never ignored"],
+)
+def test_an_env_that_git_would_take_does_not_get_to_the_task(
+    make_task, repo, committed, local
+) -> None:
+    ignore(repo, committed, local)
+    task = make_task()
+    assert not Path(task.worktree, ".env").exists()
+
+
+def test_a_rule_of_the_repository_is_not_written_again(task, repo) -> None:
+    assert Path(task.worktree, ".env").exists()
+    exclude = repo / ".git/info/exclude"
+    assert not exclude.exists() or "/.env" not in exclude.read_text()
+
+
+def test_an_env_already_in_the_copy_is_not_replaced(task) -> None:
+    """A hook of the project may have made it when git made the worktree."""
+    Path(task.worktree, ".env").write_text("TOKEN=of the copy\n")
+    git.share_untracked_files(task.project, Path(task.worktree))
+    assert Path(task.worktree, ".env").read_text() == "TOKEN=of the copy\n"
+
+
 def test_diff_includes_new_files_and_leaves_the_index_alone(api, task) -> None:
     fix(task)
     Path(task.worktree, "shop/città nuova.py").write_text("X = 1\n")
