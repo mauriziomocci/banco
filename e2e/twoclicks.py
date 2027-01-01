@@ -87,6 +87,10 @@ with sync_playwright() as pw:
     check('window: a double click goes to the branch of the first click', len(tried)>10 and set(tried)=={'','mine/01','origin/main','team/main'} and not wrong, (len(tried),sorted(set(tried)),len(wrong),wrong[:4]))
     sent.clear(); window(); last=rows.nth(inner.index('team/main')); last.scroll_into_view_if_needed(); twice(last.bounding_box()); opened=inside.locator('li.open'); check('window: where one cannot go the reason is in sight', not sent and opened.locator('.why').all_inner_texts()==[TAKEN] and bool(seen(opened,inside)), (sent,opened.all_inner_texts())); p.keyboard.press('Escape')
 
+    # While git works, a double click does not start a second command.
+    for where,open_it,place,row in (('column',lambda: None,column,lambda: names.nth(all_names.index('mine/03'))),('window',window,box,lambda: rows.nth(inner.index('mine/03')))):
+        fresh(); open_it(); held=[]; hold=lambda route: held.append(route) if route.request.method=='POST' else route.fallback(); p.route('**/git/',hold); place.get_by_role('button',name='Fetch',exact=True).click(); within(lambda: held); twice(row().bounding_box()); p.wait_for_timeout(500); check(f'{where}: while git works a double click starts nothing', [action for action,_ in sent]==['fetch'], sent); p.unroute('**/git/',hold); [route.fulfill(status=409,json={'detail':'Not now.'}) for route in held]; p.keyboard.press('Escape') if where=='window' else None
+
     # Where there is no column the reason has its command too.
     for width in (768,375,320):
         p.set_viewport_size({'width':width,'height':800}); p.reload(); tools=p.locator('.window-tools').filter(has=p.locator('#log-ref')); tools.wait_for(); p.select_option('#log-ref','team/main'); new=tools.get_by_role('button',name='Nuovo branch da qui',exact=True); check(f'{width}: the reason and its command', within(lambda: tools.locator('.why').all_inner_texts()==[TAKEN]) and new.count()==1 and new.bounding_box()['x']+new.bounding_box()['width']<=width, tools.inner_text()); p.screenshot(path=OUT/f'twoclicks-why-{width}.png')
