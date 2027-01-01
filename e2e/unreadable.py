@@ -18,7 +18,11 @@ def main(pw):
     page, noise, call, project = start(pw)
     refusal = lambda path: f'Impossibile leggere {path.name}. {WAY_OUT}'
     module = page.locator('.tree [role=treeitem]', has_text='manage.py')
-    alert, notice, message = page.locator('.changes [role=alert]'), page.locator('.notice.bad'), page.locator('#message')
+    commit = page.locator('.commit')
+    alert, message = commit.locator('.notice[role=alert] .grow'), page.locator('#message')
+    notice = page.locator('.notice.bad:not(.commit *)')  # Of the page, not of the window that reads the changes.
+    bad = commit.locator('.notice.bad')
+    retry = commit.get_by_role('button', name='Riprova')
     changed = lambda path: page.locator('.changes button', has_text=path.name)
     checks = lambda: call(f'tasks/{task}/')['gate']['checks']['state']
     ignored = IGNORED.read_text() if IGNORED.exists() else ''
@@ -37,9 +41,9 @@ def main(pw):
 
     def changes():
         page.locator('.tree, .commit').first.wait_for()  # The window on the left is the one of before.
-        if not page.locator('.changes').count():
+        if not commit.count():
             page.locator('.stripe [title^="Commit"]').click()
-        page.locator('.changes').wait_for()
+        commit.wait_for()
 
     # A model of this machine that answers nobody: what starts by mistake reaches no account.
     model = call('providers/', 'POST', {'name': 'Nessuno', 'kind': 'anthropic_compatible', 'base_url': 'http://localhost:9', 'model': 'none', 'is_default': True})['id']
@@ -63,17 +67,30 @@ def main(pw):
         check(f'{name}: the project opens', soon(lambda: module.count() == 1 and module.is_visible()))
         changes()
         check(f'{name}: the changes name it, with the way out', soon(lambda: alert.all_inner_texts() == [refusal(path)]), alert.all_inner_texts())
-        check(f'{name}: and do not say that there are none', not page.locator('.changes .empty').count(), page.locator('.changes').inner_text())
+        check(f'{name}: and do not say that there are none', not page.locator('.changes .empty').count(), commit.inner_text())
         why = page.locator('#commit-why')
         check(f'{name}: nothing is listed, so nothing says to tick', soon(lambda: why.all_inner_texts() == ['Le modifiche non si leggono: vedi sopra']), why.all_inner_texts())
         check(f'{name}: and there is nothing to press', page.locator('button[aria-describedby=commit-why]').first.is_disabled())
-        check(f'{name}: in the colour of an error', page.locator('.changes li.bad').evaluate('e => getComputedStyle(e).backgroundColor') != 'rgba(0, 0, 0, 0)')
+        check(f'{name}: in the colour of an error', bad.evaluate_all('(all) => all.map((e) => getComputedStyle(e).backgroundColor)') not in ([], ['rgba(0, 0, 0, 0)']))
+        room = bad.evaluate_all('(all) => all.map((e) => e.firstElementChild.getBoundingClientRect().left - e.getBoundingClientRect().left)')
+        check(f'{name}: its words do not touch the edge', len(room) == 1 and room[0] >= 8, room)
         for theme in ('light', 'dark'):
             page.emulate_media(color_scheme=theme)
             page.wait_for_timeout(200)
-            sound(page, f'{name}, {theme}', '.changes')
+            sound(page, f'{name}, {theme}', '.commit')
             page.screenshot(path=OUT / f'unreadable-{path.stem}-{theme}.png')
         page.emulate_media(color_scheme='light')
+
+        # The history says it too: a folder with nothing to commit would look the same.
+        page.locator('.stripe [aria-label^="Git"]').click()
+        row = page.locator('.log-rows li.mine')
+        check(f'{name}: the history says that the changes are not read', soon(lambda: row.all_inner_texts() == ['Modifiche non committate: non si leggono']), row.all_inner_texts())
+        page.screenshot(path=OUT / f'unreadable-{path.stem}-history.png')
+        if row.count():
+            row.locator('button').click()
+        check(f'{name}: and opens the window that says why', soon(lambda: alert.count() == 1 and alert.is_visible()))
+        page.locator('.stripe [aria-label^="Git"]').click()
+        page.locator('.log-rows').wait_for(state='detached')
 
         if not message.is_visible():
             page.locator('.bar [aria-label^="Conversazione"]').click()
@@ -95,9 +112,12 @@ def main(pw):
 
         # The permissions, given back in a terminal.
         path.chmod(mode)
-        back()
+        if path == DUMP:
+            check(f'{name}: one can ask again from there', retry.count() == 1)
+        # Without leaving the page, or coming back to it from the terminal.
+        retry.click() if path == DUMP and retry.count() else back()
         check(f'{name}: with its permissions back the refusal goes away', soon(lambda: not alert.count()), alert.all_inner_texts())
-        check(f'{name}: and the changes are those there are', soon(lambda: changed(DUMP).count() == 1) if path == DUMP else as_before(), page.locator('.changes').inner_text())
+        check(f'{name}: and the changes are those there are', soon(lambda: changed(DUMP).count() == 1) if path == DUMP else as_before(), commit.inner_text())
         DUMP.unlink(missing_ok=True)
 
     # The other way out: the file stays closed, and git does not look at it.
@@ -109,7 +129,7 @@ def main(pw):
     IGNORED.write_text(f'{ignored}\n{DUMP.name}\n')
     back()
     check('in .gitignore: the refusal goes away', soon(lambda: not alert.count()), alert.all_inner_texts())
-    check('in .gitignore: only that change is there', soon(lambda: changed(IGNORED).count() == 1) and not changed(DUMP).count(), page.locator('.changes').inner_text())
+    check('in .gitignore: only that change is there', soon(lambda: changed(IGNORED).count() == 1) and not changed(DUMP).count(), commit.inner_text())
     IGNORED.write_text(ignored) if ignored else IGNORED.unlink()
 
     # Deleted: there is nothing left to read.
@@ -121,7 +141,7 @@ def main(pw):
     DUMP.unlink()
     back()
     check('deleted: the refusal goes away', soon(lambda: not alert.count()), alert.all_inner_texts())
-    check('deleted: the changes are those of before', as_before(), page.locator('.changes').inner_text())
+    check('deleted: the changes are those of before', as_before(), commit.inner_text())
 
     # A file that closes while the page is open.
     page.reload()
@@ -135,7 +155,7 @@ def main(pw):
     expect(changed(DUMP)).to_have_count(1)
     DUMP.chmod(0)
     back()
-    check('closed meanwhile: the changes say so', soon(lambda: alert.all_inner_texts() == [refusal(DUMP)]), page.locator('.changes').inner_text())
+    check('closed meanwhile: the changes say so', soon(lambda: alert.all_inner_texts() == [refusal(DUMP)]), commit.inner_text())
     DUMP.chmod(0o644)
     DUMP.unlink()
     wrong = [line for line in noise if not re.search(r'409 \(Conflict\)', line)]

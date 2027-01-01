@@ -46,7 +46,7 @@ export function OneVersion({ doing, path, text, busy, onAct, onDelete }: { doing
 type HistoryProps = {
   task: Task; path: string; chosen: LogRow | null; /** As large as the page, with the branches next to it. */ tall: boolean; onTaken: () => void; onPath: (path: string) => void; onOpen: (path: string) => void; onAct: GitAction;
   onBranch: (action: string, values?: object) => Promise<Outcome>; onPush: () => Promise<Outcome>; onNew: (from: string) => void; onStash: () => void;
-  /** The files not committed yet, and the window where they are. */ changed: number; onCommit: () => void;
+  /** The files not committed yet, whether they cannot be read, and the window where they are. */ changed: number; unread: boolean; onCommit: () => void;
 };
 
 /** The commits that answer a question, a hundred at a time. */
@@ -116,7 +116,7 @@ function useStop(rows: LogRow[] | null, row: LogRow | null, /** The row of what 
   return { list, stop, setLast, back };
 }
 
-export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onNew, onStash, changed, onCommit }: HistoryProps) {
+export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onAct, onBranch, onPush, onNew, onStash, changed, unread, onCommit }: HistoryProps) {
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
   const [ref, setRef] = useState(task.in_place ? "*" : "");
@@ -125,7 +125,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
   // It may be older than the rows read so far, when it comes from a line of code or the history was read again.
   const [row, setRow] = useState<LogRow | null>(null);
   useEffect(() => { if (chosen) { setRow(chosen); onTaken(); } }, [chosen]);
-  const unsaved = !!rows && changed > 0 && !query && !path && ["", "*", task.branch].includes(ref);
+  const unsaved = !!rows && (changed > 0 || unread) && !query && !path && ["", "*", task.branch].includes(ref);
   const { list, stop, setLast, back } = useStop(rows, row, unsaved, () => setRow(null));
   // The branches have a column where there is room for one, and a menu elsewhere.
   const narrow = useNarrow(), columns = !narrow && tall && task.in_place;
@@ -149,7 +149,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
       {problem && <Failure text={problem} onRetry={() => void load()} />}{branches.error && <Refusal text={branches.error} onStash={onStash} />}
       <div className="columns" onKeyDown={(event) => { if (event.key === "Escape" && row && !(event.target as Element).closest(".branch-column")) back(); }}>
         {columns && <BranchColumn {...view} branches={branches} onNew={onNew} onStash={onStash} />}
-        <ul ref={list} className="log-rows" style={{ "--lanes": lanes } as CSSProperties} aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{unsaved && <li className="mine"><button data-door tabIndex={stop === "" ? 0 : -1} onFocus={() => setLast("")} onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
+        <ul ref={list} className="log-rows" style={{ "--lanes": lanes } as CSSProperties} aria-label={t("Commits")} onKeyDown={(event) => arrows(event, !narrow)}>{unsaved && <li className="mine"><button data-door tabIndex={stop === "" ? 0 : -1} onFocus={() => setLast("")} onClick={onCommit}><Icon name="commit" /><span className="subject"><span>{unread ? t("Uncommitted changes: they cannot be read") : t("Uncommitted changes ({0})", changed)}</span></span></button></li>}
           {rows?.map((item, at) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) show(item)(event.clientX, event.clientY); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           {graph && <Lines cell={graph[at]} />}<span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} />{item.merge && <span className="said">{t("Merge commit")}</span>}<span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {!rows && !problem && <li className="empty"><span role="status">{t("Reading the history…")}</span></li>}{rows && !rows.length && <li className="empty">{query ? <>{t("No commits with “{0}”", query)} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button data-door tabIndex={-1} onClick={(event) => { (event.currentTarget.parentElement!.previousElementSibling!.firstElementChild as HTMLElement).focus(); older(); }}>{t("More commits")}</button></li>}</ul>
@@ -195,7 +195,7 @@ function Refs({ names, all }: { names: string[]; all?: boolean }) {
     {left.length > 0 && <><em aria-hidden="true">+{left.length}</em><span className="said">{left.join(", ")}</span></>}</span>;
 }
 
-const Failure = ({ text, onRetry }: { text: string; onRetry: () => void }) =>
+export const Failure = ({ text, onRetry }: { text: string; onRetry: () => void }) =>
   <div className="notice bad" role="alert"><span className="grow">{text}</span><button onClick={onRetry}>{t("Try again")}</button></div>;
 
 /** One commit: what it says, its files, and the changes of one file at a time. */

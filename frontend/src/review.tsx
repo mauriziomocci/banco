@@ -3,8 +3,10 @@ import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRe
 import { type Approval, type Comment, type DiffFile, type Message, type Provider, type Question, type Task, api, choiceOf, useResource } from "./api";
 import { reviewerFor } from "./connections";
 import type { HalfComment } from "./editor";
+import { Failure } from "./git";
 import { FileIcon, Icon, Mark } from "./icons";
 import { keys } from "./keys";
+import { isUnborn } from "./leave";
 import { Confirm, Copy, Letter, Rich, moment, useAction, useStored } from "./ui";
 
 export const submitKey = (action: () => void) => (event: KeyboardEvent) => {
@@ -482,8 +484,8 @@ function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean
 }
 
 // taste-exempt: one form, where what is ticked, written and missing decides every line and every button; splitting it is a rework of its own, not part of a fix.
-export function Commit({ task, base, files, problem, providers, unsaved, onOpen, onChecks, onMerge }: {
-  task: Task; base: string; files: DiffFile[]; /** Why the changes could not be read. */ problem: string; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
+export function Commit({ task, base, files, problem, onRetry, providers, unsaved, onOpen, onChecks, onMerge }: {
+  task: Task; base: string; files: DiffFile[]; /** Why the changes could not be read. */ problem: string; onRetry: () => void; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
@@ -497,9 +499,11 @@ export function Commit({ task, base, files, problem, providers, unsaved, onOpen,
   const added = pick ? files.filter((file) => file.status === "added") : [];
   // Git closes a merge with the files it brought, ticked or not.
   const operation = task.repository?.operation;
+  // A merge closes with a commit of its own, and before the first one there is none to add to.
+  const amendable = !operation && !isUnborn(task);
   const commit = (push: boolean) => run(async () => {
     const paths = operation || chosenFiles.length < files.length ? chosenFiles.flatMap((file) => [...new Set([file.path, file.old_path])]) : undefined;
-    await api(`tasks/${task.id}/commit/`, "POST", { message, tree: gate.tree, amend, paths });
+    await api(`tasks/${task.id}/commit/`, "POST", { message, tree: gate.tree, amend: amend && amendable, paths });
     setAmend(false);
     restart();
     if (task.in_place) settle();
@@ -530,15 +534,15 @@ export function Commit({ task, base, files, problem, providers, unsaved, onOpen,
         {notes > 0 && <span className="badge">{notes}</span>}<Letter status={file.status} /><span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title={t("Discard changes")} aria-label={t("Discard changes to {0}", file.path)} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
     );
   };
-  const list = (
-    <ul className="changes">
+  const list = <>
+    {problem && <Failure text={problem} onRetry={onRetry} />}
+    {(files.length > 0 || !problem) && <ul className="changes">
       {files.filter((file) => !added.includes(file)).map(row)}
       {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("All new files ({0})", added.length)}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}
       {added.map(row)}
-      {problem && <li className="bad"><span role="alert">{problem}</span></li>}
-      {!files.length && !problem && <li className="empty">{t("No changes")}</li>}
-    </ul>
-  );
+      {!files.length && <li className="empty">{t("No changes")}</li>}
+    </ul>}
+  </>;
   return (
     <div className="window-body commit">
       {kept && files.length ? <details><summary>{t("Files of the task")}</summary>{list}</details> : list}
@@ -556,7 +560,7 @@ export function Commit({ task, base, files, problem, providers, unsaved, onOpen,
         <button className={next === "commit" ? "primary" : ""} title={t("Commit ({0})", keys("⌘↩"))} aria-describedby={missing ? "commit-why" : undefined} disabled={!committable} onClick={() => void commit(false)}>{t("Commit")}</button>
         {missing && <p id="commit-why" className={unsaved ? "warn" : "muted"}>{missing}</p>}
         {task.in_place && <div className="row"><button aria-describedby={missing ? "commit-why" : undefined} disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
-          {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
+          {amendable && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
       </> : <>
         <p className="empty">{kept ? <>{t("The commit is in the copy of the task.")} {gate.can_undo ? t("It is not in {0} yet.", base) : t("It can no longer be undone from here: it is already in {0}, on the remote or in another branch, or Banco did not make it.", base)}</> : gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>
         {kept && (!checked || gate.open_comments > 0) && <ul className="gates">{!checked && checksLine}{gate.open_comments > 0 && commentsLine}</ul>}

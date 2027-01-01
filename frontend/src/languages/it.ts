@@ -487,6 +487,7 @@ const it = {
   "Use them": "Usale",
   "Go on without them": "Continua senza",
   "May I send this request to {0}?": "Posso inviare questa richiesta a {0}?",
+  "Uncommitted changes: they cannot be read": "Modifiche non committate: non si leggono",
   "May I start the debugger on {0}?": "Posso avviare il debugger su {0}?",
   "May I use the tool {0}?": "Posso usare lo strumento {0}?",
   "Medium": "Medio",

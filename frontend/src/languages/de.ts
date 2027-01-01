@@ -488,6 +488,7 @@ const de: Record<Phrase, string> = {
   "Use them": "Verwenden",
   "Go on without them": "Ohne sie weitermachen",
   "May I send this request to {0}?": "Darf ich diese Anfrage an {0} senden?",
+  "Uncommitted changes: they cannot be read": "Nicht committete Änderungen: nicht lesbar",
   "May I start the debugger on {0}?": "Darf ich den Debugger für {0} starten?",
   "May I use the tool {0}?": "Darf ich das Werkzeug {0} verwenden?",
   "Medium": "Mittel",
