@@ -71,7 +71,7 @@ Fai clic destro sul commit, oppure premi «Azioni» accanto al suo hash.
 
 - «Copia hash» copia l'hash intero.
 - «Nuovo branch da qui» crea un branch che parte da quel commit.
-- «Passa a», seguito dal nome di un branch, c'è quando un branch finisce in quel commit.
+- «Passa a», seguito dal nome di un branch, c'è quando un branch finisce in quel commit e ci puoi passare. Quando non puoi, il motivo è nel menu del branch.
 - «Cherry-pick» rifà la stessa modifica sul tuo branch, in un commit nuovo.
 - «Revert» crea un commit nuovo che toglie la modifica. Quello vecchio resta nella storia.
 

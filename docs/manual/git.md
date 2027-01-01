@@ -71,7 +71,7 @@ Right-click the commit, or press «Actions» beside its hash.
 
 - «Copy hash» copies its full hash.
 - «New branch from here» starts a branch from that commit.
-- «Switch to», followed by the name of a branch, is there when a branch ends at that commit.
+- «Switch to», followed by the name of a branch, is there when a branch ends at that commit and you can switch to it. When you cannot, the menu of the branch says why.
 - «Cherry-pick» makes the same change again on your branch, in a new commit.
 - «Revert» makes a new commit that takes the change away. The old one stays in the history.
 

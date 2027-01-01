@@ -94,9 +94,10 @@ function useCommit(task: Task, { local, remote, switchTo, why }: Found, onNew: (
   const actionsOf = (row: LogRow): Action[] => {
     const hash = { label: t("Copy hash"), run: () => void copy(row.sha) };
     if (!task.in_place) return [hash];
-    const names = [...local, ...remote].map((item) => item.name).filter((name) => name !== task.branch && row.refs.includes(name));
+    // Only where one can go. Why one cannot is in the menu of that branch: five remotes would fill this one with reasons.
+    const names = [...local, ...remote].map((item) => item.name).filter((name) => name !== task.branch && row.refs.includes(name) && !why("switch", name));
     return [hash, { label: t("New branch from here"), run: () => onNew(row.sha.slice(0, 10)) },
-      ...names.map((name) => ({ label: t("Switch to {0}", name), why: why("switch", name), run: () => void switchTo(name) })),
+      ...names.map((name) => ({ label: t("Switch to {0}", name), run: () => void switchTo(name) })),
       ...row.merge ? [] : [{ label: t("Cherry-pick"), run: () => setAsking({ action: "cherry-pick", row }) }, { label: t("Revert"), why: why("revert"), run: () => setAsking({ action: "revert", row }) }]];
   };
   const reverts = asking?.action === "revert";
