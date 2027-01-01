@@ -131,8 +131,18 @@ def test_a_merged_commit_is_not_offered_to_undo(api, task, repo, moved) -> None:
     assert kept == "fix(shop): reject"
 
 
+def test_the_button_is_not_there_when_the_server_would_refuse(api, task) -> None:
+    """A task pushed by a Banco that left no mark, whose branch the remote has deleted."""
+    assert committed(api, task)["can_undo"]
+    task.refresh_from_db()
+    Task.objects.filter(pk=task.pk).update(pushed_sha=task.commit_sha)
+    assert not detail(api, task)["gate"]["can_undo"]
+    refused = api.post(f"/api/tasks/{task.pk}/uncommit/")
+    assert (refused.status_code, "been pushed" in refused.json()["detail"]) == (409, True)
+
+
 def test_a_commit_of_the_project_folder_is_undone_also_with_a_branch_on_it(api, task, repo) -> None:
-    """There the button warns and does not block, as in any IDE."""
+    """There it is left to the user, as in any IDE."""
     folder = api.post(f"/api/projects/{task.project_id}/open/").json()["id"]
     (repo / "note.txt").write_text("x\n")
     tree = api.get(f"/api/tasks/{folder}/").json()["gate"]["tree"]
