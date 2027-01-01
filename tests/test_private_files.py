@@ -90,9 +90,14 @@ def test_a_copy_of_the_project_has_the_link_and_not_the_file(make_task, repo, li
     assert copied.is_symlink() and copied.read_text() == SECRET
 
 
-def test_a_copy_still_has_a_file_of_its_own(make_task, repo) -> None:
+@pytest.mark.parametrize("through", [False, True], ids=["folder", "link to the folder"])
+def test_a_copy_still_has_a_file_of_its_own(make_task, project, repo, tmp_path, through) -> None:
     (repo / ".env").rename(repo / "local.env")
     (repo / ".env").symlink_to("local.env")
+    if through:
+        (tmp_path / "way").symlink_to(repo)
+        project.path = str(tmp_path / "way")
+        project.save()
     copied = Path(make_task().worktree, ".env")
     assert not copied.is_symlink() and copied.read_text() == "TOKEN=local\n"
 

@@ -7,8 +7,9 @@ import posixpath
 import re
 import sys
 from collections.abc import Iterable, Iterator
+from fnmatch import fnmatchcase
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import jedi
@@ -34,6 +35,24 @@ STANDARD_PATHS = tuple(
     if not entry.endswith("-packages") and Path(entry).resolve().is_relative_to(BASE_PREFIX)
 )
 JAVA_IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)\s*;", re.MULTILINE)
+
+SETTINGS_FILE = re.compile(r"\.env(rc)?([._-].*)?|.*\.env")
+# Their names without the values: these are written to be read by everybody.
+SAMPLE = re.compile(r"(?<![a-z])(dist|example|sample|template)(?![a-z])")
+KEY_FILES = (
+    *(".netrc", ".npmrc", ".pgpass", ".pypirc", "credentials.json"),
+    *("id_dsa", "id_ecdsa", "id_ed25519", "id_rsa"),
+    *("*.jks", "*.key", "*.keystore", "*.p12", "*.pem", "*.pfx"),
+)
+
+
+def holds_secrets(path: str) -> bool:
+    """Whether passwords or keys are what a file is for. Only its name says it: a password written
+    in a file of code is not found here."""
+    name = PurePosixPath(path).name.lower()
+    if SETTINGS_FILE.fullmatch(name):
+        return not SAMPLE.search(name)
+    return any(fnmatchcase(name, pattern) for pattern in KEY_FILES)
 
 
 def inside_git(path: Path) -> bool:

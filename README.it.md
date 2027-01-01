@@ -195,7 +195,7 @@ Per ogni task, la finestra Database guarda prima i servizi che hai avviato tu co
 
 ### 5. Rivedi e committa
 
-**Commit** elenca i file cambiati e li apre con le differenze. Puoi correggerli lì, commentare una riga con il **+** sul margine e inviare i commenti all'agente, o chiedere una revisione a un altro modello. **Torna a prima**, su un messaggio, riporta i file a quel punto.
+**Commit** elenca i file cambiati e li apre con le differenze. Puoi correggerli lì, commentare una riga con il **+** sul margine e inviare i commenti all'agente, o chiedere una revisione a un altro modello. I file `.env` e le chiavi restano fuori da ciò che Banco manda al revisore, e la conversazione dice quali; un modello che ha gli strumenti può comunque aprire da solo un file del progetto. **Torna a prima**, su un messaggio, riporta i file a quel punto.
 
 Il commit si apre quando le verifiche passano e non ci sono commenti aperti. Dopo puoi annullarlo, inviare il branch al remoto o unirlo a quello della cartella del progetto.
 

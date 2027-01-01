@@ -1699,5 +1699,13 @@ msgid "If the model needs one of them, put a copy in the project."
 msgstr "Se al modello ne serve uno, mettine una copia nel progetto."
 
 #: workbench/services/private_links.py
+msgid "I did not give these files to the model, because files with these names may hold passwords or keys:"
+msgstr "Non ho dato questi file al modello, perché i file con questi nomi possono contenere password o chiavi:"
+
+#: workbench/services/private_links.py
+msgid "If they are not meant for git, add them to `.gitignore`."
+msgstr "Se non devono stare in git, aggiungili a `.gitignore`."
+
+#: workbench/services/private_links.py
 msgid "{path} leads to too many folders to look at. Remove the link that is in it, then send the message again."
 msgstr "{path} porta a troppe cartelle per guardarle tutte. Togli il collegamento che c'è dentro, poi manda di nuovo il messaggio."

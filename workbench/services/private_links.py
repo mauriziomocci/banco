@@ -96,7 +96,18 @@ def note(files: Iterable[str]) -> str:
         "I did not give these files to the model, because they are links to files outside "
         "the project:"
     )
-    advice = _("If the model needs one of them, put a copy in the project.")
+    return _note(title, files, _("If the model needs one of them, put a copy in the project."))
+
+
+def secrets_note(files: Iterable[str]) -> str:
+    title = _(
+        "I did not give these files to the model, because files with these names may hold "
+        "passwords or keys:"
+    )
+    return _note(title, files, _("If they are not meant for git, add them to `.gitignore`."))
+
+
+def _note(title: str, files: Iterable[str], advice: str) -> str:
     return "\n\n".join([title, "\n".join(f"- `{name}`" for name in sorted(files)), advice])
 
 

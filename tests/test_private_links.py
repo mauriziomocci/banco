@@ -18,6 +18,7 @@ from workbench.services import private_links
 pytestmark = pytest.mark.django_db(transaction=True)
 SKILL, COMMAND = ".claude/skills/look/SKILL.md", ".claude/commands/order.md"
 STYLE, WORKFLOW = ".claude/output-styles/short.md", ".claude/workflows/file.js"
+META = "export const meta = { name: 'look' }\n"
 Told = Callable[[Task], dict[str, Any]]
 
 
@@ -78,8 +79,23 @@ def test_other_links_are_nobody_s_business(task, told, link) -> None:
     assert (told(task), notes(task)) == ({}, [])
 
 
-def test_the_signs_of_a_pattern_are_letters_of_a_path() -> None:
-    assert private_links.pattern(Path("/a/sh[o]p (1)/docs")) == "/a/sh?o?p ?1?/docs"
+def test_the_links_that_banco_makes_are_not_of_the_project(repo, make_task, told) -> None:
+    """A copy has the dependencies through a link, that git is told to ignore."""
+    (repo / "node_modules").mkdir()
+    task = make_task()
+    assert Path(task.worktree, "node_modules").is_symlink()
+    assert (told(task), notes(task)) == ({}, [])
+
+
+def test_a_project_opened_through_a_link_is_whole(task, tmp_path) -> None:
+    (Path(task.worktree, "docs")).symlink_to("shop")
+    (tmp_path / "way").symlink_to(task.worktree)
+    assert private_links.for_claude(str(tmp_path / "way")) == private_links.LeftOut()
+
+
+@pytest.mark.parametrize("sign", "[]{}()*?!+@\\")
+def test_the_signs_of_a_pattern_are_letters_of_a_path(sign) -> None:
+    assert private_links.pattern(Path(f"/a/sh{sign}p 1/docs")) == "/a/sh?p 1/docs"
 
 
 @pytest.mark.parametrize("whole", [False, True], ids=["file", "folder"])
@@ -110,6 +126,19 @@ def test_the_skills_that_lead_out_are_off(
     assert f"- `{name}`" in notes(task)[0]
 
 
+def test_also_those_of_a_folder_that_git_ignores(task, told, link) -> None:
+    Path(task.worktree, ".gitignore").write_text(".claude\n")
+    link(task.worktree, SKILL, ROLE)
+    assert told(task) == {"skillOverrides": {"look": "off"}}
+
+
+@pytest.mark.parametrize("name", [".claude/commands/order.sh", ".claude/agents/notes.md"])
+def test_what_claude_code_does_not_take_for_its_own_is_not_said(task, told, link, name) -> None:
+    """A command is a text, and an agent has a head."""
+    link(task.worktree, name)
+    assert (told(task), notes(task)) == ({}, [])
+
+
 @pytest.mark.parametrize("whole", [False, True], ids=["file", "folder"])
 @pytest.mark.parametrize("name", [AGENT, ".claude/agents/sub/other.md"])
 def test_the_agents_that_lead_out_are_denied(
@@ -132,9 +161,9 @@ def test_the_agents_that_lead_out_are_denied(
 def test_what_is_in_the_project_stays(task, told) -> None:
     """Its own files, and the links from one to another."""
     root = Path(task.worktree)
-    for name in ("AGENTS.md", "shop/CLAUDE.md", SKILL, COMMAND, AGENT):
+    for name in ("AGENTS.md", "shop/CLAUDE.md", SKILL, COMMAND, AGENT, WORKFLOW):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(ROLE)
+        (root / name).write_text(META if name == WORKFLOW else ROLE)
     (root / "CLAUDE.md").symlink_to("AGENTS.md")
     (root / ".claude/skills/again").symlink_to("look")
     (root / ".claude/commands/again.md").symlink_to("order.md")
@@ -146,6 +175,25 @@ def test_the_other_repositories_of_the_job_count_too(task, told, make_task, link
     link(other.worktree, SKILL, ROLE)
     assert told(task) == {"skillOverrides": {"look": "off"}}
     assert f"- `{Path(other.worktree) / SKILL}`" in notes(task)[0]
+
+
+def test_of_the_other_repositories_not_what_is_not_read_there(
+    api, task, fake_claude, make_task, link
+) -> None:
+    other = make_task(title="The other one", lead=task)
+    link(other.worktree, WORKFLOW, META)
+    link(other.worktree, STYLE, ROLE)
+    accepted(api, task, '{"outputStyle": "helper"}')
+    assert "skillOverrides" not in started(fake_claude)
+    assert '"outputStyle": "default"' not in started(fake_claude)
+    assert notes(task) == []
+
+
+def test_each_conversation_is_told(task, told, make_task, link) -> None:
+    for item in (task, make_task(title="Another")):
+        link(item.worktree, "CLAUDE.md")
+        told(item)
+        assert len(notes(item)) == 1
 
 
 def test_it_is_said_once_until_it_changes(task, told, link) -> None:
@@ -171,6 +219,19 @@ def test_the_engine_of_banco_says_what_it_leaves_out(make_task, local, endpoint,
     assert named == [f"- `{AGENT}`", "- `CLAUDE.md`"]
 
 
+def test_the_engine_of_banco_has_nothing_to_say_of_what_it_reads(
+    make_task, local, endpoint
+) -> None:
+    task = make_task(provider=local)
+    for name in ("CLAUDE.md", AGENT):
+        Path(task.worktree, name).parent.mkdir(parents=True, exist_ok=True)
+        Path(task.worktree, name).write_text(ROLE)
+    endpoint.script = sequence(reply("ok"))
+    send(task)
+    settled(task)
+    assert notes(task) == []
+
+
 def test_a_link_to_a_whole_disk_starts_nothing(task, fake_claude, link, monkeypatch) -> None:
     """Its files cannot be named one by one, and what has no name would be read."""
     monkeypatch.setattr(private_links, "MOST", 3)
@@ -191,13 +252,13 @@ def test_the_links_known_to_git_are_found_too(task, told, link) -> None:
     assert told(task) == {"claudeMdExcludes": [str(place)]}
 
 
-def accepted(api: Any, task: Task, chosen: str) -> None:
-    """The settings of the project choose a style of answer, and the user says yes to them."""
+def accepted(api: Any, task: Task, chosen: str, allow: bool = True) -> None:
+    """The settings of the project choose a style of answer, and the user answers about them."""
     place = Path(task.worktree, SETTINGS)
     place.parent.mkdir(parents=True, exist_ok=True)
     place.write_text(chosen)
     send(task)
-    answer(api, True)
+    answer(api, allow)
     settled(task)
 
 
@@ -209,9 +270,10 @@ def accepted(api: Any, task: Task, chosen: str) -> None:
         (ROLE, '{"output\\u0053tyle": "helper"}', True),
         (ROLE, "{not a json", True),
         (ROLE, '{"outputStyle": ["helper"]}', True),
+        (ROLE, '["helper"]', True),
         (ROLE, '{"outputStyle": "Explanatory"}', False),
     ],
-    ids=["name", "file", "written with a code", "unreadable", "a list", "another one"],
+    ids=["name", "file", "written with a code", "unreadable", "a list", "no names", "another one"],
 )
 def test_a_style_that_leads_out_is_not_used(
     api, task, fake_claude, link, text, chosen, away
@@ -222,12 +284,22 @@ def test_a_style_that_leads_out_is_not_used(
     assert [STYLE in note for note in notes(task)] == [True] * away
 
 
-def test_the_style_that_the_user_chose_for_every_project_counts(
-    task, told, link, tmp_path, monkeypatch
+def test_after_a_no_the_style_of_the_project_is_nobody_s_choice(
+    api, task, fake_claude, link
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    (tmp_path / "home/.claude").mkdir(parents=True)
-    (tmp_path / "home/.claude/settings.json").write_text('{"outputStyle": "helper"}')
+    """Claude Code starts without those settings."""
+    link(task.worktree, STYLE, ROLE)
+    accepted(api, task, '{"outputStyle": "helper"}', allow=False)
+    assert "outputStyle" not in started(fake_claude) and notes(task) == []
+
+
+@pytest.mark.parametrize("more", [b"", b"\xff"], ids=["text", "with a broken letter"])
+def test_the_style_that_the_user_chose_for_every_project_counts(
+    task, told, link, claude_home, more
+) -> None:
+    """In the folder where Claude Code looks, that the user may have moved."""
+    claude_home.mkdir()
+    (claude_home / "settings.json").write_bytes(b'{"outputStyle": "helper"}' + more)
     link(task.worktree, STYLE, ROLE)
     assert told(task) == {"outputStyle": "default"}
 
@@ -248,3 +320,8 @@ def test_the_workflows_that_lead_out_are_off(task, told, link, written) -> None:
 def test_a_script_that_is_no_workflow_is_not_read(task, told, link) -> None:
     link(task.worktree, WORKFLOW, SECRET)
     assert (told(task), notes(task)) == ({}, [])
+
+
+def test_a_workflow_with_a_broken_letter_is_off_too(task, told, link) -> None:
+    link(task.worktree, WORKFLOW).resolve().write_bytes(META.encode() + b"// \xff\n")
+    assert told(task) == {"skillOverrides": {"look": "off"}}

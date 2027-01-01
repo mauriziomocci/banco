@@ -40,7 +40,7 @@ from django.utils.translation import gettext as _
 
 from workbench.errors import WorkbenchError
 from workbench.models import Provider
-from workbench.services import agent_tools, git, private_links
+from workbench.services import agent_tools, git, private_links, transcripts
 from workbench.services.engines.base import (
     PROJECT_SETTINGS,
     Engine,
@@ -98,7 +98,7 @@ def project_settings(job: Job) -> dict[str, str]:
 
 def _obeyed(job: Job) -> list[str]:
     """The texts of all the settings that hold in a project, with those of the user."""
-    own = Path.home() / ".claude/settings.json"
+    own = transcripts.claude_folder() / "settings.json"
     return [
         *project_settings(job).values(),
         *([own.read_text(errors="replace")] if own.is_file() else []),

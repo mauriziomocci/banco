@@ -195,7 +195,7 @@ For every task, the Database window looks first at the services you started your
 
 ### 5. Review and commit
 
-**Commit** lists the changed files and opens them with their differences. You can fix them there, comment a line with the **+** in the gutter and send the comments to the agent, or ask another model for a review. **Restore to before**, on a message, takes the files back to that point.
+**Commit** lists the changed files and opens them with their differences. You can fix them there, comment a line with the **+** in the gutter and send the comments to the agent, or ask another model for a review. `.env` files and keys stay out of what Banco sends to the reviewer, and the conversation says which ones; a model with tools can still open a file of the project by itself. **Restore to before**, on a message, takes the files back to that point.
 
 The commit opens when checks pass and no comment is open. Afterwards you can undo it, push the branch or merge it into the one of the project folder.
 
