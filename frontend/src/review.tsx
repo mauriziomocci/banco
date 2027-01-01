@@ -431,6 +431,9 @@ export const changedText = (count: number, inPlace: boolean) => inPlace
   ? count === 1 ? t("1 changed file") : t("{0} changed files", count)
   : count === 1 ? t("1 changed file in the task") : t("{0} changed files in the task", count);
 
+/** A name or a folder that may go on a new line, but only between its words. */
+const breaking = (text: string) => text.split(/(?<=[_/-])/).map((word, at) => <Fragment key={at}>{at > 0 && <wbr />}{word}</Fragment>);
+
 /** What goes in the commit and what it says, kept while the window is closed. */
 function useDraft(task: Task, files: DiffFile[]) {
   const [ticks, setTicks] = useStored<Record<string, boolean>>(`banco-ticks-${task.id}`, {});
@@ -477,6 +480,7 @@ function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean
   return message.trim() ? "" : t("Write the message");
 }
 
+// taste-exempt: one form, where what is ticked, written and missing decides every line and every button; splitting it is a rework of its own, not part of a fix.
 export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks, onMerge }: {
   task: Task; base: string; files: DiffFile[]; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
 }) {
@@ -520,8 +524,8 @@ export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks
     const notes = task.comments.filter((c) => c.path === file.path && c.state !== "resolved").length;
     return (
       <li key={file.path}>{pick && <label className="tick"><input type="checkbox" aria-label={t("Include {0}", file.path)} checked={ticked(file)} onChange={(e) => tick([file], e.target.checked)} /></label>}<button onClick={() => onOpen(file.path)} title={file.path}>
-        <FileIcon path={file.path} /><span className={`name ${file.status}`}>{file.path.split("/").pop()}</span>
-        <span className="where">{file.path.split("/").slice(0, -1).join("/")}</span>
+        <FileIcon path={file.path} /><span className="titled"><span className={`name ${file.status}`}>{breaking(file.path.split("/").pop()!)}</span>
+        <span className="where">{breaking(file.path.split("/").slice(0, -1).join("/"))}</span></span>
         {notes > 0 && <span className="badge">{notes}</span>}<Letter status={file.status} /><span className="count">+{file.added} −{file.removed}</span></button>{pick && <button className="icon" title={t("Discard changes")} aria-label={t("Discard changes to {0}", file.path)} disabled={busy || working} onClick={() => setUndoing(file.path)}><Icon name="undo" /></button>}</li>
     );
   };
@@ -552,7 +556,7 @@ export function Commit({ task, base, files, providers, unsaved, onOpen, onChecks
         {task.in_place && <div className="row"><button aria-describedby={missing ? "commit-why" : undefined} disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
           {!task.repository?.operation && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
       </> : <>
-        <p className="empty">{kept ? <>{t("The commit is in the copy of the task.")}{gate.can_undo && ` ${t("It is not in {0} yet.", base)}`}</> : gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>
+        <p className="empty">{kept ? <>{t("The commit is in the copy of the task.")} {gate.can_undo ? t("It is not in {0} yet.", base) : t("It can no longer be undone from here: it is already in {0}, on the remote or in another branch, or Banco did not make it.", base)}</> : gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>
         {kept && (!checked || gate.open_comments > 0) && <ul className="gates">{!checked && checksLine}{gate.open_comments > 0 && commentsLine}</ul>}
       </>}
       <div className="row">

@@ -14,6 +14,7 @@ from tests.conftest import run
 from workbench.errors import WorkbenchError
 from workbench.models import Project, Task
 from workbench.services import git, gitlab, history, repository
+from workbench.services.runtime import hub
 from workbench.services.shell import capture
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -81,6 +82,26 @@ def test_removing_it_never_touches_the_folder(api, repo, project, folder) -> Non
     assert api.delete(f"/api/projects/{project.pk}/").status_code == 204
     assert (repo / "draft.txt").exists()
     assert not Project.objects.exists()
+
+
+def test_a_removed_project_is_told_to_the_other_windows(api, project, folder, monkeypatch) -> None:
+    """They hold its conversations, and read projects and conversations again at this news."""
+    told: list[tuple[dict, bool]] = []
+    monkeypatch.setattr(
+        hub, "publish", lambda event: told.append((event, Project.objects.exists()))
+    )
+    assert api.delete(f"/api/projects/{project.pk}/").status_code == 204
+    assert told[-1] == ({"type": "tasks"}, False)
+
+
+def test_an_added_project_is_told_to_the_other_windows(api, repo, monkeypatch) -> None:
+    """Before its folder is opened, which may fail: they read the projects again at this news."""
+    told: list[tuple[dict, bool]] = []
+    monkeypatch.setattr(
+        hub, "publish", lambda event: told.append((event, Project.objects.exists()))
+    )
+    assert api.post("/api/projects/", {"path": str(repo)}, format="json").status_code == 201
+    assert told == [({"type": "tasks"}, True)]
 
 
 def test_create_switch_and_delete_branches(repo, folder, call, detail) -> None:
@@ -1308,17 +1329,62 @@ def test_empty_commits_in_a_row_are_all_left_out(repo, folder, call, detail) -> 
     assert detail()["repository"]["operation"] == ""
 
 
-def test_a_commit_that_brings_nothing_leaves_a_rebase_as_it_is(repo, folder, call, detail) -> None:
-    """A rebase that waits is another operation: the cherry-pick alone is given up."""
+@pytest.mark.parametrize("action", ["cherry-pick", "revert"])
+def test_a_commit_that_brings_nothing_leaves_a_rebase_as_it_is(
+    repo, folder, call, detail, action
+) -> None:
+    """A rebase that waits is another operation: only what was asked for is given up."""
     add(repo, "a.txt", "one\n", "feat: one")
+    made = sh(repo, "rev-parse", "HEAD")
+    if action == "revert":
+        run(repo, "git", "revert", "--no-edit", made)
     add(repo, "b.txt", "two\n", "feat: two")
     stop = ["git", "rebase", "-q", "-x", "test -e go.txt", "HEAD~1"]
     subprocess.run(stop, cwd=repo, capture_output=True)
     assert detail()["repository"]["operation"] == "rebase"
-    assert "nothing to bring" in str(call("cherry-pick", 409, name="HEAD~1"))
+    assert "nothing to bring" in str(call(action, 409, name=made))
     assert not (repo / ".git/CHERRY_PICK_HEAD").exists()
     (repo / "go.txt").write_text("go")
     assert call("continue")["repository"]["operation"] == ""
+
+
+def test_a_revert_that_brings_nothing_does_not_stop_the_ones_after_it(
+    repo, folder, call, detail
+) -> None:
+    """Git keeps no commit halfway then, only the list of the next ones."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    add(repo, "b.txt", "b\n", "feat: b")
+    run(repo, "git", "revert", "--no-edit", "HEAD")
+    add(repo, "c.txt", "c\n", "feat: c")
+    add(repo, "a.txt", "two\n", "feat: two")
+    add(repo, "a.txt", "three\n", "feat: three")
+    several = ["git", "revert", "--no-edit", "HEAD~1", "HEAD~4", "HEAD~2"]
+    subprocess.run(several, cwd=repo, capture_output=True)
+    assert detail()["repository"]["conflicts"] == ["a.txt"]
+    (repo / "a.txt").write_text("both\n")
+    assert "nothing to bring" in str(call("continue", 409))
+    assert sh(repo, "log", "-1", "--format=%s") == 'Revert "feat: c"'
+    assert not (repo / ".git/sequencer").exists()
+
+
+@pytest.mark.parametrize("action", ["cherry-pick", "revert"])
+def test_a_commit_that_brings_nothing_leaves_the_ones_of_the_terminal(
+    repo, folder, call, action
+) -> None:
+    """Several wait there: one asked for here is not theirs, and skips none of them."""
+    add(repo, "a.txt", "one\n", "feat: one")
+    made = sh(repo, "rev-parse", "HEAD")
+    if action == "revert":
+        run(repo, "git", "revert", "--no-edit", made)
+    run(repo, "git", "switch", "-qc", "other")
+    add(repo, "b.txt", "two\n", "feat: two")
+    if action == "cherry-pick":
+        run(repo, "git", "switch", "-q", "main")
+    before = sh(repo, "rev-parse", "HEAD")
+    subprocess.run(["git", action, made, "other"], cwd=repo, capture_output=True)
+    call(action, 409, name=made)
+    assert sh(repo, "rev-parse", "HEAD") == before
+    assert len((repo / ".git/sequencer/todo").read_text().splitlines()) == 2
 
 
 def test_an_empty_commit_is_left_out_also_when_the_next_one_conflicts(
@@ -1358,7 +1424,9 @@ def test_a_hook_that_refuses_leaves_out_no_commit(repo, folder, call, detail, ac
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(f"#!/bin/sh\necho '{said}' >&2\nexit 1\n")
     hook.chmod(0o755)
-    call("continue", 409)
+    # Banco adds nothing of its own to what the hook has written.
+    answer = str(call("continue", 409)["detail"])
+    assert said in answer and answer.count("nothing to bring") == said.count("nothing to bring")
     assert detail()["repository"]["operation"] == action
     assert (repo / "a.txt").read_text() == "both\n"
 
@@ -1389,7 +1457,7 @@ def test_a_check_that_fails_in_a_rebase_is_not_passed_over(repo, folder, call, d
     add(repo, "b.txt", "two", "feat: two")
     check = ["git", "rebase", "-q", "-x", "echo nothing to commit; exit 1", "HEAD~2"]
     subprocess.run(check, cwd=repo, capture_output=True)
-    call("continue", 409)
+    assert "nothing to bring" not in str(call("continue", 409))
     assert detail()["repository"]["operation"] == "rebase"
 
 

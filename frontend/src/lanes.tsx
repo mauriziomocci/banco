@@ -80,8 +80,8 @@ export function Lanes(props: Props) {
         return (
           <section key={state} data-state={state} className={`lane ${state === column ? "shown" : ""}`} aria-label={t("Column {0}", name)}>
             <h3>{name} <span>{cards.length}</span></h3>
-            {/* A long column scrolls, also for who has no mouse. */}
-            <div className="cards" role="group" aria-label={name} tabIndex={cards.length ? 0 : undefined}>
+            {/* A long column scrolls, also for who has no mouse. An empty one takes the keyboard when its last card is deleted. */}
+            <div className="cards" role="group" aria-label={name} tabIndex={cards.length ? 0 : -1}>
               <ul className={held?.state === state && !held.before ? "last" : ""}>{cards.map((item) => (
                 <li key={item.id} className={mark(item)}>
                   <button className="card" data-item={item.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Shift+F10" onClick={() => onOpen(item.id)} onKeyDown={(event) => press(item, event)}

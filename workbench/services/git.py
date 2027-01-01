@@ -425,17 +425,21 @@ def _mark(task: Task) -> str:
     return PUSHED + quote(task.branch, safe="")
 
 
-def undo_commit(task: Task) -> None:
-    current = head(task)[0]
-    if not task.commit_sha or current != task.commit_sha:
-        raise WorkbenchError(_("The last commit of the branch is not the one created by Banco."))
-    if task.pushed_sha == current or is_pushed(task):
-        raise WorkbenchError(
-            _("The commit has already been pushed to the remote: undo it with a revert.")
-        )
-    # In the folder of the project a branch may be a bookmark: there the page warns, and no more.
+def why_not_undo(task: Task, commit: str) -> str:
+    """Why `commit`, the last one, cannot be undone, or nothing. The page asks before it offers."""
+    if not task.commit_sha or commit != task.commit_sha:
+        return _("The last commit of the branch is not the one created by Banco.")
+    if commit == task.pushed_sha or is_pushed(task):
+        return _("The commit has already been pushed to the remote: undo it with a revert.")
+    # In the folder of the project a branch may be a bookmark: there it is left to the user.
     if not task.in_place and is_merged(task):
-        raise WorkbenchError(_("The commit is in another branch too: undo it with a revert."))
+        return _("The commit is in another branch too: undo it with a revert.")
+    return ""
+
+
+def undo_commit(task: Task) -> None:
+    if why := why_not_undo(task, head(task)[0]):
+        raise WorkbenchError(why)
     act(task.worktree, "reset", "--soft", "HEAD~1")
 
 

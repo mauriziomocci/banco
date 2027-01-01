@@ -18,6 +18,7 @@ from workbench.services.runtime import runtime
 from workbench.services.sessions import TaskSink, manager
 
 from .conftest import wait_for
+from .test_sessions import settled
 
 RUN = {"command": "make deploy"}
 EVALUATE = {"expression": "total * 2"}
@@ -84,7 +85,7 @@ def test_the_next_turn_asks_again(api, task, fake_claude) -> None:
         manager.send(task, "run the command")
         approval = wait_for(lambda: Approval.objects.filter(status="pending").first())
         api.post(f"/api/approvals/{approval.pk}/", {"allow": True, "always": True}, format="json")
-        wait_for(lambda: Task.objects.get(pk=task.pk).status == "idle")
+        settled(task)
         assert Approval.objects.count() == turn
 
 
@@ -108,6 +109,7 @@ def test_claude_asks_before_evaluating_in_the_debugger(api, task, fake_claude, m
     assert approval.payload == {"expression": "open('x', 'w')\n", "frame": 2}
     api.post(f"/api/approvals/{approval.pk}/", {"allow": False}, format="json")
     assert wait_for(lambda: task.messages.filter(text="Decision: deny").first())
+    settled(task)
 
 
 def test_claude_does_not_ask_what_a_plan_refuses(api, task, fake_claude) -> None:
@@ -116,6 +118,7 @@ def test_claude_does_not_ask_what_a_plan_refuses(api, task, fake_claude) -> None
     manager.send(task, "evaluate")
     wait_for(lambda: Approval.objects.exists() or task.messages.filter(text__startswith="Decision"))
     assert not Approval.objects.exists()
+    settled(task)
 
 
 @pytest.mark.parametrize("name", [item.name for item in agent_tools.TOOLS.values() if item.asks])
@@ -207,3 +210,4 @@ def test_claude_code_is_given_no_rule_to_keep(api, task, fake_claude) -> None:
     api.post(f"/api/approvals/{approval.pk}/", {"allow": True, "always": True}, format="json")
     told = wait_for(lambda: task.messages.filter(text__startswith="Rules to keep").first())
     assert told.text == "Rules to keep: none"
+    settled(task)

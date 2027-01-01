@@ -5,6 +5,7 @@ import { type DebugView, type DjangoInfo, type DockerView, type Endpoint, type H
 import { IN_A_FILE, firstOf } from "./hits";
 import { FileIcon, Icon, type IconName } from "./icons";
 import { ContextMenu, type MenuItem } from "./menubar";
+import { Lacking } from "./run";
 import { Dialog, Letter, Problem, Window, useAction, moveInTree } from "./ui";
 
 // --- project files --------------------------------------------------------------------
@@ -69,6 +70,12 @@ export function Files({ title, onHide, name, files, status, active, locked, reve
   const parentOf = (path: string) => { const node = rows.find((row) => row.node.path === path)?.node; return node?.children ? `${path}/` : path.includes("/") ? `${path.slice(0, path.lastIndexOf("/"))}/` : ""; };
   const key = (event: React.KeyboardEvent) => {
     const row = rows.find((item) => item.node.path === selected);
+    if (event.key === "ContextMenu" && row) {
+      event.preventDefault();
+      const { left, bottom } = list.current!.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
+      setMenu({ x: left, y: bottom, node: row.node });
+      return;
+    }
     const file = row && !row.node.children ? row.node.path : "";
     if (file && (event.key === "Delete" || event.key === "F6" && event.shiftKey)) { event.preventDefault(); onAction(event.key === "Delete" ? "delete" : "rename", file); return; }
     moveInTree(event, rows, row, { select: ({ node }) => setSelected(node.path), toggle: ({ node }) => toggle(node.path), activate: ({ node }) => activate(node) });
@@ -160,10 +167,10 @@ export function QuickOpen({ files, problem, onOpen, onSearch, onClose }: { /** N
 
 // --- Django: endpoints, commands ---------------------------------------------------------------
 
-export function Endpoints({ task, onOpen, onRequest }: { task: Task; onOpen: (path: string, line: number) => void; onRequest: (endpoint: Endpoint, method: string) => void }) {
+export function Endpoints({ task, onChoose, onOpen, onRequest }: { task: Task; onChoose: () => void; onOpen: (path: string, line: number) => void; onRequest: (endpoint: Endpoint, method: string) => void }) {
   const { data, error, reload } = useResource<DjangoInfo>(`tasks/${task.id}/django/`, () => false);
   const [filter, setFilter] = useState("");
-  if (error) return <div className="window-body"><Problem text={error} /><button onClick={() => void reload()}>{t("Retry")}</button></div>;
+  if (error) return <div className="window-body"><Lacking projectId={task.project} text={error} onChoose={onChoose}><button onClick={() => void reload()}>{t("Retry")}</button></Lacking></div>;
   if (!data) return <p className="empty">{t("Reading the project's endpoints…")}</p>;
   if (!data.django) return <p className="empty">{t("This window is for Django projects: there is no manage.py here.")}</p>;
   const found = data.endpoints.filter((item) => `${item.route} ${item.view} ${item.name}`.toLowerCase().includes(filter.toLowerCase()));
@@ -182,8 +189,8 @@ export function Endpoints({ task, onOpen, onRequest }: { task: Task; onOpen: (pa
 }
 
 /** `asked` is the command another window proposes: it is read here before it runs. */
-export function ManageDialog({ taskId, asked, onRun, onClose }: { taskId: number; asked: string; onRun: (command: string) => void; onClose: () => void }) {
-  const { data, error } = useResource<DjangoInfo>(`tasks/${taskId}/django/`, () => false);
+export function ManageDialog({ task, asked, onChoose, onRun, onClose }: { task: Task; asked: string; onChoose: () => void; onRun: (command: string) => void; onClose: () => void }) {
+  const { data, error } = useResource<DjangoInfo>(`tasks/${task.id}/django/`, () => false);
   const [text, setText] = useState(asked);
   const word = text.trim().split(/\s+/)[0] ?? "";
   const found = data?.commands.filter((item) => item.name.includes(word)) ?? [];
@@ -191,7 +198,7 @@ export function ManageDialog({ taskId, asked, onRun, onClose }: { taskId: number
   return (
     <Dialog title={t("manage.py commands")} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) go(text.trim()); }}><input id="manage" className="mono" autoFocus aria-label={t("Command")} placeholder={t("migrate, makemigrations app, dbshell…")} value={text} onChange={(e) => setText(e.target.value)} /></form>
-      {error && <Problem text={error} />}
+      {error && <Lacking projectId={task.project} text={error} onChoose={onChoose} />}
       {data && !data.django && <p>{t("There is no manage.py here.")}</p>}
       <ul className="quick">{found.map((item) => <li key={item.name}><button onClick={() => go(item.name)}>{item.name}<span className="where">{item.app}</span></button></li>)}</ul>
     </Dialog>

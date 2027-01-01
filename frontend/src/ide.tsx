@@ -1,4 +1,4 @@
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { t } from "./i18n";
 import { CannotStart, LOCAL, RunConfigs, RunControls, debuggable } from "./run";
 import { type Bottom, type Left, type Right, Strip, TITLES } from "./strip";
@@ -24,7 +24,8 @@ import { DatabaseWindow } from "./database";
 import { Deleted, LocalHistory } from "./history";
 import { ReadAgain } from "./reread";
 import { readConflicts } from "./conflicts";
-import { Branches, MergeRequest, NewBranch, type Outcome, StashDialog, halted, onNoBranch } from "./branches";
+import { Branches, MergeRequest, NewBranch, type Outcome, StashDialog, halted } from "./branches";
+import { onNoBranch } from "./leave";
 import { type News, mergeNews } from "./merge";
 import { type GitAction, History, OneVersion, Unfinished } from "./git";
 import { EvidenceList } from "./method";
@@ -33,7 +34,7 @@ import { Confirm, Dialog, Field, Notice, explains, useAction, useNarrow, useStor
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
-  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string; /** The answer that refused the last save. */ refused: ApiError | null;
+  disk: string; text: string; loaded: { text: string }; original: string; /** The commit and the name it was read from. */ from: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string; /** The answer that refused the last save. */ refused: ApiError | null;
   uses: string[]; usedBy: string[];
 };
 
@@ -73,16 +74,17 @@ function meet(buffer: Buffer, source: SourceFile | ApiError | null) {
   buffer.conflict = source.content === buffer.disk ? "" : "changed";
 }
 
+// taste-exempt: one thing, the open files, and the few ways to change them: cut in two, both halves would share the same refs.
 function useBuffers(task: Task, changes: DiffFile[]) {
   const buffers = useRef(buffersOf(task.id));
   const timers = useRef(new Map<string, number>());
   const saves = useRef(new Map<string, Promise<void>>());
-  // Answers may come out of order: what began before the last news of a file is old.
+  // Answers may come out of order: what began before the last news of a file is old. While a text is being saved, the save knows better.
   const count = useRef(0);
   const news = useRef(new Map<string, number>());
   const settle = (path: string) => { news.current.set(path, ++count.current); };
   const landed = (path: string, began: number) => {
-    if (began < (news.current.get(path) ?? 0)) return false;
+    if (saves.current.has(path) || began < (news.current.get(path) ?? 0)) return false;
     news.current.set(path, began);
     return true;
   };
@@ -98,12 +100,10 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   latestFiles.current = changes;
   blocked.current = task.status === "working" || task.status === "queued" || task.gate.checks.state === "running";
   const url = `tasks/${task.id}/file/`;
-  const origin = useRef(task.base_commit);
-  const tip = useRef(task.base_commit);
-  tip.current = task.base_commit;
+  const base = useRef(task.base_commit);
+  base.current = task.base_commit;
   const tree = useRef(task.gate.tree);
   tree.current = task.gate.tree;
-  const unsure = useRef("");
 
   /** The file, or why it cannot be shown. Without a server, or with one that breaks, it fails. */
   const read = (path: string) => api<SourceFile>(`${url}?path=${encodeURIComponent(path)}`)
@@ -113,7 +113,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const old = buffers.current.get(path), text = values.text ?? "";
     const diff = asDiff.current.get(path) ?? (old !== undefined && old.diff && !old.deleted);
     asDiff.current.delete(path);
-    buffers.current.set(path, { text, disk: text, loaded: { text }, original: "", diff, deleted: false, error: "", conflict: "", why: "", refused: null, uses: [], usedBy: [], ...values });
+    buffers.current.set(path, { text, disk: text, loaded: { text }, original: "", from: "", diff, deleted: false, error: "", conflict: "", why: "", refused: null, uses: [], usedBy: [], ...values });
   };
 
   const forget = (path: string) => {
@@ -132,22 +132,23 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       return;
     }
     try {
-      const original = old?.original !== undefined && !old.error && origin.current === tip.current ? old.original
-        : (await api<{ content: string }>(`tasks/${task.id}/original/?path=${encodeURIComponent(change?.old_path ?? path)}`)).content;
-      const source = change?.status === "deleted" ? null : await read(path);
+      const name = change?.old_path ?? path, from = `${base.current}:${name}`;
+      const original = old?.from === from ? old.original : (await api<{ content: string }>(`tasks/${task.id}/original/?path=${encodeURIComponent(name)}`)).content;
+      const found = await read(path);  // whatever the list says: the file may be back
+      const source = found instanceof ApiError && change?.status === "deleted" ? null : found;
       if (!landed(path, began)) return;
       const now = buffers.current.get(path);
       const links = source && !(source instanceof ApiError) ? { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by } : {};
-      if (now && unsavedIn(now)) { Object.assign(now, links, { original }); meet(now, source); if (!now.conflict) schedule(path); }
-      else if (!source) put(path, { original, deleted: true, diff: true });
-      else if (source instanceof ApiError) throw source;
-      else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original });
-      else put(path, { ...links, original, text: source.content });
+      if (now && unsavedIn(now)) { Object.assign(now, links, { original, from }); meet(now, source); if (!now.conflict) schedule(path); }
+      else if (!source) put(path, { original, from, deleted: true, diff: true });
+      else if (source instanceof ApiError) put(path, { original, from, error: source.message });
+      else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original, from, conflict: "" });
+      else put(path, { ...links, original, from, text: source.content });
     } catch (error) {
       if (!landed(path, began) || unsavedIn(buffers.current.get(path))) return;
       put(path, { error: (error as Error).message });
     }
-    refresh();
+    flushSync(refresh);  // a key pressed before the editor has the new text would be taken for a change of it
   };
 
   const flush = async (path: string): Promise<void> => {
@@ -169,7 +170,6 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       await api(url, "PUT", { path, content: text, expected: buffer.disk });
       buffer.disk = text;
       buffer.conflict = "";  // the server compared it with the disk
-      unsure.current = tree.current;
       settle(path);
     } catch (error) {
       // Either the file changed on disk, or a turn or check has just started: tell them apart.
@@ -227,21 +227,23 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     buffer.disk = gone ? "" : source.content;
     if (mine) await flush(path);
     else { buffer.text = buffer.disk; buffer.loaded = { text: buffer.disk }; }
-    refresh();
+    flushSync(refresh);
   };
   const rename = (from: string, to: string) => {
     forget(from);
     setFiles((old) => renamed(old, from, to));
   };
 
-  // A tab without a buffer: restored from the last visit, or just renamed.
-  useEffect(() => { tabs.forEach((path) => { if (!buffers.current.has(path)) void load(path); }); }, [tabs]);
-  // The tree hash changes with every edit on disk, ours or the agent's.
-  const again = () => Promise.all(tabs.map((path) => load(path)));
+  // At every news, what is in sight is read again: a text may be there for a moment and be put back, and the hash of the
+  // folder leaves out what git ignores. Every open file is with another hash, base or list. So is a tab without a buffer.
+  const last = useRef<unknown[]>([]);
   const [seen, setSeen] = useState<string>();  // the last tree that all the open files were read for
-  useEffect(() => { void again().then(() => { origin.current = task.base_commit; if (tree.current === task.gate.tree) setSeen(tree.current); }); }, [task.gate.tree, task.base_commit, changes]);
-  // After a save the hash of before proves nothing: another hand may have put the file back.
-  useEffect(() => { if (unsure.current !== task.gate.tree) unsure.current = ""; else void again(); }, [task]);
+  useEffect(() => {
+    const now = [task.gate.tree, task.base_commit, changes], all = now.some((fact, at) => fact !== last.current[at]);
+    last.current = now;
+    const wanted = tabs.filter((path) => all || path === active || path === files.other || !buffers.current.has(path));
+    void Promise.all(wanted.map(load)).then(() => { if (all && tree.current === task.gate.tree) setSeen(tree.current); });
+  }, [task, changes, files]);
   useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (unsavedIn(b)) schedule(path); }); }, [task.status, task.gate.checks.state]);
   const pendingIn = (path: string) => {
     const buffer = buffers.current.get(path);
@@ -261,7 +263,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     savers.add(saveOpen);
     return () => {
       buffers.current.forEach((buffer, path) => {
-        if (unsavedIn(buffer)) buffer.loaded = { text: buffer.text };  // what the next editor starts with
+        if (unsavedIn(buffer) || saves.current.has(path)) buffer.loaded = { text: buffer.text };  // what the next editor starts with
         else buffers.current.delete(path);
       });
       void saveOpen().finally(() => savers.delete(saveOpen));
@@ -279,7 +281,7 @@ export type Commands = Record<"project" | "settings" | "interpreter" | "models" 
 type Props = {
   general: Commands;
   id: number; project: Project; projects: ReactNode; providers: Provider[]; agents: AgentSpec[]; system: System | null; dark: boolean; online: boolean; tasks: TaskItem[]; tree: ReactNode; waiting: number;
-  front: Unsaved | null; onPick: (id: number | null) => void; onNew: () => void; onProject: () => void; onProjectChange: () => void; menu: ReactNode; notice: ReactNode;
+  front: Unsaved | null; /** The branch a task has sent here to be merged, or nothing. */ toMerge: string; onPick: (id: number | null, toMerge?: string) => void; onNew: () => void; onProject: () => void; onProjectChange: () => void; menu: ReactNode; notice: ReactNode;
 };
 
 export function Ide(props: Props) {
@@ -290,11 +292,8 @@ export function Ide(props: Props) {
   return <TaskIde {...props} task={task} onRefresh={reload} />;
 }
 
-/** The branch a task sends to the window that merges, in the folder of the project. It dies with the page: a merge is never asked again by itself. */
-let handed: { folder: number; branch: string } | null = null;
-
 // taste-exempt: one component holds what the windows, menus and shortcuts of a task share; splitting it is a rework of its own, not part of a fix.
-function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onNew, onProject, onProjectChange, onRefresh, menu, general, notice, front }: Props & { task: Task; onRefresh: () => Promise<void> }) {
+function TaskIde({ task, project, projects, providers, agents, system, dark, online, tasks, tree, waiting, onPick, onNew, onProject, onProjectChange, onRefresh, menu, general, notice, front, toMerge }: Props & { task: Task; onRefresh: () => Promise<void> }) {
   const { busy, run } = useAction();
   const say = useContext(Notice);
   const [left, putLeft] = useStored<Left | null>("banco-left", "files");
@@ -350,18 +349,14 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [views, setViews] = useStored<Record<string, "code" | "split" | "preview">>(`banco-views-${task.id}`, {});
   const [message, setMessage] = useStored(`banco-message-${task.id}`, "");
   const [request, setRequest] = useState(EMPTY_REQUEST);
-  const [lacking, setLacking] = useState("");
-  const [dialog, setDialog] = useState<"deleted" | "branches" | "create" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "keys" | null>(null);
+  const [lacking, setLacking] = useState<{ text: string; /** What was started says where it runs, and wins over the project. */ own: boolean } | null>(null);
+  const [dialog, setDialog] = useState<"deleted" | "branches" | "create" | "merge" | "stash" | "request" | "quick" | "manage" | "delete" | "configs" | "place" | "keys" | null>(toMerge ? "merge" : null);
   // What another window proposes to a dialog: the branch a new one starts from, the command to run.
-  const [asked, setAsked] = useState<string | null>(null);
-  useEffect(() => {
-    if (handed?.folder === task.id) { setAsked(handed.branch); setDialog("merge"); }
-    handed = null;
-  }, []);
+  const [asked, setAsked] = useState<string | null>(toMerge || null);
+  const shut = () => { setDialog(null); setAsked(null); };
   const mergeInFolder = async () => {
     const { id: folder } = await api<{ id: number }>(`projects/${project.id}/open/`, "POST");
-    handed = { folder, branch: task.branch };
-    onPick(folder);
+    onPick(folder, task.branch);
   };
   const [fileDialog, setFileDialog] = useState<{ action: FileAction; path: string; to: string } | null>(null);
   const handles = useRef(new Map<string, EditorHandle>());
@@ -433,14 +428,14 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const [picked, setPicked] = useStored(`banco-run-${project.id}`, "");
   const config = project.run_configs.find((item) => item.name === picked) ?? project.run_configs[0];
   /** What the project lacks to start is for a dialog. Every other refusal goes on to the notice bar. */
-  const orExplained = <T,>(answer: Promise<T>) => answer.catch((error: Error) => { if (!explains(error.message)) throw error; setLacking(error.message); });
+  const orExplained = <T,>(answer: Promise<T>, what?: RunConfig) => answer.catch((error: Error) => { if (!explains(error.message)) throw error; setLacking({ text: error.message, own: !!what?.interpreter }); });
   const act = (action: DebugAction, what: RunConfig | undefined = config) => {
     if (action === "launch" && !what) { setDialog("configs"); return; }
     setBottom("debug");
     void run(async () => {
       await marking.current;
       await Promise.all(open.tabs.map(open.flush));
-      await orExplained(api(`tasks/${task.id}/debug/`, "POST", { action, ...(action === "launch" && { type: what!.type, command: what!.command, interpreter: what!.interpreter }) }));
+      await orExplained(api(`tasks/${task.id}/debug/`, "POST", { action, ...(action === "launch" && { type: what!.type, command: what!.command, interpreter: what!.interpreter }) }), what);
       await debug.reload();
     });
   };
@@ -449,7 +444,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     if (!what) { setDialog("configs"); return; }
     void run(async () => {
       await Promise.all(open.tabs.map(open.flush));
-      const line = await orExplained(api<{ text: string }>(`tasks/${task.id}/run-line/`, "POST", what));
+      const line = await orExplained(api<{ text: string }>(`tasks/${task.id}/run-line/`, "POST", what), what);
       if (line) shell(what.name, line.text);
     });
   };
@@ -480,7 +475,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   };
 
   // --- shortcuts, the ones PyCharm users have in their fingers
-  const shift = useRef(0);
+  const shift = useRef(-Infinity);  // When the last Shift was pressed. Zero is the load of the page.
   const pressed = useRef<(event: KeyboardEvent) => void>(() => {});
   pressed.current = (event) => {
     if (event.key === "Shift" && !event.repeat) {
@@ -488,7 +483,6 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       shift.current = event.timeStamp;
       return;
     }
-    shift.current = 0;
     const mod = event.metaKey || event.ctrlKey;
     const name = `${mod ? "Mod-" : ""}${event.altKey ? "Alt-" : ""}${event.shiftKey ? "Shift-" : ""}${event.altKey && /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : event.key.length === 1 ? event.key.toLowerCase() : event.key}`;
     const paused = view?.state === "stopped";
@@ -505,6 +499,8 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
     // take before it only what no shell uses, that is function keys, Cmd, and Ctrl with Shift or a digit.
     const inShell = (event: KeyboardEvent) => event.target instanceof Element && !!event.target.closest(".shell");
     const early = (event: KeyboardEvent) => {
+      // Any other key parts two Shifts, also one that a menu or a card keeps for itself.
+      if (event.key !== "Shift") shift.current = -Infinity;
       if (!inShell(event) || !(/^F\d+$/.test(event.key) || event.metaKey || (event.ctrlKey && (event.shiftKey || /^Digit/.test(event.code))))) return;
       pressed.current(event);
       if (event.defaultPrevented) event.stopPropagation();
@@ -590,10 +586,10 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       if (action === "rename" && open.unsavedAs(path)) throw new Error(t("{0} stays open: it is not saved yet.", path));
       await api(`tasks/${task.id}/files/`, "POST", action === "create" ? { action, path: to } : { action, path, to, imports: action === "rename" && fixImports });
       setFileDialog(null);
-      await listing.reload();
       if (action === "create") go(to);
-      if (action === "rename") open.rename(path, to);
+      if (action === "rename") open.rename(path, to);  // before anything is waited for: what is typed meanwhile would be lost
       if (action === "delete") void open.close(path, false);
+      await listing.reload();
     });
   };
 
@@ -671,7 +667,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       { label: t("Go to file…"), keys: "⇧⇧", run: () => setDialog("quick") }, { label: t("Go to line…"), keys: "⌘L", off: !text, run: edit("line") }, { label: t("Go to definition"), keys: SHORTCUTS.definition, off: !text, run: () => define() }, { label: t("Find usages"), keys: SHORTCUTS.usages, off: !text, run: usages }, { label: t("Next problem"), keys: "F2", off: !text, run: edit("problem") }] },
     { title: t("Code"), items: [
       { label: t("Reformat file"), keys: "⌥⌘L", off: !writable, run: () => void run(async () => { await handles.current.get(open.active)?.reformat(); }) }, { label: t("Comment or uncomment"), keys: "⌘/", off: !writable, run: edit("comment") }, "-",
-      { label: t("Changes since last commit"), on: !!buffer?.diff, off: !text, run: () => open.toggleDiff(open.active) }, { label: t("Line authors"), on: annotated === open.active && !!open.active, off: !text, run: () => showAuthors(open.active) }, { label: t("Commit of this line"), off: !text, run: () => { const place = here(); if (place) void commitOfLine(place.path, place.line); } }, { label: t("Line wrap"), on: wrap, run: () => setWrap(!wrap) }, "-",
+      { label: t("Changes since last commit"), on: !!buffer?.diff, off: !text || !!buffer?.deleted, run: () => open.toggleDiff(open.active) }, { label: t("Line authors"), on: annotated === open.active && !!open.active, off: !text, run: () => showAuthors(open.active) }, { label: t("Commit of this line"), off: !text, run: () => { const place = here(); if (place) void commitOfLine(place.path, place.line); } }, { label: t("Line wrap"), on: wrap, run: () => setWrap(!wrap) }, "-",
       { label: t("Ask the agent"), keys: "⌥↩", off: !text, run: () => ask(open.active) }] },
     { title: t("Refactor"), items: [
       ...(["rename", "extract_variable", "extract_function", "inline", "move", "signature", "imports"] as Refactoring[]).map((action) => ({ label: `${refactorTitle(action)}…`, keys: SHORTCUTS[action], off: !possible.includes(action), run: () => refactor(action) })), "-",
@@ -722,7 +718,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
               {left === "commit" && <Commit task={task} base={project.base_branch} files={changes} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} onMerge={mergeInFolder} />}
               {left === "tasks" && tree}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
-              {left === "endpoints" && <Endpoints key={project.interpreter} task={task} onOpen={go} onRequest={(item, method) => { setRequest(forRoute(request, method, item.route)); setBottom("http"); }} />}
+              {left === "endpoints" && <Endpoints key={project.interpreter} task={task} onChoose={general.interpreter} onOpen={go} onRequest={(item, method) => { setRequest(forRoute(request, method, item.route)); setBottom("http"); }} />}
             </Window>}</div><Splitter axis="x" label={t("Width of {0}", leftTitle)} min={180} max={700} onSize={(left) => setSize({ ...size, left })} onReset={() => setSize({ ...size, left: SIZES.left })} /></>}
             <main className="editors" ref={editors}>
               {open.tabs.length > 0 && <Halves open={open.files} nodeOf={nodeOf} tab={tabOf} top={topOf} after={previewOf} onPick={pick} onClose={(path) => open.close(path)} onMenu={(x, y, path) => setMenuAt({ x, y, items: tabMenu(path) })} />}
@@ -740,7 +736,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
           {bottom && <>{!tall && <Splitter axis="y" label={t("Height of {0}", TITLES[bottom])} min={120} max={innerHeight - 220} before onSize={(bottom) => setSize({ ...size, bottom })} onReset={() => setSize({ ...size, bottom: SIZES.bottom })} />}<div className={`under ${tall ? "tall" : ""}`} style={{ height: tall ? undefined : size.bottom }}><Window title={TITLES[bottom]} onHide={() => openBottom(null)}
             extra={spacious(bottom) && <button className="icon expand" title={tall ? t("Move back below") : t("Expand")} aria-label={bottom === "git" ? t("Expand the window of git") : t("Expand the backlog")} aria-pressed={tall} onClick={() => setLarge(!tall)}><Icon name="expand" /></button>}>
             {bottom === "terminal" && <Terminals task={task} command={command} onSent={() => setCommand(null)} />}
-            {bottom === "database" && <DatabaseWindow taskId={task.id} interpreter={project.interpreter} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
+            {bottom === "database" && <DatabaseWindow taskId={task.id} projectId={project.id} onChoose={general.interpreter} interpreter={project.interpreter} dark={dark} onAsk={askFor} onMigrate={() => { setAsked("migrate"); setDialog("manage"); }} />}
             {bottom === "usages" && <UsageList found={found} onOpen={(path, line) => go(path, line)} />}
             {bottom === "backlog" && <Backlog project={project} />}
             {bottom === "git" && <History task={task} path={past} chosen={commit} onTaken={() => setCommit(null)} onPath={setPast} onOpen={(path) => go(path)} onAct={git} tall={tall} onBranch={onBranch} onPush={() => gitAction("push", {})} onNew={startFrom} onStash={() => setDialog("stash")} changed={changes.length} onCommit={() => setLeft("commit")} />}
@@ -763,14 +759,14 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       {older && (reviewed ? <ReadAgain task={task} {...olderProps} /> : <LocalHistory taskId={task.id} {...olderProps} />)}
       {dialog === "deleted" && <Deleted taskId={task.id} onClose={() => setDialog(null)} onPick={(path) => { setDialog(null); setOlder(path); }} />}
       {dialog === "stash" && task.in_place && <StashDialog task={task} onClose={() => setDialog(null)} onPush={() => gitAction("push", {})} onAct={onBranch} />}
-      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches about={dialog} task={task} from={asked} onNew={startFrom} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={onBranch} />}
-      {dialog === "create" && task.in_place && <NewBranch task={task} from={asked ?? ""} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={() => { setDialog(null); setAsked(null); }} onPush={() => gitAction("push", {})} onAct={onBranch} />}
+      {(dialog === "branches" || dialog === "merge") && task.in_place && <Branches about={dialog} task={task} from={asked} onNew={startFrom} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={shut} onPush={() => gitAction("push", {})} onAct={onBranch} />}
+      {dialog === "create" && task.in_place && <NewBranch task={task} from={asked ?? ""} onStash={() => { setDialog("stash"); setAsked(null); }} onClose={shut} onPush={() => gitAction("push", {})} onAct={onBranch} />}
       {dialog === "request" && <MergeRequest task={task} onClose={() => setDialog(null)} />}
       {dialog === "quick" && <QuickOpen files={listing.data} problem={listing.error} onOpen={(path) => go(path)} onSearch={(text) => { setWanted(text); setLeft("search"); }} onClose={() => setDialog(null)} />}
-      {lacking && <CannotStart projectId={project.id} text={lacking} onClose={() => setLacking("")} onChoose={() => { setLacking(""); general.interpreter(); }} />}
-      {dialog === "configs" && <RunConfigs project={project} selected={config?.name ?? ""} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
+      {lacking && <CannotStart projectId={project.id} text={lacking.text} onClose={() => setLacking(null)} onChoose={() => { setLacking(null); if (lacking.own) setDialog("place"); else general.interpreter(); }} />}
+      {(dialog === "configs" || dialog === "place") && <RunConfigs project={project} selected={config?.name ?? ""} onPlace={dialog === "place"} onClose={() => setDialog(null)} onSaved={(name) => { setPicked(name); onProjectChange(); setDialog(null); }} />}
       {dialog === "keys" && <Dialog title={t("Keyboard shortcuts")} onClose={() => setDialog(null)}><ul className="keys">{commands.map((item) => <li key={`${item.menu}-${item.label}`}><span>{item.label}</span><kbd>{keys(item.keys!)}</kbd></li>)}</ul><p className="muted">{t("In the editor, Tab indents. To leave it with the keyboard: Esc, then Tab.")}</p>{!MAC && <p className="muted">{t("In the terminal, Ctrl plus a letter goes to the shell: to use these shortcuts, return to the editor first.")}</p>}</Dialog>}
-      {dialog === "manage" && <ManageDialog taskId={task.id} asked={asked ?? ""} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={() => { setDialog(null); setAsked(null); }} />}
+      {dialog === "manage" && <ManageDialog task={task} onChoose={() => { shut(); general.interpreter(); }} asked={asked ?? ""} onRun={(command) => start(python("manage.py", `manage.py ${command}`))} onClose={shut} />}
       {discarding && <Confirm title={t("Delete what you wrote?")} text={t("What you wrote in {0} is only here: it is not on the disk.", discarding)} action={t("Delete my text")} onClose={() => setDiscarding(null)} onYes={() => { void open.close(discarding, false); setDiscarding(null); }} />}
       {dialog === "delete" && <Confirm busy={busy} title={task.in_place ? t("Delete the conversation?") : t("Delete the task?")} action={task.in_place ? t("Delete the conversation") : t("Delete task")} onClose={() => setDialog(null)} text={task.in_place ? t("The conversation with the agent will be lost. Your files and branches stay as they are.") : t("The conversation and the uncommitted changes will be lost.{0}", task.gate.committed || task.commit_sha ? t(" The branch {0} stays in the repository with its commits.", task.branch) : "")}
         onYes={() => run(() => api(`tasks/${task.id}/`, "DELETE"), t("Task deleted.")).then((ok) => { if (!ok) return; forgetBuffers(task.id); setDialog(null); onPick(null); })} />}

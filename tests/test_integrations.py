@@ -1,6 +1,7 @@
 """Jira, GitLab and RabbitMQ: which credentials go where, and what is said when it goes wrong."""
 
 import base64
+import json
 
 import pytest
 
@@ -75,7 +76,7 @@ def test_an_answer_without_data(project, service, monkeypatch) -> None:
     service.answers = {("GET", "/x"): (200, None)}
     item = connect(project, service.url)
     assert integrations.call(item, "GET", "/x") is None
-    monkeypatch.setattr("tests.test_services.json.dumps", lambda data: "<html>")
+    monkeypatch.setattr(json, "dumps", lambda data: "<html>")
     service.answers = {("GET", "/x"): (200, {})}
     with pytest.raises(WorkbenchError, match="did not return data: check the address"):
         integrations.call(item, "GET", "/x")

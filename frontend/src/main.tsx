@@ -116,7 +116,7 @@ function AddProject({ onClose, onDone }: { onClose: () => void; onDone: (id: num
 }
 
 function NewTask({ project, origin, providers, agents, onClose, onDone }: {
-  project: Project; origin: TaskItem | null; providers: Provider[]; agents: AgentSpec[]; onClose: () => void; onDone: (id: number) => void;
+  project: Project; origin?: TaskItem; providers: Provider[]; agents: AgentSpec[]; onClose: () => void; onDone: (id: number) => void;
 }) {
   const { busy, run } = useAction();
   const draft = `banco-new-task-${project.id}`;
@@ -165,6 +165,10 @@ function Said({ text, bad = false, place, onClose }: { text: string; bad?: boole
   return <div ref={place} className={`notice ${bad ? "bad" : ""}`} role={bad ? "alert" : "status"}><span className="grow">{text}</span><button className="icon" aria-label={t("Close notice")} onClick={onClose}><Icon name="close" /></button></div>;
 }
 
+/** A dialog, and the project it is about: when that is gone, the dialog is not of another one. */
+type Asked = { what: "task" | "project" | "settings" | "interpreter" | "providers"; project?: number; origin?: TaskItem };
+
+// taste-exempt: one component holds the projects, the conversation that is open and the dialogs that share them; splitting it is a rework of its own, not part of a fix.
 function Workbench({ onLogout }: { onLogout: () => void }) {
   const { dark, toggle } = useDark();
   // What stays until it is closed, and what leaves by itself: the second never takes the place of the first.
@@ -178,15 +182,14 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     if (stays) setNotice({ text, bad, over: [...document.querySelectorAll("dialog[open]")].pop() });
   }, []);
   const [online, setOnline] = useState(true);
-  const projects = useResource<Project[]>("projects/", never);
+  const projects = useResource<Project[]>("projects/", (e) => e.type === "tasks");
   const providers = useResource<Provider[]>("providers/", never);
   const system = useResource<System>("system/", never);
   const tasks = useResource<TaskItem[]>("tasks/", (e) => e.type === "task" || e.type === "tasks");
   const [projectId, setProjectId] = useState<number | null>(() => Number(stored("banco-project")) || null);
   const [taskId, setTaskId] = useState<number | null>(() => Number(location.hash.match(/^#task-(\d+)$/)?.[1] ?? stored("banco-task")) || null);
   const [board, setBoard] = useState(false);
-  const [dialog, setDialog] = useState<"task" | "project" | "settings" | "interpreter" | "providers" | null>(null);
-  const [origin, setOrigin] = useState<TaskItem | null>(null);
+  const [dialog, setDialog] = useState<Asked | null>(null);
 
   useEffect(() => connect(setOnline), []);
   // Good news leaves by itself, but not while somebody is reading it or is about to close it.
@@ -205,11 +208,12 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
 
   const connections = providers.data?.map((item) => ({ ...item, connected: connected(item, system.data?.claude.logged_in) }));
   const list = projects.data ?? [];
-  const selected = tasks.data?.find((item) => item.id === taskId);
+  // A conversation whose project is gone goes with it: on another one, what is written in it would end there.
+  const selected = tasks.data?.find((item) => item.id === taskId && list.some((one) => one.id === item.project));
   const project = list.find((item) => item.id === (selected?.project ?? projectId)) ?? list[0];
-  // A task from another one is made in the project of that one, whatever is open.
-  const target = (dialog === "task" && origin && list.find((item) => item.id === origin.project)) || project;
-  const agents = useResource<AgentSpec[]>(target ? `projects/${target.id}/agents/` : null, never);
+  const ask = (what: Asked["what"], origin?: TaskItem) => setDialog({ what, origin, project: origin?.project ?? project?.id });
+  const target = list.find((item) => item.id === dialog?.project);
+  const agents = useResource<AgentSpec[]>(project ? `projects/${(target ?? project).id}/agents/` : null, never);
   const mine = tasks.data?.filter((item) => item.project === project?.id) ?? [];
   const waiting = useWaiting(tasks.data ?? [], selected?.id);
   const before = useRef<Map<number, string> | null>(null);
@@ -225,7 +229,9 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
       if (text) { const note = new Notification(titleOf(item), { body: text, tag: `task-${item.id}` }); note.onclick = () => { window.focus(); pick(item.id); }; }
     }
   }, [tasks.data]);
-  const pick = (id: number | null) => { setTaskId(id); setFront(null); store("banco-task", String(id ?? "")); setNotice(null); setNews(null); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
+  // A branch to merge goes with this choice alone: the next one, or the page read again, does not ask for it.
+  const [toMerge, setToMerge] = useState("");
+  const pick = (id: number | null, branch = "") => { setTaskId(id); setToMerge(branch); setFront(null); store("banco-task", String(id ?? "")); setNotice(null); setNews(null); history.replaceState(null, "", id ? `#task-${id}` : location.pathname); };
   // Like any IDE: opening a project shows its folder, on the branch it is on.
   const openFolder = async (id: number) => {
     pick(null);
@@ -246,20 +252,19 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
     notify(t("You are still signed in: {0} is not saved yet.", left.path), true);
   };
   const close = () => setDialog(null);
-  const startTask = (from?: TaskItem) => { setOrigin(from ?? null); setDialog("task"); };
   const held = useRef(false);
-  const tree = <TaskTree held={held} projects={list} tasks={tasks.data ?? []} current={selected?.id ?? null} onPick={pick} onNew={startTask} />;
+  const tree = <TaskTree held={held} projects={list} tasks={tasks.data ?? []} current={selected?.id ?? null} onPick={pick} onNew={(from) => ask("task", from)} />;
 
   const picker = (
-    <select id="project" aria-label={t("Project")} title={project?.name} value={project?.id ?? ""} onChange={(e) => e.target.value === "add" ? setDialog("project") : choose(Number(e.target.value))}>
+    <select id="project" aria-label={t("Project")} title={project?.name} value={project?.id ?? ""} onChange={(e) => e.target.value === "add" ? ask("project") : choose(Number(e.target.value))}>
       {!list.length && <option value="">{t("No project")}</option>}{list.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}<option value="add">{t("Add project…")}</option></select>);
   const menu = (
     <details className="related gear"><summary className="icon" title={t("Menu")} aria-label={t("Menu")}><Icon name="gear" /></summary><div className="menu" onClick={(e) => (e.currentTarget.parentElement as HTMLDetailsElement).removeAttribute("open")}>
-      {project && <button onClick={() => setDialog("settings")}>{t("Project settings…")}</button>}<button onClick={() => setDialog("providers")}>{t("Model connections")}</button>
+      {project && <button onClick={() => ask("settings")}>{t("Project settings…")}</button>}<button onClick={() => ask("providers")}>{t("Model connections")}</button>
       {"Notification" in window && Notification.permission === "default" && <button onClick={() => void Notification.requestPermission()}>{t("Turn on notifications")}</button>}
       <button onClick={toggle}>{dark ? t("Light theme") : t("Dark theme")}</button><button onClick={() => void leave()}>{t("Sign out")}</button>
       <span onClick={(e) => e.stopPropagation()}><LanguageField /></span></div></details>);
-  const general: Commands = { project: () => setDialog("project"), settings: () => setDialog("settings"), interpreter: () => setDialog("interpreter"), models: () => setDialog("providers"), theme: toggle, logout: () => void leave() };
+  const general: Commands = { project: () => ask("project"), settings: () => ask("settings"), interpreter: () => ask("interpreter"), models: () => ask("providers"), theme: toggle, logout: () => void leave() };
   const said = notice && <Said text={notice.text} bad={notice.bad} onClose={() => setNotice(null)} />;
   // A dialog takes its errors with it. What is not an error is about another command: the page says it too, for when the dialog is gone.
   const banner = <>{(!notice?.over || !notice.bad) && said}{notice?.over?.isConnected && createPortal(said, notice.over)}{news && <Said place={shown} text={news.text} onClose={() => setNews(null)} />}</>;
@@ -267,18 +272,18 @@ function Workbench({ onLogout }: { onLogout: () => void }) {
   return (
     <Notice.Provider value={notify}>
       {selected && project && connections
-        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={connections} agents={agents.data ?? []} system={system.data} dark={dark} online={online} front={front} tasks={mine} tree={tree} waiting={waiting}
-          onPick={pick} onNew={() => startTask()} onProject={() => setDialog("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
+        ? <Ide key={selected.id} id={selected.id} project={project} projects={picker} providers={connections} agents={agents.data ?? []} system={system.data} dark={dark} online={online} front={front} toMerge={toMerge} tasks={mine} tree={tree} waiting={waiting}
+          onPick={pick} onNew={() => ask("task")} onProject={() => ask("settings")} onProjectChange={() => void projects.reload()} menu={menu} general={general} notice={banner} />
         : <div className="ide"><header className="bar"><b className="brand">Banco</b>{picker}<span className="grow" />{menu}</header>{banner}
           {board && project ? <main className="work"><Window title={t("Backlog")} onHide={() => setBoard(false)}><Backlog key={project.id} project={project} /></Window></main>
           : <main className="welcome">{!projects.data || !tasks.data ? null : !list.length
-            ? <><h1>{t("Choose your first repository")}</h1><p>{t("It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.")}</p><button className="primary" onClick={() => setDialog("project")}>{t("Add project")}</button></>
-            : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><p><button onClick={() => startTask()}>{t("New task")}</button> <button onClick={() => setBoard(true)}>{t("Backlog")}</button></p>{tree}</>}</main>}</div>}
-      {dialog === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
-      {dialog === "task" && target && connections && <NewTask project={target} origin={origin} providers={connections} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
-      {(dialog === "settings" || dialog === "interpreter") && project && <ProjectSettings project={project} onInterpreter={dialog === "interpreter"} onClose={close} onChange={() => void projects.reload()}
+            ? <><h1>{t("Choose your first repository")}</h1><p>{t("It opens on the branch it is on, as in any IDE. To have an agent work separately, create a task.")}</p><button className="primary" onClick={() => ask("project")}>{t("Add project")}</button></>
+            : <><h1>{project?.name}</h1><p><button className="primary" onClick={() => void openFolder(project!.id)}>{t("Open the folder")}</button></p><p>{t("Or work in a task, which has its own branch, files and conversation.")}</p><p><button onClick={() => ask("task")}>{t("New task")}</button> <button onClick={() => setBoard(true)}>{t("Backlog")}</button></p>{tree}</>}</main>}</div>}
+      {dialog?.what === "project" && <AddProject onClose={close} onDone={(id) => { close(); void projects.reload().then(() => choose(id)); }} />}
+      {dialog?.what === "task" && target && connections && <NewTask project={target} origin={dialog.origin} providers={connections} agents={agents.data ?? []} onClose={close} onDone={(id) => { close(); void tasks.reload().then(() => pick(id)); }} />}
+      {(dialog?.what === "settings" || dialog?.what === "interpreter") && target && <ProjectSettings project={target} onInterpreter={dialog.what === "interpreter"} onClose={close} onChange={() => void projects.reload()}
         onRemoved={() => { void projects.reload(); void tasks.reload(); }} />}
-      {dialog === "providers" && providers.data && <Providers providers={providers.data} system={system.data} onClose={close} onChange={() => void providers.reload()} />}
+      {dialog?.what === "providers" && providers.data && <Providers providers={providers.data} system={system.data} onClose={close} onChange={() => void providers.reload()} />}
     </Notice.Provider>
   );
 }

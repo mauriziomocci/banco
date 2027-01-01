@@ -263,6 +263,10 @@ class ProjectViewSet(viewsets.ModelViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
 
+    def perform_create(self, serializer: ProjectSerializer) -> None:
+        serializer.save()
+        hub.publish({"type": "tasks"})
+
     def perform_destroy(self, project: Project) -> None:
         if project.tasks.filter(in_place=False).exists():
             raise WorkbenchError(_("First delete the project's tasks. Your files are not touched."))
@@ -271,6 +275,7 @@ class ProjectViewSet(viewsets.ModelViewSet):
         databases.forget(project)
         integrations.forget(project)
         project.delete()
+        hub.publish({"type": "tasks"})
 
     @action(detail=True, methods=["post"])
     def open(self, request: Request, pk: str) -> Response:

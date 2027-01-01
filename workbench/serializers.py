@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from django.db.models import QuerySet
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy as lazy
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 
@@ -176,7 +177,15 @@ class OfTheProject(serializers.PrimaryKeyRelatedField):
 
 
 class WorkItemSerializer(serializers.ModelSerializer):
-    description = serializers.CharField(max_length=20_000, required=False, allow_blank=True)
+    # The page shows what is refused without the name of the field: the sentence has it.
+    description = serializers.CharField(
+        max_length=20_000,
+        required=False,
+        allow_blank=True,
+        error_messages={
+            "max_length": lazy("The description can have at most {max_length} characters.")
+        },
+    )
     author = serializers.CharField(source="author.username", default="", read_only=True)
     task = OfTheProject(queryset=Task.objects.all(), required=False, allow_null=True)
     # The card to go under: null for the first place.
@@ -207,7 +216,17 @@ class WorkItemSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["number"]
-        extra_kwargs = {"title": {"required": True, "allow_blank": False}}
+        extra_kwargs = {
+            "title": {
+                "required": True,
+                "allow_blank": False,
+                "error_messages": {
+                    "required": lazy("Write a title."),
+                    "blank": lazy("Write a title."),
+                    "max_length": lazy("The title can have at most {max_length} characters."),
+                },
+            }
+        }
 
 
 class CheckRunSerializer(serializers.ModelSerializer):
@@ -407,27 +426,25 @@ def gate(task: Task) -> dict[str, Any]:
     changed = tree != committed_tree
     if task.in_place:
         # The user's folder works like any IDE: checks and comments warn, they do not block.
-        pushed = git.is_pushed(task)
         return {
             "checks": result,
             "open_comments": open_comments,
             "changed": changed,
             "tree": tree,
             "committed": not changed and commit == task.commit_sha,
-            "can_undo": commit == task.commit_sha and not pushed,
+            "can_undo": not git.why_not_undo(task, commit),
             "can_push": git.has_remote(task)
             and not git.is_sent(task)
             and not task.branch.startswith("HEAD "),
             "ready": changed and not task.is_busy,
         }
-    undoable = not changed and commit == task.commit_sha
     return {
         "checks": result,
         "open_comments": open_comments,
         "changed": changed,
         "tree": tree,
         "committed": not changed and commit != task.base_commit,
-        "can_undo": undoable and not git.is_pushed(task) and not git.is_merged(task),
+        "can_undo": not changed and not git.why_not_undo(task, commit),
         "can_push": (
             not changed
             and commit not in {task.base_commit, task.pushed_sha}
