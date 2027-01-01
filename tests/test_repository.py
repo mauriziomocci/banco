@@ -984,6 +984,24 @@ def test_history_and_blame(api, repo, folder) -> None:
     assert (lines[0]["sha"], lines[1]["author"]) == ("", "Dev")
 
 
+def test_a_commit_is_called_by_the_branches_here_before_those_of_the_remote(
+    api, repo, folder
+) -> None:
+    """A row has room for one name, and git says the remote ones first."""
+    run(repo, "git", "branch", "search")
+    run(repo, "git", "branch", "origin/mine")
+    run(repo, "git", "tag", "v1.0.0")
+    for name in ("search", "main"):
+        run(repo, "git", "update-ref", f"refs/remotes/origin/{name}", "HEAD")
+    log = f"/api/tasks/{folder.pk}/log/"
+    here, there = ["origin/mine", "search"], ["origin/main", "origin/search"]
+    refs = api.get(log).json()[0]["refs"]
+    assert refs[:2] == ["main", "tag: v1.0.0"]
+    assert (sorted(refs[2:4]), sorted(refs[4:])) == (here, there)
+    run(repo, "git", "switch", "-q", "--detach")
+    assert api.get(log).json()[0]["refs"][0] == "HEAD"
+
+
 def test_all_the_branches_come_with_the_commits_that_only_a_tag_reaches(api, repo, folder) -> None:
     run(repo, "git", "switch", "-q", "--detach")
     add(repo, "old.txt", "old\n", "feat: released and left")

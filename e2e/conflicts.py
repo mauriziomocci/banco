@@ -51,7 +51,11 @@ with sync_playwright() as pw:
     # Without marks: a file deleted on one side only.
     row('legacy.txt').locator('button').click(); expect(one).to_contain_text('git ha lasciato una sola delle due versioni'); p.screenshot(path=OUT/'conflicts-one.png'); size=p.viewport_size; p.keyboard.press('ControlOrMeta+Shift+F12')
     for width in (375,320): p.set_viewport_size({'width':width,'height':800}); p.wait_for_timeout(300); check(f'at {width} the choice of a version is not under its buttons', one.is_visible() and p.evaluate(COVERED)==[], (one.is_visible(),p.evaluate(COVERED))); p.screenshot(path=OUT/f'conflicts-one-{width}.png')
-    p.set_viewport_size(size); p.wait_for_timeout(300); p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Conversazione').first.click(); one.locator('text=Usa la versione di main').click(); expect(band).to_contain_text('Tutto risolto.'); check('the file is still there', text('legacy.txt')=='old rules, revised\n'); expect(more).to_be_enabled(); check('now Continue is the thing to do', True)
+    p.set_viewport_size(size); p.wait_for_timeout(300); p.click('.menubar >> text=Vista'); p.locator('.menubar .menu button',has_text='Conversazione').first.click(); 
+    # While git works nothing else starts, and a refusal leaves the file to be resolved. To delete it opens a question, that waits by itself: below.
+    held=[]; p.route('**/git/',lambda route: held.append(route) if route.request.method=='POST' else route.continue_()); on=lambda: [x.inner_text() for x in [*one.locator('button').all(),*band.locator('button:not(.link)').all()] if x.is_enabled() and x.inner_text()!='Elimina il file']; was=on(); one.locator('text=Usa la versione di main').click(); p.wait_for_timeout(500); check('one version: while git works nothing else starts', len(held)==1 and not on(), (len(held),on()))
+    [route.fulfill(status=409,json={'detail':'git ha detto di no'}) for route in held]; p.wait_for_timeout(1500); told=' '.join(p.locator('.notice').all_inner_texts()); check('one version: a refusal is told and the file is still to resolve', 'git ha detto di no' in told and on()==was and 'da risolvere' in row('legacy.txt').inner_text(), (told[-120:],on())); p.unroute('**/git/')
+    one.locator('text=Usa la versione di main').click(); expect(band).to_contain_text('Tutto risolto.'); check('the file is still there', text('legacy.txt')=='old rules, revised\n'); expect(more).to_be_enabled(); check('now Continue is the thing to do', True)
     # What was done stays in reach, to be read again.
     p.reload(); expect(row('basket.py')).to_contain_text('risolto'); check('the list is still there after a reload', row('legacy.txt').count()==1)
     asked=[]; history=lambda route: (asked.append(1), route.fulfill(json=[])) if 'version=' in route.request.url else route.fulfill(json=[{'id':f'v{n}','date':'2026-12-27T10:00:00Z','label':'Prima'} for n in range(210)])
@@ -101,6 +105,8 @@ with sync_playwright() as pw:
     p.keyboard.press('Shift+F10'); p.wait_for_timeout(400); told=p.locator('dialog [role=status] .grow'); check('with a window open a refusal is said in it', told.all_inner_texts()==["L'ultimo comando non è partito: quello prima era ancora in corso. Se ti serve ancora, ripetilo."], (told.all_inner_texts(), p.locator('.notice').all_inner_texts()))
     [route.continue_() for route in held]; held.clear(); p.unroute('**/api/tasks/*/files/'); expect(sure).to_be_enabled()
     check('and says no more once it can', why not in ask.inner_text(), ask.inner_text())
+    # The refusal of another command does not take the place of how this one ended: both are said.
+    both=p.locator('.notice[role=status]').all_inner_texts(); check('a version chosen is told, also after a refusal', any('Versione scelta.' in text for text in both) and any('non è partito' in text for text in both), both)
     # With the keyboard: the place is kept while the action runs, and a second Enter does nothing.
     acts=[]; hold=lambda route: acts.append(route) if route.request.method!='GET' else route.fallback(); p.route('**/api/tasks/**',hold); sure.focus(); p.keyboard.press('Enter'); p.wait_for_timeout(400); p.keyboard.press('Enter'); p.wait_for_timeout(200)
     check('its own action is not one to wait for', why not in ask.inner_text(), ask.inner_text())

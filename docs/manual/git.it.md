@@ -2,7 +2,7 @@
 
 **Vedi i branch e la storia del progetto, e passi da un branch all'altro senza uscire da Banco.**
 
-La finestra è in «Vista › Git», oppure Cmd/Ctrl + 9. A sinistra ci sono i branch, a destra la storia, e sotto il commit che scegli. In una pagina stretta i branch sono in un menu sopra la storia. I branch, e quello che ci fai, sono della cartella del progetto: un task lavora su una copia sua, dove la finestra mostra solo la storia.
+La finestra è in «Vista › Git», oppure Cmd/Ctrl + 9. A sinistra ci sono i branch, a destra la storia, e sotto il commit che scegli. In una pagina stretta i branch sono in un menu sopra la storia. I branch, e quello che ci fai, sono della cartella del progetto: un task lavora su una copia sua, dove la finestra mostra solo la storia. Lì il menu «Git» dice che branch, merge e stash si fanno dalla cartella del progetto.
 
 ![I branch, la storia e un commit](../git-window.it.png)
 
@@ -13,7 +13,7 @@ La finestra è in «Vista › Git», oppure Cmd/Ctrl + 9. A sinistra ci sono i b
 
 Le modifiche che non hai committato vengono con te, e Banco lo dice. Se l'altro branch dovesse sovrascriverle, git rifiuta e non si sposta niente: premi «Stash…» nel messaggio, mettile da parte e riprova.
 
-Un branch sotto «Remoti» non è ancora su questo computer. Quando ci passi, Banco ne fa una copia locale che lo segue. Se un altro branch ha già quel nome non si sposta niente, e Banco dice quale.
+I branch stanno sotto due titoli, «Locali» e «Remoti», e un clic sul titolo li ripiega. «Fetch» chiede al remoto che cosa c'è di nuovo. Quando passi a un branch del remoto che non è ancora su questo computer, Banco ne fa una copia locale che lo segue. Se un altro branch ha già quel nome non si sposta niente, e Banco dice quale.
 
 ## Creare un branch
 
@@ -30,14 +30,20 @@ I pulsanti sono sopra i branch, quando il progetto ha un remoto.
 - «Pull» porta le novità nel tuo branch. Il numero dice quanti commit aspettano. Quando sia tu sia il remoto avete commit nuovi, i pulsanti sono due: «Pull con merge» li unisce con un commit in più, «Pull con rebase» riscrive i tuoi dopo gli altri.
 - «Push» invia i tuoi commit. Banco non forza mai un push: se il remoto rifiuta, fai prima un pull.
 
+In un task «Push» è nella finestra del commit, e invia il branch in cui è la sua copia. C'è quando il progetto ha un remoto.
+
 ## Portare un branch dentro un altro
 
 1. Passa al branch che riceve.
-2. Nei tre puntini dell'altro branch scegli «Unisci in», seguito dal nome del tuo branch.
+2. Nei tre puntini dell'altro branch scegli «Unisci in», seguito dal nome del tuo branch. «Merge…» nel menu «Git» apre lo stesso elenco.
+
+Per il lavoro di un task c'è una strada più breve. Dopo il commit premi «Unisci…» nella finestra del commit: Banco apre la cartella del progetto con il branch del task già scelto, e non unisce niente finché lì non premi «Unisci in».
+
+Alla fine un avviso in cima alla pagina dice «Unito in», seguito dal nome del tuo branch, oppure «Niente da unire» quando il tuo branch aveva già quei commit. Sparisce da solo dopo circa dieci secondi. Se l'ultimo commit del task non è arrivato, perché nella sua copia l'agente lavora su un altro branch, l'avviso dice dove si trova quel commit, e resta finché non lo chiudi.
 
 «Rebase di … su questo», nello stesso menu, riscrive i commit del tuo branch sopra l'altro. Banco chiede conferma, perché da qui non si torna indietro. Non farlo con commit che altri hanno già.
 
-Se i due branch hanno cambiato le stesse righe, git si ferma e una barra elenca i file. In ognuno scegli «Usa questa», oppure «Usa tutte e due, una dopo l'altra», poi premi «Continua merge». «Annulla merge…» riporta il branch com'era.
+Se i due branch hanno cambiato le stesse righe, git si ferma e una barra elenca i file. In ognuno scegli «Usa questa», oppure «Usa tutte e due, una dopo l'altra». Un'immagine, o un file che uno dei due branch ha eliminato, non ha righe tra cui scegliere: lì premi «Usa la versione di», seguito dal nome del tuo branch, oppure «Elimina il file». Quando non resta niente da risolvere, premi «Continua merge». «Annulla merge…» riporta il branch com'era.
 
 ## Trovare un commit
 

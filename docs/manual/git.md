@@ -2,7 +2,7 @@
 
 **You see the branches and the history of your project, and you move between branches without leaving Banco.**
 
-The window is in «View › Git», or Cmd/Ctrl + 9. The branches are on the left, the history on the right, and under it the commit you choose. On a narrow page the branches are in a menu above the history. The branches, and what you do with them, belong to the project folder: a task works on a copy of its own, where the window shows only the history.
+The window is in «View › Git», or Cmd/Ctrl + 9. The branches are on the left, the history on the right, and under it the commit you choose. On a narrow page the branches are in a menu above the history. The branches, and what you do with them, belong to the project folder: a task works on a copy of its own, where the window shows only the history. There the «Git» menu says that branches, merges and stashes are made from the project folder.
 
 ![The branches, the history and one commit](../git-window.png)
 
@@ -13,7 +13,7 @@ The window is in «View › Git», or Cmd/Ctrl + 9. The branches are on the left
 
 The changes you have not committed come with you, and Banco says so. If the other branch would overwrite them, git refuses and nothing moves: press «Stash…» in the message, put them aside, and try again.
 
-A branch under «Remotes» is not on this computer yet. When you switch to it, Banco makes a local copy that follows it. If another branch already has that name, nothing moves and Banco says which one.
+The branches are under two titles, «Local» and «Remotes», and a click on a title folds it. «Fetch» asks the remote what is new. When you switch to a branch of the remote that is not on this computer yet, Banco makes a local copy that follows it. If another branch already has that name, nothing moves and Banco says which one.
 
 ## Start a new branch
 
@@ -30,14 +30,20 @@ The buttons are above the branches when the project has a remote.
 - «Pull» brings the news into your branch. The number says how many commits are waiting. When you and the remote both have new commits, there are two buttons: «Pull with merge» joins them with one more commit, «Pull with rebase» writes yours again after the others.
 - «Push» sends your commits. Banco never forces a push: if the remote refuses, pull first.
 
+In a task, «Push» is in the commit window and sends the branch its copy is on. It is there when the project has a remote.
+
 ## Bring one branch into another
 
 1. Switch to the branch that receives.
-2. In the three dots of the other branch choose «Merge into», followed by the name of your branch.
+2. In the three dots of the other branch choose «Merge into», followed by the name of your branch. «Merge…» in the «Git» menu opens the same list.
+
+For the work of a task there is a shorter way. After the commit press «Merge into…» in the commit window: Banco opens the project folder with the branch of the task already chosen, and nothing is merged until you press «Merge into» there.
+
+At the end a notice at the top of the page says «Merged into», followed by the name of your branch, or «Nothing to merge» when your branch already had those commits. It leaves by itself after about ten seconds. If the last commit of the task did not arrive, because the agent works on another branch in its copy, the notice says where that commit is, and stays until you close it.
 
 «Rebase … onto this», in the same menu, writes the commits of your branch again on top of the other one. Banco asks first, because it cannot take this back. Do not do it with commits that others already have.
 
-If the two branches changed the same lines, git stops and a bar lists the files. In each one choose «Use this», or «Use both, one after the other», then press «Continue merge». «Abort merge…» takes the branch back to how it was.
+If the two branches changed the same lines, git stops and a bar lists the files. In each one choose «Use this», or «Use both, one after the other». A picture, or a file that one of the two branches deleted, has no lines to choose from: there you press «Use the version of», followed by the name of your branch, or «Delete the file». When nothing is left to resolve, press «Continue merge». «Abort merge…» takes the branch back to how it was.
 
 ## Find a commit
 
