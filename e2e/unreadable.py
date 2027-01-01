@@ -126,8 +126,12 @@ def main(pw):
     # A file that closes while the page is open.
     page.reload()
     changes()
+    bare = call(f'tasks/{task}/')['gate']['tree']
     DUMP.write_text('x\n')
-    back()
+    # The page must have read the task with the file in it: only then is its closing a change. The
+    # list alone may come from a reading still under way when the page was opened.
+    with page.expect_response(lambda r: r.url.endswith(f'/api/tasks/{task}/') and r.json()['gate']['tree'] != bare):
+        back()
     expect(changed(DUMP)).to_have_count(1)
     DUMP.chmod(0)
     back()
