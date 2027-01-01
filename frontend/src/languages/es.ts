@@ -424,6 +424,7 @@ const es: Record<Phrase, string> = {
   "Interrupt": "Interrumpir",
   "Invalid diagram: {0}": "Diagrama no válido: {0}",
   "It comes from “{0}” and stays under it. It starts from the main branch, with a conversation of its own.": "Viene de «{0}» y queda debajo. Parte de la rama principal, con su propia conversación.",
+  "It cannot be undone from here: the copy is on no branch, the commit is already elsewhere too, or Banco did not make it.": "No se puede deshacer desde aquí: la copia no está en ningún branch, el commit ya está también en otro sitio, o no lo hizo Banco.",
   "It can no longer be undone from here: it is already in {0}, on the remote or in another branch, or Banco did not make it.": "Ya no se puede deshacer desde aquí: ya está en {0}, en el remoto o en otra rama, o no lo hizo Banco.",
   "It is not in {0} yet.": "Todavía no está en {0}.",
   "It must already exist. Imports are updated automatically.": "Debe existir ya. Los imports se corrigen solos.",

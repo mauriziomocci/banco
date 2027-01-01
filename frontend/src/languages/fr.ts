@@ -424,6 +424,7 @@ const fr: Record<Phrase, string> = {
   "Interrupt": "Interrompre",
   "Invalid diagram: {0}": "Diagramme non valide : {0}",
   "It comes from “{0}” and stays under it. It starts from the main branch, with a conversation of its own.": "Elle vient de « {0} » et reste dessous. Elle part de la branche principale, avec sa propre conversation.",
+  "It cannot be undone from here: the copy is on no branch, the commit is already elsewhere too, or Banco did not make it.": "Impossible de l'annuler d'ici : la copie n'est sur aucun branch, le commit est déjà ailleurs aussi, ou il n'a pas été fait par Banco.",
   "It can no longer be undone from here: it is already in {0}, on the remote or in another branch, or Banco did not make it.": "Il ne peut plus être annulé d'ici : il est déjà dans {0}, sur le dépôt distant ou dans une autre branche, ou il n'a pas été fait par Banco.",
   "It is not in {0} yet.": "Il n'est pas encore dans {0}.",
   "It must already exist. Imports are updated automatically.": "Il doit déjà exister. Les imports sont corrigés automatiquement.",

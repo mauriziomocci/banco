@@ -7,7 +7,7 @@ import { useFocusBack } from "./branches";
 import { Failure } from "./git";
 import { FileIcon, Icon, Mark } from "./icons";
 import { keys } from "./keys";
-import { isUnborn } from "./leave";
+import { isUnborn, onNoBranch } from "./leave";
 import { Confirm, Copy, Letter, Rich, moment, useAction, useStored } from "./ui";
 
 export const submitKey = (action: () => void) => (event: KeyboardEvent) => {
@@ -575,7 +575,7 @@ export function Commit({ task, base, files, reading, problem, onRefresh, provide
         {task.in_place && <div className="row"><button aria-describedby={missing ? "commit-why" : undefined} disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
           {amendable && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
       </> : <>
-        <p className="empty">{kept ? <>{t("The commit is in the copy of the task.")} {gate.can_undo ? t("It is not in {0} yet.", base) : t("It can no longer be undone from here: it is already in {0}, on the remote or in another branch, or Banco did not make it.", base)}</> : gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>
+        <p className="empty">{kept ? <>{t("The commit is in the copy of the task.")} {gate.can_undo ? t("It is not in {0} yet.", base) : onNoBranch(task) ? t("It cannot be undone from here: the copy is on no branch, the commit is already elsewhere too, or Banco did not make it.") : t("It can no longer be undone from here: it is already in {0}, on the remote or in another branch, or Banco did not make it.", base)}</> : gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>
         {kept && (!checked || gate.open_comments > 0) && <ul className="gates">{!checked && checksLine}{gate.open_comments > 0 && commentsLine}</ul>}
       </>}
       <div className="row">
