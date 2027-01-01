@@ -53,6 +53,11 @@ with sync_playwright() as pw:
     said=pretend(gate={'ready':False,'checks':{'state':'failed','failed':1},'open_comments':2}); check('there only an agent at work does, and it says so', said=="L'agente è al lavoro", said); p.fill('#commit','')
     box('scratch.py').check(); (S/'scratch.py').unlink(); fresh(); box('feature.py').check(); p.fill('#commit','feat: add a value'); window('Progetto'); window('Commit'); check('ticks and message survive another window', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value', p.input_value('#commit'))
     p.reload(); p.locator('#commit').wait_for(); expect(p.locator('.changes')).to_contain_text('notes.txt'); check('and a reload', box('feature.py').is_checked() and p.input_value('#commit')=='feat: add a value')
+    # While Banco is still reading them, it does not say that there are none.
+    diffs=re.compile(r'/diff/$'); reading=p.locator('.commit .changes [role=status]'); listed=lambda: p.locator('.commit .changes').inner_text()
+    waiting=[]; p.route(diffs,lambda route: waiting.append(route)); p.reload(); p.locator('#commit').wait_for()
+    check('while the changes are read for the first time, it says so', reading.all_inner_texts()==['Leggo le modifiche…'] and 'Nessuna modifica' not in listed(), listed()); check('and the commit waits for them', why()=='Leggo le modifiche…', why()); look('reading')
+    [route.continue_() for route in waiting]; p.unroute(diffs); expect(p.locator('.changes')).to_contain_text('notes.txt'); check('once read, the words go', reading.count()==0, reading.count())
     # Git or the agent propose a message while one is being written.
     def comes(what):  # a busy machine is slow, not wrong
         for _ in range(60):
@@ -105,7 +110,11 @@ with sync_playwright() as pw:
     check('closed before it was read, it opens from the tree as it is', says('five') and view.get_attribute('aria-pressed')=='false'); p.unroute(re.compile(r'/original/\?path=local\.txt')); window('Commit')
     # In a copy everything is committed before the push: nothing stays out.
     p.evaluate("async () => { const { csrf } = await (await fetch('/api/auth/')).json(); await fetch('/api/projects/1/', { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ checks: [] }) }); }")
-    p.click('#new-task'); p.fill('#prompt','Aggiungi un file'); p.click('text=Apri senza agente'); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); copy=Path(g('worktree','list','--porcelain').split('worktree ')[-1].split('\n')[0]); (copy/'copy.txt').write_text('new\n'); (copy/'second.txt').write_text('new\n')
+    p.click('#new-task'); p.fill('#prompt','Aggiungi un file'); p.click('text=Apri senza agente'); expect(p.locator('.composer .place')).to_contain_text('copia del progetto'); copy=Path(g('worktree','list','--porcelain').split('worktree ')[-1].split('\n')[0]); 
+    window('Commit') if not p.locator('.commit').count() else None; expect(p.locator('.commit .changes')).to_have_text('Nessuna modifica'); waiting=[]; p.route(diffs,lambda route: waiting.append(route))
+    (copy/'copy.txt').write_text('new\n'); (copy/'second.txt').write_text('new\n'); fresh()
+    check('read again after an empty list, it says that it is reading', reading.all_inner_texts()==['Leggo le modifiche…'] and 'Nessuna modifica' not in listed(), listed()); look('reading-again')
+    [route.continue_() for route in waiting]; p.unroute(diffs)
     fresh(); window('Commit') if not p.locator('#commit').count() else None; expect(p.locator('.changes')).to_contain_text('copy.txt'); p.fill('#commit','feat: add a file')
     check('in a task the number counts the whole task', icon()==['2 file cambiati nel task']*2, icon()); (copy/'second.txt').unlink(); fresh(); check('and one file is one there too', comes(lambda: icon()==['1 file cambiato nel task']*2), icon())
     for gate,text in (({'open_comments':2},'Chiudi i 2 commenti aperti'),({'open_comments':1},'Chiudi il commento aperto'),({'checks':{'state':'failed','failed':1}},'Prima devono passare le verifiche'),({},"L'agente è al lavoro")): said=pretend(gate={'ready':False,**gate}); check(f'in a task it says: {text}', said==text, said)

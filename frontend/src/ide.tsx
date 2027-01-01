@@ -368,7 +368,10 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
   const files = listing.data ?? [];
   // The conversation in the place of the editor: asked for, or because there is nothing to edit.
   const alone = right === "agent" && (wide || !open.tabs.length);
-  useEffect(() => { void diff.reload(); void listing.reload(); }, [task.gate.tree, task.base_commit]);
+  // The tree the list of changes was last read for: until it is that of the task, the list is on its way.
+  const [listed, setListed] = useState("");
+  useEffect(() => { const { tree } = task.gate; void diff.reload().then(() => setListed(tree)); void listing.reload(); }, [task.gate.tree, task.base_commit]);
+  const reading = !diff.error && (!diff.data || listed !== task.gate.tree);
   // A refusal to read the changes may be over while the task looks the same: ask again at each reading of it.
   useEffect(() => { if (diff.error) void diff.reload(); }, [task]);
   useEffect(() => { if (task.approvals.length) only(putRight)("agent"); }, [task.approvals.length]);
@@ -727,7 +730,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         <div className="center">
           <div hidden={tall} className={`upper ${alone ? "talking" : ""}`}>
             {left && <><div ref={leftSide} className="side" style={{ width: size.left }}>{left === "files" ? <Files title={leftTitle} onHide={() => setLeft(null)} name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} onAside={(path) => { open.aside(path); setWide(false); setTarget(null); }} /> : <Window title={leftTitle} onHide={() => setLeft(null)}>
-              {left === "commit" && <Commit task={task} base={project.base_branch} files={changes} problem={diff.error} onRetry={() => void onRefresh()} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} onMerge={mergeInFolder} />}
+              {left === "commit" && <Commit task={task} base={project.base_branch} files={changes} reading={reading} problem={diff.error} onRetry={() => void onRefresh()} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} onMerge={mergeInFolder} />}
               {left === "tasks" && tree}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
               {left === "endpoints" && <Endpoints key={project.interpreter} task={task} onChoose={general.interpreter} onOpen={go} onRequest={(item, method) => { setRequest(forRoute(request, method, item.route)); setBottom("http"); }} />}

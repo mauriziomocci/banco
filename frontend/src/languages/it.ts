@@ -689,6 +689,7 @@ const it = {
   "Quick actions": "Azioni rapide",
   "Reading": "Lettura",
   "Reading Docker status…": "Leggo lo stato di Docker…",
+  "Reading the changes…": "Leggo le modifiche…",
   "Reading the files…": "Leggo i file…",
   "Reading the folders…": "Leggo le cartelle…",
   "Reading the history…": "Leggo la storia…",

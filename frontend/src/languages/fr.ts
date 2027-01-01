@@ -690,6 +690,7 @@ const fr: Record<Phrase, string> = {
   "Quick actions": "Actions rapides",
   "Reading": "Lecture",
   "Reading Docker status…": "Lecture de l'état de Docker…",
+  "Reading the changes…": "Lecture des modifications…",
   "Reading the files…": "Lecture des fichiers…",
   "Reading the folders…": "Lecture des dossiers…",
   "Reading the history…": "Lecture de l'historique…",
