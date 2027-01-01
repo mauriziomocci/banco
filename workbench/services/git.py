@@ -120,20 +120,35 @@ def share_untracked_files(project: Project, folder: Path) -> None:
     """A new worktree lacks ignored files: link dependencies and copy the local .env.
 
     An .env that leads out of the project stays a link: a copy would be in reach of the agent.
+    One that git would take in the new worktree does not get there: a commit would publish it.
     """
     modules = Path(project.path) / "node_modules"
     if modules.is_dir() and not (folder / "node_modules").exists():
         exclude_locally(project.path, "/node_modules")
         (folder / "node_modules").symlink_to(modules)
     dotenv = Path(project.path) / ".env"
-    if dotenv.is_file() and not (folder / ".env").exists():
-        ignored = ask(project.path, "check-ignore", "-q", ".env")
-        if ignored.returncode == 0:
-            real = dotenv.resolve()
-            if real.is_relative_to(Path(project.path).resolve()):
-                shutil.copy2(real, folder / ".env")
-            else:
-                (folder / ".env").symlink_to(real)
+    missing = dotenv.is_file() and not (folder / ".env").exists()
+    if missing and _env_ignored(project.path) and _env_kept_out(project.path, folder):
+        real = dotenv.resolve()
+        if real.is_relative_to(Path(project.path).resolve()):
+            shutil.copy2(real, folder / ".env")
+        else:
+            (folder / ".env").symlink_to(real)
+
+
+def _env_ignored(root: str | Path) -> bool:
+    return ask(root, "check-ignore", "-q", ".env").returncode == 0
+
+
+def _env_kept_out(root: str, folder: Path) -> bool:
+    """Whether git ignores the .env in the new worktree too, once Banco has done what it can.
+
+    The rule of the project may be in no commit yet, or only in another branch: the list of this
+    clone holds for every worktree. A `!.env` in the commit it starts from wins over that list.
+    """
+    if not _env_ignored(folder):
+        exclude_locally(root, "/.env")
+    return _env_ignored(folder)
 
 
 def remove_worktree(task: Task) -> None:

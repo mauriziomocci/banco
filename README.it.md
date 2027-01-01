@@ -256,7 +256,7 @@ docker compose up -d --build
 | `BANCO_SIGNUP` | solo il primo account | `1` apre la registrazione di altri account da questa macchina, `0` la chiude del tutto |
 | `BANCO_CHECK_TIMEOUT` | `900` | Secondi per ogni verifica |
 
-I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usano il suo `.venv`. Un `.env` che è un collegamento a un file fuori dal progetto resta un collegamento. Se il progetto è installato lì per essere modificato (`pip install -e`), un comando lanciato nella copia di un task importa il codice della copia, non quello della cartella del progetto; un pacchetto che il task ha eliminato o rinominato si trova ancora nella cartella del progetto. Con un interprete in un container non cambia niente. Per il resto c'è il comando di preparazione nelle impostazioni del progetto.
+I nuovi worktree ricevono `.env` e `node_modules` del progetto, e i comandi usano il suo `.venv`. Un `.env` che è un collegamento a un file fuori dal progetto resta un collegamento. Se la regola che ignora `.env` non è ancora nel branch da cui parte il worktree, Banco la aggiunge a `.git/info/exclude`, così il task non mette il file in un commit; se quel branch contiene `!.env`, il worktree non lo riceve. Se il progetto è installato lì per essere modificato (`pip install -e`), un comando lanciato nella copia di un task importa il codice della copia, non quello della cartella del progetto; un pacchetto che il task ha eliminato o rinominato si trova ancora nella cartella del progetto. Con un interprete in un container non cambia niente. Per il resto c'è il comando di preparazione nelle impostazioni del progetto.
 
 ## Stato
 

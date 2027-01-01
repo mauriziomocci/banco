@@ -80,13 +80,15 @@ def test_looking_at_a_task_starts_nothing_of_the_project(api, task, ran, look, i
     assert ran() == set()
 
 
-def test_what_banco_keeps_for_itself_starts_nothing_of_the_project(task, ran, tmp_path) -> None:
+def test_what_banco_keeps_for_itself_starts_nothing_of_the_project(task, ran) -> None:
     git.checkpoint(task)
     checks.summary(task, git.snapshot(task))
     git.forget_checkpoints(task)
     assert ran() == set()
-    git.share_untracked_files(task.project, tmp_path)
-    assert Path(tmp_path, ".env").exists() and ran() == set()
+    env = Path(task.worktree, ".env")
+    env.unlink()
+    git.share_untracked_files(task.project, Path(task.worktree))
+    assert env.exists() and ran() == set()
 
 
 async def test_the_reads_of_a_local_model_start_nothing_of_the_project(task, ran) -> None:
