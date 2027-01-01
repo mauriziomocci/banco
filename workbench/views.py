@@ -263,6 +263,10 @@ class ProjectViewSet(viewsets.ModelViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
 
+    def perform_create(self, serializer: ProjectSerializer) -> None:
+        serializer.save()
+        hub.publish({"type": "tasks"})
+
     def perform_destroy(self, project: Project) -> None:
         if project.tasks.filter(in_place=False).exists():
             raise WorkbenchError(_("First delete the project's tasks. Your files are not touched."))
