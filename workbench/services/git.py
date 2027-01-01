@@ -473,9 +473,14 @@ def why_not_undo(task: Task, commit: str) -> str:
 
 
 def undo_commit(task: Task) -> None:
-    if why := why_not_undo(task, head(task)[0]):
+    commit = head(task)[0]
+    if why := why_not_undo(task, commit):
         raise WorkbenchError(why)
-    act(task.worktree, "reset", "--soft", "HEAD~1")
+    if git(task.worktree, "log", "-1", "--format=%P").strip():
+        act(task.worktree, "reset", "--soft", "HEAD~1")
+    else:
+        # Nothing comes before the first one: the branch waits for it again, with the same files.
+        act(task.worktree, "update-ref", "-d", "HEAD", commit)
 
 
 def push(task: Task) -> str:

@@ -1689,6 +1689,29 @@ def test_its_first_commit_is_made_here(repo, folder, detail, paths) -> None:
     assert detail()["base_commit"] == sha
 
 
+def test_its_first_commit_is_undone_and_the_files_stay(api, repo, folder, detail) -> None:
+    """There is no commit before it to go back to: the branch waits for its first one again."""
+    start_again(repo)
+    (repo / "first.txt").write_text("one\n")
+    body = {"message": "feat: start again", "tree": detail()["gate"]["tree"]}
+    made = api.post(f"/api/tasks/{folder.pk}/commit/", body, format="json")
+    assert made.status_code == 200, made.json()
+    assert made.json()["gate"]["can_undo"]
+
+    undone = api.post(f"/api/tasks/{folder.pk}/uncommit/")
+
+    assert undone.status_code == 200, undone.json()
+    data = undone.json()
+    assert (data["branch"], data["gate"]["changed"], data["gate"]["can_undo"]) == (
+        "empty",
+        True,
+        False,
+    )
+    assert (repo / "first.txt").read_text() == "one\n"
+    assert sh(repo, "branch", "--list", "empty") == ""
+    assert sh(repo, "branch", "--show-current") == "empty"
+
+
 def test_an_agent_can_start_there(repo, folder) -> None:
     """What was in the folder before its turn is kept, also with no commit to put it after."""
     start_again(repo)
