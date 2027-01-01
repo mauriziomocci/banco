@@ -61,7 +61,7 @@ let left: HTMLElement | null = null;
 
 /** The `close` of a dialog inside this one comes up to here too: only its own counts.
     `head` stands for the title in the row above, for a dialog that writes it elsewhere, on what has `data-first`. */
-export function Dialog({ title, head, className, onClose, children }: { title: string; head?: ReactNode; className?: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, head, calm, className, onClose, children }: { title: string; head?: ReactNode; /** Starts from its title: one more Enter, or one held down, must not press what is in it. */ calm?: boolean; className?: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const before = left ?? document.activeElement as HTMLElement | null;
@@ -73,7 +73,7 @@ export function Dialog({ title, head, className, onClose, children }: { title: s
   }, []);
   return (
     <dialog ref={ref} className={className} onClose={(event) => { if (event.target === event.currentTarget) onClose(); }} aria-label={title}>
-      <header>{head ? <>{head}<button className="icon" title={t("Close")} aria-label={t("Close")} onClick={onClose}><Icon name="close" /></button></> : <><h2>{title}</h2><button onClick={onClose}>{t("Close")}</button></>}</header>
+      <header>{head ? <>{head}<button className="icon" title={t("Close")} aria-label={t("Close")} onClick={onClose}><Icon name="close" /></button></> : <><h2 tabIndex={calm ? -1 : undefined} data-first={calm}>{title}</h2><button onClick={onClose}>{t("Close")}</button></>}</header>
       {children}
     </dialog>
   );

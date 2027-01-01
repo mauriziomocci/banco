@@ -312,9 +312,9 @@ function Stashes({ task, branches: { data, busy, go, why, setForce } }: { task: 
 
 /** The stash alone, for whoever asks for it by name. */
 export function StashDialog({ onClose, ...work }: Work & { onClose: () => void }) {
-  const branches = useBranches(work, "#stash-note", onClose, () => undefined);
+  const branches = useBranches(work, "dialog>header>h2", onClose, () => undefined);
   return (
-    <Dialog title={t("Stash: changes put aside")} onClose={onClose}>
+    <Dialog calm title={t("Stash: changes put aside")} onClose={onClose}>
       <Progress branches={branches} />{branches.error && <Refusal text={branches.error} />}
       <Stashes task={work.task} branches={branches} />
       {branches.asks}
