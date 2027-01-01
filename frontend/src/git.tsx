@@ -202,15 +202,17 @@ function Commit({ task, row, path, busy, onActions, onBack, onOpen }: { task: Ta
   const [detail, setDetail] = useState<{ message: string; files: DiffFile[] } | null>(null);
   const [problem, setProblem] = useState("");
   const [picked, setPicked] = useState(path);
+  const place = useRef<HTMLDivElement>(null), narrow = useNarrow();
   const load = async () => {
     setProblem("");
     try { setDetail(await api(`tasks/${task.id}/log/${row.sha}/`)); } catch (reason) { setProblem((reason as Error).message); }
   };
-  useEffect(() => { void load(); }, []);
+  // On a narrow page it takes the place of the list, and the keyboard comes with it.
+  useEffect(() => { void load(); if (narrow) place.current?.focus(); }, []);
   const file = detail?.files.find((item) => item.path === picked) ?? detail?.files[0];
   const [subject, ...body] = (detail?.message ?? row.subject).trim().split("\n");
   return (
-    <div className="log-detail"><div className="about">
+    <div ref={place} className="log-detail" tabIndex={-1}><div className="about">
       <button className="text back-to" onClick={onBack}>{t("Back to the history")}</button>
       <h3>{subject}</h3>{body.length > 0 && <p className="plain">{body.join("\n").trim()}</p>}
       <div className="row"><p className="muted"><code>{row.sha.slice(0, 10)}</code> {row.author}, {moment(row.date)}</p>
