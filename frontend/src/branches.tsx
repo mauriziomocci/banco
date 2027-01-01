@@ -322,7 +322,8 @@ export function Branches({ about, from, onNew, onStash, onClose, ...work }: Work
         flushSync(() => setPicked(key)); currentTarget.closest("li")!.scrollIntoView({ block: "nearest" });
       }}>
         <Icon name="branch" /><span>{item.name}</span>{kind === "local" && item.name === task.branch && <em>{t("current")}</em>}<small>{trackOf(item)}</small></button>
-        {open && <div className="row">{actions.map((action, at) => <Fragment key={action.label}><button className={action.primary ? "primary" : ""} disabled={!!busy || !!action.why} aria-describedby={action.why ? `why-${at}` : undefined} onClick={action.run}>{action.label}</button>
+        {/* The first click of two opens this row and closes the one above: the second, made on a name, would press what has come under it. */}
+        {open && <div className="row" onClickCapture={(event) => { if (event.detail > 1) event.stopPropagation(); }}>{actions.map((action, at) => <Fragment key={action.label}><button className={action.primary ? "primary" : ""} disabled={!!busy || !!action.why} aria-describedby={action.why ? `why-${at}` : undefined} onClick={action.run}>{action.label}</button>
           {action.why && <p id={`why-${at}`} className="why">{action.why}</p>}</Fragment>)}</div>}</li>);
   };
   return (
