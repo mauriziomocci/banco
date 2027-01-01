@@ -110,6 +110,19 @@ def main(pw):
         told = page.locator('.under').all_inner_texts() + notice.all_inner_texts()[1:]
         check(f'{name}: checks without a result say why', soon(lambda: refusal(path) in ' '.join(page.locator('.under').all_inner_texts() + notice.all_inner_texts()[1:])), told)
 
+        # Asking again before that: the window answers, also when nothing has changed.
+        if path == DUMP:
+            held, holding = [], [True]
+            page.route('**/diff/', lambda route: held.append(route) if holding else route.continue_())
+            retry.click()
+            check(f'{name}: asked again, it says that it is reading', soon(lambda: held and alert.all_inner_texts() == ['Leggo le modifiche…']), alert.all_inner_texts())
+            holding.clear()
+            [route.continue_() for route in held]
+            check(f'{name}: then why it cannot, once more', soon(lambda: alert.all_inner_texts() == [refusal(path)]), alert.all_inner_texts())
+            page.unroute('**/diff/')
+            check(f'{name}: with the keyboard still there', page.evaluate('document.activeElement.textContent') == 'Riprova')
+            back()
+            check(f'{name}: a reading that nobody asked for does not blink', not soon(lambda: alert.all_inner_texts() != [refusal(path)]), alert.all_inner_texts())
         # The permissions, given back in a terminal.
         path.chmod(mode)
         if path == DUMP:

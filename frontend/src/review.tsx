@@ -484,8 +484,8 @@ function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean
 }
 
 // taste-exempt: one form, where what is ticked, written and missing decides every line and every button; splitting it is a rework of its own, not part of a fix.
-export function Commit({ task, base, files, reading, problem, onRetry, providers, unsaved, onOpen, onChecks, onMerge }: {
-  task: Task; base: string; files: DiffFile[]; /** The list is not yet that of the files as they are. */ reading: boolean; /** Why the changes could not be read. */ problem: string; onRetry: () => void; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
+export function Commit({ task, base, files, reading, problem, onRefresh, providers, unsaved, onOpen, onChecks, onMerge }: {
+  task: Task; base: string; files: DiffFile[]; /** The list is not yet that of the files as they are. */ reading: boolean; /** Why the changes could not be read. */ problem: string; /** Ends when the task and its changes are those of now. */ onRefresh: () => Promise<void>; providers: Provider[]; unsaved: string; onOpen: (path: string) => void; onChecks: () => void; onMerge: () => Promise<void>;
 }) {
   const { busy, run } = useAction();
   const { gate } = task;
@@ -494,6 +494,8 @@ export function Commit({ task, base, files, reading, problem, onRetry, providers
   const [picked, setPicked] = useState(0);
   const [amend, setAmend] = useState(false);
   const [undoing, setUndoing] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const retry = async () => { setRetrying(true); await onRefresh(); setRetrying(false); };
   const pick = task.in_place;
   const { ticked, chosen: chosenFiles, tick, settle, restart, message, setMessage, newer, take } = useDraft(task, files);
   const added = pick ? files.filter((file) => file.status === "added") : [];
@@ -535,7 +537,7 @@ export function Commit({ task, base, files, reading, problem, onRetry, providers
     );
   };
   const list = <>
-    {problem && <Failure text={problem} onRetry={onRetry} />}
+    {problem && <Failure text={retrying ? t("Reading the changes…") : problem} onRetry={() => { if (!retrying) void retry(); }} />}
     {(files.length > 0 || !problem) && <ul className="changes">
       {files.filter((file) => !added.includes(file)).map(row)}
       {added.length > 0 && <li className="new"><label className="tick"><input type="checkbox" checked={added.every(ticked)} onChange={(e) => tick(added, e.target.checked)} /><span>{t("All new files ({0})", added.length)}{operation && `. ${t("Those of the {0} go in anyway", operation)}`}</span></label></li>}

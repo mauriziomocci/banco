@@ -730,7 +730,7 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
         <div className="center">
           <div hidden={tall} className={`upper ${alone ? "talking" : ""}`}>
             {left && <><div ref={leftSide} className="side" style={{ width: size.left }}>{left === "files" ? <Files title={leftTitle} onHide={() => setLeft(null)} name={project.name} files={files} status={status} active={open.active} locked={working} onOpen={(path) => go(path)} revertible={task.in_place} onAction={fileAction} onAside={(path) => { open.aside(path); setWide(false); setTarget(null); }} /> : <Window title={leftTitle} onHide={() => setLeft(null)}>
-              {left === "commit" && <Commit task={task} base={project.base_branch} files={changes} reading={reading} problem={diff.error} onRetry={() => void onRefresh()} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} onMerge={mergeInFolder} />}
+              {left === "commit" && <Commit task={task} base={project.base_branch} files={changes} reading={reading} problem={diff.error} onRefresh={async () => { await onRefresh(); await diff.reload(); }} providers={providers} unsaved={open.unsaved} onOpen={(path) => go(path, undefined, true)} onChecks={() => setBottom("checks")} onMerge={mergeInFolder} />}
               {left === "tasks" && tree}
               {left === "search" && <Search taskId={task.id} wanted={wanted} onWanted={setWanted} onOpen={go} />}
               {left === "endpoints" && <Endpoints key={project.interpreter} task={task} onChoose={general.interpreter} onOpen={go} onRequest={(item, method) => { setRequest(forRoute(request, method, item.route)); setBottom("http"); }} />}
