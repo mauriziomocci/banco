@@ -497,8 +497,9 @@ export function Commit({ task, base, files, reading, problem, onRefresh, provide
   const [undoing, setUndoing] = useState("");
   const [retrying, setRetrying] = useState(false);
   const [committed, setCommitted] = useState(false);
-  // What was pressed may be gone: the keyboard goes to the first thing of the list or, after a commit, to what takes it back.
-  const hold = useFocusBack(busy || retrying ? "busy" : "", committed && gate.can_undo ? "#uncommit" : ".commit :is(summary,input,button):not(:disabled)");
+  // What was pressed may be gone: the keyboard goes to the first thing of the list. After a commit it goes where one more Enter, late or held down, does nothing:
+  // to the words that say how it ended or, with files left out, to the message of the next one.
+  const hold = useFocusBack(busy || retrying ? "busy" : "", committed ? "#committed, #commit" : ".commit :is(summary,input,button):not(:disabled)");
   /** A command ends when the window shows what it did. */
   const act = (action: () => Promise<unknown>, done?: string, commits = false) => {
     hold();
@@ -575,13 +576,13 @@ export function Commit({ task, base, files, reading, problem, onRefresh, provide
         {task.in_place && <div className="row"><button aria-describedby={missing ? "commit-why" : undefined} disabled={!committable || !task.repository?.remote} onClick={() => void commit(true)}>{t("Commit and push")}</button>
           {amendable && <label className="check"><input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} /> {t("Amend last commit")}</label>}</div>}
       </> : <>
-        <p className="empty">{kept ? <>{t("The commit is in the copy of the task.")} {gate.can_undo ? t("It is not in {0} yet.", base) : t("From here you can undo only a commit that Banco made, that is on a branch and not elsewhere yet.")}</> : gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>
+        <p id="committed" className="empty" tabIndex={-1}>{kept ? <>{t("The commit is in the copy of the task.")} {gate.can_undo ? t("It is not in {0} yet.", base) : t("From here you can undo only a commit that Banco made, that is on a branch and not elsewhere yet.")}</> : gate.committed ? t("Committed to {0}", task.branch) : t("Commit becomes available when there is a change.")}</p>
         {kept && (!checked || gate.open_comments > 0) && <ul className="gates">{!checked && checksLine}{gate.open_comments > 0 && commentsLine}</ul>}
       </>}
       <div className="row">
         {gate.can_push && <button className={next === "push" ? "primary" : ""} disabled={busy} onClick={() => call("push", undefined, t("Branch pushed to the remote.") + named(pick ? files : [], (names) => t("Not committed: {0}.", names)))}>{t("Push")}</button>}
         {mergeable && <button className={next === "merge" ? "primary" : ""} disabled={busy} onClick={() => void run(onMerge)}>{t("Merge into…")}</button>}
-        {gate.can_undo && <button id="uncommit" disabled={busy} onClick={() => call("uncommit", undefined, t("Commit undone, changes kept."))}>{t("Undo commit")}</button>}
+        {gate.can_undo && <button disabled={busy} onClick={() => call("uncommit", undefined, t("Commit undone, changes kept."))}>{t("Undo commit")}</button>}
         {undoing && <Confirm title={t("Discard the changes?")} text={t("{0} goes back to how it was in the last commit. If it is a new file, it is deleted.", undoing)} action={t("Discard changes")} onClose={() => setUndoing("")}
           onYes={() => { const file = files.find((item) => item.path === undoing)!; setUndoing(""); void call("git", { action: "rollback", paths: [...new Set([file.path, file.old_path])] }); }} />}
         {task.request_url && <a href={task.request_url} target="_blank" rel="noreferrer">{t("Open merge request")}</a>}

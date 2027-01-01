@@ -81,6 +81,20 @@ with sync_playwright() as pw:
     check('the message is empty for the next one', p.input_value('#commit')==''); check('one file is one', icon()==['1 file cambiato']*2, icon()); expect(p.locator('.commit >> text="Push"')).to_be_visible(); check('with nothing ticked the filled button is Push', filled()==['Push'], filled()); look('pushed')
     put('scratch.py','X = 2\n'); fresh(); expect(box('scratch.py')).to_be_visible(); check('a file that comes back is new again', not box('scratch.py').is_checked()); (S/'scratch.py').unlink(); fresh()
     p.click('.commit >> text=Annulla commit'); expect(box('feature.py')).to_be_visible(); check('undoing the commit finds the same ticks', box('feature.py').is_checked() and not box('notes.txt').is_checked()); check('and the keyboard goes to the list', comes(lambda: on()=='.changes'), on())
+    # The keyboard leaves "Commit" by itself: one more Enter, or one held down, must not press what undoes it.
+    def late(how):
+        done=g('rev-parse','HEAD',cwd=where); expect(button()).to_be_enabled(); button().focus(); p.keyboard.down('Enter'); how=='again' and p.keyboard.up('Enter')
+        for _ in range(200):  # held down, a key comes again some thirty times in a second
+            if g('rev-parse','HEAD',cwd=where)!=done and on()!='Commit' and undo.count(): break
+            p.wait_for_timeout(40); how=='held' and p.keyboard.down('Enter')
+        made=g('rev-parse','HEAD',cwd=where); p.wait_for_timeout(200)
+        for _ in range(20 if how=='held' else 1): p.keyboard.down('Enter'); p.wait_for_timeout(40)
+        p.keyboard.up('Enter'); p.wait_for_timeout(1500); return made!=done and g('rev-parse','HEAD',cwd=where)==made
+    undo=p.locator('.commit >> text=Annulla commit'); place=lambda: p.evaluate('document.activeElement.id')
+    for how in ('again','held'):
+        where=S; p.fill('#commit','feat: late key'); kept=late(how); check(f'Enter {how}: with files left out the commit stays', kept and place()=='commit', (g('log','--format=%s','-2'),place()))
+        if undo.count(): undo.click(); expect(news).to_contain_text('Commit annullato')  # its notice comes last
+    p.fill('#commit','')
     news.hover(); wait(25); held=news.count(); p.mouse.move(700,700); wait(11); check('it stays under the pointer, and leaves after it', (held,news.count())==(1,0), (held,news.count()))
     # A merge in conflict, with one's own work around.
     p.fill('#commit','feat: add a value'); p.get_by_role('button',name='Commit',exact=True).click(); expect(box('feature.py')).to_have_count(0); put('local.txt','three\n')
@@ -129,7 +143,7 @@ with sync_playwright() as pw:
     if fold.count(): fold.locator('summary').click(); check('and one click shows them', 'copy.txt' in fold.locator('.changes').inner_text()); fold.locator('summary').click()
     fresh(); SURE='Il commit è nella copia del task. Da qui si annulla solo un commit fatto da Banco, che sta su un branch e non è ancora altrove.'; check('once sent it says why there is no way back, and not that main lacks it', empty()==SURE, empty()); look('sent')
     (copy/'more.txt').write_text('new\n'); fresh(); more=p.locator('.changes button',has_text='more.txt'); more.wait_for(state='attached'); check('with something to commit the list is open and there is no merge', more.is_visible() and p.locator('#commit').is_visible() and bridge.count()==0)
-    p.fill('#commit','feat: add more'); p.get_by_role('button',name='Commit',exact=True).click(); expect(p.locator('.commit >> text=Annulla commit')).to_be_visible(); check('the keyboard goes to what takes the commit back', comes(lambda: on()=='Annulla commit'), on())
+    p.fill('#commit','feat: add more'); where=copy; kept=late('held'); check('Enter held: the commit stays', kept, g('log','--format=%s','-2',cwd=copy)); check('the keyboard goes to the words that say how it ended', place()=='committed' and on()==empty()[:40], (place(),on()))
     check('not sent, it says that main lacks it', empty()=='Il commit è nella copia del task. In main non c\'è ancora.', empty()); check('with a remote the filled button is Push', bridge.count()==1 and filled()==['Push'], filled()); look('where'); narrow('where')
     g('remote','remove','origin'); fresh(); check('without one it is the merge', filled()==['Unisci…'], filled()); look('where-local'); g('remote','add','origin',str(R/'r.git'))
     def gate(**values):  # the answer of the server, but for these values of the gate
