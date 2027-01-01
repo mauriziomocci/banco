@@ -152,7 +152,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
           {rows?.map((item, at) => <li key={item.sha} onContextMenu={(event) => { event.preventDefault(); if (!narrow) setRow(item); if (!branches.busy) show(item)(event.clientX, event.clientY); }}><button data-row tabIndex={item.sha === stop ? 0 : -1} onFocus={() => setLast(item.sha)} aria-current={item.sha === row?.sha || undefined} onClick={() => setRow(item)}>
           {graph && <Lines cell={graph[at]} />}<span className={`subject ${item.merge ? "muted" : ""}`}><Refs names={item.refs} />{item.merge && <span className="said">{t("Merge commit")}</span>}<span>{item.subject}</span></span><span className="who">{item.author}</span><time>{moment(item.date)}</time></button></li>)}
           {!rows && !problem && <li className="empty"><span role="status">{t("Reading the history…")}</span></li>}{rows && !rows.length && <li className="empty">{query ? <>{t("No commits with “{0}”", query)} <button onClick={() => { search(""); document.getElementById("log-text")?.focus(); }}>{t("Clear the search")}</button></> : t("No commits")}</li>}{more && <li><button data-door tabIndex={-1} onClick={(event) => { (event.currentTarget.parentElement!.previousElementSibling!.firstElementChild as HTMLElement).focus(); older(); }}>{t("More commits")}</button></li>}</ul>
-        {row ? <Commit key={row.sha} task={task} row={row} path={path} busy={!!branches.busy} onActions={show(row)} onBack={back} onOpen={onOpen} /> : tall && <div className="log-detail">{rows && rows.length > 0 && <p className="empty">{t("Select a commit to see what changes")}</p>}</div>}
+        {row ? <Commit key={row.sha} task={task} row={row} path={path} busy={!!branches.busy} onActions={show(row)} onBack={narrow || !tall ? back : undefined} onOpen={onOpen} /> : tall && <div className="log-detail">{rows && rows.length > 0 && <p className="empty">{t("Select a commit to see what changes")}</p>}</div>}
       </div>
       {menu && items && <ContextMenu at={menu} items={items} onClose={() => setMenu(null)} />}{question}{branches.asks}
     </div>
@@ -198,20 +198,22 @@ const Failure = ({ text, onRetry }: { text: string; onRetry: () => void }) =>
   <div className="notice bad" role="alert"><span className="grow">{text}</span><button onClick={onRetry}>{t("Try again")}</button></div>;
 
 /** One commit: what it says, its files, and the changes of one file at a time. */
-function Commit({ task, row, path, busy, onActions, onBack, onOpen }: { task: Task; row: LogRow; path: string; busy: boolean; onActions: (x: number, y: number) => void; onBack: () => void; onOpen: (path: string) => void }) {
+function Commit({ task, row, path, busy, onActions, onBack, onOpen }: { task: Task; row: LogRow; path: string; busy: boolean; onActions: (x: number, y: number) => void; /** Where the list has less room with a commit open, or none. */ onBack?: () => void; onOpen: (path: string) => void }) {
   const [detail, setDetail] = useState<{ message: string; files: DiffFile[] } | null>(null);
   const [problem, setProblem] = useState("");
   const [picked, setPicked] = useState(path);
+  const place = useRef<HTMLDivElement>(null), narrow = useNarrow();
   const load = async () => {
     setProblem("");
     try { setDetail(await api(`tasks/${task.id}/log/${row.sha}/`)); } catch (reason) { setProblem((reason as Error).message); }
   };
-  useEffect(() => { void load(); }, []);
+  // On a narrow page it takes the place of the list, and the keyboard comes with it.
+  useEffect(() => { void load(); if (narrow) place.current?.focus(); }, []);
   const file = detail?.files.find((item) => item.path === picked) ?? detail?.files[0];
   const [subject, ...body] = (detail?.message ?? row.subject).trim().split("\n");
   return (
-    <div className="log-detail"><div className="about">
-      <button className="text back-to" onClick={onBack}>{t("Back to the history")}</button>
+    <div ref={place} className="log-detail" tabIndex={-1}><div className="about">
+      {onBack && <button className="text back-to" onClick={onBack}>{t("Back to the history")}</button>}
       <h3>{subject}</h3>{body.length > 0 && <p className="plain">{body.join("\n").trim()}</p>}
       <div className="row"><p className="muted"><code>{row.sha.slice(0, 10)}</code> {row.author}, {moment(row.date)}</p>
         <button aria-haspopup="menu" disabled={busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); onActions(left, bottom); }}>{t("Actions")}</button></div><Refs names={row.refs} all />

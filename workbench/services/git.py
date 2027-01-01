@@ -166,7 +166,7 @@ def snapshot(task: Task, looking: bool = False) -> str:
     """
     with tempfile.TemporaryDirectory() as folder:
         env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
-        git(task.worktree, "read-tree", "HEAD", env=env)
+        git(task.worktree, "read-tree", head(task)[1], env=env)
         try:
             _add_all(git, task.worktree, env)
         except Unreadable:
@@ -207,7 +207,9 @@ def checkpoint(task: Task) -> str:
     listed = ask(task.worktree, "ls-files", "-o", "--exclude-standard", env=_english(None))
     closed = [LEFT_OUT + name for name in CLOSED.findall(listed.stderr)]
     message = "\n".join(["checkpoint", "", *closed])
-    commit = git(task.worktree, "commit-tree", tree, "-p", "HEAD", "-m", message, env=env).strip()
+    last, _files = head(task)
+    parent = ["-p", last] if last else []
+    commit = git(task.worktree, "commit-tree", tree, *parent, "-m", message, env=env).strip()
     git(task.worktree, "update-ref", f"refs/banco/{task.pk}/{commit}", commit)
     return commit
 
@@ -273,8 +275,18 @@ def merge_request_url(task: Task) -> str:
 
 
 def head(task: Task) -> tuple[str, str]:
+    """The last commit of the branch and its files: before the first one, no commit and no files."""
+    if is_unborn(task):
+        return "", git(task.worktree, "hash-object", "-t", "tree", "--stdin", stdin="").strip()
     commit, tree = git(task.worktree, "rev-parse", "HEAD", "HEAD^{tree}").split()
     return commit, tree
+
+
+def is_unborn(task: Task) -> bool:
+    """Whether the branch waits for its first commit, as after `git switch --orphan`."""
+    if ask(task.worktree, "rev-parse", "--verify", "-q", "HEAD").returncode == 0:
+        return False
+    return ask(task.worktree, "symbolic-ref", "-q", "HEAD").returncode == 0
 
 
 def raw_diff(task: Task, tree: str) -> str:
@@ -393,7 +405,7 @@ def commit(
         return head(task)[0]
     with tempfile.TemporaryDirectory() as folder:
         env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
-        act(task.worktree, "read-tree", "HEAD", env=env)
+        act(task.worktree, "read-tree", head(task)[1], env=env)
         act(task.worktree, "--literal-pathspecs", "add", "-A", "--", *paths, env=env)
         act(task.worktree, "commit", *options, "-F", "-", env=env, stdin=message, timeout=300)
     act(task.worktree, "--literal-pathspecs", "reset", "-q", "--", *paths)

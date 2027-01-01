@@ -1612,3 +1612,79 @@ def test_what_is_in_a_stash_is_read_without_taking_it_back(api, repo, folder, ca
     (repo / "old.txt").write_text("three\n")
     run(repo, "git", "stash", "push", "-q")
     assert [file["path"] for file in look().json()["files"]] == ["old.txt"]
+
+
+# --- a branch before its first commit -----------------------------------------------------------
+def start_again(repo) -> None:
+    sh(repo, "switch", "-q", "--orphan", "empty")
+    # Private in the project: the list that says so has gone with the other files.
+    (repo / ".env").unlink()
+
+
+def test_a_branch_without_commits_opens(api, repo, folder, detail) -> None:
+    """All its files are new, and the last commit of the branch before is not its own."""
+    start_again(repo)
+    (repo / "first.txt").write_text("one\n")
+
+    data = detail()
+
+    assert data["branch"] == "empty"
+    assert data["gate"]["changed"] and data["gate"]["ready"]
+    assert not data["gate"]["committed"]
+    assert not data["gate"]["can_undo"]
+    assert not data["gate"]["can_push"]
+    found = api.get(f"/api/tasks/{folder.pk}/diff/").json()
+    assert [(item["path"], item["status"]) for item in found] == [("first.txt", "added")]
+
+
+def test_without_files_it_has_nothing_to_commit_or_to_send(repo, remote, detail) -> None:
+    start_again(repo)
+
+    gate = detail()["gate"]
+
+    assert not any(gate[name] for name in ("changed", "committed", "can_undo", "can_push", "ready"))
+
+
+def test_its_history_is_the_one_of_the_others(api, repo, folder) -> None:
+    subject = sh(repo, "log", "-1", "--format=%s")
+    start_again(repo)
+    log = f"/api/tasks/{folder.pk}/log/"
+
+    assert api.get(log).json() == []
+    assert [row["subject"] for row in api.get(log, {"ref": "*"}).json()] == [subject]
+
+
+@pytest.mark.parametrize("paths", [None, ["first.txt"]])
+def test_its_first_commit_is_made_here(repo, folder, detail, paths) -> None:
+    start_again(repo)
+    (repo / "first.txt").write_text("one\n")
+    (repo / "later.txt").write_text("two\n")
+    folder.refresh_from_db()
+
+    sha = repository.commit(folder, "feat: start again", paths, amend=False)
+
+    assert sh(repo, "rev-parse", "empty") == sha
+    assert sh(repo, "rev-list", "--count", "empty") == "1"
+    assert sh(repo, "ls-tree", "--name-only", "empty").split() == (
+        paths or ["first.txt", "later.txt"]
+    )
+    assert detail()["base_commit"] == sha
+
+
+def test_an_agent_can_start_there(repo, folder) -> None:
+    """What was in the folder before its turn is kept, also with no commit to put it after."""
+    start_again(repo)
+    (repo / "first.txt").write_text("one\n")
+
+    kept = git.checkpoint(folder)
+
+    assert sh(repo, "show", f"{kept}:first.txt") == "one"
+
+
+def test_the_copy_of_a_task_may_be_on_one_too(api, repo, task) -> None:
+    sh(task.worktree, "switch", "-q", "--orphan", "empty")
+
+    data = api.get(f"/api/tasks/{task.pk}/").json()
+
+    assert data["branch"] == "empty"
+    assert not data["gate"]["committed"] and not data["gate"]["can_push"]

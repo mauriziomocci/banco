@@ -109,10 +109,13 @@ def sync(task: Task) -> None:
     In the copy of a task the commit it started from stays. On no branch, as halfway through a
     rebase, it keeps the last one.
     """
-    head = Path(task.worktree).is_dir() and core.ask(task.worktree, "rev-parse", "HEAD")
-    if not head or head.returncode:
+    if not Path(task.worktree).is_dir():
         return
-    commit = head.stdout.strip()
+    head = core.ask(task.worktree, "rev-parse", "HEAD")
+    if head.returncode and not core.is_unborn(task):
+        return
+    # Before the first commit every file is new: the branch starts from no files.
+    commit = core.head(task)[1] if head.returncode else head.stdout.strip()
     name = core.ask(task.worktree, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
     before = {field: getattr(task, field) for field in FOLLOWED}
     if task.in_place:
@@ -655,9 +658,11 @@ def log(
     elif text:
         args += ["-i", "-F", f"--grep={text}"]
     if ref == "*":
-        args += ["--branches", "--remotes", "--tags", "HEAD"]
+        args += ["--branches", "--remotes", "--tags", *([] if core.is_unborn(task) else ["HEAD"])]
     elif ref:
         args.append(valid_revision(task, ref))
+    elif core.is_unborn(task):
+        return []
     if ref.startswith("stash@{"):
         # Its commit alone: what comes after it is the history of the branch.
         args.append("--no-walk")
