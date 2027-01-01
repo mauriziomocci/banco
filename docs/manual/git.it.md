@@ -43,7 +43,7 @@ Se i due branch hanno cambiato le stesse righe, git si ferma e una barra elenca 
 
 Scrivi qualche parola del messaggio, o almeno sette caratteri dell'hash, nel campo in alto e premi Invio. Per la storia di un solo file, fai clic destro sul file e scegli «Storia del file».
 
-Ogni commit mostra il suo branch e fino a due tag. Un numero come «+3» conta gli altri nomi: apri il commit per leggerli tutti. Con Esc lo chiudi e torni alla sua riga: sotto il codice l'elenco riprende tutta la larghezza.
+Ogni commit mostra il suo branch e fino a due tag. Un numero come «+3» conta gli altri nomi: apri il commit per leggerli tutti. Con Esc, o con «Torna alla storia», lo chiudi e torni alla sua riga: sotto il codice l'elenco riprende tutta la larghezza.
 
 ## Leggere le linee dei branch
 
