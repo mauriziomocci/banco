@@ -91,32 +91,33 @@ with sync_playwright() as pw:
         for _ in range(times):
             with p.expect_response(detail): look()
             quiet()
-    end=lambda: (page.click(), p.keyboard.press('ControlOrMeta+End')); told=lambda: page.inner_text().split(); other=p.locator('.tree [role=treeitem]',has_text='other.txt'); tabs=p.locator('.file-tabs button.name')
+    end=lambda: (page.click(), p.keyboard.press('ControlOrMeta+End')); words=lambda: page.inner_text().split(); other=p.locator('.tree [role=treeitem]',has_text='other.txt'); tabs=p.locator('.file-tabs button.name'); compare=p.locator('.crumbs button',has_text='Differenze')
+    drawn=lambda: p.evaluate('new Promise((done) => requestAnimationFrame(() => setTimeout(done)))')  # what has come is on the page
     (R/'other.txt').write_text('x\n'); begin('eight'); hear(); other.dblclick(); expect(page).to_have_text('x'); row.dblclick(); expect(page).to_have_text('eight'); quiet(); read.clear(); hear(3); check('at every news what is in sight is read, and only that', read==['prices.txt']*3, read)
     read.clear(); tabs.filter(has_text='other.txt').click(); check('and a tab when it comes in sight', comes(lambda: 'other.txt' in read), read); close(); expect(page).to_have_text('eight')
     # Nor does it count the files that git ignores.
-    (R/'.git/info/exclude').write_text('secret.txt\n'); row.click(button='right'); p.click('.menu >> text=Nuovo file'); p.fill('#file-path','secret.txt'); p.click('dialog >> text=Crea'); expect(tab).to_contain_text('secret.txt'); hear(2); (R/'secret.txt').write_text('mine\n'); hear(); check('a file that git ignores is read again too', comes(lambda: told()==['mine']), told()); close(); (R/'secret.txt').unlink()
+    (R/'.git/info/exclude').write_text('secret.txt\n'); row.click(button='right'); p.click('.menu >> text=Nuovo file'); p.fill('#file-path','secret.txt'); p.click('dialog >> text=Crea'); expect(tab).to_contain_text('secret.txt'); hear(2); (R/'secret.txt').write_text('mine\n'); hear(); check('a file that git ignores is read again too', comes(lambda: words()==['mine']), words()); close(); (R/'secret.txt').unlink()
     # Another hand writes the same words while one types: nothing to choose, and nothing that stays when they are taken back.
     begin('eight'); hear(); end()
     with p.expect_response(lambda r: r.request.method=='PUT' and '/file/' in r.url) as refused: p.keyboard.type('mine'); F.write_text('eight\nmine')
-    quiet(); check('a text that is already there is not written', refused.value.status==409, refused.value.status); F.write_text('eight\n'); hear(); check('the same words, taken back, are read again', comes(lambda: told()==['eight']), told())
+    quiet(); check('a text that is already there is not written', refused.value.status==409, refused.value.status); F.write_text('eight\n'); hear(); check('the same words, taken back, are read again', comes(lambda: words()==['eight']), words())
     # Away only while the list of the changes was made.
     def away(route): F.unlink(); answer=route.fetch(); F.write_text('eight\n'); route.fulfill(response=answer)
-    lists=re.compile(r'/api/tasks/\d+/diff/$'); begin('eight'); hear(); p.route(lists,away); (R/'other.txt').write_text('y\n'); hear(); p.unroute(lists,away); hear(); check('a file that was away for the list alone is shown', comes(lambda: page.count() and told()==['eight']), page.count())
+    lists=re.compile(r'/api/tasks/\d+/diff/$'); begin('eight'); hear(); p.route(lists,away); (R/'other.txt').write_text('y\n'); hear(); p.unroute(lists,away); hear(); check('a file that was away for the list alone is shown', comes(lambda: page.count() and words()==['eight']), page.count())
     # Undone while the save is on its way: what comes before its answer is not the last word.
     writing=re.compile(r'/api/tasks/\d+/file/$'); saving=[]; saves=lambda route: saving.append((route,route.fetch()))
     begin('eight'); hear(); end(); p.route(writing,saves); p.keyboard.type('mine'); check('a save is on its way', comes(lambda: saving)); [p.keyboard.press('Backspace') for _ in 'mine']
-    with p.expect_response(detail): look()
-    p.wait_for_timeout(600); p.unroute(writing,saves); [route.fulfill(response=answer) for route,answer in saving]; check('what is undone meanwhile stays undone', comes(lambda: F.read_text()=='eight\n') and told()==['eight'], (told(),F.read_text()))
+    with p.expect_response(reading) as come: look()
+    come.value.finished(); drawn(); p.unroute(writing,saves); [route.fulfill(response=answer) for route,answer in saving]; check('what is undone meanwhile stays undone', comes(lambda: F.read_text()=='eight\n') and words()==['eight'], (words(),F.read_text()))
     # A key pressed in the instant in which a new text comes from the disk: after the page has it, before the page is drawn.
     KEY="""() => { const ask = window.fetch; window.fetch = async (...what) => { const answer = await ask(...what); if (!String(what[0]).includes('/file/?path=')) return answer;
-      const words = answer.json.bind(answer); answer.json = () => { window.fetch = ask; const data = words(); void data.then(async () => { for (let i = 0; i < 30; i++) await null; document.execCommand('insertText', false, 'k'); }); return data; }; return answer; }; }"""
-    begin('eight'); hear(); end(); F.write_text('eight\ntheirs'); p.evaluate(KEY); look(); check('a key pressed then is written', comes(lambda: 'k' in F.read_text()), F.read_text()); quiet(); check('and covers nothing of another hand', 'theirs' in F.read_text() and told()==F.read_text().split(), (told(),F.read_text()))
+      const words = answer.json.bind(answer); answer.json = () => { window.fetch = ask; const data = words(); void data.then(async () => { for (let i = 0; i < 30; i++) await null; [...document.querySelectorAll('.cm-content')].find((e) => e.checkVisibility()).focus(); document.execCommand('insertText', false, 'k'); }); return data; }; return answer; }; }"""
+    begin('eight'); hear(); end(); F.write_text('eight\ntheirs'); p.evaluate(KEY); look(); check('a key pressed then is written', comes(lambda: 'k' in F.read_text()), F.read_text()); quiet(); check('and covers nothing of another hand', 'theirs' in F.read_text() and words()==F.read_text().split(), (words(),F.read_text()))
     # Two versions, and then one again.
     begin('eight'); hear(); end(); p.keyboard.type('mine'); F.write_text('theirs\n'); look(); expect(alert).to_have_count(1); p.keyboard.press('ControlOrMeta+z'); expect(page).to_have_text('eight'); F.write_text('eight\n'); hear(); check('a notice that is no longer true goes away', comes(lambda: not alert.count()), alert.all_inner_texts())
     # A file with another name is still compared with what it was.
     def rename(name,to): p.locator('.tree [role=treeitem]',has_text=name).click(button='right'); p.locator('.menu').get_by_text('Rinomina',exact=False).first.click(); p.fill('#file-path',to); p.locator('dialog .primary').click(); expect(p.locator('dialog')).to_have_count(0)
-    begin('start'); hear(); rename('prices.txt','costs.txt'); expect(tab).to_contain_text('costs.txt'); hear(2); compare=p.locator('.crumbs button',has_text='Differenze'); compare.click(); p.wait_for_timeout(500); check('a renamed file has no changed line', p.locator('.cm-changedLine').count()==0, p.locator('.cm-changedLine').count()); compare.click()
+    begin('start'); F.write_text('start\nx\n'); hear(); rename('prices.txt','costs.txt'); expect(tab).to_contain_text('costs.txt'); hear(2); changed=p.locator('.cm-changedLine'); compare.click(); changed.first.wait_for(); drawn(); check('of a renamed file only the new line is new', changed.all_inner_texts()==['x'], changed.all_inner_texts()); compare.click()
     # And what is typed before the new list of the files has come is not lost.
     names=re.compile(r'/api/tasks/\d+/files/$'); listing=[]; listed=lambda route: listing.append(route) if route.request.method=='GET' else route.continue_()
     p.route(names,listed); rename('costs.txt','prices.txt'); comes(lambda: listing); end(); p.keyboard.type('mine'); p.wait_for_timeout(300); p.unroute(names,listed); [route.continue_() for route in listing]; check('what is typed while a rename ends is kept', comes(lambda: F.exists() and 'mine' in F.read_text()), F.exists() and F.read_text()); quiet()
@@ -169,6 +170,8 @@ with sync_playwright() as pw:
     check('its own saving is not a conflict', comes(lambda: 'one two' in F.read_text()) and band.count()==0, (F.read_text(),band.count())); p.unroute('**/file/',put); begin('twelve')
     # The choice is the last word, whatever is still on its way.
     write('mine'); F.write_text('theirs\n'); band.wait_for(); slow[0]=True; look(); (R/'last.txt').write_text('x\n'); look(); check('a reading waits', comes(lambda: held)); slow[0]=False; F.write_text('theirs again\n'); p.get_by_role('button',name='Ricarica dal disco').click(); expect(page).to_have_text('theirs again'); page.evaluate("(e) => { window.painted = []; new MutationObserver(() => window.painted.push(e.textContent)).observe(e, { childList: true, subtree: true, characterData: true }); }"); late(0); check('an older reading does not undo the choice, not even until the next one', page.inner_text().strip()=='theirs again' and 'theirs' not in p.evaluate('window.painted'), (page.inner_text().strip(),p.evaluate('window.painted')))
+    # Nor does a key pressed in the instant in which the version of the disk comes cover it.
+    begin('twelve'); quiet(); write('mine'); F.write_text('theirs\n'); band.wait_for(); quiet(); p.evaluate(KEY); p.get_by_role('button',name='Ricarica dal disco').click(); check('a key pressed while the other version comes covers nothing', comes(lambda: 'k' in F.read_text()) and 'theirs' in F.read_text(), F.read_text()); begin('twelve')
     # Neither a new name nor another branch takes it away.
     write('to keep'); F.write_text('start\n'); band.wait_for(); row.click(button='right'); p.locator('.menu').get_by_text('Rinomina',exact=False).first.click(); p.locator('dialog input').first.fill('costs.txt'); p.locator('dialog .primary').click(); p.wait_for_timeout(1500)
     check('the refusal of a new name says why', 'prices.txt resta aperto: non è ancora salvato.' in p.locator('dialog').inner_text(), p.locator('dialog').inner_text())
@@ -188,6 +191,8 @@ with sync_playwright() as pw:
     if p.locator('.notice.bad').count(): p.get_by_role('button',name='Tieni la mia versione').click()
     else: write('only here')
     check('and it can be saved', comes(lambda: 'only here' in F.read_text()), F.read_text())
+    # Undone while it was being saved, and away before the answer: the last word is the one that was on the page.
+    begin('fifteen'); quiet(); saving.clear(); p.route(writing,saves); write('mine'); comes(lambda: saving); [p.keyboard.press('Backspace') for _ in 'mine']; picker.select_option(str(made.json()['id'])); page.wait_for(state='detached'); p.unroute(writing,saves); [route.fulfill(response=answer) for route,answer in saving]; check('what is undone on the way out is saved', comes(lambda: F.read_text()=='fifteen\n'), F.read_text()); picker.select_option(str(first['id'])); page.wait_for(); expect(page).to_have_text('fifteen')
     # A file that cannot be written: the reason is on the page, and nobody tries for ever.
     # Leaving the editor tries once more: what the page says is read when that attempt is over.
     puts=[]; p.on('request',lambda r: puts.append(r) if r.method=='PUT' else None); F.chmod(0o444); write('stuck'); why=p.locator('.notice.bad',has_text='non è salvato'); check('why it is not saved', comes(lambda: why.count()==1 and 'controlla i suoi permessi, poi riprova' in why.inner_text()), p.locator('.notice.bad').all_inner_texts()); p.wait_for_timeout(1500); before=len(puts); p.wait_for_timeout(2500); check('it does not try for ever', len(puts)==before, (before,len(puts))); told('refused'); check('a refused text is not being saved', comes(lambda: 'Non salvato' in state.inner_text() and 'Salvo' not in state.inner_text()), state.inner_text()); page.click()
