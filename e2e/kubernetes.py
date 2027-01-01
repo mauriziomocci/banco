@@ -8,6 +8,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from board import OUT, URL, check, done, start
+from measure import LEFT, RING_CONTRAST
 
 LOG = Path('/tmp/kubectl.log')
 RUNS = {'dev': 'web:1.3', 'prod-eks': 'web:1.2'}
@@ -103,7 +104,7 @@ def main(pw):
 
     # While the cluster answers the two menus look closed, as the buttons beside, and are; whoever does not see it is told.
     said = here.get_by_role('status')
-    faded = lambda control: float(control.evaluate('e => getComputedStyle(e).opacity'))
+    faded = lambda control: control.evaluate(LEFT)
     KEYS = """(e) => ['p', ' ', 'Enter', 'F4', 'ArrowDown', 'Tab', 'F5', 'Meta+l', 'Control+l'].filter((name) => {
         const [key, held] = name.split('+').reverse();
         return !e.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey: held === 'Meta', ctrlKey: held === 'Control', bubbles: true, cancelable: true }));
@@ -139,6 +140,8 @@ def main(pw):
         page.emulate_media(color_scheme=theme)
         page.wait_for_timeout(200)
         page.screenshot(path=OUT / f'kubernetes-waiting-{theme}.png')
+        ring = context.evaluate(RING_CONTRAST)
+        check(f'{theme}: while it waits the ring of the keyboard does not fade', ring >= 3, ring)
     page.emulate_media(color_scheme='light')
     answered()
     expect(web).to_contain_text(RUNS['prod-eks'])

@@ -1,4 +1,4 @@
-"""What a person sees and axe does not say: a text cut in the middle, a command out of the screen, a choice that does not stand out."""
+"""What a person sees and axe does not say: a text cut in the middle, a command out of the screen, a choice that does not stand out, a ring of the keyboard that fades."""
 
 # A text may be cut only where it says so, with an ellipsis, or where its box scrolls.
 # It may not come out of its own box, break a short word in the middle, squeeze its icon, or hide a command behind a scroll to the side.
@@ -45,16 +45,20 @@ CUT = """() => {
   return [...new Set(out)];
 }"""
 
-# What is chosen or pressed has a mark of its own, that is read against its own ground: 3 to 1.
-FAINT = """() => {
+# Colours as they are painted, one over the other, and the contrast of two of them.
+COLOURS = """
   const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const px = (...all) => { pen.clearRect(0, 0, 1, 1); for (const x of all) { pen.fillStyle = x; pen.fillRect(0, 0, 1, 1); } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
   const light = (v) => { const [r, g, b] = v.map((x) => { x /= 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
-  return [...document.querySelectorAll('[aria-current], [aria-pressed="true"], [aria-selected="true"]')].filter((e) => e.checkVisibility() && !e.closest('.cm-editor, .path')).flatMap((control) => {
+  const contrast = (one, other) => { const [a, b] = [light(one), light(other)]; return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); };
+  const under = (e) => { const all = []; for (let n = e; n; n = n.parentElement) all.unshift(getComputedStyle(n).backgroundColor); return all; };
+"""
+
+# What is chosen or pressed has a mark of its own, that is read against its own ground: 3 to 1.
+FAINT = """() => {""" + COLOURS + """  return [...document.querySelectorAll('[aria-current], [aria-pressed="true"], [aria-selected="true"]')].filter((e) => e.checkVisibility() && !e.closest('.cm-editor, .path')).flatMap((control) => {
     const e = control.closest('.tab, .shell-tabs > div') ?? control; // The line of a tab goes from its name to its cross.
-    const grounds = []; for (let n = e; n; n = n.parentElement) grounds.unshift(getComputedStyle(n).backgroundColor);
-    const s = getComputedStyle(e), ground = light(px(...grounds)), marks = [s.boxShadow.match(/^(rgb[^)]*\\)|color[^)]*\\)|oklch[^)]*\\))/)?.[1], ...['Top', 'Left', 'Bottom'].filter((side) => parseFloat(s[`border${side}Width`])).map((side) => s[`border${side}Color`])].filter(Boolean);
-    const best = Math.max(0, ...marks.map((m) => { const l = light(px(...grounds, m)); return (Math.max(l, ground) + .05) / (Math.min(l, ground) + .05); }));
+    const s = getComputedStyle(e), grounds = under(e), marks = [s.boxShadow.match(/^(rgb[^)]*\\)|color[^)]*\\)|oklch[^)]*\\))/)?.[1], ...['Top', 'Left', 'Bottom'].filter((side) => parseFloat(s[`border${side}Width`])).map((side) => s[`border${side}Color`])].filter(Boolean);
+    const best = Math.max(0, ...marks.map((m) => contrast(px(...grounds), px(...grounds, m))));
     return best >= 3 ? [] : [`${(e.getAttribute('aria-label') || e.textContent).trim().slice(0, 30)} ${best.toFixed(2)}`];
   });
 }"""
@@ -88,3 +92,15 @@ HIDDEN = """(card) => {
   if (!grants.length || grants.some((button) => text.getBoundingClientRect().bottom > button.getBoundingClientRect().top)) out.push('the button comes before the last line');
   return out;
 }"""
+
+# The ring of the keyboard, on the ground it is drawn on: inside its control, or around it. What fades the control fades it too. Without a ring, 1.
+RING_CONTRAST = """(e) => {""" + COLOURS + """
+  const { outlineStyle, outlineColor, outlineOffset } = getComputedStyle(e);
+  if (e !== document.activeElement || outlineStyle === 'none') return 1;
+  let left = 1; for (let n = e; n; n = n.parentElement) left *= getComputedStyle(n).opacity;
+  const ground = under(parseFloat(outlineOffset) < 0 ? e : e.parentElement), back = px(...ground);
+  return Math.round(contrast(back, px(...ground, outlineColor).map((v, at) => v * left + back[at] * (1 - left))) * 100) / 100;
+}"""
+
+# How much is left of a colour of a control, whether it is the colour that fades or all of it.
+LEFT = """(e, what) => { const { opacity, [what ?? 'color']: colour } = getComputedStyle(e); return Math.round(opacity * (colour.match(/[\\d.]+/g)[3] ?? 1) * 100) / 100; }"""

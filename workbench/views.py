@@ -271,6 +271,7 @@ class ProjectViewSet(viewsets.ModelViewSet):
         databases.forget(project)
         integrations.forget(project)
         project.delete()
+        hub.publish({"type": "tasks"})
 
     @action(detail=True, methods=["post"])
     def open(self, request: Request, pk: str) -> Response:
