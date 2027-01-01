@@ -17,9 +17,9 @@ def wait(f):
     raise SystemExit(('timeout',d['status'],d['error'],d['messages']))
 wait(lambda d:d['approvals'])
 print('waiting for approval, killing server')
-pid=int(subprocess.check_output(['pgrep','-f','daphne -b 127.0.0.1 -p 8799']).split()[0])
-# The machine may run another Banco: only the agents of this one count.
-agents=subprocess.run(['pgrep','-P',str(pid),'-f','_bundled/claude'],capture_output=True,text=True).stdout.split()
+# The machine may run another Banco, or have the server of an interrupted trial: this one is the one with an agent, and only its agents count.
+found=lambda *what: subprocess.run(['pgrep',*what],capture_output=True,text=True).stdout.split()
+pid,agents=next(((int(server),mine) for server in found('-f','daphne -b 127.0.0.1 -p 8799') if (mine:=found('-P',server,'-f','_bundled/claude'))),(0,[]))
 alive=lambda: [a for a in agents if subprocess.run(['ps','-p',a],capture_output=True).returncode==0]
 assert agents,'the agent of this server was not found'
 os.kill(pid,9); start=time.time()

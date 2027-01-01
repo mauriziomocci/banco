@@ -1,4 +1,5 @@
 """The board of a project: an item is written, looked for, opened, corrected, moved to another column and deleted."""
+import re
 from playwright.sync_api import sync_playwright, expect
 from board import OUT, URL, check, done, sound, start
 
@@ -173,11 +174,17 @@ with sync_playwright() as pw:
         p.wait_for_timeout(800)
         route.fulfill(response=answer)
 
-    def delete(title):
-        card(title).focus()
+    def by_mouse(control):
+        control.click()
+
+    def by_key(control):
+        control.focus()
         p.keyboard.press('Enter')
-        button('Elimina…').click()
-        button('Elimina', p.get_by_role('dialog', name='Eliminare questa voce?')).click()
+
+    def delete(title, press):
+        press(card(title))
+        press(button('Elimina…'))
+        press(button('Elimina', p.get_by_role('dialog', name='Eliminare questa voce?')))
         expect(p.locator('dialog')).to_have_count(0)
         expect(card(title)).to_have_count(0)
         p.wait_for_timeout(300)
@@ -195,16 +202,16 @@ with sync_playwright() as pw:
         call(f"{address}{next(i['id'] for i in items() if i['title'] == title)}/", 'DELETE')
         expect(card(title)).to_have_count(0)
 
-    for order, wait in (('the answer first', slow_list), ('the list first', slow_answer)):
+    for order, wait, press in (('the answer first, by key', slow_list, by_key), ('the answer first, by mouse', slow_list, by_mouse), ('the list first, by key', slow_answer, by_key), ('the list first, by mouse', slow_answer, by_mouse)):
         for title in ('Terza', 'Seconda', 'Prima'):
             call(address, 'POST', {'title': title, 'state': 'blocked'})
         expect(card('Prima')).to_be_visible()
         p.route(f'**/api/{address}**', wait)
-        delete('Seconda')
+        delete('Seconda', press)
         keyboard(f'{order}: the keyboard is on the next item', card('Terza'))
-        delete('Terza')
+        delete('Terza', press)
         keyboard(f'{order}: after the last one, on the one before', card('Prima'))
-        delete('Prima')
+        delete('Prima', press)
         keyboard(f'{order}: with none left, on the column', lane('Bloccate').get_by_role('group'))
         p.unroute(f'**/api/{address}**')
     left_alone('after a deletion, a change of the board does not take the keyboard', 'Di un altro')
@@ -214,6 +221,53 @@ with sync_playwright() as pw:
     expect(p.locator('dialog')).to_have_count(0)  # the browser gives the keyboard back before the page has closed it
     expect(card('Esportare')).to_be_focused()
     left_alone('nor does it after a card is only read', 'Di un altro ancora')
+
+    # Somebody else deletes or moves a card: the keyboard goes with the card only if it was there.
+    def by_another(title, method, change=None):
+        call(f"{address}{next(i['id'] for i in items() if i['title'] == title)}/", method, change)
+
+    for title in ('Quarta', 'Terza', 'Seconda', 'Prima'):
+        call(address, 'POST', {'title': title, 'state': 'blocked'})
+    card('Seconda').click()
+    expect(sheet.locator('h2')).to_be_focused()
+    p.keyboard.press('Escape')
+    expect(p.locator('dialog')).to_have_count(0)
+    p.evaluate('document.activeElement.blur()')
+    by_another('Seconda', 'DELETE')
+    expect(card('Seconda')).to_have_count(0)
+    p.wait_for_timeout(300)
+    check('read, closed and deleted by another: the keyboard is given to nobody', p.evaluate('document.activeElement === document.body'), p.evaluate('document.activeElement.outerHTML.slice(0, 80)'))
+    # The board is read before the rest of the page, that draws it again too: nothing in between may be needed.
+    rest = []
+    others = re.compile(r'/api/(?!auth/|projects/[^/]+/backlog/)')
+    p.route(others, rest.append)
+    p.wait_for_timeout(500)
+    card('Terza').focus()
+    by_another('Terza', 'DELETE')
+    expect(card('Terza')).to_have_count(0)
+    p.wait_for_timeout(300)
+    keyboard('deleted by another as soon as it has the keyboard, it leaves it to the card beside', card('Quarta'))
+    for route in rest:
+        route.continue_()
+    p.unroute(others)
+    card('Prima').focus()
+    by_another('Prima', 'PATCH', {'state': 'review'})
+    expect(lane('Da rivedere').locator('.card')).to_have_count(1)
+    p.wait_for_timeout(300)
+    keyboard('moved by another, it takes the keyboard with it', lane('Da rivedere').locator('.card'))
+    by_another('Prima', 'PATCH', {'state': 'blocked'})
+    expect(lane('Bloccate').locator('.card')).to_have_count(2)
+    p.wait_for_timeout(300)
+    keyboard('and back', card('Prima'))
+    by_another('Prima', 'DELETE')
+    expect(card('Prima')).to_have_count(0)
+    p.wait_for_timeout(300)
+    keyboard('moved, then deleted by another, it leaves it to the card beside', card('Quarta'))
+    search.focus()
+    by_another('Quarta', 'DELETE')
+    expect(card('Quarta')).to_have_count(0)
+    p.wait_for_timeout(300)
+    keyboard('and whoever is searching goes on', search)
 
     # Deleting asks first, and Esc on the question leaves the card open.
     card('Esportare').click()

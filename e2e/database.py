@@ -1,6 +1,7 @@
 """The Database window never loses a value or a change: long cells, a window closed too early, the CSV."""
 import json, os, pathlib, shutil, sqlite3, subprocess
 from playwright.sync_api import sync_playwright, expect
+from measure import LEFT, RING_CONTRAST
 URL=os.environ.get('E2E_URL','http://localhost:8799/'); OUT=pathlib.Path(os.environ.get('E2E_OUT','/tmp')); R=OUT/'databasedemo'; failed=[]; AXE=pathlib.Path(os.environ['AXE']).read_text() if 'AXE' in os.environ else ''
 shutil.rmtree(R,ignore_errors=True); R.mkdir(parents=True); (R/'notes.md').write_text('# Notes\n')
 for command in (['init','-q','-b','main'],['config','user.name','Dev'],['config','user.email','dev@example.com'],['add','-A'],['commit','-qm','chore: start']): subprocess.run(['git',*command],cwd=R,check=True)
@@ -24,7 +25,7 @@ with sync_playwright() as pw:
         except AssertionError: return False
     def show(): p.click('.menubar >> text=Vista'); p.locator('.menu [role=menuitem]',has_text='Database').click(); p.locator('.database').wait_for()
     def hide(): p.click('[aria-label="Nascondi Database"]'); expect(p.locator('.database')).to_have_count(0)
-    def write(text): p.locator('.sql .cm-content').click(); p.keyboard.press('ControlOrMeta+a'); p.keyboard.insert_text(text)
+    def write(text): p.locator('.sql .cm-content').click(position={'x':5,'y':5}); p.keyboard.press('ControlOrMeta+a'); p.keyboard.insert_text(text)  # The middle of a long query is out of sight.
     def run(text): write(text); p.click('.db-tools >> text=Esegui')
     def rows(table): p.locator('.db-table',has=p.locator('summary',has_text=table)).hover(); p.locator('.db-table',has=p.locator('summary',has_text=table)).locator('> .link').click()
     def add(name, file): p.click('[aria-label="Aggiungi connessione"]'); p.fill('#db-name',name); p.select_option('#db-engine','sqlite'); p.fill('#db-database',file); p.click('dialog >> text=Salva'); expect(p.locator('dialog')).to_have_count(0)
@@ -109,7 +110,7 @@ with sync_playwright() as pw:
     p.evaluate("() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; }"); run("update note set body='full' where id=2"); check('without room the change can be saved',there(pending) and 'full' in pending.inner_text()); hide(); show(); check('also after the window is closed',there(pending))
     if pending.count(): p.click('.pending .primary'); expect(pending).to_have_count(0)
     check('and it is',bodies()[2]=='full',bodies()[2]); run("update note set body='undone' where id=2"); there(pending) and p.click('.pending button:has-text("Annulla")'); expect(pending).to_have_count(0); check('or it is discarded',bodies()[2]=='full',bodies()[2])
-    p.reload(); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); p.locator('.db-table').first.wait_for(); run("update note set body='gone' where id=2 or "+' or '.join(['id=2']*400)); expect(pending).to_be_visible(); size=p.evaluate("() => Math.max(...Object.keys(localStorage).filter((key) => key.startsWith('banco-db-changes')).map((key) => localStorage.getItem(key).length))"); check('of the query only what is shown is kept',size<300,size); p.click('.pending .primary'); expect(pending).to_have_count(0)
+    p.reload(); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); p.locator('.db-table').first.wait_for(); run("update note set body='gone' where id in (2"+',2'*3000+')'); expect(pending).to_be_visible(); size=p.evaluate("() => Math.max(...Object.keys(localStorage).filter((key) => key.startsWith('banco-db-changes')).map((key) => localStorage.getItem(key).length))"); check('of the query only what is shown is kept',size<5400,size); p.click('.pending .primary'); expect(pending).to_have_count(0)
     # The page is read again while the query runs: its change is in the hands of the server, and must not stay there.
     def again(): p.reload(); p.locator('.menubar').wait_for(); (p.locator('.database').count() or show()); p.locator('.db-table').first.wait_for()
     slow=lambda name: f"update note set body='{name}' where id=2; with recursive c(n) as (select 1 union all select n+1 from c where n<12000000) select max(n) from c; update note set other='{name}' where id=2"
@@ -146,6 +147,63 @@ with sync_playwright() as pw:
     stale=lambda left: p.evaluate("(left) => { const key = Object.keys(localStorage).find((name) => name.startsWith('banco-db-changes-')); localStorage.setItem(key, JSON.stringify([{ token: 'gone', query: 'select 1', until: Date.now() + left }])); }",left)
     stale(-1); hide(); show(); p.wait_for_timeout(500); check('a change that is over is not asked',not pending.count())
     stale(60000); hide(); show(); expect(pending).to_be_visible(); p.click('.pending .primary'); check('one that the server does not know goes away with its reason',there(bad.filter(has_text='non è più aperta')) and not pending.count())
+    # What waits to be saved is in sight whatever the window is, and stays there while the rest scrolls.
+    WHOLE="""(e) => { const r = e.getBoundingClientRect(), at = (x, y) => document.elementFromPoint(x, y), out = [];
+        if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) out.push(`from ${Math.round(r.top)} to ${Math.round(r.bottom)} of ${innerHeight}`);
+        for (const [x, y] of [[r.left + 3, r.top + 3], [r.right - 3, r.top + 3], [r.left + 3, r.bottom - 3], [r.right - 3, r.bottom - 3]]) if (!e.contains(at(x, y))) out.push(`covered at ${Math.round(x)}, ${Math.round(y)}`);
+        for (const b of e.querySelectorAll('button')) { const s = b.getBoundingClientRect(); if (![s.top + 2, s.top + s.height / 2, s.bottom - 2].every((y) => b.contains(at(s.left + s.width / 2, y)))) out.push('cannot be pressed: ' + b.textContent); }
+        if (new Set([...e.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().top))).size > 1) out.push('one button is under the other');
+        return out; }"""
+    def whole(page, index=0): return page.locator('.pending').nth(index).evaluate(WHOLE)
+    def scrolled(page, to): page.evaluate("(to) => { const box = document.querySelector('.database'); box.scrollTop = to ? box.scrollHeight : 0; }",to); page.wait_for_timeout(100)
+    def alone(page):  # As in look: a narrow page keeps one window.
+        page.locator('[aria-label="Nascondi Conversazione"]').count() and page.locator('[aria-label="Nascondi Conversazione"]').click()
+    hand=b.new_context(viewport={'width':375,'height':667},has_touch=True,is_mobile=True,storage_state=c.storage_state()).new_page(); hand.set_default_timeout(15000)
+    def everywhere(name, most=1.0):
+        """`most` is the part of the page that what waits may take."""
+        for page,sizes in ((p,((720,450),(640,400),(1280,800))),(hand,((375,667),(320,700),(320,568)))):
+            if page is hand:
+                kept=p.evaluate("() => Object.entries(localStorage)"); hand.goto(URL); hand.evaluate("(all) => { localStorage.clear(); all.forEach(([key, value]) => localStorage.setItem(key, value)); }",kept); hand.goto(p.url); hand.reload(); hand.locator('.menubar, .bar').first.wait_for(); hand.locator('.pending, .database, .talk').first.wait_for()
+                if not hand.locator('.database').count(): hand.click('[aria-label="Altre finestre"]'); hand.locator('.menu').get_by_role('menuitem',name='Database',exact=True).click()
+                hand.locator('.pending').first.wait_for()
+            else: alone(p)
+            for width,height in sizes:
+                page.set_viewport_size({'width':width,'height':height}); page.wait_for_timeout(250); seen=[]
+                for to in (0,1): scrolled(page,to); seen+=whole(page)
+                check(f'{name}, {width}x{height}: it is all in sight, with its buttons',not seen,seen)
+                part=page.locator('.pending').first.evaluate('(e) => e.getBoundingClientRect().height / innerHeight'); check(f'{name}, {width}x{height}: and leaves room for the rest',part<=most,round(part,2))
+                if AXE: page.evaluate(AXE); rules=page.evaluate("() => axe.run('.window[aria-label=Database]', { runOnly: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa'] }).then((found) => found.violations.map((item) => `${item.id}: ${item.nodes[0].html.slice(0, 120)}`))"); check(f'{name}, {width}x{height}: axe',not rules,rules)
+                for theme in ('light','dark'): page.emulate_media(color_scheme=theme); page.wait_for_timeout(100); page.screenshot(path=OUT/f'waiting-{name.replace(" ","-")}-{width}x{height}-{theme}.png')
+                page.emulate_media(color_scheme='light')
+        p.set_viewport_size({'width':1440,'height':900}); p.locator('.bar [aria-label^="Conversazione"]').click(); p.wait_for_timeout(300)
+    discard=pending.get_by_role('button',name='Annulla'); on=lambda where: where.evaluate('(e) => e === document.activeElement')
+    # A database of its own: the refusal invented above has left the other one locked.
+    with sqlite3.connect(R/'third.db') as db: db.execute('create table note (id integer primary key, body text)'); db.execute("insert into note values (2,'short')")
+    add('Terzo','third.db'); p.select_option('#db-connection',label='Terzo'); p.locator('.db-table',has_text='note').wait_for(); p.click('#db-write'); expect(p.locator('#db-write')).to_be_checked(); bad.count() and bad.locator('button').click()
+    run("update note set body='seen' where id=2"); expect(pending).to_be_visible(); everywhere('a change',.4)
+    check('who does not see it is told',pending.get_attribute('role')=='alert',pending.get_attribute('role'))
+    # From the keyboard: the button that is pressed keeps it until the change is closed, then nothing that can be pressed twice by mistake has it.
+    hold('action','rollback'); discard.focus(); p.keyboard.press('Enter'); route,answer=held_one(); p.wait_for_timeout(200); check('while it is discarded the keyboard is still there',on(discard),p.evaluate('document.activeElement.outerHTML.slice(0, 80)')); p.keyboard.press('Enter'); p.wait_for_timeout(200)
+    for theme in ('dark','light'):
+        p.emulate_media(color_scheme=theme); p.wait_for_timeout(150); p.screenshot(path=OUT/f'closing-{theme}.png')
+        for button in (pending.locator('.primary'),discard): button.focus(); ring=button.evaluate(RING_CONTRAST); check(f'{theme}, {button.inner_text()}: while it waits the ring of the keyboard does not fade',ring>=3,ring)
+        faded=[discard.evaluate(LEFT),pending.locator('.primary').evaluate(LEFT,'backgroundColor')]; check(f'{theme}: and the two buttons do',faded==[.45,.45],faded)
+    route.fulfill(response=answer); expect(pending).to_have_count(0); p.unroute('**/databases/'); p.wait_for_timeout(200); data=p.locator('.db-results'); check('discarded: the keyboard is on the data',on(data),p.evaluate('document.activeElement.outerHTML.slice(0, 80)')); check('and pressing twice is not a second command',not p.locator('.notice',has_text='non è partito').count(),p.locator('.notice').all_inner_texts())
+    stale(2500); hide(); show(); expect(pending).to_be_visible(); discard.focus(); expect(pending).to_have_count(0); p.wait_for_timeout(200); check('its time ends under the keyboard: the same',on(data),p.evaluate('document.activeElement.outerHTML.slice(0, 80)')); bad.count() and bad.locator('button').click()
+    stale(2500); hide(); show(); expect(pending).to_be_visible(); field=p.locator('#db-filter'); field.focus(); expect(pending).to_have_count(0); p.wait_for_timeout(200); check('whoever is writing elsewhere goes on',on(field)); bad.count() and bad.locator('button').click()
+    stale(2500); hide(); show(); expect(pending).to_be_visible(); p.evaluate('document.activeElement.blur()'); expect(pending).to_have_count(0); p.wait_for_timeout(200); check('nor is the keyboard taken from who does not use it',on(p.locator('body')),p.evaluate('document.activeElement.outerHTML.slice(0, 80)')); bad.count() and bad.locator('button').click()
+    # The query is there to be read before it is saved: all of it, or it is said how much is missing.
+    ids=','.join(str(1000+n) for n in range(600)); run(f"update note set body='long' where id in (2,{ids},7777)"); expect(pending).to_be_visible(); check('a long query is all there',f'{ids},7777)' in pending.inner_text(),pending.inner_text()[-60:]); everywhere('a long query',.5)
+    text=pending.locator('code'); check('its end can be reached from the keyboard',text.evaluate('(e) => e.tabIndex === 0 && e.scrollHeight > e.clientHeight')); discard.click(); expect(pending).to_have_count(0)
+    ids=','.join(str(1000+n) for n in range(1500)); whole_query=f"update note set body='longer' where id in (2,{ids},7777)"; run(whole_query); expect(pending).to_be_visible(); check('of an endless one it is said how much is missing',f'altri {len(whole_query)-5000} caratteri' in pending.inner_text().replace('.',''),pending.inner_text()[-60:]); discard.click(); expect(pending).to_have_count(0)
+    wait=lambda *all: p.evaluate("(all) => { const key = Object.keys(localStorage).find((name) => name.startsWith('banco-db-changes-')); localStorage.setItem(key, JSON.stringify(all.map((change) => ({ until: Date.now() + 120000, ...change })))); }",all); ids=','.join(str(1000+n) for n in range(600)); long=f'update note set body = 1 where id in ({ids})'
+    # The longest words, with a long query under them.
+    wait({'token':'one','query':long,'lost':True}); hide(); show(); expect(pending).to_contain_text('Nessuna risposta'); everywhere('no answer',.5)
+    # Two of them, in a low window: the first is in sight, the other is reached.
+    wait(*({'token':name,'query':f'{long} -- {name}'} for name in ('one','other'))); hide(); show(); expect(pending).to_have_count(2); alone(p)
+    for width,height in ((720,450),(640,400)):
+        p.set_viewport_size({'width':width,'height':height}); p.wait_for_timeout(200); p.locator('.pending').first.scroll_into_view_if_needed(); first=whole(p); pending.nth(1).locator('.primary').scroll_into_view_if_needed(); p.wait_for_timeout(100); other=[line for line in whole(p,1) if 'pressed' in line]; left=p.locator('.database').evaluate('(e) => e.clientHeight'); check(f'two changes, {width}x{height}: each can be closed, and the window is still there',not first and not other and left>=80,(first,other,left))
+    p.set_viewport_size({'width':1440,'height':900}); p.locator('.bar [aria-label^="Conversazione"]').click(); stale(-1); hide(); show(); expect(pending).to_have_count(0); p.select_option('#db-connection',label='Note'); p.locator('.db-table',has_text='many').wait_for()
     # The connection is changed under its rows.
     run('select body from note where id=2'); cell('gone').wait_for(); p.click('.db-state >> text=Modifica'); p.fill('#db-database','empty.db'); p.click('dialog >> text=Salva'); p.locator('.db-table',has_text='blank').wait_for(); check('a connection that leads elsewhere does not keep its rows',not p.locator('.grid').count()); check('and reads only',not p.locator('#db-write').is_checked())
     b.close()

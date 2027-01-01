@@ -138,11 +138,13 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       const source = change?.status === "deleted" ? null : await read(path);
       if (!landed(path, began)) return;
       const now = buffers.current.get(path);
+      const same = now && source && !(source instanceof ApiError) && now.disk === source.content && !now.error && !now.deleted;
+      if (!same) unsure.current = tree.current;
       const links = source && !(source instanceof ApiError) ? { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by } : {};
       if (now && unsavedIn(now)) { Object.assign(now, links, { original }); meet(now, source); if (!now.conflict) schedule(path); }
       else if (!source) put(path, { original, deleted: true, diff: true });
       else if (source instanceof ApiError) throw source;
-      else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original });
+      else if (same) Object.assign(now, links, { original });
       else put(path, { ...links, original, text: source.content });
     } catch (error) {
       if (!landed(path, began) || unsavedIn(buffers.current.get(path))) return;
@@ -241,7 +243,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   const again = () => Promise.all(tabs.map((path) => load(path)));
   const [seen, setSeen] = useState<string>();  // the last tree that all the open files were read for
   useEffect(() => { void again().then(() => { origin.current = task.base_commit; if (tree.current === task.gate.tree) setSeen(tree.current); }); }, [task.gate.tree, task.base_commit, changes]);
-  // After a save the hash of before proves nothing: another hand may have put the file back.
+  // After a save, or a reading that found something else, the hash of before proves nothing: the file may have been put back since.
   useEffect(() => { if (unsure.current !== task.gate.tree) unsure.current = ""; else void again(); }, [task]);
   useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (unsavedIn(b)) schedule(path); }); }, [task.status, task.gate.checks.state]);
   const pendingIn = (path: string) => {
