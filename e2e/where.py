@@ -15,6 +15,7 @@ with sync_playwright() as pw:
     p.locator('.welcome button').click(); p.click('dialog summary'); p.fill('#path',str(SAMPLE)); p.locator('dialog form button').click(); trust=p.locator('dialog:has-text("Ti fidi di questo progetto?")').inner_text(); p.click('text=Mi fido, aggiungi')
     # Its settings for Claude Code wait for a yes of their own.
     check('who adds a project is not told that its hooks and servers start by themselves', 'il suo Python' in trust and not re.search('hook|MCP',trust), trust)
+    p.locator('.stripe').first.wait_for()  # the page of the project takes the place of the first one, with its menus
     p.click('.gear summary'); p.click('.gear >> text=Modelli'); p.click('text=Aggiungi modello'); url=p.locator('#provider-url'); seen=[url.input_value()]
     for kind in ('anthropic_compatible','openai'): p.select_option('#provider-kind',kind); seen.append(url.input_value())
     check('the address proposed follows the type', seen==['http://localhost:1234/v1','http://localhost:1234','http://localhost:1234/v1'], seen)
@@ -140,6 +141,18 @@ with sync_playwright() as pw:
     check('the settings of a project: what is asked is in sight at every height', not unseen, unseen)
     p.set_viewport_size({'width':1280,'height':900}); nothing(); talk_box.evaluate('(e) => { e.scrollTop = 0; }'); p.evaluate(SETTLED); waiting(evaluate,long); check('who was reading above goes down to the button, and stays there', go_down())
     # A yes is for what was read: a second click does not allow the request that comes in the place of the first, or after it.
+    # The page presses again by itself, as soon as the second is drawn and 300 ms later: a slow machine would be late.
+    AGAIN="""([x, y, words]) => { window.again = 0; new MutationObserver((_, watch) => {
+      const card = document.getElementById('request-7001')?.closest('.request'); if (!card) return; watch.disconnect();
+      const press = () => { document.elementFromPoint(x, y)?.click?.(); (words ? [...card.querySelectorAll('button')].find((e) => e.textContent.includes(words)) : card.querySelector('.primary')).click(); window.again += 1; };
+      press(); setTimeout(press, 300); }).observe(document.body, { childList: true, subtree: true }); }"""
+    def twice(words=''):
+        button=request.first.locator('button',has_text=words) if words else p.locator('.request .primary').first; spot=button.bounding_box(); at=(spot['x']+spot['width']/2,spot['y']+spot['height']/2); p.evaluate(AGAIN,[*at,words]); p.mouse.click(*at); refresh()
+        expect(p.locator('#request-7001')).to_be_visible(); expect(p.locator('#request-7000')).to_have_count(0)
+        for _ in range(100):
+            if p.evaluate('window.again')==2: break
+            p.wait_for_timeout(100)
+        p.wait_for_timeout(150)
     for name,together in (('one after the other',1),('together',2)):
         left=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','rm -rf build'))]; given=[]; nothing()
         def two(route): response=route.fetch(); route.fulfill(response=response,json=response.json()|{'approvals':left[:together]})
@@ -147,15 +160,13 @@ with sync_playwright() as pw:
         p.unroute(any_task); p.route(any_task,two); p.route('**/api/approvals/*/',yes); refresh(); expect(request.first).to_contain_text('make test'); p.evaluate(SETTLED); p.wait_for_timeout(600)
         check(f'two requests {name}: one is shown', request.count()==1, request.count())
         told_box=p.locator('.right p.said[role=status]').element_handle(); p.evaluate("(e) => { window.spoken = 0; new MutationObserver((all) => { window.spoken += all.filter((one) => one.addedNodes.length).length; }).observe(e, {childList: true, subtree: true, characterData: true}); }",told_box)
-        spot=p.locator('.request .primary').first.bounding_box(); at=(spot['x']+spot['width']/2,spot['y']+spot['height']/2); p.mouse.click(*at); refresh(); expect(p.locator('#request-7001')).to_be_visible(); expect(p.locator('#request-7000')).to_have_count(0); p.mouse.click(*at); p.locator('.request .primary').click(timeout=100,force=True); p.wait_for_timeout(150)
-        check(f'two requests {name}: a double click allows the first only', given==[7000], given); check(f'two requests {name}: the second is announced', p.evaluate('window.spoken')>0)
+        twice(); check(f'two requests {name}: a double click allows the first only', given==[7000], given); check(f'two requests {name}: the second is announced', p.evaluate('window.spoken')>0)
         if given==[7000]: p.locator('.request .primary').click(); p.wait_for_timeout(150); check(f'two requests {name}: and then it can be allowed', given==[7000,7001], given)
         if together==2:
             left[:]=[{'id':7000+n,'tool':'Bash','payload':payload,'status':'pending'} for n,payload in enumerate(({'command':'make test'},after))]; given.clear(); p.set_viewport_size({'width':720,'height':450}); nothing(); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request).to_contain_text('make test'); p.locator('.request .primary').click(); refresh(); expect(p.locator('#request-7001')).to_be_visible(); p.evaluate(SETTLED); check('a long request behind a short one is read from its start', starts()[0], starts()); p.set_viewport_size({'width':1280,'height':900})
         for button in ('Consenti questo comando per tutto il turno','Nega'):
             left[:]=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','make lint'))]; given.clear(); nothing(); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request.first).to_contain_text('make test'); p.wait_for_timeout(600)
-            pressed=request.first.locator('button',has_text=button); pressed.click(); refresh(); expect(p.locator('#request-7001')).to_be_visible(); expect(p.locator('#request-7000')).to_have_count(0); pressed.click(timeout=100,force=True); p.wait_for_timeout(150)
-            check(f'two requests {name}: a double click on «{button}» answers the first only', given==[7000], given)
+            twice(button); check(f'two requests {name}: a double click on «{button}» answers the first only', given==[7000], given)
         if together==2:
             left[:]=[{'id':7000+n,'tool':'Bash','payload':{'command':command},'status':'pending'} for n,command in enumerate(('make test','make lint'))]; nothing(); p.set_viewport_size({'width':720,'height':450}); talk_box.evaluate('(e) => { e.scrollTop = e.scrollHeight; }'); p.evaluate(SETTLED); p.unroute(any_task); p.route(any_task,two); refresh(); expect(request).to_contain_text('make test'); p.evaluate(SETTLED); talk_box.evaluate('(e) => { e.scrollTop = 0; }'); p.wait_for_timeout(200)
             check('the conversation is long enough to read above its end', talk_box.evaluate('(e) => e.scrollHeight - e.clientHeight')>80)
