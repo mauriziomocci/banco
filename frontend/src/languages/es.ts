@@ -920,6 +920,7 @@ const es: Record<Phrase, string> = {
   "This window is for Django projects: there is no manage.py here.": "Esta ventana es para proyectos Django: aquí no hay manage.py.",
   "Those of the {0} go in anyway": "Los del {0} entran de todos modos",
   "Tick at least one file": "Marca al menos un archivo",
+  "The changes cannot be read: see above": "Los cambios no se pueden leer: mira arriba",
   "Title": "Título",
   "To agent": "Al agente",
   "To approve": "Por aprobar",

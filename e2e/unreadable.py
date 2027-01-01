@@ -64,6 +64,9 @@ def main(pw):
         changes()
         check(f'{name}: the changes name it, with the way out', soon(lambda: alert.all_inner_texts() == [refusal(path)]), alert.all_inner_texts())
         check(f'{name}: and do not say that there are none', not page.locator('.changes .empty').count(), page.locator('.changes').inner_text())
+        why = page.locator('#commit-why')
+        check(f'{name}: nothing is listed, so nothing says to tick', soon(lambda: why.all_inner_texts() == ['Le modifiche non si leggono: vedi sopra']), why.all_inner_texts())
+        check(f'{name}: and there is nothing to press', page.locator('button[aria-describedby=commit-why]').first.is_disabled())
         check(f'{name}: in the colour of an error', page.locator('.changes li.bad').evaluate('e => getComputedStyle(e).backgroundColor') != 'rgba(0, 0, 0, 0)')
         for theme in ('light', 'dark'):
             page.emulate_media(color_scheme=theme)

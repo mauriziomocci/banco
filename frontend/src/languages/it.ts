@@ -919,6 +919,7 @@ const it = {
   "This window is for Django projects: there is no manage.py here.": "Questa finestra è per i progetti Django: qui non c'è manage.py.",
   "Those of the {0} go in anyway": "Quelli del {0} entrano comunque",
   "Tick at least one file": "Spunta almeno un file",
+  "The changes cannot be read: see above": "Le modifiche non si leggono: vedi sopra",
   "Title": "Titolo",
   "To agent": "All'agente",
   "To approve": "Da approvare",
