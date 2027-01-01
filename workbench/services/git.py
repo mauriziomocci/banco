@@ -320,7 +320,16 @@ def is_unborn(task: Task) -> bool:
     """Whether the branch waits for its first commit, as after `git switch --orphan`."""
     if ask(task.worktree, "rev-parse", "--verify", "-q", "HEAD").returncode == 0:
         return False
-    return ask(task.worktree, "symbolic-ref", "-q", "HEAD").returncode == 0
+    return bool(_branch(task))
+
+
+def _branch(task: Task) -> str:
+    """The full name of the branch the folder is on, or nothing when it is on none."""
+    return ask(task.worktree, "symbolic-ref", "-q", "HEAD").stdout.strip()
+
+
+def _is_first(task: Task) -> bool:
+    return not git(task.worktree, "log", "-1", "--format=%P").strip()
 
 
 def changed_names(task: Task, tree: str) -> list[set[str]]:
@@ -516,6 +525,8 @@ def why_not_undo(task: Task, commit: str) -> str:
     # In the folder of the project a branch may be a bookmark: there it is left to the user.
     if not task.in_place and is_merged(task):
         return _("The commit is in another branch too: undo it with a revert.")
+    if not _branch(task) and _is_first(task):
+        return _("You are not on a branch: create one before undoing its first commit.")
     return ""
 
 
@@ -523,11 +534,12 @@ def undo_commit(task: Task) -> None:
     commit = head(task)[0]
     if why := why_not_undo(task, commit):
         raise WorkbenchError(why)
-    if git(task.worktree, "log", "-1", "--format=%P").strip():
-        act(task.worktree, "reset", "--soft", "HEAD~1")
+    if _is_first(task):
+        # Nothing comes before it: the branch waits for it again, with the same files. The branch by
+        # name, never HEAD: on no branch git deletes HEAD itself, and the folder can't be read.
+        act(task.worktree, "update-ref", "-d", _branch(task), commit)
     else:
-        # Nothing comes before the first one: the branch waits for it again, with the same files.
-        act(task.worktree, "update-ref", "-d", "HEAD", commit)
+        act(task.worktree, "reset", "--soft", "HEAD~1")
 
 
 def push(task: Task) -> str:

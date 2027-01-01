@@ -213,6 +213,31 @@ def test_a_commit_on_another_branch_of_the_copy_is_not_merged(api, task) -> None
     assert not detail(api, task)["gate"]["can_undo"]  # now that one has it too
 
 
+@pytest.mark.parametrize("first", [True, False], ids=["first commit", "with one before"])
+def test_a_commit_of_a_copy_on_no_branch(api, task, first) -> None:
+    """The agent has deleted the branch. With no commit before it there is nowhere to go back to:
+    git would take HEAD away, and no longer read the copy."""
+    copy = Path(task.worktree)
+    before = run(copy, "git", "rev-parse", "HEAD").strip()
+    if first:
+        run(copy, "git", "switch", "-q", "--orphan", "empty")
+    else:
+        run(copy, "git", "switch", "-qc", "empty")
+    (copy / "first.txt").write_text("one\n")
+    made = git.commit(task, "feat: one")
+    Task.objects.filter(pk=task.pk).update(commit_sha=made)
+    run(copy, "git", "switch", "-q", "--detach")
+    run(copy, "git", "branch", "-qD", "empty")
+
+    offered = detail(api, task)["gate"]["can_undo"]
+    answer = api.post(f"/api/tasks/{task.pk}/uncommit/")
+
+    assert run(copy, "git", "rev-parse", "HEAD").strip() == (made if first else before)
+    assert (offered, answer.status_code) == ((False, 409) if first else (True, 200))
+    assert not first or answer.json()["detail"].startswith("You are not on a branch")
+    assert (copy / "first.txt").read_text() == "one\n"
+
+
 def test_push_sends_the_branch_the_copy_is_on(api, task, repo, tmp_path) -> None:
     """The agent, or the terminal, may change branch in the copy: "sent" is said of that one."""
     remote = tmp_path / "remote.git"

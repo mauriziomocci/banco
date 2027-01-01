@@ -1312,6 +1312,10 @@ msgstr "Has respondido:"
 msgid "You are not on a branch: create one before pushing."
 msgstr "No estás en un branch: crea uno antes de hacer push."
 
+#: workbench/services/git.py
+msgid "You are not on a branch: create one before undoing its first commit."
+msgstr "No estás en un branch: crea uno antes de deshacer su primer commit."
+
 #: workbench/services/databases.py
 msgid "You cannot use “{statement}” here: Banco opens the transaction itself, and you commit or roll it back at the end."
 msgstr "«{statement}» no se puede usar aquí: Banco abre la transacción por sí mismo, y tú la confirmas o la deshaces al final."

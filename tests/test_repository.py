@@ -1734,6 +1734,20 @@ def test_its_first_commit_is_undone_and_the_files_stay(api, repo, folder, detail
     assert sh(repo, "branch", "--show-current") == "empty"
 
 
+def test_its_first_commit_stays_when_the_terminal_leaves_the_branch_meanwhile(repo, folder) -> None:
+    """After the page was answered and before git is called: the folder can still be read."""
+    start_again(repo)
+    (repo / "first.txt").write_text("one\n")
+    folder.refresh_from_db()
+    folder.commit_sha = repository.commit(folder, "feat: start again", None, amend=False)
+    sh(repo, "switch", "-q", "--detach")
+
+    with pytest.raises(WorkbenchError, match="You are not on a branch"):
+        git.undo_commit(folder)
+
+    assert sh(repo, "rev-parse", "HEAD") == folder.commit_sha
+
+
 def test_an_agent_can_start_there(repo, folder) -> None:
     """What was in the folder before its turn is kept, also with no commit to put it after."""
     start_again(repo)
