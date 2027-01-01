@@ -94,6 +94,16 @@ def test_a_removed_project_is_told_to_the_other_windows(api, project, folder, mo
     assert told[-1] == ({"type": "tasks"}, False)
 
 
+def test_an_added_project_is_told_to_the_other_windows(api, repo, monkeypatch) -> None:
+    """Before its folder is opened, which may fail: they read the projects again at this news."""
+    told: list[tuple[dict, bool]] = []
+    monkeypatch.setattr(
+        hub, "publish", lambda event: told.append((event, Project.objects.exists()))
+    )
+    assert api.post("/api/projects/", {"path": str(repo)}, format="json").status_code == 201
+    assert told == [({"type": "tasks"}, True)]
+
+
 def test_create_switch_and_delete_branches(repo, folder, call, detail) -> None:
     assert call("create", name="feature/a")["branch"] == "feature/a"
     add(repo, "a.txt", "a", "feat: a")
