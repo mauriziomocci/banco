@@ -47,8 +47,7 @@ def test_another_branch_with_that_name_is_not_the_copy() -> None:
         ("team/own", "own, which does not follow team/own"),
     ):
         assert why("switch", name) == (
-            f"There is already a branch {already}. To work on {name}, "
-            "create a branch with another name: New branch from here."
+            f"There is already a branch {already}: this one needs another name."
         )
 
 

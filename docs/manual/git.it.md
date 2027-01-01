@@ -15,7 +15,7 @@ Le modifiche che non hai committato vengono con te, e Banco lo dice. Se l'altro 
 
 I branch stanno sotto due titoli, «Locali» e «Remoti», e nella colonna a sinistra un clic sul titolo li ripiega: restano in vista quello in cui sei e quello che hai scelto. «Fetch» chiede al remoto che cosa c'è di nuovo. Quando passi a un branch del remoto che non è ancora su questo computer, Banco ne fa una copia locale che lo segue.
 
-Quando un comando su un branch non si può usare resta al suo posto, spento, con il motivo. Succede, per esempio, con `team/main` quando hai già un `main` che segue `origin/main`: per lavorarci scegli «Nuovo branch da qui» e dagli un altro nome.
+Quando un comando su un branch non si può usare resta al suo posto, spento, con il motivo. Succede, per esempio, con `team/main` quando hai già un `main` che segue `origin/main`: per lavorarci premi «Nuovo branch da qui», sotto il motivo, e dagli un altro nome.
 
 ## Creare un branch
 

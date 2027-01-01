@@ -19,7 +19,7 @@ g('remote','add','origin',f'{R}.git'); g('push','-q','-u','origin','main'); g('p
 # Another remote that has only a "main" of its own: the local one follows that of "origin".
 g('remote','add','team',f'{R}.git'); g('config','remote.team.fetch','+refs/heads/theirs:refs/remotes/team/main'); g('fetch','-q','team')
 for n in range(1,9): g('branch','--no-track',f'mine/{n:02}')
-TAKEN="C'è già un main, che segue origin/main. Per lavorare su team/main crea un branch con un altro nome: Nuovo branch da qui."
+TAKEN="C'è già un branch main, che segue origin/main: qui serve un altro nome."
 with sync_playwright() as pw:
     b=pw.chromium.launch(); p=b.new_page(viewport={'width':1440,'height':700}); p.context.add_cookies([{'name':'banco_language','value':'it','url':'http://localhost:8799'}]); p.set_default_timeout(10000); expect.set_options(timeout=10000); p.on('pageerror',lambda e:broken.append(str(e)))
     p.goto('http://localhost:8799/'); p.click('text=Crea un account'); p.fill('#username','twoclicks'); p.fill('#password','correct-horse-9'); p.fill('#password-again','correct-horse-9'); p.click('.primary')
@@ -51,6 +51,11 @@ with sync_playwright() as pw:
     fresh(); listed.evaluate('(e) => { e.scrollTop = e.scrollHeight; }'); twice(names.nth(far).bounding_box()); check('where one cannot go nothing starts, and the reason is read', not sent and not box.count() and reason.inner_text()==TAKEN and column.locator('.name[aria-current] > span').all_inner_texts()==['team/main'], (sent,box.all_inner_texts(),reason.inner_text()))
     check('the chosen branch stays in sight', bool(seen(names.nth(far),listed)), (names.nth(far).bounding_box(),listed.bounding_box()))
 
+    # The reason brings its command: it starts from the branch that is chosen, not from where one is.
+    new=column.get_by_role('button',name='Nuovo branch da qui',exact=True); check('the way out is under the reason', new.count()==1 and new.bounding_box()['y']>=reason.bounding_box()['y']+reason.bounding_box()['height'], new.count()); p.screenshot(path=OUT/'twoclicks-why.png')
+    if new.count(): new.click(); box.wait_for(); check('and starts from the chosen branch', box.locator('code').inner_text()=='team/main', box.inner_text()); p.unroute('**/git/',refused); p.fill('#new-branch','team-main'); box.get_by_role('button',name='Crea',exact=True).click(); expect(box).to_have_count(0); check('with its work', within(lambda: g('branch','--show-current')=='team-main') and g('rev-parse','HEAD')==ahead!=base, g('log','--oneline','-2')); g('switch','-q','main'); g('branch','-D','team-main'); p.route('**/git/',refused)
+    fresh(); names.nth(all_names.index('origin/main')).click(); expect(reason).not_to_have_text(''); check('where one already is there is nothing to make', new.count()==0); names.nth(all_names.index('mine/03')).click(); check('nor where nothing is wrong', within(lambda: reason.inner_text()=='') and new.count()==0)
+
     # During a search the titles do not answer: the second click may fall on one.
     fresh(); p.fill('#column-filter','t'); wrong=[]
     for at,text in enumerate(names.locator('> span').all_inner_texts()):
@@ -81,6 +86,11 @@ with sync_playwright() as pw:
             while box.count(): p.keyboard.press('Escape'); p.wait_for_timeout(50)
     check('window: a double click goes to the branch of the first click', len(tried)>10 and set(tried)=={'','mine/01','origin/main','team/main'} and not wrong, (len(tried),sorted(set(tried)),len(wrong),wrong[:4]))
     sent.clear(); window(); last=rows.nth(inner.index('team/main')); last.scroll_into_view_if_needed(); twice(last.bounding_box()); opened=inside.locator('li.open'); check('window: where one cannot go the reason is in sight', not sent and opened.locator('.why').all_inner_texts()==[TAKEN] and bool(seen(opened,inside)), (sent,opened.all_inner_texts())); p.keyboard.press('Escape')
+
+    # Where there is no column the reason has its command too.
+    for width in (768,375,320):
+        p.set_viewport_size({'width':width,'height':800}); p.reload(); tools=p.locator('.window-tools').filter(has=p.locator('#log-ref')); tools.wait_for(); p.select_option('#log-ref','team/main'); new=tools.get_by_role('button',name='Nuovo branch da qui',exact=True); check(f'{width}: the reason and its command', within(lambda: tools.locator('.why').all_inner_texts()==[TAKEN]) and new.count()==1 and new.bounding_box()['x']+new.bounding_box()['width']<=width, tools.inner_text()); p.screenshot(path=OUT/f'twoclicks-why-{width}.png')
+        if new.count(): new.click(); box.wait_for(); check(f'{width}: and it starts from there', box.locator('code').inner_text()=='team/main', box.inner_text()); p.keyboard.press('Escape')
     b.close()
 check('no error in the page', not broken, broken)
 print('failed:',failed)

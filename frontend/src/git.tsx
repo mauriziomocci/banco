@@ -144,7 +144,7 @@ export function History({ task, path, chosen, tall, onTaken, onPath, onOpen, onA
         <form onSubmit={(e) => { e.preventDefault(); setQuery(text.trim()); }}><input id="log-text" aria-label={t("Search messages or hash")} placeholder={t("Search messages or hash")} value={text} onChange={(e) => search(e.target.value)} /></form>
         {path ? <button onClick={() => onPath("")} title={t("Show all commits")}>{path} <Icon name="close" /></button>
           : !task.in_place ? <select id="log-ref" aria-label={t("Branch")} value={ref} onChange={(e) => view.onPick(e.target.value)}><option value="">{t("This task")}</option><option value="*">{t("All branches")}</option></select>
-          : !columns && <BranchPick {...view} branches={branches} />}
+          : !columns && <BranchPick {...view} branches={branches} onNew={onNew} />}
         <button className="icon" aria-label={t("Refresh")} title={t("Refresh")} disabled={busy} onClick={() => void load()}><Icon name="refresh" /></button>
       </div>
       {problem && <Failure text={problem} onRetry={() => void load()} />}{branches.error && <Refusal text={branches.error} onStash={onStash} />}

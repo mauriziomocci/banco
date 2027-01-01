@@ -254,11 +254,11 @@ function useFilter({ data, local, remote }: Found, current: string, id: string) 
 }
 
 /** The command for the branch that is chosen: always in sight, because a double click is not. So is the reason when it cannot be done:
- * its line is always there, even empty, and a screen reader tells what changes in it. */
-function SwitchTo({ task, picked, branches: { busy, switchTo, why } }: { task: Task; picked: string; branches: Found }) {
+ * its line is always there, even empty, and a screen reader tells what changes in it. The way out is next to it, and starts from the same branch. */
+function SwitchTo({ task, picked, branches: { busy, switchTo, why, isHere }, onNew }: { task: Task; picked: string; branches: Found; onNew: (from: string) => void }) {
   const none = !picked || picked === "*" || picked === task.branch, reason = none ? "" : why("switch", picked);
   return <><button disabled={!!busy || none || !!reason} title={none ? t("First choose another branch") : undefined} aria-describedby={reason ? "switch-why" : undefined} onClick={() => void switchTo(picked)}>{none ? t("Switch to another branch") : t("Switch to {0}", picked)}</button>
-    <p id="switch-why" className="why" role="status">{reason}</p></>;
+    <p id="switch-why" className="why" role="status">{reason}</p>{reason && !isHere(picked) && <button disabled={!!busy} onClick={() => onNew(picked)}>{t("New branch from here")}</button>}</>;
 }
 
 /** What git is doing, and how it ended. Always there, even empty: a screen reader tells what changes in a line it knows. */
@@ -375,10 +375,10 @@ export function Branches({ about, from, onNew, onStash, onClose, ...work }: Work
 }
 
 /** Where the column has no room: the same branches in a menu, and what goes to the remote and comes back. */
-export function BranchPick({ task, picked, branches, onPick }: Shown) {
+export function BranchPick({ task, picked, branches, onPick, onNew }: Shown & { onNew: (from: string) => void }) {
   const { local, remote } = branches;
   const group = (label: string, items: Branch[]) => items.length > 0 && <optgroup label={label}>{items.map((item) => <option key={item.name}>{item.name}</option>)}</optgroup>;
-  return <><select id="log-ref" aria-label={t("Branch")} value={picked === task.branch ? "" : picked} onChange={(e) => onPick(e.target.value)}><option value="*">{t("All branches")}</option><option value="">{t("Current branch")}</option>{group(t("Local"), local.filter((item) => item.name !== task.branch))}{group(t("Remotes"), remote)}</select><SwitchTo task={task} picked={picked} branches={branches} />
+  return <><select id="log-ref" aria-label={t("Branch")} value={picked === task.branch ? "" : picked} onChange={(e) => onPick(e.target.value)}><option value="*">{t("All branches")}</option><option value="">{t("Current branch")}</option>{group(t("Local"), local.filter((item) => item.name !== task.branch))}{group(t("Remotes"), remote)}</select><SwitchTo task={task} picked={picked} branches={branches} onNew={onNew} />
     <Sync task={task} branches={branches} /><Progress branches={branches} /><Nowhere task={task} /></>;
 }
 
@@ -414,7 +414,7 @@ export function BranchColumn({ task, picked, branches, onPick, onNew, onStash }:
     <div className="branch-column" ref={place}><div className="row"><Sync task={task} branches={branches} /></div>
       <Progress branches={branches} /><Nowhere task={task} />{(many || filter) && field}
       <ul className="folders" aria-label={t("Branches")} onKeyDown={arrows}><li><button className="name" data-row tabIndex={stop === "*" ? 0 : -1} aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{section(t("Local"), local, "local")}{section(t("Remotes"), remote, "remote")}{empty || data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
-      <div className="row"><SwitchTo task={task} picked={picked} branches={branches} /><button onClick={() => onNew("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
+      <div className="row"><SwitchTo task={task} picked={picked} branches={branches} onNew={onNew} /><button onClick={() => onNew("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
       {menu && <ContextMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}</div>
   );
 }

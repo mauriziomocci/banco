@@ -15,7 +15,7 @@ The changes you have not committed come with you, and Banco says so. If the othe
 
 The branches are under two titles, «Local» and «Remotes», and in the column on the left a click on a title folds it: the one you are on and the one you chose stay in sight. «Fetch» asks the remote what is new. When you switch to a branch of the remote that is not on this computer yet, Banco makes a local copy that follows it.
 
-When something cannot be done on a branch, its command stays in its place, off, with the reason. It happens, for example, with `team/main` when you already have a `main` that follows `origin/main`: to work on it choose «New branch from here» and give it another name.
+When something cannot be done on a branch, its command stays in its place, off, with the reason. It happens, for example, with `team/main` when you already have a `main` that follows `origin/main`: to work on it press «New branch from here», under the reason, and give it another name.
 
 ## Start a new branch
 

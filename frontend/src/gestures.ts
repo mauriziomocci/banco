@@ -20,6 +20,6 @@ export function whyNot(gesture: Gesture, place: Place, name = ""): string {
   // From a branch of the remote one goes to its local copy. Another branch with that name is not the copy: see `switch` in the server.
   const copy = name.slice(name.indexOf("/") + 1), same = local.find((item) => item.name === copy);
   if (!same || same.upstream === name || local.some((item) => item.name === name)) return "";
-  return same.upstream ? t("There is already a branch {0}, which follows {1}. To work on {2}, create a branch with another name: New branch from here.", copy, same.upstream, name)
-    : t("There is already a branch {0}, which does not follow {1}. To work on {1}, create a branch with another name: New branch from here.", copy, name);
+  return same.upstream ? t("There is already a branch {0}, which follows {1}: this one needs another name.", copy, same.upstream)
+    : t("There is already a branch {0}, which does not follow {1}: this one needs another name.", copy, name);
 }
