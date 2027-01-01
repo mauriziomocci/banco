@@ -82,44 +82,44 @@ with sync_playwright() as pw:
     # What is read while the file is different for a moment does not stay: the folder says that nothing has changed.
     begin('eight'); close(); expect(tab).to_have_count(0); F.write_text('for a moment\n'); row.dblclick(); expect(page).to_have_text('for a moment'); F.write_text('eight\n'); look(); check('a file that is put back is read again', comes(lambda: page.inner_text().strip()=='eight'), page.inner_text().strip())
     begin('eight'); close(); expect(tab).to_have_count(0); F.unlink(); row.dblclick(); expect(tab).to_have_count(1); expect(page).to_have_count(0); p.wait_for_timeout(500); F.write_text('eight\n'); look(); check('and so is one that was away', comes(lambda: page.count() and page.inner_text().strip()=='eight'), page.count())
-    # Two news that agree are enough: after them, while the folder does not change, nobody reads the file again.
-    detail=re.compile(r'/api/tasks/\d+/$'); readings=[]; count=lambda r: readings.append(r.url) if reading.search(r.url) else None; p.on('request',count)
-    under_way=set(); [p.on(event,done) for event,done in (('request',lambda r: under_way.add(r) if '/api/tasks/' in r.url else None),('requestfinished',under_way.discard),('requestfailed',under_way.discard))]
+    # At every news what is in sight is read again, and only that: the hash of the folder does not prove a file.
+    detail=re.compile(r'/api/tasks/\d+/$'); under_way=set(); read=[]
+    p.on('request',lambda r: (under_way.add(r), read.append(r.url.split('?path=')[1]) if '/file/?path=' in r.url else None) if '/api/tasks/' in r.url else None); p.on('requestfinished',under_way.discard); p.on('requestfailed',under_way.discard)
     def quiet():  # what the page asks after a news has come, and nothing else is asked
         for _ in range(3): p.wait_for_timeout(100); comes(lambda: not under_way)
-    def hear(times):
+    def hear(times=1):
         for _ in range(times):
             with p.expect_response(detail): look()
             quiet()
-        return len(readings)
-    begin('eight'); settled=hear(4); check('a file already confirmed is not read at every news', (more:=hear(4)-settled)==0, more)
-    F.write_bytes(b'\xff\xfe\x00'); look(); expect(page).to_have_count(0); settled=hear(4); check('nor is one that cannot be read', (more:=hear(4)-settled)==0, more)
-    p.remove_listener('request',count)
-    # A news asked for before the reading proves nothing: it is the one after that counts.
-    old=[]
-    def keep(route): old.append((route,route.fetch()))
-    def hold_news(): p.route(detail,keep); look(); comes(lambda: old); p.unroute(detail,keep)
-    def late_news(): [route.fulfill(response=answer) for route,answer in old]; old.clear(); quiet()
-    def put_back(name): F.write_text('eight\n'); hear(1); check(name, comes(lambda: page.inner_text().strip()=='eight'), page.inner_text().strip())
-    def reopened(): begin('eight'); hear(4); close(); expect(tab).to_have_count(0)
-    reopened(); hold_news(); F.write_text('for a moment\n'); row.dblclick(); expect(page).to_have_text('for a moment'); late_news(); put_back('a news from before the reading does not confirm it')
-    # Another hand writes the same words while one types: nothing to choose, and nothing proven.
-    def both(): page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('mine'); F.write_text('eight\nmine')
-    begin('eight'); hear(4)
-    with p.expect_response(lambda r: r.request.method=='PUT' and '/file/' in r.url) as refused: both()
-    quiet(); check('a text that is already there is not written', refused.value.status==409, refused.value.status); put_back('the same words, found by a save, are read again')
-    # The news after the closing forgets the file: opened again, it is read at the first news that comes, and that one was asked for before.
-    reopened(); hear(1); row.dblclick(); expect(page).to_have_text('eight'); hold_news(); both(); late_news(); expect(p.locator('.status')).not_to_contain_text('Salvo'); put_back('and so are those found by a reading')
-    # The folder has changed, and the file is for a moment what it was: a reading that finds nothing new proves nothing either.
-    def as_before(route): F.write_text('eight\n'); answer=route.fetch(); F.write_text('nine\n'); route.fulfill(response=answer)
-    begin('eight'); hear(4); F.write_text('nine\n'); p.route(reading,as_before); hear(1); p.unroute(reading,as_before); check('for a moment the file is as before', page.inner_text().strip()=='eight' and F.read_text()=='nine\n', page.inner_text().strip())
-    hear(2); check('after another hash too a reading waits for its proof', comes(lambda: page.inner_text().strip()=='nine'), page.inner_text().strip())
-    # Saved, taken back, and written again by another hand before the folder is looked at: its hash is the one of the first save.
-    begin('eight'); hear(4); page.click(); p.keyboard.press('ControlOrMeta+End')
-    with p.expect_response(detail): p.keyboard.type('mine'); p.keyboard.press('ControlOrMeta+s')
-    quiet(); waiting=[]; stop=lambda route: waiting.append(route); p.route(detail,stop); p.keyboard.press('ControlOrMeta+z'); p.keyboard.press('ControlOrMeta+s')
-    check('what was saved is taken back', comes(lambda: F.read_text()=='eight\n' and waiting), F.read_text()); F.write_text('eight\nmine'); p.unroute(detail,stop); [route.continue_() for route in waiting]; quiet(); hear(2)
-    check('and what another hand wrote then is read', comes(lambda: page.inner_text().split()==['eight','mine']), page.inner_text())
+    end=lambda: (page.click(), p.keyboard.press('ControlOrMeta+End')); told=lambda: page.inner_text().split(); other=p.locator('.tree [role=treeitem]',has_text='other.txt'); tabs=p.locator('.file-tabs button.name')
+    (R/'other.txt').write_text('x\n'); begin('eight'); hear(); other.dblclick(); expect(page).to_have_text('x'); row.dblclick(); expect(page).to_have_text('eight'); quiet(); read.clear(); hear(3); check('at every news what is in sight is read, and only that', read==['prices.txt']*3, read)
+    read.clear(); tabs.filter(has_text='other.txt').click(); check('and a tab when it comes in sight', comes(lambda: 'other.txt' in read), read); close(); expect(page).to_have_text('eight')
+    # Nor does it count the files that git ignores.
+    (R/'.git/info/exclude').write_text('secret.txt\n'); row.click(button='right'); p.click('.menu >> text=Nuovo file'); p.fill('#file-path','secret.txt'); p.click('dialog >> text=Crea'); expect(tab).to_contain_text('secret.txt'); hear(2); (R/'secret.txt').write_text('mine\n'); hear(); check('a file that git ignores is read again too', comes(lambda: told()==['mine']), told()); close(); (R/'secret.txt').unlink()
+    # Another hand writes the same words while one types: nothing to choose, and nothing that stays when they are taken back.
+    begin('eight'); hear(); end()
+    with p.expect_response(lambda r: r.request.method=='PUT' and '/file/' in r.url) as refused: p.keyboard.type('mine'); F.write_text('eight\nmine')
+    quiet(); check('a text that is already there is not written', refused.value.status==409, refused.value.status); F.write_text('eight\n'); hear(); check('the same words, taken back, are read again', comes(lambda: told()==['eight']), told())
+    # Away only while the list of the changes was made.
+    def away(route): F.unlink(); answer=route.fetch(); F.write_text('eight\n'); route.fulfill(response=answer)
+    lists=re.compile(r'/api/tasks/\d+/diff/$'); begin('eight'); hear(); p.route(lists,away); (R/'other.txt').write_text('y\n'); hear(); p.unroute(lists,away); hear(); check('a file that was away for the list alone is shown', comes(lambda: page.count() and told()==['eight']), page.count())
+    # Undone while the save is on its way: what comes before its answer is not the last word.
+    writing=re.compile(r'/api/tasks/\d+/file/$'); saving=[]; saves=lambda route: saving.append((route,route.fetch()))
+    begin('eight'); hear(); end(); p.route(writing,saves); p.keyboard.type('mine'); check('a save is on its way', comes(lambda: saving)); [p.keyboard.press('Backspace') for _ in 'mine']
+    with p.expect_response(detail): look()
+    p.wait_for_timeout(600); p.unroute(writing,saves); [route.fulfill(response=answer) for route,answer in saving]; check('what is undone meanwhile stays undone', comes(lambda: F.read_text()=='eight\n') and told()==['eight'], (told(),F.read_text()))
+    # A key pressed in the instant in which a new text comes from the disk: after the page has it, before the page is drawn.
+    KEY="""() => { const ask = window.fetch; window.fetch = async (...what) => { const answer = await ask(...what); if (!String(what[0]).includes('/file/?path=')) return answer;
+      const words = answer.json.bind(answer); answer.json = () => { window.fetch = ask; const data = words(); void data.then(async () => { for (let i = 0; i < 30; i++) await null; document.execCommand('insertText', false, 'k'); }); return data; }; return answer; }; }"""
+    begin('eight'); hear(); end(); F.write_text('eight\ntheirs'); p.evaluate(KEY); look(); check('a key pressed then is written', comes(lambda: 'k' in F.read_text()), F.read_text()); quiet(); check('and covers nothing of another hand', 'theirs' in F.read_text() and told()==F.read_text().split(), (told(),F.read_text()))
+    # Two versions, and then one again.
+    begin('eight'); hear(); end(); p.keyboard.type('mine'); F.write_text('theirs\n'); look(); expect(alert).to_have_count(1); p.keyboard.press('ControlOrMeta+z'); expect(page).to_have_text('eight'); F.write_text('eight\n'); hear(); check('a notice that is no longer true goes away', comes(lambda: not alert.count()), alert.all_inner_texts())
+    # A file with another name is still compared with what it was.
+    def rename(name,to): p.locator('.tree [role=treeitem]',has_text=name).click(button='right'); p.locator('.menu').get_by_text('Rinomina',exact=False).first.click(); p.fill('#file-path',to); p.locator('dialog .primary').click(); expect(p.locator('dialog')).to_have_count(0)
+    begin('start'); hear(); rename('prices.txt','costs.txt'); expect(tab).to_contain_text('costs.txt'); hear(2); compare=p.locator('.crumbs button',has_text='Differenze'); compare.click(); p.wait_for_timeout(500); check('a renamed file has no changed line', p.locator('.cm-changedLine').count()==0, p.locator('.cm-changedLine').count()); compare.click()
+    # And what is typed before the new list of the files has come is not lost.
+    names=re.compile(r'/api/tasks/\d+/files/$'); listing=[]; listed=lambda route: listing.append(route) if route.request.method=='GET' else route.continue_()
+    p.route(names,listed); rename('costs.txt','prices.txt'); comes(lambda: listing); end(); p.keyboard.type('mine'); p.wait_for_timeout(300); p.unroute(names,listed); [route.continue_() for route in listing]; check('what is typed while a rename ends is kept', comes(lambda: F.exists() and 'mine' in F.read_text()), F.exists() and F.read_text()); quiet()
     # A tab does not close over what could not be saved.
     begin('eight')
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)

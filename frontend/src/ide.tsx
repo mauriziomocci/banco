@@ -1,4 +1,4 @@
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { t } from "./i18n";
 import { CannotStart, LOCAL, RunConfigs, RunControls, debuggable } from "./run";
 import { type Bottom, type Left, type Right, Strip, TITLES } from "./strip";
@@ -34,7 +34,7 @@ import { Confirm, Dialog, Field, Notice, explains, useAction, useNarrow, useStor
 
 // --- open files -------------------------------------------------------------------------
 type Buffer = {
-  disk: string; text: string; loaded: { text: string }; original: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string; /** The answer that refused the last save. */ refused: ApiError | null;
+  disk: string; text: string; loaded: { text: string }; original: string; /** The commit and the name it was read from. */ from: string; diff: boolean; deleted: boolean; error: string; /** What happened on the disk to a text still to save. */ conflict: "" | "changed" | "unread"; /** Why the disk does not give it. */ why: string; /** The answer that refused the last save. */ refused: ApiError | null;
   uses: string[]; usedBy: string[];
 };
 
@@ -74,41 +74,17 @@ function meet(buffer: Buffer, source: SourceFile | ApiError | null) {
   buffer.conflict = source.content === buffer.disk ? "" : "changed";
 }
 
-/** What is known of a file on the disk. */
-const KNOWN = ["disk", "deleted", "error", "conflict"] as const;
-
-/**
- * Reads again the open files of which something new is known since the last news, whoever found it. The hash of the
- * folder does not prove them: a file may be put back as it was. Two news with the same hash that find nothing new do:
- * the first may have been asked for before the file was read, the second was not.
- */
-function useProof(task: Task, buffers: Map<string, Buffer>, read: (path: string) => void) {
-  const last = useRef(new Map<string, { known: Buffer; news: number }>());
-  const tree = useRef("");
-  useEffect(() => {
-    const other = tree.current !== task.gate.tree;  // with another hash all of them are read already
-    tree.current = task.gate.tree;
-    last.current.forEach((_, path) => { if (!buffers.has(path)) last.current.delete(path); });
-    for (const [path, buffer] of buffers) {
-      const before = last.current.get(path);
-      const news = !other && before && KNOWN.every((fact) => before.known[fact] === buffer[fact]) ? before.news : 2;
-      if (!news) continue;
-      last.current.set(path, { known: { ...buffer }, news: news - 1 });
-      if (!other) read(path);
-    }
-  }, [task]);
-}
-
+// taste-exempt: one thing, the open files, and the few ways to change them: cut in two, both halves would share the same refs.
 function useBuffers(task: Task, changes: DiffFile[]) {
   const buffers = useRef(buffersOf(task.id));
   const timers = useRef(new Map<string, number>());
   const saves = useRef(new Map<string, Promise<void>>());
-  // Answers may come out of order: what began before the last news of a file is old.
+  // Answers may come out of order: what began before the last news of a file is old. While a text is being saved, the save knows better.
   const count = useRef(0);
   const news = useRef(new Map<string, number>());
   const settle = (path: string) => { news.current.set(path, ++count.current); };
   const landed = (path: string, began: number) => {
-    if (began < (news.current.get(path) ?? 0)) return false;
+    if (saves.current.has(path) || began < (news.current.get(path) ?? 0)) return false;
     news.current.set(path, began);
     return true;
   };
@@ -124,9 +100,8 @@ function useBuffers(task: Task, changes: DiffFile[]) {
   latestFiles.current = changes;
   blocked.current = task.status === "working" || task.status === "queued" || task.gate.checks.state === "running";
   const url = `tasks/${task.id}/file/`;
-  const origin = useRef(task.base_commit);
-  const tip = useRef(task.base_commit);
-  tip.current = task.base_commit;
+  const base = useRef(task.base_commit);
+  base.current = task.base_commit;
   const tree = useRef(task.gate.tree);
   tree.current = task.gate.tree;
 
@@ -138,7 +113,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     const old = buffers.current.get(path), text = values.text ?? "";
     const diff = asDiff.current.get(path) ?? (old !== undefined && old.diff && !old.deleted);
     asDiff.current.delete(path);
-    buffers.current.set(path, { text, disk: text, loaded: { text }, original: "", diff, deleted: false, error: "", conflict: "", why: "", refused: null, uses: [], usedBy: [], ...values });
+    buffers.current.set(path, { text, disk: text, loaded: { text }, original: "", from: "", diff, deleted: false, error: "", conflict: "", why: "", refused: null, uses: [], usedBy: [], ...values });
   };
 
   const forget = (path: string) => {
@@ -157,22 +132,23 @@ function useBuffers(task: Task, changes: DiffFile[]) {
       return;
     }
     try {
-      const original = old?.original !== undefined && !old.error && origin.current === tip.current ? old.original
-        : (await api<{ content: string }>(`tasks/${task.id}/original/?path=${encodeURIComponent(change?.old_path ?? path)}`)).content;
-      const source = change?.status === "deleted" ? null : await read(path);
+      const name = change?.old_path ?? path, from = `${base.current}:${name}`;
+      const original = old?.from === from ? old.original : (await api<{ content: string }>(`tasks/${task.id}/original/?path=${encodeURIComponent(name)}`)).content;
+      const found = await read(path);  // whatever the list says: the file may be back
+      const source = found instanceof ApiError && change?.status === "deleted" ? null : found;
       if (!landed(path, began)) return;
       const now = buffers.current.get(path);
       const links = source && !(source instanceof ApiError) ? { uses: [...new Set(source.uses.map((item) => item.path))], usedBy: source.used_by } : {};
-      if (now && unsavedIn(now)) { Object.assign(now, links, { original }); meet(now, source); if (!now.conflict) schedule(path); }
-      else if (!source) put(path, { original, deleted: true, diff: true });
-      else if (source instanceof ApiError) throw source;
-      else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original });
-      else put(path, { ...links, original, text: source.content });
+      if (now && unsavedIn(now)) { Object.assign(now, links, { original, from }); meet(now, source); if (!now.conflict) schedule(path); }
+      else if (!source) put(path, { original, from, deleted: true, diff: now?.deleted ? now.diff : true });
+      else if (source instanceof ApiError) put(path, { original, from, error: source.message });
+      else if (now && now.disk === source.content && !now.error && !now.deleted) Object.assign(now, links, { original, from, conflict: "" });
+      else put(path, { ...links, original, from, text: source.content });
     } catch (error) {
       if (!landed(path, began) || unsavedIn(buffers.current.get(path))) return;
       put(path, { error: (error as Error).message });
     }
-    refresh();
+    flushSync(refresh);  // a key pressed before the editor has the new text would be taken for a change of it
   };
 
   const flush = async (path: string): Promise<void> => {
@@ -251,20 +227,23 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     buffer.disk = gone ? "" : source.content;
     if (mine) await flush(path);
     else { buffer.text = buffer.disk; buffer.loaded = { text: buffer.disk }; }
-    refresh();
+    flushSync(refresh);
   };
   const rename = (from: string, to: string) => {
     forget(from);
     setFiles((old) => renamed(old, from, to));
   };
 
-  // A tab without a buffer: restored from the last visit, or just renamed.
-  useEffect(() => { tabs.forEach((path) => { if (!buffers.current.has(path)) void load(path); }); }, [tabs]);
-  // The tree hash changes with every edit on disk, ours or the agent's.
-  const again = () => Promise.all(tabs.map((path) => load(path)));
+  // At every news, what is in sight is read again: a text may be there for a moment and be put back, and the hash of the
+  // folder leaves out what git ignores. Every open file is with another hash, base or list. So is a tab without a buffer.
+  const last = useRef<unknown[]>([]);
   const [seen, setSeen] = useState<string>();  // the last tree that all the open files were read for
-  useEffect(() => { void again().then(() => { origin.current = task.base_commit; if (tree.current === task.gate.tree) setSeen(tree.current); }); }, [task.gate.tree, task.base_commit, changes]);
-  useProof(task, buffers.current, (path) => void load(path));
+  useEffect(() => {
+    const now = [task.gate.tree, task.base_commit, changes], all = now.some((fact, at) => fact !== last.current[at]);
+    last.current = now;
+    const wanted = tabs.filter((path) => all || path === active || path === files.other || !buffers.current.has(path));
+    void Promise.all(wanted.map(load)).then(() => { if (all && tree.current === task.gate.tree) setSeen(tree.current); });
+  }, [task, changes, files]);
   useEffect(() => { if (!blocked.current) tabs.forEach((path) => { const b = buffers.current.get(path); if (unsavedIn(b)) schedule(path); }); }, [task.status, task.gate.checks.state]);
   const pendingIn = (path: string) => {
     const buffer = buffers.current.get(path);
@@ -284,7 +263,7 @@ function useBuffers(task: Task, changes: DiffFile[]) {
     savers.add(saveOpen);
     return () => {
       buffers.current.forEach((buffer, path) => {
-        if (unsavedIn(buffer)) buffer.loaded = { text: buffer.text };  // what the next editor starts with
+        if (unsavedIn(buffer) || saves.current.has(path)) buffer.loaded = { text: buffer.text };  // what the next editor starts with
         else buffers.current.delete(path);
       });
       void saveOpen().finally(() => savers.delete(saveOpen));
@@ -607,10 +586,10 @@ function TaskIde({ task, project, projects, providers, agents, system, dark, onl
       if (action === "rename" && open.unsavedAs(path)) throw new Error(t("{0} stays open: it is not saved yet.", path));
       await api(`tasks/${task.id}/files/`, "POST", action === "create" ? { action, path: to } : { action, path, to, imports: action === "rename" && fixImports });
       setFileDialog(null);
-      await listing.reload();
       if (action === "create") go(to);
-      if (action === "rename") open.rename(path, to);
+      if (action === "rename") open.rename(path, to);  // before anything is waited for: what is typed meanwhile would be lost
       if (action === "delete") void open.close(path, false);
+      await listing.reload();
     });
   };
 
