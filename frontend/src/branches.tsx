@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type KeyboardEvent, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { type Repository, type Task, api, useResource } from "./api";
 import { Stashed } from "./changes";
@@ -45,6 +45,33 @@ export function arrows(event: KeyboardEvent<HTMLElement>, choose = true) {
   if (next === at) return;
   rows[next]?.focus();
   if (choose && rows[next]?.matches("[data-row]")) rows[next].click();
+}
+
+/** Two clicks in a row belong to the branch of the first one. That one may move the list: the second is then on another branch, on a command or outside.
+ * So it does nothing by itself, wherever it falls, and `go` is called with what the first was on: the `data-branch` of its row. */
+function useTwoClicks<E extends HTMLElement>(go: (branch: string) => void) {
+  const place = useRef<E>(null), last = useRef(go);
+  last.current = go;
+  useEffect(() => {
+    let first: HTMLElement | null = null;
+    const click = (event: MouseEvent) => {
+      const on = event.target as HTMLElement;
+      // A menu is not a command: the second press shuts it, and the click opens it again.
+      if (event.detail < 2) first = place.current!.contains(on) && !on.closest("[aria-haspopup]") ? on.closest("button") ?? on : null;
+      else if (first) { event.stopPropagation(); event.preventDefault(); }
+    };
+    const both = (event: MouseEvent) => {
+      if (!first) return;
+      event.stopPropagation();
+      // The second press took the keyboard to what was under it.
+      if (first.dataset.branch) { first.focus(); last.current(first.dataset.branch); }
+    };
+    // On the window, and before anyone else: a dialog that has changed size may leave the pointer outside.
+    window.addEventListener("click", click, true);
+    window.addEventListener("dblclick", both, true);
+    return () => { window.removeEventListener("click", click, true); window.removeEventListener("dblclick", both, true); };
+  }, []);
+  return place;
 }
 
 /** What is said while git works and when it is done, and whether the dialog has then done its job. */
@@ -185,7 +212,13 @@ function useBranches({ task, onAct, onPush }: Work, /** Who has the keyboard aft
       ...nowhere ? [] : [{ label: t("Rebase {0} onto this", task.branch), why: why("rebase"), run: () => setOnto(name) }],
       ...kind === "local" ? [{ label: t("Delete"), apart: true, run: () => void go("delete", { name }, { done: () => t("Branch {0} deleted.", name) }) }] : []];
   };
-  return { data, local, remote: data?.remote ?? [], why, isHere: (name: string) => name === task.branch || isCopied(place, name), error: problem || error, busy, ended, go, switchTo, create, reload, actionsOf, setForce, asks: leaving || question };
+  const remote = data?.remote ?? [];
+  /** What a double click does on a row, named as in `data-branch`. */
+  const primaryOf = (key: string) => {
+    const kind = key.startsWith("local:") ? "local" : "remote", item = (kind === "local" ? local : remote).find(({ name }) => key === `${kind}:${name}`);
+    return item && actionsOf(item, kind).find((action) => action.primary);
+  };
+  return { data, local, remote, why, primaryOf, isHere: (name: string) => name === task.branch || isCopied(place, name), error: problem || error, busy, ended, go, switchTo, create, reload, actionsOf, setForce, asks: leaving || question };
 }
 export type Found = ReturnType<typeof useBranches>;
 
@@ -314,17 +347,18 @@ export function Branches({ about, from, onNew, onStash, onClose, ...work }: Work
   const branches = useBranches(work, "#branch-filter", onClose, onNew, merging);
   const { data, error, busy, actionsOf, asks } = branches;
   const { local, remote, field, empty } = useFilter(branches, task.branch, "branch-filter");
+  const place = useTwoClicks<HTMLUListElement>((key) => {
+    const first = branches.primaryOf(key);
+    if (!first?.why) return busy ? undefined : first?.run();
+    // The reason is under the row: for the last one in sight, out of the list.
+    flushSync(() => setPicked(key)); place.current!.querySelector("li.open")?.scrollIntoView({ block: "nearest" });
+  });
   const row = (item: Branch, kind: Kind) => {
-    const key = `${kind}:${item.name}`, open = picked === key, actions = actionsOf(item, kind), first = actions.find((action) => action.primary);
+    const key = `${kind}:${item.name}`, open = picked === key, actions = actionsOf(item, kind);
     return (
-      <li key={item.name} className={open ? "open" : ""}><button className="name" aria-expanded={open} onClick={() => setPicked(open ? "" : key)} onDoubleClick={({ currentTarget }) => {
-        if (!first?.why) return first?.run();
-        // The reason is under the row: for the last one in sight, out of the list. Only now, or the second click would not find the row.
-        flushSync(() => setPicked(key)); currentTarget.closest("li")!.scrollIntoView({ block: "nearest" });
-      }}>
+      <li key={item.name} className={open ? "open" : ""}><button className="name" data-branch={key} aria-expanded={open} onClick={() => setPicked(open ? "" : key)}>
         <Icon name="branch" /><span>{item.name}</span>{kind === "local" && item.name === task.branch && <em>{t("current")}</em>}<small>{trackOf(item)}</small></button>
-        {/* The first click of two opens this row and closes the one above: the second, made on a name, would press what has come under it. */}
-        {open && <div className="row" onClickCapture={(event) => { if (event.detail > 1) event.stopPropagation(); }}>{actions.map((action, at) => <Fragment key={action.label}><button className={action.primary ? "primary" : ""} disabled={!!busy || !!action.why} aria-describedby={action.why ? `why-${at}` : undefined} onClick={action.run}>{action.label}</button>
+        {open && <div className="row">{actions.map((action, at) => <Fragment key={action.label}><button className={action.primary ? "primary" : ""} disabled={!!busy || !!action.why} aria-describedby={action.why ? `why-${at}` : undefined} onClick={action.run}>{action.label}</button>
           {action.why && <p id={`why-${at}`} className="why">{action.why}</p>}</Fragment>)}</div>}</li>);
   };
   return (
@@ -334,7 +368,7 @@ export function Branches({ about, from, onNew, onStash, onClose, ...work }: Work
       <Progress branches={branches} /><Nowhere task={task} />
       {error && <Refusal text={error} onStash={onStash} />}
       {field}
-      <ul className="folders branches">{local.length > 0 && <li className="head">{t("Local")}</li>}{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{empty || data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
+      <ul className="folders branches" ref={place}>{local.length > 0 && <li className="head">{t("Local")}</li>}{local.map((item) => row(item, "local"))}{remote.length > 0 && <li className="head">{t("Remotes")}</li>}{remote.map((item) => row(item, "remote"))}{empty || data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
       {asks}
     </Dialog>
   );
@@ -361,10 +395,13 @@ export function BranchColumn({ task, picked, branches, onPick, onNew, onStash }:
   const shown = (items: Branch[], kind: Kind) => unfolded(kind) ? items : items.filter((item) => item.name === picked || (kind === "local" && item.name === task.branch));
   // One stop of Tab for the list, on what is chosen. On no branch, or with it left out by the filter, on the first row.
   const at = picked || task.branch, stop = [...shown(local, "local"), ...shown(remote, "remote")].some((item) => item.name === at) ? at : "*";
+  const place = useTwoClicks<HTMLDivElement>((key) => { const first = branches.primaryOf(key); if (!busy && !first?.why) first?.run(); });
+  // Its reason comes under the list, which has then less room.
+  useLayoutEffect(() => { place.current!.querySelector(".name[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [picked]);
   const row = (item: Branch, kind: Kind) => {
     const current = kind === "local" && item.name === task.branch, open = (from: HTMLElement, x: number, y: number) => setMenu({ x, y, items: itemsOf(actionsOf(item, kind).map((action) => ({ ...action, run: () => { from.focus(); action.run(); } }))) });
     return (
-      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); if (!busy) open(event.currentTarget.querySelector<HTMLElement>("[data-row]")!, event.clientX, event.clientY); }}><button className="name" data-row tabIndex={stop === item.name ? 0 : -1} title={item.name} aria-current={(picked ? picked === item.name : current) || undefined} onClick={() => onPick(refOf(item))} onDoubleClick={() => { const first = actionsOf(item, kind).find((action) => action.primary); if (!busy && !first?.why) first?.run(); }}>
+      <li key={item.name} onContextMenu={(event) => { event.preventDefault(); if (!busy) open(event.currentTarget.querySelector<HTMLElement>("[data-row]")!, event.clientX, event.clientY); }}><button className="name" data-row tabIndex={stop === item.name ? 0 : -1} title={item.name} aria-current={(picked ? picked === item.name : current) || undefined} data-branch={`${kind}:${item.name}`} onClick={() => onPick(refOf(item))}>
         <Icon name="branch" /><span>{current ? <b>{item.name}</b> : item.name}</span>{current && <em>{t("current")}</em>}{(!current || !item.date) && <small>{trackOf(item)}</small>}</button>
         <button className="icon" tabIndex={stop === item.name ? 0 : -1} aria-haspopup="menu" title={t("Actions on {0}", item.name)} aria-label={t("Actions on {0}", item.name)} disabled={!!busy} onClick={(event) => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); open(event.currentTarget, left, bottom); }}><Icon name="dots" /></button></li>);
   };
@@ -374,7 +411,7 @@ export function BranchColumn({ task, picked, branches, onPick, onNew, onStash }:
     return <><li className="head"><button data-door={filter ? undefined : true} tabIndex={-1} aria-expanded={open} disabled={!!filter} onClick={() => setFolded(open ? [...folded, kind] : folded.filter((one) => one !== kind))}><span className={`arrow ${open ? "open" : ""}`}><Icon name="chevron" /></span>{title}</button></li>{shown(items, kind).map((item) => row(item, kind))}</>;
   };
   return (
-    <div className="branch-column"><div className="row"><Sync task={task} branches={branches} /></div>
+    <div className="branch-column" ref={place}><div className="row"><Sync task={task} branches={branches} /></div>
       <Progress branches={branches} /><Nowhere task={task} />{(many || filter) && field}
       <ul className="folders" aria-label={t("Branches")} onKeyDown={arrows}><li><button className="name" data-row tabIndex={stop === "*" ? 0 : -1} aria-current={picked === "*" || undefined} onClick={() => onPick("*")}><span>{t("All branches")}</span></button></li>{section(t("Local"), local, "local")}{section(t("Remotes"), remote, "remote")}{empty || data && !local.length && !remote.length && <li className="empty">{t("No branches")}</li>}</ul>
       <div className="row"><SwitchTo task={task} picked={picked} branches={branches} /><button onClick={() => onNew("")}>{t("New branch…")}</button><button onClick={onStash}>{t("Stash…")}</button></div>
