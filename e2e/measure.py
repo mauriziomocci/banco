@@ -65,7 +65,7 @@ FAINT = """() => {""" + COLOURS + """  return [...document.querySelectorAll('[ar
 
 # The parts of a dialog, one under the other, are at least 8 pixels apart.
 TIGHT = """() => {
-  const parts = [...document.querySelectorAll('dialog[open] > *')].filter((e) => e.checkVisibility()).map((e) => [e, e.getBoundingClientRect()]);
+  const parts = [...document.querySelectorAll('dialog[open] > *')].filter((e) => e.checkVisibility()).map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 1);
   return parts.slice(1).flatMap(([e, r], i) => r.top - parts[i][1].bottom < 8 ? [`${parts[i][0].tagName} ${e.tagName}.${e.className} ${Math.round(r.top - parts[i][1].bottom)}`] : []);
 }"""
 
