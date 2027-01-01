@@ -56,7 +56,7 @@ with sync_playwright() as pw:
     # While Banco is still reading them, it does not say that there are none.
     diffs=re.compile(r'/diff/$'); reading=p.locator('.commit .changes [role=status]'); listed=lambda: p.locator('.commit .changes').inner_text()
     waiting=[]; p.route(diffs,lambda route: waiting.append(route)); p.reload(); p.locator('#commit').wait_for()
-    check('while the changes are read for the first time, it says so', reading.all_inner_texts()==['Leggo le modifiche…'] and 'Nessuna modifica' not in listed(), listed()); check('and the commit waits for them', why()=='Leggo le modifiche…', why()); look('reading')
+    check('while the changes are read for the first time, it says so', reading.all_inner_texts()==['Leggo le modifiche…'] and 'Nessuna modifica' not in listed(), listed()); check('once: the commit has nothing to tick yet', why()=='Spunta almeno un file', why()); look('reading')
     [route.continue_() for route in waiting]; p.unroute(diffs); expect(p.locator('.changes')).to_contain_text('notes.txt'); check('once read, the words go', reading.count()==0, reading.count())
     # Git or the agent propose a message while one is being written.
     def comes(what):  # a busy machine is slow, not wrong

@@ -469,7 +469,7 @@ const named = (files: DiffFile[], phrase: (names: string) => string) => {
 const clear = ({ checks }: Task["gate"]) => checks.state === "passed" || checks.state === "none";
 
 /** Why there is no commit yet, one reason at a time. The server decides: this says it in words. */
-function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean, message: string, reading: boolean, unread: boolean) {
+function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean, message: string, unread: boolean) {
   if (unsaved) return unsaved;
   if (!gate.ready) {
     // In the folder of the project checks and comments warn: only an agent at work stops a commit.
@@ -478,8 +478,8 @@ function whyNot({ gate, in_place, status }: Task, unsaved: string, some: boolean
     if (!in_place && idle && !clear(gate)) return t("The checks must pass first");
     return t("The agent is working");
   }
-  // Nothing is listed while the changes are read, or when they could not be: there is nothing to tick.
-  if (!some) return reading ? t("Reading the changes…") : unread ? t("The changes cannot be read: see above") : t("Tick at least one file");
+  // Nothing is listed when the changes could not be read: there is nothing to tick.
+  if (!some) return unread ? t("The changes cannot be read: see above") : t("Tick at least one file");
   return message.trim() ? "" : t("Write the message");
 }
 
@@ -515,7 +515,7 @@ export function Commit({ task, base, files, reading, problem, onRetry, providers
   const chosen = reviewerFor(providers, task.provider, last, picked);
   const some = chosenFiles.length > 0 || !!operation;
   // One answer for the two buttons and for the key.
-  const missing = whyNot(task, unsaved, some, message, reading && !files.length, !!problem && !files.length);
+  const missing = whyNot(task, unsaved, some, message, !!problem && !files.length);
   const committable = !busy && !missing;
   // What is committed in a copy still has to reach the branch of the project.
   const kept = !pick && gate.committed;
