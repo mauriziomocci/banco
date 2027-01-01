@@ -186,25 +186,37 @@ def snapshot(task: Task, looking: bool = False) -> str:
     For who only looks, a file that may not be read is left out. Everywhere else it is refused: a
     point saved without it would delete it on the way back, and a review would not have seen it.
     """
+    return _tree(task, looking)[0]
+
+
+def _tree(task: Task, looking: bool) -> tuple[str, str]:
+    """The tree of the folder, and what git warned of while it read it."""
     with tempfile.TemporaryDirectory() as folder:
         env = public_env({"GIT_INDEX_FILE": str(Path(folder) / "index")})
         git(task.worktree, "read-tree", head(task)[1], env=env)
         try:
-            _add_all(git, task.worktree, env)
+            said = _add_all(ask, task.worktree, env)
         except Unreadable:
             if not looking:
                 raise
             # It ends with an error all the same: what it could add is in the index.
-            ask(task.worktree, "add", "-A", "--ignore-errors", env=_english(env), timeout=120)
-        return git(task.worktree, "write-tree", env=env).strip()
+            again = ("add", "-A", "--ignore-errors")
+            said = ask(task.worktree, *again, env=_english(env), timeout=120).stderr
+        return git(task.worktree, "write-tree", env=env).strip(), said
 
 
-def _add_all(run: Callable[..., str], folder: str, env: dict[str, str] | None) -> None:
-    """Git gives up when a file it has listed is gone before it reads it: then it lists again."""
+def _add_all(
+    start: Callable[..., CompletedProcess[str]], folder: str, env: dict[str, str] | None
+) -> str:
+    """Git gives up when a file it has listed is gone before it reads it: then it lists again.
+
+    `start` is `ask`, or `_start` for what the person asks for, with the hooks of the project.
+    """
     for left in reversed(range(READS)):
+        done = start(folder, "add", "-A", env=_english(env), timeout=120)
         try:
-            run(folder, "add", "-A", env=env, timeout=120)
-            return
+            _words(done, "add")
+            return done.stderr
         except WorkbenchError as error:
             if unread := UNREAD.search(str(error)):
                 way_out = _(
@@ -219,15 +231,15 @@ def _add_all(run: Callable[..., str], folder: str, env: dict[str, str] | None) -
 
 def checkpoint(task: Task) -> str:
     """Keep the current files under a private ref and return the commit that holds them."""
-    tree = snapshot(task)
+    tree, said = _tree(task, looking=False)
     identity = {
         f"GIT_{role}_{field}": value
         for role in ("AUTHOR", "COMMITTER")
         for field, value in (("NAME", "Banco"), ("EMAIL", "banco@localhost"))
     }
     env = public_env(identity)
-    listed = ask(task.worktree, "ls-files", "-o", "--exclude-standard", env=_english(None))
-    closed = [LEFT_OUT + name for name in CLOSED.findall(listed.stderr)]
+    # From the same reading as the tree: a folder opened since was left out all the same.
+    closed = [LEFT_OUT + name for name in CLOSED.findall(said)]
     message = "\n".join(["checkpoint", "", *closed])
     last, _files = head(task)
     parent = ["-p", last] if last else []
@@ -413,7 +425,7 @@ def stage(task: Task, paths: list[str] | None) -> None:
     A file that a merge deleted is neither on disk nor in the index: git refuses its name.
     """
     if paths is None:
-        _add_all(act, task.worktree, None)
+        _add_all(_start, task.worktree, None)
         return
     literal = ("--literal-pathspecs",)
     listed = git(task.worktree, *literal, "ls-files", "-zco", "--", *paths) if paths else ""

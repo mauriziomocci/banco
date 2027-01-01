@@ -69,6 +69,27 @@ def test_a_folder_closed_at_the_point_is_not_emptied_by_going_back_to_it(task) -
     assert not Path(task.worktree, "later.txt").exists()
 
 
+def test_a_folder_opened_while_the_point_is_saved_is_not_emptied(task, monkeypatch) -> None:
+    """What the point left out is what the reading of its files found closed, not a later one."""
+    write(task.worktree, {"data/dump": "precious\n"})
+    folder = Path(task.worktree, "data")
+    mode = folder.stat().st_mode
+    run = git.git
+
+    def opening(cwd, *args, **options):
+        if args[0] == "write-tree":  # the files have just been read, without the folder
+            folder.chmod(mode)
+        return run(cwd, *args, **options)
+
+    with closed(folder):
+        monkeypatch.setattr(git, "git", opening)
+        saved = git.checkpoint(task)
+    write(task.worktree, {"later.txt": "x\n"})
+    git.restore(task, saved)
+    assert Path(task.worktree, "data/dump").read_text() == "precious\n"
+    assert not Path(task.worktree, "later.txt").exists()
+
+
 def test_in_the_folder_of_the_project_only_a_commit_of_everything_is_refused(
     api, project, subscription
 ) -> None:
