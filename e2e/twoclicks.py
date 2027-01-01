@@ -37,7 +37,7 @@ with sync_playwright() as pw:
     p.click('.stripe [aria-label^="Git"]'); names.first.wait_for(); p.route('**/git/',refused)
 
     # The column, at the end of the list, with the reason under it: the first click takes the reason away.
-    wrong=[]; tried=0; all_names=names.locator('> span').all_inner_texts(); far=all_names.index('team/main')
+    keyboard=lambda: p.evaluate('document.activeElement.textContent'); wrong=[]; lost=[]; tried=0; all_names=names.locator('> span').all_inner_texts(); far=all_names.index('team/main')
     for at,text in enumerate(all_names):
         if text in ('main','origin/main','team/main'): continue
         fresh(); names.nth(far).click(); expect(reason).not_to_have_text(''); listed.evaluate('(e) => { e.scrollTop = e.scrollHeight; }'); p.wait_for_timeout(50)
@@ -45,8 +45,11 @@ with sync_playwright() as pw:
         if not tried: p.screenshot(path=OUT/'twoclicks-column.png')
         tried+=1; twice(place); within(lambda: sent,3)
         if sent!=[('switch',text)]: wrong.append((text,sent[:]))
+        if not within(lambda: text in keyboard(),3): lost.append((text,keyboard()[:40]))
     check('column: a double click goes to the branch of the first click', tried>5 and not wrong, (tried,wrong))
-    fresh(); first=names.nth(all_names.index('origin/topic/05')); first.scroll_into_view_if_needed(); twice(first.bounding_box()); check('and the keyboard stays on it', 'origin/topic/05' in (held:=p.evaluate('document.activeElement.textContent')), held)
+    check('and the keyboard stays on it', not lost, lost)
+    # The reason leaves the list less room: one click is enough to hide the branch at its end.
+    fresh(); listed.evaluate('(e) => { e.scrollTop = e.scrollHeight; }'); names.nth(far).click(); expect(reason).not_to_have_text(''); p.wait_for_timeout(300); check('one click keeps the chosen branch in sight', bool(seen(names.nth(far),listed)), (names.nth(far).bounding_box(),listed.bounding_box()))
     # Of a branch one cannot go to, the reason comes: nothing else is pressed, and the branch is still in sight.
     fresh(); listed.evaluate('(e) => { e.scrollTop = e.scrollHeight; }'); twice(names.nth(far).bounding_box()); check('where one cannot go nothing starts, and the reason is read', not sent and not box.count() and reason.inner_text()==TAKEN and column.locator('.name[aria-current] > span').all_inner_texts()==['team/main'], (sent,box.all_inner_texts(),reason.inner_text()))
     check('the chosen branch stays in sight', bool(seen(names.nth(far),listed)), (names.nth(far).bounding_box(),listed.bounding_box()))
