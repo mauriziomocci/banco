@@ -83,21 +83,31 @@ with sync_playwright() as pw:
     begin('eight'); close(); expect(tab).to_have_count(0); F.write_text('for a moment\n'); row.dblclick(); expect(page).to_have_text('for a moment'); F.write_text('eight\n'); look(); check('a file that is put back is read again', comes(lambda: page.inner_text().strip()=='eight'), page.inner_text().strip())
     begin('eight'); close(); expect(tab).to_have_count(0); F.unlink(); row.dblclick(); expect(tab).to_have_count(1); expect(page).to_have_count(0); p.wait_for_timeout(500); F.write_text('eight\n'); look(); check('and so is one that was away', comes(lambda: page.count() and page.inner_text().strip()=='eight'), page.count())
     # Two news that agree are enough: after them, while the folder does not change, nobody reads the file again.
-    news=re.compile(r'/api/tasks/\d+/$'); asked=[]; p.on('request', lambda r: asked.append(r.url) if reading.search(r.url) else None)
+    detail=re.compile(r'/api/tasks/\d+/$'); readings=[]; count=lambda r: readings.append(r.url) if reading.search(r.url) else None; p.on('request',count)
     def hear(times):
         for _ in range(times):
-            with p.expect_response(news): look()
+            with p.expect_response(detail): look()
             p.wait_for_timeout(250)
-        return len(asked)
+        return len(readings)
     begin('eight'); settled=hear(4); check('a file already confirmed is not read at every news', (more:=hear(4)-settled)==0, more)
     F.write_bytes(b'\xff\xfe\x00'); look(); expect(page).to_have_count(0); settled=hear(4); check('nor is one that cannot be read', (more:=hear(4)-settled)==0, more)
+    p.remove_listener('request',count)
     # A news asked for before the reading proves nothing: it is the one after that counts.
-    begin('eight'); hear(4); close(); expect(tab).to_have_count(0); old=[]
+    old=[]
     def keep(route): old.append((route,route.fetch()))
-    p.route(news,keep); look(); comes(lambda: old); p.unroute(news,keep); F.write_text('for a moment\n'); row.dblclick(); expect(page).to_have_text('for a moment')
-    [route.fulfill(response=answer) for route,answer in old]; p.wait_for_timeout(500); F.write_text('eight\n'); hear(1); check('a news from before the reading does not confirm it', comes(lambda: page.inner_text().strip()=='eight'), page.inner_text().strip())
+    def hold_news(): p.route(detail,keep); look(); comes(lambda: old); p.unroute(detail,keep)
+    def late_news(): [route.fulfill(response=answer) for route,answer in old]; old.clear(); p.wait_for_timeout(400)
+    def put_back(name): F.write_text('eight\n'); hear(1); check(name, comes(lambda: page.inner_text().strip()=='eight'), page.inner_text().strip())
+    def reopened(): begin('eight'); hear(4); close(); expect(tab).to_have_count(0)
+    reopened(); hold_news(); F.write_text('for a moment\n'); row.dblclick(); expect(page).to_have_text('for a moment'); late_news(); put_back('a news from before the reading does not confirm it')
+    # Another hand writes the same words while one types: nothing to choose, and nothing proven.
+    def both(): page.click(); p.keyboard.press('ControlOrMeta+End'); p.keyboard.type('mine'); F.write_text('eight\nmine')
+    begin('eight'); hear(4)
+    with p.expect_response(lambda r: r.request.method=='PUT' and '/file/' in r.url) as refused: both()
+    p.wait_for_timeout(400); check('a text that is already there is not written', refused.value.status==409, refused.value.status); put_back('the same words, found by a save, are read again')
+    reopened(); row.dblclick(); expect(page).to_have_text('eight'); hear(1); hold_news(); both(); late_news(); put_back('and so are those found by a reading')
     # A tab does not close over what could not be saved.
-    begin('eight'); detail=re.compile(r'/api/tasks/\d+/$')
+    begin('eight')
     def checking(route): answer=route.fetch(); body=answer.json(); body['gate']['checks']['state']='running'; route.fulfill(response=answer,json=body)
     p.route(detail,checking)
     look()
