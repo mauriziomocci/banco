@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type KeyboardEvent, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { type Repository, type Task, api, useResource } from "./api";
 import { Stashed } from "./changes";
@@ -237,12 +237,13 @@ const fetched = ({ branch, repository }: Task) => !repository!.upstream ? t("Fet
 
 /** What goes to the remote and what comes back. */
 function Sync({ task, branches: { go, busy, why } }: { task: Task; branches: Found }) {
-  const state = task.repository!;
+  const state = task.repository!, reason = why("push"), told = useId();
   if (!state.remote) return null;
   const pull = (label: string, mode?: string) => <button disabled={!!busy || !state.upstream} onClick={() => void go("pull", mode ? { mode } : {}, { label: t("Pull…"), done: () => t("Branch updated.") })}>{label}</button>;
   return <><button disabled={!!busy} onClick={() => void go("fetch", {}, { label: t("Fetch…"), done: fetched })}>{t("Fetch")}</button>
     {state.ahead > 0 && state.behind > 0 ? <>{pull(t("Pull with merge"), "merge")}{pull(t("Pull with rebase"), "rebase")}</> : pull(`Pull${state.behind > 0 ? ` (${state.behind})` : ""}`)}
-    <button title={why("push") || t("Send {0} to the remote", task.branch)} disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, { label: t("Push…"), done: () => t("Push finished: {0} is on the remote.", task.branch) })}>Push{state.upstream && state.ahead > 0 && ` (${state.ahead})`}</button></>;
+    <button title={reason ? undefined : t("Send {0} to the remote", task.branch)} aria-describedby={reason ? told : undefined} disabled={!!busy || !task.gate.can_push} onClick={() => void go("push", {}, { label: t("Push…"), done: () => t("Push finished: {0} is on the remote.", task.branch) })}>Push{state.upstream && state.ahead > 0 && ` (${state.ahead})`}</button>
+    {reason && <p id={told} className="why">{reason}</p>}</>;
 }
 
 /** How far a branch is from its remote, in words. */
