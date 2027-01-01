@@ -85,3 +85,4 @@ Succede quando qualcuno apre un singolo commit dal terminale. I commit che fai l
 - Non forza un push.
 - Non crea e non elimina i tag, e non li elenca a parte: li vedi sui loro commit.
 - Non elimina un branch sul remoto. «Elimina» toglie la tua copia, e chiede di nuovo quando i suoi commit non sono nel branch in cui sei.
+- Non ti dice che una cartella non si può leggere, come una cartella di dati creata da un container come root: ciò che è cambiato dentro manca da «Commit», senza una parola. Per vederlo: togli i permessi (`chmod 0`) a una cartella del progetto che `.gitignore` non nomina e apri «Commit».
