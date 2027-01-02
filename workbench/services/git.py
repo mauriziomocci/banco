@@ -1,5 +1,6 @@
 """Git: one worktree per task, a diff to review, and the final commit."""
 
+import itertools
 import re
 import shutil
 import tempfile
@@ -162,13 +163,15 @@ def _env_kept_out(root: str, folder: Path) -> bool:
 def remove_worktree(task: Task) -> None:
     """Remove the folder and the branch made with it, unless it holds commits.
 
-    The copy may be on another branch by now: that one is not Banco's to delete.
+    The copy may be on another branch by now: that one is not Banco's to delete. Or on none: what
+    was committed there gets a branch first.
     """
     root = task.project.path
     if task.in_place or Path(task.worktree).resolve() == Path(root).resolve():
         # The user's own folder and branch: only Banco's private refs go away.
         forget_checkpoints(task)
         return
+    _keep_commits(task)
     if Path(task.worktree).exists():
         act(root, "worktree", "remove", "--force", task.worktree, timeout=300)
     ask(root, "worktree", "prune")
@@ -178,6 +181,46 @@ def remove_worktree(task: Task) -> None:
     if tip.stdout.strip() == task.base_commit:
         # As act, but git may refuse: another worktree may have it open.
         _start(root, "branch", "-D", own)
+
+
+def _keep_commits(task: Task) -> None:
+    """Give a new branch to the commits of the copy, when nothing else in the repository names them.
+
+    The copy is on no branch after `git checkout <commit>`, or halfway through a rebase: its commits
+    would go with the folder. No branch that is already there moves.
+    """
+    root, folder = task.project.path, Path(task.worktree).resolve()
+    own = OWN_BRANCH + folder.name
+    # Asked from the project, git answers also for a folder that was deleted by hand. With the
+    # repository gone as well there is nothing to keep.
+    asked = ("worktree", "list", "--porcelain")
+    listed = git(root, *asked) if folder.exists() else ask(root, *asked).stdout
+    copies = (
+        dict(line.partition(" ")[::2] for line in copy.splitlines())
+        for copy in listed.split("\n\n")
+    )
+    here = (copy for copy in copies if Path(copy.get("worktree", "")).resolve() == folder)
+    copy = next(here, {})
+    if "detached" not in copy:
+        return
+    commit, names = copy["HEAD"], ("refs/heads", "refs/tags", "refs/remotes")
+    if git(root, "for-each-ref", "--count=1", f"--contains={commit}", *names):
+        return
+    try:
+        act(root, "branch", "--no-track", _free(root, f"{own}-{commit[:8]}"), commit)
+    except WorkbenchError as error:
+        raise WorkbenchError(
+            _(
+                "The commits of the copy are on no branch, and git could not give them one. "
+                "The task has not been deleted.\n{detail}"
+            ).format(detail=error)
+        ) from error
+
+
+def _free(root: str, name: str) -> str:
+    """The name for a new branch, with a number after it when it is taken."""
+    names = itertools.chain([name], (f"{name}-{number}" for number in itertools.count(2)))
+    return next(one for one in names if not git(root, "for-each-ref", f"refs/heads/{one}"))
 
 
 def snapshot(task: Task, looking: bool = False) -> str:

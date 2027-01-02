@@ -2,7 +2,7 @@ import type { Phrase } from "./it";
 
 const es: Record<Phrase, string> = {
   " not null": " not null",
-  " The branch {0} stays in the repository with its commits.": " La rama {0} con sus commits se queda en el repositorio.",
+  " The commits stay in the repository.": " Los commits se quedan en el repositorio.",
   ", {0} plan": ", plan {0}",
   ", {0} queued": ", {0} en cola",
   "1 change": "1 cambio",

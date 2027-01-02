@@ -1358,6 +1358,10 @@ msgid "git left only one version of these files: {files}. If that is fine, or af
 msgstr "git n'a laissé qu'une seule version de ces fichiers : {files}. Si elle convient, ou après l'avoir corrigée, saisissez « git add -- {names} » dans le terminal. Si le fichier n'est plus utile, supprimez-le."
 
 #: workbench/services/git.py
+msgid "The commits of the copy are on no branch, and git could not give them one. The task has not been deleted.\n{detail}"
+msgstr "Les commits de la copie ne sont sur aucune branche, et git n'a pas pu leur en donner une. La tâche n'a pas été supprimée.\n{detail}"
+
+#: workbench/services/git.py
 msgid "git {command} failed"
 msgstr "Échec de git {command}"
 

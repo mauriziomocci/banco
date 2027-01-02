@@ -1,6 +1,8 @@
 """From repository to commit, through the HTTP API."""
 
 import json
+import os
+import shutil
 import stat
 import threading
 from pathlib import Path
@@ -422,6 +424,136 @@ def test_deleting_a_task_takes_only_the_branch_made_for_it(api, task, repo) -> N
     assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
     left = run(repo, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
     assert left == ["develop", "main"]
+
+
+def holders(repo, commit: str) -> list[str]:
+    listed = ("for-each-ref", "--format=%(refname:short)", f"--contains={commit}", "refs/heads")
+    return run(repo, "git", *listed).split()
+
+
+@pytest.mark.parametrize("how", ["checkout", "rebase", "folder gone"])
+def test_deleting_a_task_keeps_the_commits_on_no_branch(api, task, repo, how) -> None:
+    """The folder goes, and with it the only name of what was committed there."""
+    folder, own = Path(task.worktree), task.branch
+    if how == "rebase":  # It stops at the second commit: the first has already been written again.
+        for name in ("first", "second"):
+            (folder / f"{name}.txt").write_text("task\n")
+            git.commit(task, f"feat: {name}")
+        (repo / "second.txt").write_text("main\n")
+        run(repo, "git", "add", "second.txt")
+        run(repo, "git", "commit", "-qm", "feat: the same file")
+        assert git.ask(folder, "rebase", "main").returncode
+    else:
+        run(folder, "git", "checkout", "-q", "--detach")
+        run(folder, "git", "commit", "-q", "--allow-empty", "-m", "feat: on no branch")
+    commit = run(folder, "git", "rev-parse", "HEAD").strip()
+    before = run(repo, "git", "for-each-ref", f"refs/heads/{own}")
+    assert not holders(repo, commit)
+    if how == "folder gone":
+        shutil.rmtree(folder)
+    assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
+    assert holders(repo, commit) == [f"{own}-{commit[:8]}"]
+    # The branch of the task does not move: with no commits of its own it goes, as always.
+    after = run(repo, "git", "for-each-ref", f"refs/heads/{own}")
+    assert after == (before if how == "rebase" else "")
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/mine", "refs/tags/v1", "refs/remotes/origin/mine"])
+def test_deleting_a_task_adds_no_branch_to_commits_that_have_a_name(api, task, repo, ref) -> None:
+    folder = Path(task.worktree)
+    run(folder, "git", "checkout", "-q", "--detach")
+    run(folder, "git", "commit", "-q", "--allow-empty", "-m", "feat: on no branch")
+    run(folder, "git", "update-ref", ref, "HEAD")
+    assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
+    heads = run(repo, "git", "for-each-ref", "--format=%(refname)", "refs/heads").split()
+    assert sorted({*heads, ref}) == sorted({"refs/heads/main", ref})
+
+
+def test_a_name_that_is_taken_gets_a_number(api, task, repo) -> None:
+    folder = Path(task.worktree)
+    run(folder, "git", "checkout", "-q", "--detach")
+    run(folder, "git", "commit", "-q", "--allow-empty", "-m", "feat: on no branch")
+    commit = run(folder, "git", "rev-parse", "HEAD").strip()
+    name = f"{task.branch}-{commit[:8]}"
+    for taken in (name, f"{name}-2"):
+        run(repo, "git", "branch", taken, "main")
+    assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
+    assert holders(repo, commit) == [f"{name}-3"]
+    assert commit not in run(repo, "git", "rev-parse", name, f"{name}-2")
+
+
+@pytest.fixture(params=["deleted", "another attempt kept"])
+def close(request, api, task, make_task):
+    """The two requests that take a task away: its own, and the choice of another attempt."""
+    if request.param == "deleted":
+        return lambda: api.delete(f"/api/tasks/{task.pk}/")
+    kept = make_task(title="Another attempt")
+    Task.objects.filter(pk__in=[task.pk, kept.pk]).update(group="same job")
+    return lambda: api.post(f"/api/tasks/{kept.pk}/attempts/")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+def test_a_task_whose_commits_cannot_be_kept_is_not_deleted(close, task, repo) -> None:
+    folder, branches = Path(task.worktree), repo / ".git/refs/heads/task"
+    run(folder, "git", "checkout", "-q", "--detach")
+    run(folder, "git", "commit", "-q", "--allow-empty", "-m", "feat: on no branch")
+    commit = run(folder, "git", "rev-parse", "HEAD").strip()
+    branches.chmod(0o500)
+    try:
+        response = close()
+    finally:
+        branches.chmod(0o700)
+    assert response.status_code == 409
+    assert "The task has not been deleted" in response.json()["detail"]
+    assert "Permission denied" in response.json()["detail"]
+    assert Task.objects.filter(pk=task.pk).exists()
+    assert run(folder, "git", "rev-parse", "HEAD").strip() == commit
+
+
+@pytest.mark.parametrize("unread", ["the names", "the copies"])
+def test_a_copy_git_cannot_tell_about_is_not_deleted(
+    close, task, repo, monkeypatch, unread
+) -> None:
+    """Whether its commits have a name is not known: silence is not a yes."""
+    folder, head, packed = Path(task.worktree), repo / ".git/HEAD", repo / ".git/packed-refs"
+    run(folder, "git", "checkout", "-q", "--detach")
+    run(folder, "git", "commit", "-q", "--allow-empty", "-m", "feat: on no branch")
+    commit, start = run(folder, "git", "rev-parse", "HEAD").strip(), git.capture
+
+    def while_it_is_broken(args, *others, **options):
+        """Git itself answers, in a project that is broken for as long as this command lasts."""
+        if "list" not in args:
+            return start(args, *others, **options)
+        whole = head.read_text()
+        head.write_text("junk")
+        try:
+            return start(args, *others, **options)
+        finally:
+            head.write_text(whole)
+
+    if unread == "the names":  # Git lists the copies and removes them, but reads no branch.
+        packed.write_text("junk")
+    else:
+        monkeypatch.setattr(git, "capture", while_it_is_broken)
+    response = close()
+    packed.unlink(missing_ok=True)
+    assert response.status_code == 409
+    said = "packed-refs" if unread == "the names" else "not a git repository"
+    assert said in response.json()["detail"]
+    assert Task.objects.filter(pk=task.pk).exists()
+    assert run(folder, "git", "rev-parse", "HEAD").strip() == commit
+
+
+def test_a_copy_before_its_first_commit_can_be_deleted(api, task) -> None:
+    """It is on a branch, and there is nothing to keep."""
+    run(Path(task.worktree), "git", "switch", "-q", "--orphan", "fresh")
+    assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
+
+
+def test_a_task_whose_repository_is_gone_too_can_be_deleted(api, task, repo) -> None:
+    shutil.rmtree(task.worktree)
+    shutil.rmtree(repo / ".git")
+    assert api.delete(f"/api/tasks/{task.pk}/").status_code == 204
 
 
 def test_a_task_whose_copy_is_gone_can_be_deleted(api, task) -> None:

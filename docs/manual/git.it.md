@@ -88,6 +88,8 @@ Gli ultimi due chiedono conferma prima di partire, e per un commit di merge non 
 
 Succede quando qualcuno apre un singolo commit dal terminale. I commit che fai lì non sono di nessun branch. Se esci, Banco dice quanti sparirebbero dalla storia: premi «Nuovo branch da qui» per tenerli, oppure «Passa lo stesso» per perderli.
 
+Quando elimini un task la cui copia non è su nessun branch, i suoi commit non si perdono. Banco dà loro un branch nuovo, con il nome del branch del task e i primi caratteri del commit: per esempio `task/rounding-3f2a1-9c41d07b`. Se git non riesce a creare quel branch, Banco non elimina il task e dice perché. Le modifiche non committate spariscono con la copia.
+
 ## Che cosa Banco non fa
 
 - Non forza un push.

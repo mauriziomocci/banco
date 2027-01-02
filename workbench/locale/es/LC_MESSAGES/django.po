@@ -1358,6 +1358,10 @@ msgid "git left only one version of these files: {files}. If that is fine, or af
 msgstr "De estos archivos git ha dejado una sola versión: {files}. Si está bien, o después de corregirla, escribe en el terminal «git add -- {names}». Si el archivo ya no hace falta, elimínalo."
 
 #: workbench/services/git.py
+msgid "The commits of the copy are on no branch, and git could not give them one. The task has not been deleted.\n{detail}"
+msgstr "Los commits de la copia no están en ninguna rama, y git no ha podido darles una. La tarea no se ha eliminado.\n{detail}"
+
+#: workbench/services/git.py
 msgid "git {command} failed"
 msgstr "git {command} ha fallado"
 

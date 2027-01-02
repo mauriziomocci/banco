@@ -1,7 +1,7 @@
 /** The phrases of the windows. This file says which ones exist: the other languages must have them all. */
 const it = {
   " not null": " not null",
-  " The branch {0} stays in the repository with its commits.": " Il branch {0} con i suoi commit resta nel repository.",
+  " The commits stay in the repository.": " I commit restano nel repository.",
   ", {0} plan": ", piano {0}",
   ", {0} queued": ", {0} in coda",
   "1 change": "1 modifica",
