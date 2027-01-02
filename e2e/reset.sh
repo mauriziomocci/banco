@@ -20,9 +20,10 @@ git init -q -b main && git config user.email dev@example.com && git config user.
 git add -A && git commit -qm "chore: start"
 # The python3 of the machine may be too old for Django: use the one of Banco, and keep the result.
 venv=${E2E_VENV:-/tmp/banco-e2e-venv}
-if [ ! -x "$venv/bin/ruff" ]; then
+# A Mac empties /tmp of what nobody read for three days, file by file: ruff alone says nothing of the rest.
+if ! "$venv/bin/python" -c "import django, pytest, pytest_django" 2>/dev/null || [ ! -x "$venv/bin/ruff" ]; then
   # Never empty a folder that somebody else chose.
-  [ -z "${E2E_VENV:-}" ] || { echo "E2E_VENV has no ruff: install django, pytest, pytest-django and ruff there" >&2; exit 1; }
+  [ -z "${E2E_VENV:-}" ] || { echo "E2E_VENV is not complete: install django, pytest, pytest-django and ruff there" >&2; exit 1; }
   "$here/../.venv/bin/python" -m venv --clear "$venv"
   "$venv/bin/python" -m pip -q install "django>=5" pytest pytest-django ruff
 fi
