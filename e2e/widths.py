@@ -72,6 +72,14 @@ with sync_playwright() as pw:
         bar.get_by_role('menuitem').first.click(); check(f'{width}: and one goes back', entries.all_inner_texts()==every); p.keyboard.press('Escape'); check(f'{width}: Esc goes back to the button', entries.count()==0 and one.evaluate('e => e === document.activeElement'))
         p.keyboard.press('ArrowDown'); p.keyboard.press('ArrowDown'); p.keyboard.press('Enter'); check(f'{width}: from the keyboard', entries.first.inner_text()=='‹ Modifica', entries.first.inner_text()); p.keyboard.press('Escape')
         one.click(); entries.filter(has_text='Aiuto').click(); keys.click(); expect(p.locator('dialog')).to_have_count(1); p.keyboard.press('Escape')
+    # The long names of the keys are those of Windows and Linux, and French leaves them the least room: a shortcut read on two lines is another shortcut.
+    other=b.new_context(storage_state=p.context.storage_state(),viewport={'width':320,'height':800}).new_page(); other.context.add_cookies([{'name':'banco_language','value':'fr','url':'http://localhost:8799'}]); other.add_init_script("Object.defineProperty(navigator,'platform',{get:()=>'Linux x86_64'})"); other.goto('http://localhost:8799/')
+    other.locator('.menubar').get_by_role('button',name='Menu',exact=True).click(); entries=other.locator('.menubar').get_by_role('menuitem'); expect(entries).to_have_count(len(every)); shown=0; broken=[]
+    for index in range(len(every)):
+        entries.nth(index).click(); lines=other.locator('.menubar .menu kbd').evaluate_all("all => all.map((e) => { const r = document.createRange(); r.selectNodeContents(e); return [e.textContent, r.getClientRects().length]; })"); shown+=len(lines); broken+=[x for x in lines if x[1]>1]
+        if index==2: other.screenshot(path=OUT/'widths-keys-320.png')
+        entries.first.click()
+    check('320, the keys of Linux: a shortcut stays on one line', shown>10 and not broken, broken or shown); other.context.close()
     # WCAG 1.4.12: with more room between the letters a menu grows past the side it hangs from.
     spaced=p.add_style_tag(content="* { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; }")
     for width,height in ((701,900),(768,1024)):
