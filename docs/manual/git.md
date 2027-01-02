@@ -88,7 +88,7 @@ The last two ask before they start, and are not there for a merge commit.
 
 This happens when somebody opens a single commit from the terminal. The commits you make there belong to no branch. If you leave, Banco says how many would disappear from the history: press «New branch from here» to keep them, or «Switch anyway» to lose them.
 
-When you delete a task whose copy is on no branch, its commits are not lost. Banco gives them a new branch, with the name of the branch of the task and the first characters of the commit: for example `task/rounding-3f2a1-9c41d07b`. If git cannot make that branch, Banco does not delete the task and says why. The changes you have not committed go away with the copy.
+When you delete a task whose copy is on no branch, its commits are not lost. If no branch or tag has them already, Banco gives them a new branch, with the name of the branch of the task and the first characters of the commit: for example `task/rounding-3f2a1-9c41d07b`. If that name is taken, a number follows it. If git cannot make that branch, Banco does not delete the task and says why. The changes you have not committed go away with the copy.
 
 ## What Banco does not do
 

@@ -15,6 +15,7 @@ from tests.conftest import run, wait_for
 from tests.test_sessions import settled
 from workbench.models import Comment, Project, Provider, Task
 from workbench.services import checks, git, repository
+from workbench.services.containers import containers
 from workbench.services.runtime import hub
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -493,8 +494,14 @@ def close(request, api, task, make_task):
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
-def test_a_task_whose_commits_cannot_be_kept_is_not_deleted(close, task, repo) -> None:
+def test_a_task_whose_commits_cannot_be_kept_is_not_deleted(
+    close, task, repo, monkeypatch, make_task
+) -> None:
+    """Nothing of it is closed, and no other attempt goes before the refusal."""
     folder, branches = Path(task.worktree), repo / ".git/refs/heads/task"
+    Task.objects.filter(pk=make_task(title="A third attempt").pk).update(group="same job")
+    before, closed = set(Task.objects.values_list("pk", "group")), []
+    monkeypatch.setattr(containers, "forget", lambda task: closed.append(task.pk))
     run(folder, "git", "checkout", "-q", "--detach")
     run(folder, "git", "commit", "-q", "--allow-empty", "-m", "feat: on no branch")
     commit = run(folder, "git", "rev-parse", "HEAD").strip()
@@ -506,11 +513,12 @@ def test_a_task_whose_commits_cannot_be_kept_is_not_deleted(close, task, repo) -
     assert response.status_code == 409
     assert "The task has not been deleted" in response.json()["detail"]
     assert "Permission denied" in response.json()["detail"]
-    assert Task.objects.filter(pk=task.pk).exists()
+    assert set(Task.objects.values_list("pk", "group")) == before
+    assert closed == []
     assert run(folder, "git", "rev-parse", "HEAD").strip() == commit
 
 
-@pytest.mark.parametrize("unread", ["the names", "the copies"])
+@pytest.mark.parametrize("unread", ["the names", "the copies", "the copies, folder gone"])
 def test_a_copy_git_cannot_tell_about_is_not_deleted(
     close, task, repo, monkeypatch, unread
 ) -> None:
@@ -535,13 +543,26 @@ def test_a_copy_git_cannot_tell_about_is_not_deleted(
         packed.write_text("junk")
     else:
         monkeypatch.setattr(git, "capture", while_it_is_broken)
+    if unread == "the copies, folder gone":
+        shutil.rmtree(folder)
     response = close()
     packed.unlink(missing_ok=True)
     assert response.status_code == 409
     said = "packed-refs" if unread == "the names" else "not a git repository"
     assert said in response.json()["detail"]
     assert Task.objects.filter(pk=task.pk).exists()
-    assert run(folder, "git", "rev-parse", "HEAD").strip() == commit
+    assert f"HEAD {commit}" in run(repo, "git", "worktree", "list", "--porcelain")
+
+
+def test_closing_a_conversation_in_the_project_makes_no_branch(api, make_task, repo) -> None:
+    """The folder is of who uses it, and it stays: so do its commits, on no branch as they are."""
+    here = make_task(title="In the project")
+    Task.objects.filter(pk=here.pk).update(in_place=True, worktree=str(repo), branch="")
+    run(repo, "git", "checkout", "-q", "--detach")
+    run(repo, "git", "commit", "-q", "--allow-empty", "-m", "feat: on no branch")
+    before = run(repo, "git", "for-each-ref")
+    assert api.delete(f"/api/tasks/{here.pk}/").status_code == 204
+    assert run(repo, "git", "for-each-ref") == before
 
 
 def test_a_copy_before_its_first_commit_can_be_deleted(api, task) -> None:

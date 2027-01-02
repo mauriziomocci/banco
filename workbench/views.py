@@ -245,9 +245,15 @@ class ProviderViewSet(viewsets.ModelViewSet):
             raise WorkbenchError(str(error)) from error
 
 
+def settle(task: Task) -> None:
+    """Stop the agent and give a name to the commits of the copy, or refuse with the task whole."""
+    manager.stop(task.pk)
+    git.keep_commits(task)
+
+
 def discard(task: Task) -> None:
     """Close a task. The project folder and its branches are never removed."""
-    manager.stop(task.pk)
+    settle(task)
     with checks.ended(task.pk):
         debugger.stop(task.pk)
         terminals.close(task.pk)
@@ -535,9 +541,10 @@ class TaskViewSet(
         if not task.group:
             found = [task]
         if request.method == "POST":
-            for other in found:
-                if other.pk != task.pk:
-                    discard(other)
+            others = [other for other in found if other.pk != task.pk]
+            for close in (settle, discard):  # A refusal comes before any of them goes.
+                for other in others:
+                    close(other)
             Task.objects.filter(pk=task.pk).update(group="")
             hub.publish({"type": "tasks"})
             return Response([])

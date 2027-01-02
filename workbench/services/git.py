@@ -167,11 +167,11 @@ def remove_worktree(task: Task) -> None:
     was committed there gets a branch first.
     """
     root = task.project.path
-    if task.in_place or Path(task.worktree).resolve() == Path(root).resolve():
+    if _is_users_folder(task):
         # The user's own folder and branch: only Banco's private refs go away.
         forget_checkpoints(task)
         return
-    _keep_commits(task)
+    keep_commits(task)
     if Path(task.worktree).exists():
         act(root, "worktree", "remove", "--force", task.worktree, timeout=300)
     ask(root, "worktree", "prune")
@@ -183,27 +183,32 @@ def remove_worktree(task: Task) -> None:
         _start(root, "branch", "-D", own)
 
 
-def _keep_commits(task: Task) -> None:
+def _is_users_folder(task: Task) -> bool:
+    """The task works in the folder of the project, which is not Banco's to close."""
+    return task.in_place or Path(task.worktree).resolve() == Path(task.project.path).resolve()
+
+
+def keep_commits(task: Task) -> None:
     """Give a new branch to the commits of the copy, when nothing else in the repository names them.
 
     The copy is on no branch after `git checkout <commit>`, or halfway through a rebase: its commits
-    would go with the folder. No branch that is already there moves.
+    would go with the folder. No branch that is already there moves. It refuses when git cannot: who
+    closes a task calls it before taking anything away.
     """
     root, folder = task.project.path, Path(task.worktree).resolve()
+    if _is_users_folder(task) or not (folder.exists() or Path(root, ".git").exists()):
+        return  # With the copy and the repository both gone there is nothing to keep.
     own = OWN_BRANCH + folder.name
-    # Asked from the project, git answers also for a folder that was deleted by hand. With the
-    # repository gone as well there is nothing to keep.
-    asked = ("worktree", "list", "--porcelain")
-    listed = git(root, *asked) if folder.exists() else ask(root, *asked).stdout
+    # Asked from the project, git answers also for a folder that was deleted by hand.
     copies = (
-        dict(line.partition(" ")[::2] for line in copy.splitlines())
-        for copy in listed.split("\n\n")
+        dict(line.partition(" ")[::2] for line in block.splitlines())
+        for block in git(root, "worktree", "list", "--porcelain").split("\n\n")
     )
-    here = (copy for copy in copies if Path(copy.get("worktree", "")).resolve() == folder)
-    copy = next(here, {})
-    if "detached" not in copy:
+    here = (one for one in copies if Path(one.get("worktree", "")).resolve() == folder)
+    found = next(here, {})
+    if "detached" not in found:
         return
-    commit, names = copy["HEAD"], ("refs/heads", "refs/tags", "refs/remotes")
+    commit, names = found["HEAD"], ("refs/heads", "refs/tags", "refs/remotes")
     if git(root, "for-each-ref", "--count=1", f"--contains={commit}", *names):
         return
     try:
